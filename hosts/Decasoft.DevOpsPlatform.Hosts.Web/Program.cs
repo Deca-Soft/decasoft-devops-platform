@@ -59,6 +59,10 @@ builder.Services.AddAuthentication(OpenIdConnectDefaults.AuthenticationScheme)
     // flow, redeemed by MSAL with the configured client credential. No downstream API is called.
     .EnableTokenAcquisitionToCallDownstreamApi()
     .AddInMemoryTokenCaches();
+// Mapping would rename the token's "roles" claim to the ClaimTypes.Role URI, which RoleClaimType "roles" never matches.
+// Microsoft.Identity.Web builds its own token handler from these options, not from OpenIdConnectOptions.
+builder.Services.Configure<MicrosoftIdentityOptions>(OpenIdConnectDefaults.AuthenticationScheme, options =>
+    options.MapInboundClaims = false);
 builder.Services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, options =>
 {
     options.TokenValidationParameters.RoleClaimType = "roles";

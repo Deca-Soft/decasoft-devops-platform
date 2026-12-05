@@ -15,7 +15,8 @@ internal sealed class WebHostFactory(
     bool useTestAuthentication = false,
     bool useCookieSignIn = false,
     IReadOnlyList<string>? testRoles = null,
-    Action<IDictionary<string, string>>? editAzureAd = null) : WebApplicationFactory<Program>
+    Action<IDictionary<string, string>>? editAzureAd = null,
+    LocalEntra? localEntra = null) : WebApplicationFactory<Program>
 {
     public const string TestingEnvironment = "Testing";
     public const string TenantId = "11111111-2222-3333-4444-555555555555";
@@ -76,7 +77,7 @@ internal sealed class WebHostFactory(
         services.Remove(job);
     }
 
-    private static void UseStaticEntraMetadata(OpenIdConnectOptions options)
+    private void UseStaticEntraMetadata(OpenIdConnectOptions options)
     {
         var authority = options.Authority!.TrimEnd('/');
         Assert.EndsWith("/v2.0", authority);
@@ -90,5 +91,19 @@ internal sealed class WebHostFactory(
         };
         options.Configuration = configuration;
         options.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(configuration);
+
+        if (localEntra is not null)
+        {
+            configuration.SigningKeys.Add(localEntra.SigningKey);
+            // The Entra issuer validator reads the issuer from live metadata; the local issuer is pinned instead.
+            options.TokenValidationParameters.IssuerValidator = null;
+            options.TokenValidationParameters.ValidIssuer = LocalEntra.Issuer;
+            // Stands in for MSAL's code redemption at Entra's token endpoint; everything after it is the real handler.
+            options.Events.OnAuthorizationCodeReceived = context =>
+            {
+                context.HandleCodeRedemption(new OpenIdConnectMessage { IdToken = localEntra.CreateIdToken() });
+                return Task.CompletedTask;
+            };
+        }
     }
 }
