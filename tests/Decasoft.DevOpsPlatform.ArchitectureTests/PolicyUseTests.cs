@@ -1,27 +1,89 @@
+using System.Text.RegularExpressions;
+
 namespace Decasoft.DevOpsPlatform.ArchitectureTests;
 
 /// <summary>The SignedIn policy lets roleless accounts through; outside the layout's sign-out form it would undo deny by default.</summary>
 [TestClass]
-public sealed class PolicyUseTests
+public sealed partial class PolicyUseTests
 {
     private static readonly string[] ProductionFolders = ["src", "hosts"];
 
-    private static readonly string[] AllowedFiles = ["MainLayout.razor", "Program.cs", "AuthorizationPolicies.cs"];
+    private static readonly string[] AllowedFiles =
+    [
+        "hosts/Decasoft.DevOpsPlatform.Hosts.Web/Components/Layout/MainLayout.razor",
+        "hosts/Decasoft.DevOpsPlatform.Hosts.Web/Program.cs",
+        "src/Decasoft.DevOpsPlatform.Web.UI/AuthorizationPolicies.cs",
+    ];
 
     [TestMethod]
     public void OnlyTheLayoutUsesTheSignedInPolicy()
     {
         var root = UiSources.RepositoryRoot();
-        var offenders = ProductionFolders
+        var sources = ProductionFolders
             .SelectMany(folder => Directory.EnumerateFiles(Path.Combine(root, folder), "*.*", SearchOption.AllDirectories))
             .Where(file => file.EndsWith(".cs", StringComparison.Ordinal) || file.EndsWith(".razor", StringComparison.Ordinal))
             .Where(file => !file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
                 && !file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
-            .Where(file => File.ReadAllText(file).Contains("AuthorizationPolicies.SignedIn", StringComparison.Ordinal))
-            .Select(Path.GetFileName)
-            .Where(name => !AllowedFiles.Contains(name, StringComparer.Ordinal))
-            .ToArray();
+            .Select(file => (RelativePath: Path.GetRelativePath(root, file), Source: File.ReadAllText(file)))
+            .ToList();
 
+        var offenders = FilesUsingThePolicy(sources);
+
+        Assert.IsTrue(sources.Any(source => source.RelativePath.Replace('\\', '/') == AllowedFiles[0] && UsesThePolicy(source.Source)),
+            "The layout no longer uses the SignedIn policy: the check no longer matches the sources.");
         Assert.IsEmpty(offenders, $"Only the layout's sign-out form may use the SignedIn policy; found in: {string.Join(", ", offenders)}.");
     }
+
+    [TestMethod]
+    public void TheCheckFindsThePolicyByNameValueOrStaticImportOutsideTheAllowedPaths()
+    {
+        (string, string)[] sources =
+        [
+            ("src/Decasoft.DevOpsPlatform.Web.UI/Pages/MainLayout.razor", """<AuthorizeView Policy="@AuthorizationPolicies.SignedIn">"""),
+            ("src/Decasoft.DevOpsPlatform.Web.UI/Pages/Literal.razor", """<AuthorizeView Policy="SignedIn">"""),
+            ("src/Decasoft.DevOpsPlatform.Web.UI/Pages/Unquoted.razor", "<AuthorizeView Policy=SignedIn>"),
+            ("src/Decasoft.DevOpsPlatform.Web.UI/Pages/Attribute.razor", """@attribute [Authorize(Policy = "signedin")]"""),
+            ("src/Decasoft.DevOpsPlatform.Web.UI/Pages/NameOf.cs", "[Authorize(Policy = nameof(AuthorizationPolicies.SignedIn))]"),
+            ("src/Decasoft.DevOpsPlatform.Web.UI/_Imports.razor", "@using static Decasoft.DevOpsPlatform.Web.UI.AuthorizationPolicies"),
+            ("hosts/Decasoft.DevOpsPlatform.Hosts.Web/GlobalUsings.cs", "global using static Decasoft.DevOpsPlatform.Web.UI.AuthorizationPolicies;"),
+            ("hosts/Decasoft.DevOpsPlatform.Hosts.Web/Components/Layout/MainLayout.razor", """<AuthorizeView Policy="@AuthorizationPolicies.SignedIn">"""),
+            ("hosts/Decasoft.DevOpsPlatform.Hosts.Web/SignedInUser.cs", "internal sealed class SignedInUser : ICurrentUser"),
+        ];
+
+        string[] expected =
+        [
+            "src/Decasoft.DevOpsPlatform.Web.UI/Pages/MainLayout.razor",
+            "src/Decasoft.DevOpsPlatform.Web.UI/Pages/Literal.razor",
+            "src/Decasoft.DevOpsPlatform.Web.UI/Pages/Unquoted.razor",
+            "src/Decasoft.DevOpsPlatform.Web.UI/Pages/Attribute.razor",
+            "src/Decasoft.DevOpsPlatform.Web.UI/Pages/NameOf.cs",
+            "src/Decasoft.DevOpsPlatform.Web.UI/_Imports.razor",
+            "hosts/Decasoft.DevOpsPlatform.Hosts.Web/GlobalUsings.cs",
+        ];
+
+        var offenders = FilesUsingThePolicy(sources);
+
+        CollectionAssert.AreEquivalent(expected, offenders.ToArray());
+    }
+
+    private static IReadOnlyList<string> FilesUsingThePolicy(IEnumerable<(string RelativePath, string Source)> sources) =>
+        [.. sources
+            .Select(source => (Path: source.RelativePath.Replace('\\', '/'), source.Source))
+            .Where(source => UsesThePolicy(source.Source) && !AllowedFiles.Contains(source.Path, StringComparer.Ordinal))
+            .Select(source => source.Path)];
+
+    private static bool UsesThePolicy(string source) =>
+        source.Contains("AuthorizationPolicies.SignedIn", StringComparison.Ordinal)
+        || PolicyValue().IsMatch(source)
+        || UnquotedPolicyValue().IsMatch(source)
+        || StaticImport().IsMatch(source);
+
+    [GeneratedRegex("\"SignedIn\"", RegexOptions.IgnoreCase)]
+    private static partial Regex PolicyValue();
+
+    [GeneratedRegex(@"\bPolicy\s*=\s*SignedIn\b", RegexOptions.IgnoreCase)]
+    private static partial Regex UnquotedPolicyValue();
+
+    [GeneratedRegex(@"\busing\s+static\s+[\w.:]*\bAuthorizationPolicies\b")]
+    private static partial Regex StaticImport();
 }

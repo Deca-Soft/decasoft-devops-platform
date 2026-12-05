@@ -1,5 +1,6 @@
-using Decasoft.DevOpsPlatform.Application;
 using Decasoft.DevOpsPlatform.Application.Azure;
+using Decasoft.DevOpsPlatform.Application.Azure.Changes;
+using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Changes;
 using Decasoft.DevOpsPlatform.Infrastructure.Azure;
@@ -44,14 +45,22 @@ internal static class LiveAzure
             settings[pair.Key] = pair.Value;
         }
 
+        return BuildServicesFrom(settings);
+    }
+
+    public static ServiceProvider BuildServicesFrom(IDictionary<string, string?> settings)
+    {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var services = new ServiceCollection();
         services.AddSingleton<IConfiguration>(configuration);
         services.AddLogging();
-        services.AddApplication();
         services.AddAzureAdapters();
 
-        // These tests check the Azure side only; the database side has its own integration tests.
+        // These tests check the Azure side only, so they register the services they run instead of AddApplication,
+        // whose other services need the database and user ports; the database side has its own integration tests.
+        services.AddSingleton(TimeProvider.System);
+        services.AddScoped<InventoryScanner>();
+        services.AddScoped<ChangeFeedIngestion>();
         services.AddScoped<InMemoryChangeStore>();
         services.AddScoped<IResourceChangeRecordRepository>(sp => sp.GetRequiredService<InMemoryChangeStore>());
         services.AddScoped<IUnitOfWork>(sp => sp.GetRequiredService<InMemoryChangeStore>());
