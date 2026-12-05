@@ -1,7 +1,9 @@
 using Decasoft.DevOpsPlatform.Application.Azure.Changes;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
+using Decasoft.DevOpsPlatform.Application.Azure.Previews;
 using Decasoft.DevOpsPlatform.Infrastructure.Azure.Changes;
 using Decasoft.DevOpsPlatform.Infrastructure.Azure.Inventory;
+using Decasoft.DevOpsPlatform.Infrastructure.Azure.Previews;
 using global::Azure.Core;
 using global::Azure.ResourceManager;
 using Microsoft.Extensions.DependencyInjection;
@@ -36,6 +38,9 @@ public static class DependencyInjection
 
         // Singleton: holds thread-safe queue clients, created on first use.
         services.AddSingleton<IChangeFeed, StorageQueueChangeFeed>();
+
+        // Singleton: stateless wrapper over the Singleton ArmClient.
+        services.AddSingleton<IPreviewService, ArmWhatIfPreviewService>();
 
         return services;
     }

@@ -1,0 +1,65 @@
+using Decasoft.DevOpsPlatform.Application.Azure;
+using Decasoft.DevOpsPlatform.Application.Azure.Previews;
+using global::Azure;
+using global::Azure.ResourceManager;
+using global::Azure.ResourceManager.Resources.Deployments;
+using global::Azure.ResourceManager.Resources.Deployments.Models;
+
+namespace Decasoft.DevOpsPlatform.Infrastructure.Azure.Previews;
+
+/// <summary>
+/// ARM what-if at resource group scope with validation level <c>ProviderNoRbac</c>: ARM validates fully but
+/// only checks read permission on each resource, so the preview identity needs no write access
+/// (https://learn.microsoft.com/cli/azure/deployment/group#az-deployment-group-what-if). Result format
+/// <c>ResourceIdOnly</c> for now: property values (which could include settings) are not returned until V5
+/// shows what the full payload exposes.
+/// </summary>
+internal sealed class ArmWhatIfPreviewService(ArmClient arm) : IPreviewService
+{
+    public async Task<PreviewResult> PreviewAsync(ResourceGroupScope scope, string templateJson, string? parametersJson, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        ArgumentException.ThrowIfNullOrWhiteSpace(templateJson);
+
+        // A fresh name per preview: what-if keeps no deployment record, and names never collide.
+        var deploymentName = $"devopsapp-preview-{Guid.NewGuid():N}";
+        var deploymentId = ArmDeploymentResource.CreateResourceIdentifier(
+            $"/subscriptions/{scope.SubscriptionId}/resourceGroups/{scope.ResourceGroupName}", deploymentName);
+
+        var properties = new ArmDeploymentWhatIfProperties(ArmDeploymentMode.Incremental)
+        {
+            Template = BinaryData.FromString(templateJson),
+            Parameters = parametersJson is null ? null : BinaryData.FromString(parametersJson),
+            ValidationLevel = ValidationLevel.ProviderNoRbac,
+            WhatIfResultFormat = WhatIfResultFormat.ResourceIdOnly,
+        };
+
+        var operation = await arm.GetArmDeploymentResource(deploymentId)
+            .WhatIfAsync(WaitUntil.Completed, new ArmDeploymentWhatIfContent(properties), cancellationToken)
+            .ConfigureAwait(false);
+        var result = operation.Value;
+
+        if (result.Error is not null)
+        {
+            // Only the code: Azure's message text is untrusted and can echo template values.
+            throw new InvalidOperationException($"What-if failed with Azure error code '{result.Error.Code}'.");
+        }
+
+        return new PreviewResult([.. result.Changes.Select(change => new PredictedChange(
+            change.ResourceId ?? string.Empty,
+            Map(change.ChangeType),
+            change.UnsupportedReason))]);
+    }
+
+    internal static PredictedChangeKind Map(WhatIfChangeType changeType) => changeType switch
+    {
+        WhatIfChangeType.Create => PredictedChangeKind.Create,
+        WhatIfChangeType.Delete => PredictedChangeKind.Delete,
+        WhatIfChangeType.Deploy => PredictedChangeKind.Deploy,
+        WhatIfChangeType.Ignore => PredictedChangeKind.Ignore,
+        WhatIfChangeType.Modify => PredictedChangeKind.Modify,
+        WhatIfChangeType.NoChange => PredictedChangeKind.NoChange,
+        WhatIfChangeType.Unsupported => PredictedChangeKind.Unsupported,
+        _ => PredictedChangeKind.Unknown,
+    };
+}

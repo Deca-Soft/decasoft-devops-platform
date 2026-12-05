@@ -250,6 +250,18 @@ Rules:
 | 15 | Filter input | Filter on every keystroke = count + page query per key | Enter or ~300 ms debounce |
 | 16 | Claims verified as correct | QuickGrid `OverscanCount` default 3; `EnableRetryOnFailure` buffers even with `AsAsyncEnumerable`; Resource Graph 1000 rows/page, `limit`/`take` disable the token, quota per page | Kept |
 
+#### Third review (check of fixes), 2026-12-05
+
+Rechecked on Microsoft Learn pinned to .NET 10 / EF Core 10: QuickGrid (`OverscanCount` 3, `Virtualize` constant row height and "not with pagination", `GridItemsProviderRequest.Count` is `int?` with null = unlimited, URL paging and `InitialItemIndex` only in the .NET 11 moniker), `Virtualize` overscan 3 in .NET 10 and 15 in .NET 11, EF pagination (row values not supported in LINQ, fully unique order), retry buffering, Resource Graph paging (one page per SDK call, `$skipToken` rules, unique `order by`, 15 queries per 5 s, hash partitioning). Corrections 2–16 hold and are in the body.
+
+| # | Item | Finding | Fix applied |
+| --- | --- | --- | --- |
+| 1 | Correction 1 leftover | The repository shape still said "the service returns `Page<TDto>(Items, TotalCount)`", which brings back a count per call | Service exposes a page call and a count call; the component builds the result with the count it keeps |
+| 2 | Sort enum location | "Enum of sortable columns in Application" while `PageRequest<TSort>` is in the Domain repository interface and Persistence references Domain only: it would not compile | Enum lives in Domain next to the filter (Web sees it through Application, like `Status` in DTOs) |
+| 3 | Keyset direction | The expanded form shows `>` only; grids and feeds here sort descending | "`<` for a descending order" added |
+| 4 | Typed IDs (outside this section) | 17's projections line and 18 (gap 3, IDs row "Open: typed IDs or plain `int`", sprint step 4) contradicted the "plain `int`, no wrappers" decision | Reworded to plain `int`; R2 history kept |
+| 5 | Consistency with the rest of 17 | Per-operation runner, `ICurrentUser`, `IServiceScopeFactory` limit, HybridCache scope, idempotent batches and upsert: consistent | — |
+
 **Needs Sebs's decision:**
 
 - **A. Date window on heavy grids** (audit log, change history): open with a default window (for example the last 30 days, changeable). It bounds the `COUNT` and the deepest `OFFSET`; without it both grow with the table.
