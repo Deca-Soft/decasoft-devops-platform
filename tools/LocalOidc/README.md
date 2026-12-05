@@ -29,7 +29,7 @@ It signs anyone in as anyone, so it is fenced in on both sides:
 Every token carries `tid` = `LocalOidc:TenantId` and `aud` = `LocalOidc:ClientId` (set in
 `Properties/launchSettings.json` to the tenant and client IDs of `appsettings.Development.json`). The `oid`s
 are fixed, so each user keeps one row in the platform's `Users` table across sign-ins. The role values
-match `hosts/Decasoft.DevOpsPlatform.Hosts.Web/AppRoles.cs`.
+match `src/Decasoft.DevOpsPlatform.Application/Security/AppRoles.cs`.
 
 ## Start both apps
 

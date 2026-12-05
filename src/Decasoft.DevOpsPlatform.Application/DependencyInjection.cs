@@ -12,10 +12,13 @@ public static class DependencyInjection
         // Singleton: TimeProvider.System is stateless and thread-safe; tests replace it with FakeTimeProvider.
         services.AddSingleton(TimeProvider.System);
 
+        services.AddScoped<Security.IAuthorizer, Security.RoleAuthorizer>();
+
         services.AddScoped<Azure.Inventory.InventoryScanner>();
         services.AddScoped<Azure.Changes.ChangeFeedIngestion>();
 
         services.AddScoped<Inventory.InventoryQueries>();
+        services.AddScoped<Inventory.InventoryScanRequests>();
         services.AddScoped<Inventory.InventorySync>();
 
         services.AddScoped<Users.UserRegistration>();

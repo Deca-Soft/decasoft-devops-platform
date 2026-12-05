@@ -1,3 +1,4 @@
+using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 
@@ -5,7 +6,7 @@ namespace Decasoft.DevOpsPlatform.Application.Inventory;
 
 // Every reader sees the whole inventory until the visible scopes come from ICurrentUser; they are then added
 // to the filter here, never from the UI (docs/12 options A–D).
-public sealed class InventoryQueries(IInventoryItemRepository items, IInventoryScanRepository scans)
+public sealed class InventoryQueries(IInventoryItemRepository items, IInventoryScanRepository scans, IAuthorizer authorizer)
 {
     public Task<IReadOnlyList<InventoryItemDto>> ListPageAsync(
         InventoryItemFilter filter,
@@ -14,20 +15,28 @@ public sealed class InventoryQueries(IInventoryItemRepository items, IInventoryS
     {
         ArgumentNullException.ThrowIfNull(filter);
         ArgumentNullException.ThrowIfNull(page);
+        authorizer.Demand(AppAction.ReadInventory);
         return items.ListPageAsync(Normalize(filter), page, InventoryProjections.Row, cancellationToken);
     }
 
     public Task<int> CountAsync(InventoryItemFilter filter, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(filter);
+        authorizer.Demand(AppAction.ReadInventory);
         return items.CountAsync(Normalize(filter), cancellationToken);
     }
 
-    public Task<InventoryScanDto?> GetLatestScanAsync(CancellationToken cancellationToken) =>
-        scans.GetLatestAsync(InventoryProjections.Scan, cancellationToken);
+    public Task<InventoryScanDto?> GetLatestScanAsync(CancellationToken cancellationToken)
+    {
+        authorizer.Demand(AppAction.ReadInventory);
+        return scans.GetLatestAsync(InventoryProjections.Scan, cancellationToken);
+    }
 
-    public Task<IReadOnlyList<InventoryScanDto>> ListLatestScanPerGroupAsync(CancellationToken cancellationToken) =>
-        scans.ListLatestPerGroupAsync(InventoryProjections.Scan, cancellationToken);
+    public Task<IReadOnlyList<InventoryScanDto>> ListLatestScanPerGroupAsync(CancellationToken cancellationToken)
+    {
+        authorizer.Demand(AppAction.ReadInventory);
+        return scans.ListLatestPerGroupAsync(InventoryProjections.Scan, cancellationToken);
+    }
 
     // Trimmed so equal filters compare equal.
     internal static InventoryItemFilter Normalize(InventoryItemFilter filter) => new(

@@ -2,6 +2,7 @@ using Decasoft.DevOpsPlatform.Application;
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Inventory;
+using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
@@ -36,7 +37,8 @@ public sealed class InventoryPersistenceTests
         services.AddLogging();
         services.AddApplication();
         services.AddPersistence($"{server};Database=DevopsAppTest_{Guid.NewGuid():N}");
-        services.AddScoped<ICurrentUser, NoUser>();
+        services.AddScoped<ScopeUser>();
+        services.AddScoped<ICurrentUser>(sp => sp.GetRequiredService<ScopeUser>());
         s_services = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
 
         // A test database only: production migrations run from a script or bundle, never from code (docs/18).
@@ -80,7 +82,7 @@ public sealed class InventoryPersistenceTests
         var rows = await ListAsync(services, new InventoryItemFilter(Scope.ResourceGroupName), InventoryItemSort.Name);
         Assert.AreEqual("WEB-A|northeurope", string.Join(';', rows.Select(r => $"{r.Name}|{r.Location}")), "One row; the latest name and location win.");
 
-        var latest = await InScopeAsync<InventoryQueries, InventoryScanDto?>(services, q => q.GetLatestScanAsync(ct));
+        var latest = await ReadAsViewerAsync<InventoryScanDto?>(services, q => q.GetLatestScanAsync(ct));
         Assert.AreEqual(InventoryScanStatus.Completed, latest?.Status);
         Assert.AreEqual(1, latest?.ItemsRemoved);
     }
@@ -129,7 +131,7 @@ public sealed class InventoryPersistenceTests
         var percent = await ListAsync(services, new InventoryItemFilter(NameContains: "100%"), InventoryItemSort.Name);
         Assert.AreEqual("c-100%", string.Join(',', percent.Select(r => r.Name)));
 
-        var sites = await InScopeAsync<InventoryQueries, int>(services, q => q.CountAsync(new InventoryItemFilter("rg-paging", "Microsoft.Web/sites"), ct));
+        var sites = await ReadAsViewerAsync<int>(services, q => q.CountAsync(new InventoryItemFilter("rg-paging", "Microsoft.Web/sites"), ct));
         Assert.AreEqual(2, sites);
     }
 
@@ -149,7 +151,7 @@ public sealed class InventoryPersistenceTests
         var error = await Assert.ThrowsExactlyAsync<DomainException>(() => InScopeAsync<InventorySync, int>(services, s => s.CompleteAsync(second, scope, 0, ct)));
 
         Assert.AreEqual("inventory.removal_implausible", error.Code);
-        Assert.AreEqual(2, await InScopeAsync<InventoryQueries, int>(services, q => q.CountAsync(new InventoryItemFilter("rg-refused"), ct)));
+        Assert.AreEqual(2, await ReadAsViewerAsync<int>(services, q => q.CountAsync(new InventoryItemFilter("rg-refused"), ct)));
 
         // Completing again is safe: a finished scan returns what it removed and changes nothing.
         Assert.AreEqual(0, await InScopeAsync<InventorySync, int>(services, s => s.CompleteAsync(first, scope, 2, ct)));
@@ -174,9 +176,9 @@ public sealed class InventoryPersistenceTests
         var stored = await InScopeAsync<IInventoryScanRepository, InventoryScan?>(services, r => r.GetForUpdateAsync(second, ct));
         Assert.AreEqual(InventoryScanStatus.Failed, stored?.Status);
         Assert.AreEqual(InventoryScan.RemovalImplausibleCode, stored?.FailureCode);
-        Assert.AreEqual(2, await InScopeAsync<InventoryQueries, int>(services, q => q.CountAsync(new InventoryItemFilter("rg-refused-code"), ct)));
+        Assert.AreEqual(2, await ReadAsViewerAsync<int>(services, q => q.CountAsync(new InventoryItemFilter("rg-refused-code"), ct)));
 
-        var perGroup = await InScopeAsync<InventoryQueries, IReadOnlyList<InventoryScanDto>>(services, q => q.ListLatestScanPerGroupAsync(ct));
+        var perGroup = await ReadAsViewerAsync<IReadOnlyList<InventoryScanDto>>(services, q => q.ListLatestScanPerGroupAsync(ct));
         var dto = Assert.ContainsSingle(perGroup.Where(s => s.ResourceGroup == "rg-refused-code"));
         Assert.AreEqual(InventoryScanStatus.Failed, dto.Status);
         Assert.AreEqual(InventoryScan.RemovalImplausibleCode, dto.FailureCode);
@@ -197,7 +199,7 @@ public sealed class InventoryPersistenceTests
         var onlyB = await StartAsync(services, groupB);
         await InScopeAsync<InventorySync>(services, s => s.FailAsync(onlyB, 0, InventoryScan.RemovalImplausibleCode, ct));
 
-        var perGroup = await InScopeAsync<InventoryQueries, IReadOnlyList<InventoryScanDto>>(services, q => q.ListLatestScanPerGroupAsync(ct));
+        var perGroup = await ReadAsViewerAsync<IReadOnlyList<InventoryScanDto>>(services, q => q.ListLatestScanPerGroupAsync(ct));
 
         var mine = perGroup.Where(s => s.ResourceGroup.StartsWith("rg-latest-", StringComparison.Ordinal)).ToList();
         Assert.AreEqual(
@@ -223,7 +225,7 @@ public sealed class InventoryPersistenceTests
         await InScopeAsync<InventorySync, int>(services, s => s.StartAsync(scope ?? Scope, TestContext.CancellationToken));
 
     private async Task<IReadOnlyList<InventoryItemDto>> ListAsync(ServiceProvider services, InventoryItemFilter filter, InventoryItemSort sort, bool descending = false, int startIndex = 0, int count = 50) =>
-        await InScopeAsync<InventoryQueries, IReadOnlyList<InventoryItemDto>>(services,
+        await ReadAsViewerAsync<IReadOnlyList<InventoryItemDto>>(services,
             q => q.ListPageAsync(filter, new PageRequest<InventoryItemSort>(startIndex, count, sort, descending), TestContext.CancellationToken));
 
     private static async Task<TResult> InScopeAsync<TService, TResult>(ServiceProvider services, Func<TService, Task<TResult>> operation)
@@ -238,6 +240,13 @@ public sealed class InventoryPersistenceTests
     {
         await using var scope = services.CreateAsyncScope();
         await operation(scope.ServiceProvider.GetRequiredService<TService>());
+    }
+
+    private static async Task<TResult> ReadAsViewerAsync<TResult>(ServiceProvider services, Func<InventoryQueries, Task<TResult>> read)
+    {
+        await using var scope = services.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<ScopeUser>().SignInAsViewer();
+        return await read(scope.ServiceProvider.GetRequiredService<InventoryQueries>());
     }
 
     private static ServiceProvider RequireDatabase()
@@ -258,13 +267,22 @@ public sealed class InventoryPersistenceTests
             name, type, location, new Dictionary<string, string> { ["owner"] = "test" });
     }
 
-    /// <summary>The inventory is written by a job, not a person: nothing here may read the user.</summary>
-    private sealed class NoUser : ICurrentUser
+    /// <summary>
+    /// The inventory is written by a job, not a person: nothing in a sync scope may read the user. Reads are a page's,
+    /// so they run as a Viewer, the role-checked path the page takes.
+    /// </summary>
+    private sealed class ScopeUser : ICurrentUser
     {
-        public int UserId => throw new InvalidOperationException("The inventory sync must not need a signed-in user.");
+        private string[]? _roles;
 
-        public Guid ObjectId => throw new InvalidOperationException("The inventory sync must not need a signed-in user.");
+        public int UserId => throw NoUser();
 
-        public IReadOnlyList<string> Roles => throw new InvalidOperationException("The inventory sync must not need a signed-in user.");
+        public Guid ObjectId => throw NoUser();
+
+        public IReadOnlyList<string> Roles => _roles ?? throw NoUser();
+
+        public void SignInAsViewer() => _roles = [AppRoles.Viewer];
+
+        private static InvalidOperationException NoUser() => new("The inventory sync must not need a signed-in user.");
     }
 }

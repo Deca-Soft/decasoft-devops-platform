@@ -2,7 +2,7 @@ namespace Decasoft.DevOpsPlatform.Tools.LocalOidc;
 
 internal sealed record TestUser(string Key, string ObjectId, string Name, string UserName, IReadOnlyList<string> Roles);
 
-// Role values must match hosts/Decasoft.DevOpsPlatform.Hosts.Web/AppRoles.cs; the oids are fixed so each user keeps one platform row.
+// Role values must match src/Decasoft.DevOpsPlatform.Application/Security/AppRoles.cs; the oids are fixed so each user keeps one platform row.
 internal static class TestUsers
 {
     public static IReadOnlyList<TestUser> All { get; } =

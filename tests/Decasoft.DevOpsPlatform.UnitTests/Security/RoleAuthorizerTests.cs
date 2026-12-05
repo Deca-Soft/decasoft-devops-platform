@@ -1,0 +1,90 @@
+using System.Collections.Frozen;
+using Decasoft.DevOpsPlatform.Application.Security;
+using Decasoft.DevOpsPlatform.Domain.Abstractions;
+using Decasoft.DevOpsPlatform.Domain.Common;
+
+namespace Decasoft.DevOpsPlatform.UnitTests.Security;
+
+[TestClass]
+public sealed class RoleAuthorizerTests
+{
+    [TestMethod]
+    [DataRow(AppRoles.Requester)]
+    [DataRow(AppRoles.Approver)]
+    [DataRow(AppRoles.BackupApprover)]
+    [DataRow(AppRoles.Viewer)]
+    [DataRow(AppRoles.Admin)]
+    public void EveryAppRoleMayReadTheInventory(string role)
+    {
+        var authorizer = new RoleAuthorizer(new FakeCurrentUser(role));
+
+        Assert.IsTrue(authorizer.IsAllowed(AppAction.ReadInventory));
+    }
+
+    [TestMethod]
+    [DataRow(AppRoles.Requester)]
+    [DataRow(AppRoles.Approver)]
+    [DataRow(AppRoles.BackupApprover)]
+    [DataRow(AppRoles.Viewer)]
+    public void OnlyAnAdminMayRequestAScan(string role)
+    {
+        Assert.IsFalse(new RoleAuthorizer(new FakeCurrentUser(role)).IsAllowed(AppAction.RequestInventoryScan));
+        Assert.IsTrue(new RoleAuthorizer(new FakeCurrentUser(role, AppRoles.Admin)).IsAllowed(AppAction.RequestInventoryScan));
+    }
+
+    [TestMethod]
+    [DataRow(AppAction.ReadInventory)]
+    [DataRow(AppAction.RequestInventoryScan)]
+    public void AUserWithoutAnAppRoleIsDenied(AppAction action)
+    {
+        var authorizer = new RoleAuthorizer(new FakeCurrentUser("Guest", "admin", "ADMIN"));
+
+        Assert.IsFalse(authorizer.IsAllowed(action));
+    }
+
+    [TestMethod]
+    public void AnActionWithNoRowIsDeniedEvenToAnAdmin()
+    {
+        var admin = new FakeCurrentUser(AppRoles.Admin);
+        var withoutScanRow = new Dictionary<AppAction, FrozenSet<string>>
+        {
+            [AppAction.ReadInventory] = new[] { AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
+        };
+
+        Assert.IsFalse(new RoleAuthorizer(admin, withoutScanRow).IsAllowed(AppAction.RequestInventoryScan));
+        Assert.IsFalse(new RoleAuthorizer(admin).IsAllowed((AppAction)999));
+        Assert.IsFalse(new RoleAuthorizer(admin).IsAllowed(default));
+    }
+
+    // Deny by default makes a forgotten row fail closed; this makes it fail here instead of in front of a user.
+    [TestMethod]
+    public void EveryActionHasARowThatNamesAtLeastOneAppRole()
+    {
+        foreach (var action in Enum.GetValues<AppAction>())
+        {
+            Assert.IsTrue(AuthorizationTable.Rows.TryGetValue(action, out var roles), $"{action} has no row.");
+            Assert.IsNotEmpty(roles, $"{action} has an empty row.");
+            Assert.IsTrue(roles.All(AppRoles.All.Contains), $"{action} names a role that is not an app role.");
+        }
+    }
+
+    [TestMethod]
+    public void ADeniedDemandThrowsForbiddenWithAStableCode()
+    {
+        var authorizer = new RoleAuthorizer(new FakeCurrentUser(AppRoles.Viewer));
+
+        var error = Assert.ThrowsExactly<DomainException>(() => authorizer.Demand(AppAction.RequestInventoryScan));
+
+        Assert.AreEqual(DomainErrorKind.Forbidden, error.Kind);
+        Assert.AreEqual(AuthErrorCodes.Forbidden, error.Code);
+    }
+}
+
+internal sealed class FakeCurrentUser(params string[] roles) : ICurrentUser
+{
+    public int UserId => 1;
+
+    public Guid ObjectId { get; } = Guid.Parse("00000000-0000-0000-0000-000000000001");
+
+    public IReadOnlyList<string> Roles => roles;
+}

@@ -1,8 +1,10 @@
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Inventory;
+using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.UnitTests.Security;
 using Decasoft.DevOpsPlatform.Web.UI.Inventory;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -218,7 +220,7 @@ public sealed class InventorySyncTests
         await Coordinator(store, [[]]).SyncAsync([refused], CancellationToken.None);
         await Coordinator(store, [[Resource("b1", scope: healthy)]]).SyncAsync([healthy], CancellationToken.None);
 
-        var queries = new InventoryQueries(store, store);
+        var queries = new InventoryQueries(store, store, new RoleAuthorizer(new FakeCurrentUser(AppRoles.Viewer)));
         var latest = await queries.GetLatestScanAsync(CancellationToken.None);
         var perGroup = await queries.ListLatestScanPerGroupAsync(CancellationToken.None);
         var failedLines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest, perGroup, isConfigured: true);
@@ -238,7 +240,7 @@ public sealed class InventorySyncTests
         await Coordinator(store, [[Resource("a")]]).SyncAsync([Scope], CancellationToken.None);
         await Coordinator(store, [[Resource("b1", scope: other)]]).SyncAsync([other], CancellationToken.None);
 
-        var queries = new InventoryQueries(store, store);
+        var queries = new InventoryQueries(store, store, new RoleAuthorizer(new FakeCurrentUser(AppRoles.Viewer)));
         var failedLines = InventoryViewModelMapper.DescribeOtherFailedGroups(
             await queries.GetLatestScanAsync(CancellationToken.None), await queries.ListLatestScanPerGroupAsync(CancellationToken.None), isConfigured: true);
 
