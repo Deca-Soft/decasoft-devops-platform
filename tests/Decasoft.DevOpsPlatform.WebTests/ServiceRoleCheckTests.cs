@@ -92,7 +92,7 @@ public sealed class ServiceRoleCheckTests
         type switch
         {
             { IsGenericParameter: true } => type.Name,
-            { IsGenericType: true } => $"{type.Namespace}.{type.Name[..type.Name.IndexOf('`', StringComparison.Ordinal)]}<{string.Join(", ", type.GetGenericArguments().Select(TypeName))}>",
+            { IsGenericType: true } => $"{type.Namespace}.{type.Name.Split('`')[0]}<{string.Join(", ", type.GetGenericArguments().Select(TypeName))}>",
             _ => type.FullName ?? type.Name,
         };
 
