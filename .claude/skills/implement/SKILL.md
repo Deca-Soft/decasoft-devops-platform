@@ -2,12 +2,11 @@
 name: implement
 description: >-
   Implement an approved plan, ADR or described change on a branch cut from main, verify it with the
-  commands in CLAUDE.md, and stop before committing with the branch, the diff summary, every deviation
-  and the real verification numbers.
+  commands in CLAUDE.md, run the review rounds, then commit, push and open the PR, reporting every
+  deviation and the real verification numbers.
 when_to_use: >-
-  Sebs types /implement with a plan path or a description of an agreed change.
+  A ticket or agreed change is ready to build: the main session runs it (Sebs may also type /implement).
 argument-hint: "[plan or ADR path, or a description of the agreed change]"
-disable-model-invocation: true
 ---
 
 Implement this:
@@ -16,8 +15,8 @@ $ARGUMENTS
 
 ## Before any edit
 
-1. If the argument is a path, read it. If what to build is still open (no agreed plan, competing
-   options), stop and ask Sebs rather than choosing.
+1. Start from a Jira DOP ticket (create it first if there is none). If the argument is a path, read it. If
+   what to build is still open (no agreed plan, competing options), stop and ask Sebs rather than choosing.
 2. Read `CLAUDE.md`: invariants, implementer rules, git rules and traps.
 3. Get onto a branch cut from the base branch named in `CLAUDE.md`. Check the tree is clean first:
    uncommitted work follows a checkout onto the new branch, or stops it halfway.
@@ -29,7 +28,7 @@ $ARGUMENTS
    git switch -c <branch>
    ```
 
-   Never work on `main` directly. Show Sebs the branch name and wait for his OK before creating it.
+   Never work on `main` directly. Name it `feat/DOP-<n>-<slug>` or `fix/DOP-<n>-<slug>`; no OK needed.
 4. Delegate the unclear parts of "what does this touch" to the **investigator** agent (or `/investigate`)
    before writing code, not after.
 
