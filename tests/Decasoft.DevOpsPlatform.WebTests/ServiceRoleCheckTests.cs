@@ -1,0 +1,185 @@
+using System.Reflection;
+using Decasoft.DevOpsPlatform.Application.Inventory;
+using Decasoft.DevOpsPlatform.Application.Operations;
+using Decasoft.DevOpsPlatform.Application.Security;
+using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace Decasoft.DevOpsPlatform.WebTests;
+
+// Services taking IAuthorizer cover every service a page runs (OperationAuthorizationTests); found by reflection so
+// a new method or service is checked without a new test.
+[TestClass]
+public sealed class ServiceRoleCheckTests
+{
+    private static readonly Dictionary<Type, object> SampleArguments = new()
+    {
+        [typeof(InventoryItemFilter)] = new InventoryItemFilter(),
+        [typeof(PageRequest<InventoryItemSort>)] = new PageRequest<InventoryItemSort>(0, null, InventoryItemSort.Name, Descending: false),
+    };
+
+    // "Touches nothing" holds only for ports this test replaces with a counting fake.
+    private static readonly HashSet<Type> CountedConstructorParameters =
+    [
+        typeof(IAuthorizer),
+        typeof(IInventoryItemRepository),
+        typeof(IInventoryScanRepository),
+        typeof(IInventorySyncTrigger),
+    ];
+
+    public TestContext TestContext { get; set; } = null!;
+
+    public static IEnumerable<object[]> ServiceMethods =>
+        ServicesTakingTheAuthorizer().SelectMany(service => PublicMethods(service).Select(method => new object[] { service.FullName!, Signature(method) }));
+
+    [TestMethod]
+    public void TheServicesTheInventoryPageRunsAreChecked()
+    {
+        var services = ServicesTakingTheAuthorizer().ToList();
+
+        Assert.Contains(typeof(InventoryQueries), services);
+        Assert.Contains(typeof(InventoryScanRequests), services);
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(ServiceMethods))]
+    public async Task EveryServiceMethodRunFromACircuitWithoutAnAppRoleIsForbiddenAndTouchesNothing(string service, string method)
+    {
+        var serviceType = ServicesTakingTheAuthorizer().Single(type => type.FullName == service);
+        var methodInfo = PublicMethods(serviceType).Single(candidate => Signature(candidate) == method);
+        AssertEveryDependencyIsCounted(serviceType);
+        var awaitResult = AwaiterFor(methodInfo);
+        var arguments = ArgumentsFor(methodInfo, TestContext.CancellationToken);
+        var inventory = new InMemoryInventory().WithResource("app-one");
+        var trigger = new TouchCountingSyncTrigger();
+        using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
+        await using var factory = new WebHostFactory(localEntra: entra, configureServices: services =>
+        {
+            inventory.ReplaceRepositories(services);
+            trigger.Replace(services);
+        });
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken, withoutRoles: true);
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() =>
+            RunAsync(circuit.Runner, serviceType, service => awaitResult(methodInfo.Invoke(service, BindingFlags.DoNotWrapExceptions, null, arguments, null)), TestContext.CancellationToken));
+
+        Assert.AreEqual(DomainErrorKind.Forbidden, error.Kind);
+        Assert.AreEqual(AuthErrorCodes.Forbidden, error.Code);
+        Assert.AreEqual(0, inventory.Reads);
+        Assert.AreEqual(0, trigger.Touches);
+    }
+
+    private static IEnumerable<Type> ServicesTakingTheAuthorizer() =>
+        typeof(IAuthorizer).Assembly.GetExportedTypes()
+            .Where(type => type is { IsClass: true, IsAbstract: false })
+            .Where(type => type.GetConstructors().Any(constructor => constructor.GetParameters().Any(parameter => parameter.ParameterType == typeof(IAuthorizer))))
+            .OrderBy(type => type.FullName, StringComparer.Ordinal);
+
+    private static IEnumerable<MethodInfo> PublicMethods(Type service) =>
+        service.GetMethods(BindingFlags.Public | BindingFlags.Instance)
+            .Where(method => method.DeclaringType != typeof(object) && !method.IsSpecialName)
+            .OrderBy(Signature, StringComparer.Ordinal);
+
+    private static string Signature(MethodInfo method)
+    {
+        var typeParameters = method.IsGenericMethodDefinition ? $"<{string.Join(", ", method.GetGenericArguments().Select(TypeName))}>" : "";
+        return $"{method.Name}{typeParameters}({string.Join(", ", method.GetParameters().Select(parameter => TypeName(parameter.ParameterType)))})";
+    }
+
+    private static string TypeName(Type type) =>
+        type switch
+        {
+            { IsGenericParameter: true } => type.Name,
+            { IsGenericType: true } => $"{type.Namespace}.{type.Name.Split('`')[0]}<{string.Join(", ", type.GetGenericArguments().Select(TypeName))}>",
+            _ => type.FullName ?? type.Name,
+        };
+
+    private static void AssertEveryDependencyIsCounted(Type service)
+    {
+        var uncounted = service.GetConstructors()
+            .SelectMany(constructor => constructor.GetParameters())
+            .Select(parameter => parameter.ParameterType)
+            .Where(type => !CountedConstructorParameters.Contains(type))
+            .Select(TypeName)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        Assert.IsEmpty(uncounted, $"{service.Name} takes {string.Join(", ", uncounted)}: add a counting fake for it to this test so a call made before the role check is caught.");
+    }
+
+    private static Func<object?, Task> AwaiterFor(MethodInfo method)
+    {
+        Assert.IsFalse(method.ContainsGenericParameters, $"{Signature(method)} is generic: teach this test which type arguments to call it with.");
+
+        var returnType = method.ReturnType;
+        Func<object?, Task>? awaiter = null;
+        if (typeof(Task).IsAssignableFrom(returnType))
+        {
+            awaiter = result => (Task)result!;
+        }
+        else if (returnType == typeof(ValueTask))
+        {
+            awaiter = result => ((ValueTask)result!).AsTask();
+        }
+        else if (returnType.IsGenericType && returnType.GetGenericTypeDefinition() == typeof(ValueTask<>))
+        {
+            var asTask = returnType.GetMethod(nameof(ValueTask<int>.AsTask))!;
+            awaiter = result => (Task)asTask.Invoke(result, null)!;
+        }
+
+        Assert.IsNotNull(awaiter, $"{Signature(method)} returns {TypeName(returnType)}: this test awaits only Task and ValueTask; teach it this shape.");
+        return awaiter;
+    }
+
+    private static Task RunAsync(IOperationRunner runner, Type serviceType, Func<object, Task> operation, CancellationToken cancellationToken) =>
+        (Task)typeof(ServiceRoleCheckTests)
+            .GetMethod(nameof(RunAsServiceAsync), BindingFlags.NonPublic | BindingFlags.Static)!
+            .MakeGenericMethod(serviceType)
+            .Invoke(null, BindingFlags.DoNotWrapExceptions, null, [runner, operation, cancellationToken], null)!;
+
+    private static Task RunAsServiceAsync<TService>(IOperationRunner runner, Func<object, Task> operation, CancellationToken cancellationToken)
+        where TService : notnull =>
+        runner.RunAsync<TService>((service, _) => operation(service), cancellationToken);
+
+    private static object[] ArgumentsFor(MethodInfo method, CancellationToken cancellationToken) =>
+        [.. method.GetParameters().Select(parameter => ArgumentFor(parameter, method, cancellationToken))];
+
+    private static object ArgumentFor(ParameterInfo parameter, MethodInfo method, CancellationToken cancellationToken)
+    {
+        if (parameter.ParameterType == typeof(CancellationToken))
+        {
+            return cancellationToken;
+        }
+
+        Assert.IsTrue(
+            SampleArguments.TryGetValue(parameter.ParameterType, out var sample),
+            $"{method.DeclaringType?.Name}.{method.Name} takes a {TypeName(parameter.ParameterType)}: add a valid sample to {nameof(SampleArguments)}.");
+        return sample;
+    }
+
+    private sealed class TouchCountingSyncTrigger : IInventorySyncTrigger
+    {
+        private int _touches;
+
+        public int Touches => Volatile.Read(ref _touches);
+
+        public bool IsConfigured
+        {
+            get
+            {
+                Interlocked.Increment(ref _touches);
+                return true;
+            }
+        }
+
+        public void RequestScan() => Interlocked.Increment(ref _touches);
+
+        public void Replace(IServiceCollection services)
+        {
+            services.RemoveAll<IInventorySyncTrigger>();
+            services.AddSingleton<IInventorySyncTrigger>(this);
+        }
+    }
+}
