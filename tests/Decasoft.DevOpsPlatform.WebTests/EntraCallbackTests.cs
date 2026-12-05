@@ -1,11 +1,12 @@
 using System.Net;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.WebUtilities;
 
 namespace Decasoft.DevOpsPlatform.WebTests;
 
 // Signs in through the real /signin-oidc callback and cookie, with no test authentication handler.
 [TestClass]
-public sealed class EntraCallbackTests
+public sealed partial class EntraCallbackTests
 {
     public TestContext TestContext { get; set; } = null!;
 
@@ -23,6 +24,7 @@ public sealed class EntraCallbackTests
         await SignInThroughTheCallbackAsync(client, entra);
 
         using var response = await client.GetAsync(new Uri("/inventory", UriKind.Relative), TestContext.CancellationToken);
+
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
     }
 
@@ -56,6 +58,56 @@ public sealed class EntraCallbackTests
         Assert.Contains(entra.Name, html);
         Assert.Contains("action=\"/authentication/sign-out\"", html);
     }
+
+    [TestMethod]
+    public async Task AnEntraUserWithoutAnAppRoleCanSignOutFromAccessDenied()
+    {
+        using var entra = new LocalEntra { Roles = [] };
+        await using var factory = new WebHostFactory(localEntra: entra);
+        using var client = factory.CreateHttpsClient();
+        await SignInThroughTheCallbackAsync(client, entra);
+        var html = await client.GetStringAsync(new Uri("/access-denied", UriKind.Relative), TestContext.CancellationToken);
+        var token = AntiforgeryField().Match(html);
+        Assert.IsTrue(token.Success, "The access-denied page rendered no sign-out form with an antiforgery token.");
+
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = WebUtility.HtmlDecode(token.Groups["token"].Value),
+        });
+        using var signOut = await client.PostAsync(new Uri("/authentication/sign-out", UriKind.Relative), form, TestContext.CancellationToken);
+        using var afterSignOut = await client.GetAsync(new Uri("/inventory", UriKind.Relative), TestContext.CancellationToken);
+
+        Assert.AreEqual(HttpStatusCode.Redirect, signOut.StatusCode);
+        Assert.StartsWith(
+            WebHostFactory.LoginHost + WebHostFactory.TenantId + "/oauth2/v2.0/logout?",
+            signOut.Headers.Location!.AbsoluteUri);
+        Assert.IsTrue(
+            signOut.Headers.TryGetValues("Set-Cookie", out var cookies)
+                && cookies.Any(cookie => cookie.StartsWith(".AspNetCore.Cookies=;", StringComparison.Ordinal) && cookie.Contains("expires=Thu, 01 Jan 1970", StringComparison.Ordinal)),
+            "Sign-out did not clear the session cookie.");
+        Assert.AreEqual(HttpStatusCode.Redirect, afterSignOut.StatusCode);
+        Assert.StartsWith(
+            WebHostFactory.LoginHost + WebHostFactory.TenantId + "/oauth2/v2.0/authorize?",
+            afterSignOut.Headers.Location!.AbsoluteUri);
+    }
+
+    [TestMethod]
+    public async Task SigningOutStillNeedsASession()
+    {
+        await using var factory = new WebHostFactory();
+        using var client = factory.CreateHttpsClient();
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>());
+
+        using var signOut = await client.PostAsync(new Uri("/authentication/sign-out", UriKind.Relative), form, TestContext.CancellationToken);
+
+        Assert.AreEqual(HttpStatusCode.Redirect, signOut.StatusCode);
+        Assert.StartsWith(
+            WebHostFactory.LoginHost + WebHostFactory.TenantId + "/oauth2/v2.0/authorize?",
+            signOut.Headers.Location!.AbsoluteUri);
+    }
+
+    [GeneratedRegex("name=\"__RequestVerificationToken\"[^>]*value=\"(?<token>[^\"]+)\"")]
+    private static partial Regex AntiforgeryField();
 
     private async Task SignInThroughTheCallbackAsync(HttpClient client, LocalEntra entra)
     {

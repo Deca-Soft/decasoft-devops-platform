@@ -31,7 +31,8 @@ builder.Services.AddPersistence(
         ?? throw new InvalidOperationException("Connection string 'platformdb' is missing."));
 builder.Services.AddAzureAdapters();
 
-// Fails closed until signed-in users are mapped to platform users: any save throws.
+// Fails closed until signed-in users are mapped to platform users: saving an auditable entity throws
+// (no entity derives from AuditableEntity yet, so no save reads the user today).
 builder.Services.AddScoped<ICurrentUser, NotSignedInUser>();
 
 // Singleton: holds only the root IServiceScopeFactory and opens a new scope per operation.
