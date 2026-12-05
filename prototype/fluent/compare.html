@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Compare environments · Decasoft Agentic DevOps Platform</title>
+<link rel="stylesheet" href="assets/styles.css">
+<script src="assets/data.js"></script>
+<script src="assets/app.js"></script>
+</head>
+<body>
+<!--
+  Page: Compare environments (pick project and two environments; missing / different / same; "Make equal" starts a request)
+  Components: MainLayout, AppHeader, NavMenu, AppFooter, ComparePicker, DiffSummary, DiffFilter, DiffTable, MakeEqualBar
+-->
+<div class="shell" data-component="MainLayout">
+  <header id="app-header" data-component="AppHeader"></header>
+  <div class="shell-body">
+    <nav id="app-nav" data-component="NavMenu"></nav>
+    <main class="page" id="main">
+      <div class="page-head" data-component="PageHeader">
+        <div><h1>Compare environments</h1><div class="sub">Matches resources by role (API app, database, Key Vault…) and compares SKU and configuration. Names differ by design.</div></div>
+      </div>
+      <section class="card" data-component="ComparePicker" style="margin-bottom:16px">
+        <form class="card-b form-grid" id="picker">
+          <div class="field"><label for="c-project">Project</label><select class="select" id="c-project" name="project"></select></div>
+          <div class="field"><label for="c-a">Source (reference)</label><select class="select" id="c-a" name="a"></select></div>
+          <div class="field"><label for="c-b">Target (to compare)</label><select class="select" id="c-b" name="b"></select></div>
+          <div class="field" style="justify-content:flex-end"><button type="button" class="btn" id="swap">Swap source and target</button></div>
+        </form>
+      </section>
+      <div class="stack">
+        <div class="grid-auto" id="summary" data-component="DiffSummary"></div>
+        <section class="card" data-component="DiffTable">
+          <div class="card-h"><h2 id="diff-title">Differences</h2><div class="tabs" id="diff-filter" data-component="DiffFilter" role="group" aria-label="Show"></div></div>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Resource role</th><th id="th-a">Source</th><th id="th-b">Target</th><th>Result</th></tr></thead><tbody id="rows"></tbody></table></div>
+        </section>
+        <section class="card" data-component="MakeEqualBar"><div class="card-b row-between" id="make-equal"></div></section>
+      </div>
+    </main>
+  </div>
+  <footer id="app-footer" data-component="AppFooter"></footer>
+</div>
+
+<script>
+(function () {
+  var A = window.App, esc = A.esc;
+  var V = { project: 'billing', a: null, b: null, filter: 'all' };
+  var ROLE_NAMES = { asp: 'App Service plan', 'app-api': 'API app', 'app-web': 'Web app', 'app-notif': 'Notifications app', 'app-pdf': 'PDF app', 'app-portal': 'Portal app', 'app-reports': 'Reports app',
+    'func-close': 'Close Function', 'func-sync': 'Sync Function', 'func-collect': 'Collections Function', sqldb: 'Azure SQL database', kv: 'Key Vault', st: 'Storage account', appi: 'Application Insights', 'st-export': 'Export storage' };
+  var SCRIPTED = { 'billing|billing-dev|billing-test': 'test-match-dev', 'customers|customers-test|customers-prod': 'prod-match-test' };
+
+  function norm(s, e) { return String(s || '').split('-' + e.name).join('-{env}').split(e.name + '/').join('{env}/').replace(new RegExp(e.name + '$'), '{env}'); }
+  function diff() {
+    var ea = A.env(V.a), eb = A.env(V.b), ra = A.resourcesOf(ea.id), rb = A.resourcesOf(eb.id);
+    var keys = []; ra.concat(rb).forEach(function (r) { if (keys.indexOf(r.logicalKey) < 0) keys.push(r.logicalKey); });
+    return keys.map(function (k) {
+      var x = ra.filter(function (r) { return r.logicalKey === k; })[0], y = rb.filter(function (r) { return r.logicalKey === k; })[0];
+      var res = 'Same', why = '';
+      if (x && !y) { res = 'Missing'; why = 'Not in ' + eb.name; }
+      else if (!x && y) { res = 'Extra'; why = 'Only in ' + eb.name; }
+      else {
+        var d = [];
+        if (norm(x.sku, ea) !== norm(y.sku, eb)) d.push('SKU');
+        if (norm(x.config, ea) !== norm(y.config, eb)) d.push('configuration');
+        if (d.length) { res = 'Different'; why = d.join(' and ') + ' differ'; }
+      }
+      return { key: k, a: x, b: y, res: res, why: why };
+    });
+  }
+  function cell(r) { return r ? '<code>' + esc(r.name) + '</code><div class="small muted">' + esc(r.sku) + ' · ' + esc(r.config) + '</div>' : '<span class="muted">—</span>'; }
+  var BADGE = { Missing: 'b-danger', Extra: 'b-warn', Different: 'b-warn', Same: 'b-ok' };
+
+  function fillPickers() {
+    var ps = A.state.projects.filter(function (p) { return A.envsOf(p.id).length >= 2; });
+    A.$('#c-project').innerHTML = ps.map(function (p) { return '<option value="' + p.id + '"' + (p.id === V.project ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('');
+    var envs = A.envsOf(V.project);
+    if (!A.env(V.a) || A.env(V.a).projectId !== V.project) V.a = envs[0].id;
+    if (!A.env(V.b) || A.env(V.b).projectId !== V.project || V.b === V.a) V.b = (envs.filter(function (e) { return e.id !== V.a; })[0] || envs[0]).id;
+    function opts(sel) { return envs.map(function (e) { return '<option value="' + e.id + '"' + (e.id === sel ? ' selected' : '') + '>' + esc(e.name) + ' · ' + esc(e.resourceGroup) + (e.isProduction ? ' (PROD)' : '') + '</option>'; }).join(''); }
+    A.$('#c-a').innerHTML = opts(V.a); A.$('#c-b').innerHTML = opts(V.b);
+  }
+
+  function render() {
+    fillPickers();
+    var ea = A.env(V.a), eb = A.env(V.b), rows = diff();
+    var c = { Missing: 0, Extra: 0, Different: 0, Same: 0 }; rows.forEach(function (r) { c[r.res]++; });
+    A.$('#summary').innerHTML = [ [ 'Missing', 'Missing in ' + eb.name, 'danger-text' ], [ 'Different', 'Different', 'warn-text' ], [ 'Extra', 'Only in ' + eb.name, 'warn-text' ], [ 'Same', 'Same', 'ok-text' ] ]
+      .map(function (x) { return '<div class="card stat"><div class="v ' + (c[x[0]] ? x[2] : '') + '">' + c[x[0]] + '</div><div class="l">' + esc(x[1]) + '</div></div>'; }).join('');
+    A.$('#diff-title').innerHTML = esc(ea.name) + ' → ' + esc(eb.name) + ' ' + A.ui.envBadge(eb);
+    A.$('#th-a').textContent = ea.name + ' (source)'; A.$('#th-b').textContent = eb.name + ' (target)';
+    A.$('#diff-filter').innerHTML = [ [ 'all', 'All' ], [ 'Missing', 'Missing' ], [ 'Different', 'Different' ], [ 'Same', 'Same' ] ].map(function (f) { return '<button type="button" class="tab" data-filter="' + f[0] + '" aria-pressed="' + (V.filter === f[0]) + '">' + f[1] + '</button>'; }).join('');
+    var shown = rows.filter(function (r) { return V.filter === 'all' || r.res === V.filter || (V.filter === 'Missing' && r.res === 'Extra'); });
+    A.$('#rows').innerHTML = shown.length ? shown.map(function (r) {
+      return '<tr><td class="strong">' + esc(ROLE_NAMES[r.key] || r.key) + '</td><td>' + cell(r.a) + '</td><td>' + cell(r.b) + '</td><td><span class="badge ' + BADGE[r.res] + '">' + esc(r.res === 'Extra' ? 'Only in target' : r.res) + '</span>' + (r.why ? '<div class="small muted">' + esc(r.why) + '</div>' : '') + '</td></tr>';
+    }).join('') : '<tr><td colspan="4" class="empty">Nothing in this filter.</td></tr>';
+
+    var flow = SCRIPTED[V.project + '|' + V.a + '|' + V.b];
+    var open = A.state.requests.filter(function (r) { return r.targetEnvironmentId === V.b && r.sourceEnvironmentId === V.a && [ 'Verified', 'Rejected', 'Withdrawn' ].indexOf(r.status) < 0; })[0];
+    var differs = c.Missing + c.Different + c.Extra > 0;
+    A.$('#make-equal').innerHTML = '<div style="flex:1 1 320px" class="small text-2">' + (differs ? '<strong style="color:var(--colorNeutralForeground1)">Make ' + esc(eb.name) + ' match ' + esc(ea.name) + '.</strong> The assistant drafts the Bicep template, the what-if and the clone plan (new secrets and identities, never copied connection strings). Nothing changes until it is approved.' : 'These environments already match.') +
+      (eb.isProduction ? ' <span class="danger-text strong">Target is production: two approvals required.</span>' : '') +
+      (open ? '<div style="margin-top:6px">Already requested: <a href="my-requests.html?id=' + esc(open.id) + '">' + esc(open.id) + '</a> (' + esc(A.STATUS[open.status][0]) + ').</div>' : '') +
+      (!flow && differs ? '<div class="muted" style="margin-top:6px">The scripted assistant in this prototype covers Billing dev → test and Customers test → prod.</div>' : '') + '</div>' +
+      '<button type="button" class="btn btn-primary" id="equal"' + (flow && differs ? '' : ' disabled') + '>Make equal…</button>';
+    A.$('#equal').onclick = function () { window.location.href = 'new-request.html?flow=' + flow; };
+  }
+
+  A.mount({
+    page: 'compare',
+    render: function () {
+      var p = A.qs('project'); if (p && A.envsOf(p).length >= 2) V.project = p;
+      if (A.qs('a')) V.a = A.qs('a'); if (A.qs('b')) V.b = A.qs('b');
+      render();
+      A.$('#c-project').addEventListener('change', function (e) { V.project = e.target.value; V.a = V.b = null; render(); });
+      A.$('#c-a').addEventListener('change', function (e) { V.a = e.target.value; if (V.a === V.b) V.b = null; render(); });
+      A.$('#c-b').addEventListener('change', function (e) { V.b = e.target.value; render(); });
+      A.$('#swap').addEventListener('click', function () { var t = V.a; V.a = V.b; V.b = t; render(); });
+      A.on(A.$('#main'), 'click', '[data-filter]', function (e, b) { V.filter = b.getAttribute('data-filter'); render(); });
+    }
+  });
+})();
+</script>
+<link rel="stylesheet" href="tour/tour.css">
+<script src="tour/tour.js"></script>
+</body>
+</html>

@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>New project · Decasoft Agentic DevOps Platform</title>
+<link rel="stylesheet" href="assets/styles.css">
+<script src="assets/data.js"></script>
+<script src="assets/app.js"></script>
+</head>
+<body>
+<!--
+  Page: New project (golden path: standard stack, dev only; test and prod come later by cloning)
+  Components: MainLayout, AppHeader, NavMenu, AppFooter, PageHeader, ProjectForm, GoldenPathPreview, NamingConvention,
+              ResourceGroupTags, ManagedIdentities, KeyVaultReferences, SqlAuthentication, Monitoring, DevOpsIntegration,
+              ProjectCostEstimate, SubmitBar, SubmittedPanel, BicepViewer (modal)
+-->
+<div class="shell" data-component="MainLayout">
+  <header id="app-header" data-component="AppHeader"></header>
+  <div class="shell-body">
+    <nav id="app-nav" data-component="NavMenu"></nav>
+    <main class="page" id="main">
+      <div class="page-head" data-component="PageHeader">
+        <div><h1>New project</h1><div class="sub">Golden path: the standard stack in Bicep, created in <strong>dev only</strong>. Test and prod come later by cloning ("Make test match dev").</div></div>
+        <div class="actions"><span class="badge b-ok">Standard template · low risk</span></div>
+      </div>
+      <div class="cols">
+        <section class="card" data-component="ProjectForm" style="flex:1 1 320px;max-width:420px">
+          <div class="card-h"><h2>Project</h2><span class="meta">Everything else is derived</span></div>
+          <form class="card-b stack" id="pform" novalidate autocomplete="off">
+            <div class="field"><label for="f-name">Project name</label><input class="input" id="f-name" name="name" required>
+              <div class="hint">Shown in the platform and Azure DevOps.</div></div>
+            <div class="field"><label for="f-code">Short code</label><input class="input" id="f-code" name="code" required pattern="[a-z][a-z0-9]{2,11}" aria-describedby="f-code-hint">
+              <div class="hint" id="f-code-hint">3–12 lowercase letters or digits. Used in every resource name.</div></div>
+            <div class="field"><label for="f-owner">Owner</label><select class="select" id="f-owner" name="ownerId"></select></div>
+            <div class="field"><label for="f-cc">Cost center</label><select class="select" id="f-cc" name="costCenter"></select></div>
+            <div class="form-grid">
+              <div class="field"><label for="f-region">Region</label><select class="select" id="f-region" name="region"></select></div>
+              <div class="field"><label for="f-exp">Dev expires</label><input class="input" type="date" id="f-exp" name="expires" required></div>
+            </div>
+            <div class="field"><label for="f-budget">Monthly budget (USD)</label><input class="input" type="number" min="100" step="50" id="f-budget" name="budget" required></div>
+            <div class="callout callout-info" id="form-note"></div>
+          </form>
+        </section>
+
+        <div class="col-main stack" id="preview" data-component="GoldenPathPreview"></div>
+      </div>
+    </main>
+  </div>
+  <footer id="app-footer" data-component="AppFooter"></footer>
+</div>
+
+<script>
+(function () {
+  var A = window.App, esc = A.esc, gp;
+  var S = { submitted: null, error: '' };
+
+  function form() {
+    var f = A.$('#pform').elements;
+    return { name: f.name.value.trim(), code: f.code.value.trim(), ownerId: f.ownerId.value, costCenter: f.costCenter.value, region: f.region.value, expires: f.expires.value, budget: +f.budget.value || 0 };
+  }
+  function validate(f) {
+    var e = [];
+    if (!f.name) e.push('a project name');
+    if (!/^[a-z][a-z0-9]{2,11}$/.test(f.code)) e.push('a short code of 3–12 lowercase letters or digits');
+    else if (A.state.projects.some(function (p) { return p.code === f.code; })) e.push('a short code that is not taken (' + f.code + ' exists)');
+    if (!f.expires) e.push('an expiry date');
+    if (f.budget < 100) e.push('a budget of at least USD 100');
+    return e;
+  }
+  function n(s, f) { return s.replace(/\{code\}/g, f.code || '{code}').replace(/\{env\}/g, 'dev'); }
+
+  function render() {
+    var f = form(), owner = A.user(f.ownerId), cc = (f.costCenter || '').split(' ')[0];
+    var total = gp.monthlyCost.reduce(function (a, c) { return a + c.usd; }, 0);
+    var h = '';
+    h += '<section class="card" data-component="NamingConvention"><div class="card-h"><h2>Naming convention</h2><span class="meta"><code>{type}-{code}-{env}</code></span></div><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Resource</th><th>Pattern</th><th>Name in dev</th></tr></thead><tbody>' +
+      gp.naming.map(function (x) { return '<tr><td>' + esc(x.type) + '</td><td class="muted"><code>' + esc(x.pattern) + '</code></td><td><code>' + esc(n(x.pattern, f)) + '</code></td></tr>'; }).join('') + '</tbody></table></div></section>';
+    h += '<section class="card" data-component="ResourceGroupTags"><div class="card-h"><h2>Resource group and tags</h2><span class="meta">Mandatory tags enforced by Azure Policy</span></div><div class="card-b stack-sm">' +
+      '<div><code>' + esc(n('rg-{code}-{env}', f)) + '</code> in <strong>' + esc(f.region) + '</strong> · subscription <code>sub-contoso-nonprod</code></div><div class="chips">' +
+      [ 'owner: ' + owner.upn, 'cost-center: ' + cc, 'expires: ' + (f.expires || '—'), 'environment: dev', 'project: ' + (f.code || '—') ].map(function (t) { return '<span class="tag">' + esc(t) + '</span>'; }).join('') + '</div></div></section>';
+    h += '<section class="card" data-component="ManagedIdentities"><div class="card-h"><h2>Managed identities and role assignments</h2><span class="meta">No passwords or keys</span></div><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Identity</th><th>Role</th><th>Scope</th></tr></thead><tbody>' +
+      gp.identities.map(function (x) { return '<tr><td><code>' + esc(n(x.identity, f)) + '</code></td><td>' + esc(x.role) + '</td><td><code>' + esc(n(x.scope, f)) + '</code></td></tr>'; }).join('') + '</tbody></table></div></section>';
+    h += '<section class="card" data-component="KeyVaultReferences"><div class="card-h"><h2>App settings: Key Vault references</h2><span class="meta"><code>' + esc(n('kv-{code}-{env}', f)) + '</code></span></div><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Setting</th><th>Value</th><th>Note</th></tr></thead><tbody>' +
+      gp.kvRefs.map(function (x) { return '<tr><td><code>' + esc(x.setting) + '</code></td><td class="break"><code>' + esc(n(x.value, f)) + '</code></td><td class="small">' + esc(x.note) + '</td></tr>'; }).join('') + '</tbody></table></div></section>';
+    h += '<div class="grid-2">' +
+      '<section class="card" data-component="SqlAuthentication"><div class="card-h"><h2>Azure SQL</h2><span class="badge b-ok">Entra-only</span></div><div class="card-b small stack-sm">' +
+        '<div><code>' + esc(n('sql-{code}-{env}', f)) + '</code> / <code>' + esc(n('sqldb-{code}', f)) + '</code> · S1</div>' +
+        '<div><code>azureADOnlyAuthentication: true</code>: SQL logins with passwords are disabled.</div>' +
+        '<div>Admin: Entra group <code>' + esc(n('sg-{code}-sql-admins', f)) + '</code>. Apps connect with their managed identity.</div>' +
+        '<div>Private endpoint in <code>' + esc(n('snet-{code}-{env}', f)) + '</code>; public network access off.</div>' +
+        '<div class="muted">Schema migrations stay in the team\'s pipeline.</div></div></section>' +
+      '<section class="card" data-component="Monitoring"><div class="card-h"><h2>Monitoring</h2></div><div class="card-b small stack-sm">' +
+        '<div><code>' + esc(n('appi-{code}-{env}', f)) + '</code> · Application Insights, workspace-based</div><div><code>' + esc(n('log-{code}-{env}', f)) + '</code> · Log Analytics, 30-day retention</div>' +
+        '<div>Diagnostic settings on every resource (Azure Policy DeployIfNotExists).</div><div>Budget alerts at 80% and 100% to the owner.</div></div></section></div>';
+    h += '<section class="card" data-component="DevOpsIntegration"><div class="card-h"><h2>Azure DevOps</h2><span class="meta">' + esc(A.state.meta.devopsOrg) + '/' + esc(f.name || '…') + '</span></div><div class="card-b"><ul class="plan-list">' +
+      '<li><span class="k">Connection</span><span><code>' + esc(n('sc-{code}-{env}', f)) + '</code> · Azure Resource Manager with <strong>workload identity federation</strong> (no secret to rotate), Contributor on <code>' + esc(n('rg-{code}-{env}', f)) + '</code> only.</span></li>' +
+      gp.pipelines.map(function (p) { return '<li><span class="k">Pipeline</span><span><code>' + esc(n(p.name, f)) + '</code> · ' + esc(p.purpose) + '</span></li>'; }).join('') + '</ul></div></section>';
+    var pct = f.budget ? Math.round(total / f.budget * 100) : 0;
+    h += '<section class="card" data-component="ProjectCostEstimate"><div class="card-h"><h2>Cost vs budget (dev)</h2>' + (pct > 100 ? '<span class="badge b-danger">Over budget</span>' : pct >= 80 ? '<span class="badge b-warn">Close to budget</span>' : '<span class="badge b-ok">Within budget</span>') + '</div><div class="card-b">' +
+      '<div class="row-between"><div style="font-size:18px;font-weight:700">' + A.money(total) + '/mo</div><div class="small muted">' + pct + '% of ' + A.money(f.budget) + ' budget</div></div>' +
+      '<div class="bar" style="margin-top:8px"><div class="bar-fill ' + (pct > 100 ? 'danger' : pct >= 80 ? 'warn' : '') + '" style="width:' + Math.min(100, pct) + '%"></div></div>' +
+      '<table class="tbl" style="margin-top:10px"><tbody>' + gp.monthlyCost.map(function (c) { return '<tr><td>' + esc(c.item) + '</td><td class="num">' + A.money(c.usd) + '</td></tr>'; }).join('') + '</tbody></table></div></section>';
+    h += '<div class="callout callout-info">' + A.icon('info') + '<div><strong>Next:</strong> test and prod are not created now. When dev is ready, use <em>Make test match dev</em> in New request: test gets its own secrets and identities, never copied ones.</div></div>';
+
+    if (S.submitted) {
+      h += '<section class="card" data-component="SubmittedPanel"><div class="card-b stack-sm"><div class="callout callout-ok">' + A.icon('check') + '<div><strong>Submitted ' + esc(S.submitted) + '.</strong> Reviewer: green (standard template). The DevOps approver was notified in Teams.</div></div>' +
+        '<div class="row"><a class="btn btn-primary" href="my-requests.html?id=' + esc(S.submitted) + '">Open in My requests</a></div></div></section>';
+    } else {
+      h += '<section class="card" data-component="SubmitBar"><div class="card-b row-between"><div class="small text-2" style="flex:1 1 280px">' + (S.error ? '<span class="error-text" role="alert">' + esc(S.error) + '</span>' : 'Creates a request of type <strong>New project</strong>. Nothing is created until DevOps approves it.') + '</div>' +
+        '<div class="row"><button type="button" class="btn" id="bicep">' + A.icon('code') + 'View Bicep</button><button type="button" class="btn btn-primary" id="submit">Submit for approval</button></div></div></section>';
+    }
+    A.$('#preview').innerHTML = h;
+  }
+
+  A.mount({
+    page: 'new-project',
+    render: function () {
+      gp = A.state.goldenPath;
+      A.$('#form-note').innerHTML =A.icon('info') + '<div>Only these fields are yours to choose. Names, identities, connections and pipelines follow the standard.</div>';
+      var f = A.$('#pform').elements, d = gp.defaults;
+      f.name.value = d.name; f.code.value = d.code; f.expires.value = d.expires; f.budget.value = d.monthlyBudget;
+      A.$('#f-owner').innerHTML = A.state.users.filter(function (u) { return !u.system; }).map(function (u) { return '<option value="' + u.id + '"' + (u.id === A.me().id ? ' selected' : '') + '>' + esc(u.name) + '</option>'; }).join('');
+      A.$('#f-cc').innerHTML = gp.costCenters.map(function (c) { return '<option' + (c === d.costCenter ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('');
+      A.$('#f-region').innerHTML = gp.regions.map(function (r) { return '<option' + (r === d.region ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('');
+      var codeTouched = false;
+      f.code.addEventListener('input', function () { codeTouched = true; });
+      f.name.addEventListener('input', function () { if (!codeTouched) f.code.value = f.name.value.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12); });
+      A.$('#pform').addEventListener('input', function () { if (!S.submitted) { S.error = ''; render(); } });
+      A.$('#pform').addEventListener('change', function () { if (!S.submitted) render(); });
+      A.$('#pform').addEventListener('submit', function (e) { e.preventDefault(); });
+      render();
+      A.on(A.$('#preview'), 'click', '#bicep', function () { A.showBicep(A.build.newProject(form()).versions[0], 'Bicep template · golden path'); });
+      A.on(A.$('#preview'), 'click', '#submit', function () {
+        var fm = form(), errs = validate(fm);
+        if (errs.length) { S.error = 'Needs ' + errs.join(', ') + '.'; render(); return; }
+        if (!A.state.projects.some(function (p) { return p.id === fm.code; })) {
+          A.state.projects.push({ id: fm.code, name: fm.name, code: fm.code, ownerId: fm.ownerId, costCenter: fm.costCenter, status: 'Proposed', devopsProject: fm.name, budgetId: 'bud-' + fm.code });
+          A.state.budgets.push({ id: 'bud-' + fm.code, projectId: fm.code, monthly: fm.budget, spentToDate: 0, forecast: 0, alerts: [ 80, 100 ] });
+        }
+        var req = A.addRequest(A.build.newProject(fm));
+        A.submit(req);
+        S.submitted = req.id;
+        A.$all('#pform input, #pform select').forEach(function (x) { x.disabled = true; });
+        A.toast({ title: req.id + ' submitted', body: 'New project ' + fm.name + ' is waiting for the DevOps approver.' });
+        A.refreshShell(); render();
+      });
+    }
+  });
+})();
+</script>
+<link rel="stylesheet" href="tour/tour.css">
+<script src="tour/tour.js"></script>
+</body>
+</html>
