@@ -70,9 +70,8 @@ builder.Services.AddAuthentication(OpenIdConnectDefaults.AuthenticationScheme)
     // flow, redeemed by MSAL with the configured client credential. No downstream API is called.
     .EnableTokenAcquisitionToCallDownstreamApi()
     .AddInMemoryTokenCaches();
-// The code redemption POST spends a one-time code: a resilience retry, or its 10 s attempt timeout, makes MSAL post it
-// again and the sign-in fails with invalid_grant. MSAL keeps its own retry-once on 5xx (docs/17 "HTTP clients").
-#pragma warning disable EXTEXP0001 // Experimental API; the documented way to take ServiceDefaults' handler off one client.
+// A resilience retry or attempt timeout re-posts the one-time code: invalid_grant. MSAL retries 5xx once itself (docs/17 "HTTP clients").
+#pragma warning disable EXTEXP0001 // Experimental, but the documented way to take ServiceDefaults' handler off one client.
 builder.Services.AddHttpClient(MsalHttpClientFactory.HttpClientName).RemoveAllResilienceHandlers();
 #pragma warning restore EXTEXP0001
 // Singleton: MSAL keeps the factory for the app's lifetime; it asks IHttpClientFactory for a new client on every call.

@@ -29,7 +29,7 @@ public static class Extensions
 
         builder.Services.ConfigureHttpClientDefaults(http =>
         {
-            // Retries only idempotent methods (docs/17 "Idempotency everywhere"); a client whose POST is safe to repeat opts back in.
+            // Retries only safe methods (GET, HEAD, OPTIONS, TRACE), docs/17 "HTTP clients"; a client whose other calls are safe to repeat opts back in.
             http.AddStandardResilienceHandler(options => options.Retry.DisableForUnsafeHttpMethods());
 
             // Turn on service discovery by default

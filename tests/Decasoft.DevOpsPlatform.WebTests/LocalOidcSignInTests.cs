@@ -78,6 +78,7 @@ public sealed partial class LocalOidcSignInTests
         using var callback = await PostSignInCallbackAsync(client, provider, "viewer");
 
         Assert.AreNotEqual(HttpStatusCode.Redirect, callback.StatusCode);
+        Assert.Contains(HttpMethod.Post, provider.TokenRequests, "The code redemption never reached the token endpoint, so the count below proves nothing.");
         Assert.IsLessThanOrEqualTo(2, provider.TokenRequests.Count, "MSAL retries a 5xx once; any further request is another layer retrying.");
         Assert.IsEmpty(provider.RefusedCalls, "The sign-in called a host other than the local provider: " + string.Join(", ", provider.RefusedCalls));
     }

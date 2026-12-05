@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Http.Resilience;
 
 namespace Decasoft.DevOpsPlatform.WebTests;
 
@@ -25,6 +26,23 @@ public sealed class HttpClientResilienceTests
 
         Assert.AreEqual(HttpStatusCode.ServiceUnavailable, response.StatusCode);
         Assert.AreEqual(1, requests);
+    }
+
+    [TestMethod]
+    public async Task AFactoryClientRetriesAGet()
+    {
+        var requests = 0;
+        await using var factory = new WebHostFactory(configureServices: services =>
+        {
+            services.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(() => new UnavailableHandler(() => Interlocked.Increment(ref requests))));
+            services.ConfigureAll<HttpStandardResilienceOptions>(options => options.Retry.Delay = TimeSpan.Zero);
+        });
+        using var client = factory.Services.GetRequiredService<IHttpClientFactory>().CreateClient("any-service");
+
+        using var response = await client.GetAsync(new Uri("https://service.example.invalid/orders"), TestContext.CancellationToken);
+
+        Assert.AreEqual(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.IsGreaterThan(1, requests);
     }
 
     private sealed class UnavailableHandler(Action onRequest) : HttpMessageHandler

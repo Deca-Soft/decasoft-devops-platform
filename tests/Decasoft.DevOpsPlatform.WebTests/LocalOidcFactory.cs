@@ -44,7 +44,6 @@ internal sealed class LocalOidcFactory(string environment = "Development", TimeP
         azureAd["AzureAd:ClientCredentials:0:ClientSecret"] = "local-oidc";
     }
 
-    /// <summary>Every request the web host sent to the provider's token endpoint.</summary>
     public ConcurrentQueue<HttpMethod> TokenRequests { get; } = new();
 
     /// <summary>Held after the provider answered the token request, so the code is already redeemed when the answer arrives.</summary>
