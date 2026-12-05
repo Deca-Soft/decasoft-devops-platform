@@ -117,6 +117,20 @@ public sealed class LayerReferenceTests
     }
 
     [TestMethod]
+    public void NoBuildFileOfAProductionProjectBringsInCodeFromToolsOrTests()
+    {
+        var root = RepositoryRoot();
+        var productionProjects = ProductionFolders
+            .SelectMany(folder => Directory.EnumerateFiles(Path.Combine(root, folder), "*.csproj", SearchOption.AllDirectories))
+            .ToArray();
+        Assert.IsNotEmpty(productionProjects);
+
+        var offenders = productionProjects.SelectMany(project => ProductionBuildFiles.CodeFromOutsideProduction(root, project)).ToArray();
+
+        Assert.IsEmpty(offenders, string.Join(Environment.NewLine, offenders));
+    }
+
+    [TestMethod]
     public void PersistenceDeclaresNoDtoOrViewModelTypes()
     {
         var folder = Path.Combine(RepositoryRoot(), "src", Prefix + "Infrastructure.Persistence");

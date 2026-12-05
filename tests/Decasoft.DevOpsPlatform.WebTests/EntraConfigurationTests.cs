@@ -2,7 +2,9 @@ using System.Net;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
 
 namespace Decasoft.DevOpsPlatform.WebTests;
 
@@ -183,6 +185,18 @@ public sealed class EntraConfigurationTests
     [DataRow("Production", "TokenValidationParameters:RequireSignedTokens", "false", "RequireSignedTokens")]
     [DataRow("Production", "TokenValidationParameters:ValidateAudience", "false", "ValidateAudience")]
     [DataRow("Production", "TokenValidationParameters:ValidateLifetime", "false", "ValidateLifetime")]
+    [DataRow("Production", "TokenValidationParameters:ClockSkew", "00:05:01", "ClockSkew")]
+    [DataRow("Production", "TokenValidationParameters:ClockSkew", "1.00:00:00", "ClockSkew")]
+    [DataRow("Testing", "TokenValidationParameters:ClockSkew", "1.00:00:00", "ClockSkew")]
+    [DataRow("Production", "TokenValidationParameters:RequireExpirationTime", "false", "RequireExpirationTime")]
+    [DataRow("Production", "TokenValidationParameters:RequireAudience", "false", "RequireAudience")]
+    [DataRow("Production", "TokenValidationParameters:ValidAudience", "00000003-0000-0000-c000-000000000000", "ValidAudience")]
+    [DataRow("Production", "TokenValidationParameters:ValidAudience", "api://" + WebHostFactory.ClientId, "ValidAudience")]
+    [DataRow("Production", "TokenValidationParameters:ValidAudiences:0", "00000003-0000-0000-c000-000000000000", "ValidAudiences")]
+    [DataRow("Testing", "TokenValidationParameters:ValidAudiences:0", "00000003-0000-0000-c000-000000000000", "ValidAudiences")]
+    [DataRow("Production", "TokenValidationParameters:ValidIssuer", WebHostFactory.LoginHost + "72f988bf-86f1-41af-91ab-2d7cd011db47/v2.0", "ValidIssuer")]
+    [DataRow("Production", "TokenValidationParameters:ValidIssuers:0", "https://sts.windows.net/" + WebHostFactory.TenantId + "/", "ValidIssuers")]
+    [DataRow("Development", "TokenValidationParameters:ValidIssuers:0", "https://evil.example.invalid/", "ValidIssuers")]
     public void TheHostRefusesASignInSettingThatWeakensTheOpenIdConnectHandler(string environment, string key, string value, string expected)
     {
         using var factory = new WebHostFactory(environment, editAzureAd: settings => settings["AzureAd:" + key] = value);
@@ -190,6 +204,45 @@ public sealed class EntraConfigurationTests
         var exception = Assert.Throws<OptionsValidationException>(() => factory.CreateHttpsClient());
 
         Assert.Contains(expected, exception.Message);
+    }
+
+    [TestMethod]
+    [DataRow(null, null)]
+    [DataRow("TokenValidationParameters:ClockSkew", "00:05:00")]
+    [DataRow("TokenValidationParameters:ValidAudience", WebHostFactory.ClientId)]
+    [DataRow("TokenValidationParameters:ValidAudiences:0", WebHostFactory.ClientId)]
+    [DataRow("TokenValidationParameters:ValidIssuer", WebHostFactory.LoginHost + WebHostFactory.TenantId + "/v2.0")]
+    public async Task InProductionTheHostStartsWithTokenChecksThatNameOnlyItsOwnTenantAndClient(string? key, string? value)
+    {
+        await using var factory = new WebHostFactory("Production", editAzureAd: settings =>
+        {
+            if (key is not null)
+            {
+                settings["AzureAd:" + key] = value!;
+            }
+        });
+        using var client = factory.CreateHttpsClient();
+
+        using var response = await client.GetAsync(new Uri("/inventory", UriKind.Relative), TestContext.CancellationToken);
+
+        Assert.AreEqual(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.StartsWith(WebHostFactory.LoginHost + WebHostFactory.TenantId + "/oauth2/v2.0/authorize?", response.Headers.Location!.AbsoluteUri);
+    }
+
+    // What the local-Entra test hosts do: the issuer pinned to the tenant's own v2.0 issuer is no wider than the default.
+    [TestMethod]
+    public void InProductionTheHostStartsWithTheIssuerPinnedToItsOwnTenant()
+    {
+        using var factory = new WebHostFactory("Production", configureServices: services =>
+            services.PostConfigure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, options =>
+            {
+                options.TokenValidationParameters.IssuerValidator = null;
+                options.TokenValidationParameters.ValidIssuer = LocalEntra.Issuer;
+            }));
+
+        using var client = factory.CreateHttpsClient();
+
+        Assert.IsNotNull(client);
     }
 
     // Configuration does not reach these today (Microsoft.Identity.Web overwrites or does not bind them); the check
@@ -200,13 +253,54 @@ public sealed class EntraConfigurationTests
     [DataRow("RequireState")]
     [DataRow("RequireHttpsMetadata")]
     [DataRow("Configuration")]
+    [DataRow("IssuerValidator")]
+    [DataRow("IssuerValidatorUsingConfiguration")]
+    [DataRow("AudienceValidator")]
+    [DataRow("LifetimeValidator")]
+    [DataRow("SignatureValidator")]
+    [DataRow("SignatureValidatorUsingConfiguration")]
+    [DataRow("IssuerSigningKey")]
+    [DataRow("IssuerSigningKeys")]
+    [DataRow("IssuerSigningKeyResolver")]
+    [DataRow("IssuerSigningKeyResolverUsingConfiguration")]
     public void TheHostRefusesHandlerOptionsWeakenedOutsideConfiguration(string setting)
     {
         using var factory = new WebHostFactory("Production", configureServices: services =>
             services.PostConfigure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, options =>
             {
+                var parameters = options.TokenValidationParameters;
                 switch (setting)
                 {
+                    case "IssuerValidator":
+                        parameters.IssuerValidator = (issuer, _, _) => issuer;
+                        break;
+                    case "IssuerValidatorUsingConfiguration":
+                        parameters.IssuerValidatorUsingConfiguration = (issuer, _, _, _) => issuer;
+                        break;
+                    case "AudienceValidator":
+                        parameters.AudienceValidator = (_, _, _) => true;
+                        break;
+                    case "LifetimeValidator":
+                        parameters.LifetimeValidator = (_, _, _, _) => true;
+                        break;
+                    case "SignatureValidator":
+                        parameters.SignatureValidator = (token, _) => new JsonWebToken(token);
+                        break;
+                    case "SignatureValidatorUsingConfiguration":
+                        parameters.SignatureValidatorUsingConfiguration = (token, _, _) => new JsonWebToken(token);
+                        break;
+                    case "IssuerSigningKey":
+                        parameters.IssuerSigningKey = new SymmetricSecurityKey(new byte[32]);
+                        break;
+                    case "IssuerSigningKeys":
+                        parameters.IssuerSigningKeys = [new SymmetricSecurityKey(new byte[32])];
+                        break;
+                    case "IssuerSigningKeyResolver":
+                        parameters.IssuerSigningKeyResolver = (_, _, _, _) => [];
+                        break;
+                    case "IssuerSigningKeyResolverUsingConfiguration":
+                        parameters.IssuerSigningKeyResolverUsingConfiguration = (_, _, _, _, _) => [];
+                        break;
                     case "ResponseType":
                         options.ResponseType = "id_token";
                         break;
