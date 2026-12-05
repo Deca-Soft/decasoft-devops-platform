@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json.schemastore.org/launchsettings.json",
+  "profiles": {
+    "https": {
+      "commandName": "Project",
+      "dotnetRunMessages": true,
+      "launchBrowser": false,
+      "applicationUrl": "https://localhost:7190",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "LocalOidc__TenantId": "11111111-2222-3333-4444-555555555555",
+        "LocalOidc__ClientId": "66666666-7777-8888-9999-aaaaaaaaaaaa"
+      }
+    }
+  }
+}

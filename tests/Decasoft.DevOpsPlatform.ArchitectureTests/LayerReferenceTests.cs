@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
 namespace Decasoft.DevOpsPlatform.ArchitectureTests;
@@ -62,6 +63,56 @@ public sealed class LayerReferenceTests
             Assert.IsFalse(
                 references.Any(name => name.EndsWith(".TestAuth", StringComparison.OrdinalIgnoreCase)),
                 $"{Path.GetFileName(project)} references a *.TestAuth assembly: the test sign-in handler stays in tests.");
+        }
+    }
+
+    [TestMethod]
+    public void NoProductionProjectReferencesAToolOrTestProject()
+    {
+        var root = RepositoryRoot();
+        var productionRoots = ProductionFolders.Select(folder => Path.Combine(root, folder) + Path.DirectorySeparatorChar).ToArray();
+        var productionProjects = ProductionFolders
+            .SelectMany(folder => Directory.EnumerateFiles(Path.Combine(root, folder), "*.csproj", SearchOption.AllDirectories))
+            .ToArray();
+        Assert.IsNotEmpty(productionProjects);
+
+        foreach (var project in productionProjects)
+        {
+            var referenced = XDocument.Load(project).Descendants("ProjectReference")
+                .Select(element => ((string?)element.Attribute("Include") ?? string.Empty).Replace('\\', Path.DirectorySeparatorChar))
+                .Select(include => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(project)!, include)));
+            foreach (var reference in referenced)
+            {
+                Assert.IsTrue(
+                    productionRoots.Any(productionRoot => reference.StartsWith(productionRoot, StringComparison.OrdinalIgnoreCase)),
+                    $"{Path.GetFileName(project)} references {Path.GetFileName(reference)} outside src/ and hosts/: tools and tests never ship with the app.");
+            }
+
+            var elements = XDocument.Load(project).Descendants()
+                .Where(element => element.Name.LocalName is "ProjectReference" or "PackageReference" or "Reference")
+                .ToArray();
+            var names = elements
+                .Select(element => ((string?)element.Attribute("Include") ?? string.Empty).Split(',')[0].Replace('\\', '/').Trim())
+                .Select(include => include[(include.LastIndexOf('/') + 1)..])
+                .Select(name => Regex.Replace(name, @"\.(csproj|dll)$", string.Empty, RegexOptions.IgnoreCase));
+            var hintPaths = elements
+                .SelectMany(element => element.Elements().Where(child => child.Name.LocalName == "HintPath"))
+                .Select(hint => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(project)!, hint.Value.Replace('\\', Path.DirectorySeparatorChar))));
+            foreach (var name in names)
+            {
+                Assert.IsFalse(
+                    name.StartsWith(Prefix + "Tools.", StringComparison.OrdinalIgnoreCase)
+                        || name.Contains("Tests", StringComparison.OrdinalIgnoreCase)
+                        || name.EndsWith(".TestAuth", StringComparison.OrdinalIgnoreCase),
+                    $"{Path.GetFileName(project)} references {name}: tools and tests never ship with the app.");
+            }
+
+            foreach (var hintPath in hintPaths)
+            {
+                Assert.IsTrue(
+                    productionRoots.Any(productionRoot => hintPath.StartsWith(productionRoot, StringComparison.OrdinalIgnoreCase)),
+                    $"{Path.GetFileName(project)} references {hintPath} outside src/ and hosts/: tools and tests never ship with the app.");
+            }
         }
     }
 

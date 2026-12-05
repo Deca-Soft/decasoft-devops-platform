@@ -1088,6 +1088,9 @@
       "decasoft.devopsplatform.testauth": {
         "type": "Project"
       },
+      "decasoft.devopsplatform.tools.localoidc": {
+        "type": "Project"
+      },
       "decasoft.devopsplatform.web.ui": {
         "type": "Project",
         "dependencies": {

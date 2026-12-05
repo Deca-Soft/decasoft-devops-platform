@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 
@@ -21,7 +22,9 @@ internal sealed class WebHostFactory(
     LocalEntra? localEntra = null,
     string? sqlConnectionString = null,
     TimeProvider? timeProvider = null,
-    IReadOnlyDictionary<string, string>? settings = null) : WebApplicationFactory<Program>
+    IReadOnlyDictionary<string, string>? settings = null,
+    ISignInAuthority? signInAuthority = null,
+    Action<IServiceCollection>? configureServices = null) : WebApplicationFactory<Program>
 {
     public const string TestingEnvironment = "Testing";
     public const string TenantId = "11111111-2222-3333-4444-555555555555";
@@ -38,6 +41,9 @@ internal sealed class WebHostFactory(
     {
         builder.UseEnvironment(environment);
         builder.UseStaticWebAssets();
+        // Microsoft.Identity.Web gives IdentityModel's static logger the loggers of the last host it configured; after that host
+        // is disposed, its Windows event log provider throws inside another test's sign-in.
+        builder.ConfigureLogging(logging => logging.ClearProviders());
         builder.UseSetting("ConnectionStrings:platformdb", sqlConnectionString ?? "Server=unused.invalid;Database=unused;Integrated Security=true");
         foreach (var (key, value) in settings ?? new Dictionary<string, string>())
         {
@@ -55,6 +61,7 @@ internal sealed class WebHostFactory(
             ["AzureAd:ClientCredentials:0:CertificateStorePath"] = "CurrentUser/My",
             ["AzureAd:ClientCredentials:0:CertificateDistinguishedName"] = "CN=DevopsApp-local-dev",
         };
+        signInAuthority?.EditAzureAd(azureAd);
         editAzureAd?.Invoke(azureAd);
         foreach (var (key, value) in azureAd)
         {
@@ -64,7 +71,15 @@ internal sealed class WebHostFactory(
         builder.ConfigureTestServices(services =>
         {
             RemoveInventorySyncJob(services);
-            services.PostConfigure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, UseStaticEntraMetadata);
+            if (signInAuthority is null)
+            {
+                services.PostConfigure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, UseStaticEntraMetadata);
+            }
+            else
+            {
+                signInAuthority.ConfigureServices(services);
+            }
+
             services.AddTransient<IStartupFilter, ClaimsEchoStartupFilter>();
 
             if (sqlConnectionString is null)
@@ -89,6 +104,8 @@ internal sealed class WebHostFactory(
             {
                 services.AddTransient<IStartupFilter, CookieSignInStartupFilter>();
             }
+
+            configureServices?.Invoke(services);
         });
     }
 
@@ -130,4 +147,11 @@ internal sealed class WebHostFactory(
             };
         }
     }
+}
+
+internal interface ISignInAuthority
+{
+    void EditAzureAd(IDictionary<string, string> azureAd);
+
+    void ConfigureServices(IServiceCollection services);
 }
