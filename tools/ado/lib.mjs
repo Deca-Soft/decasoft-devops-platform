@@ -42,9 +42,9 @@ export const COMMANDS = {
     positionals: ['id'],
   },
   'pr complete': {
-    usage: 'pr complete <id> [--message <text>]',
-    options: { message: { type: 'string' } },
-    required: [],
+    usage: 'pr complete <id> --commit <reviewed sha> [--target main] [--message <text>]',
+    options: { commit: { type: 'string' }, target: { type: 'string' }, message: { type: 'string' } },
+    required: ['commit'],
     positionals: ['id'],
   },
   'pipeline runs': {
@@ -232,14 +232,31 @@ export function buildUpdateDescriptionBody(description) {
   return { description };
 }
 
-export function buildCompletePrBody(pr, message) {
+export function parseCommitSha(value) {
+  if (typeof value !== 'string' || !/^[0-9a-fA-F]{40}$/.test(value)) {
+    throw new UsageError('--commit must be a full 40-character commit SHA.');
+  }
+  return value.toLowerCase();
+}
+
+export function completionRefusal(pr, { commitId, targetRefName }) {
   if (pr.status !== 'active') {
-    throw new UsageError(`Pull request ${pr.pullRequestId} is ${pr.status}, not active.`);
+    return `Pull request ${pr.pullRequestId} is ${pr.status}, not active.`;
   }
-  const commitId = pr.lastMergeSourceCommit?.commitId;
-  if (!commitId) {
-    throw new UsageError(`Pull request ${pr.pullRequestId} has no lastMergeSourceCommit.`);
+  if (pr.targetRefName !== targetRefName) {
+    return `Pull request ${pr.pullRequestId} targets ${pr.targetRefName}, not ${targetRefName}.`;
   }
+  const current = pr.lastMergeSourceCommit?.commitId;
+  if (typeof current !== 'string' || current.toLowerCase() !== commitId) {
+    return `Pull request ${pr.pullRequestId} is at ${current ?? 'no commit'}, not the reviewed ${commitId}.`;
+  }
+  if (pr.mergeStatus === 'conflicts') {
+    return `Pull request ${pr.pullRequestId} has merge conflicts.`;
+  }
+  return undefined;
+}
+
+export function buildCompletePrBody(commitId, message) {
   const completionOptions = { mergeStrategy: 'noFastForward', deleteSourceBranch: true };
   if (message !== undefined) {
     completionOptions.mergeCommitMessage = message;
@@ -288,12 +305,34 @@ export function policiesForBranch(configurations, repositoryId, refName) {
   });
 }
 
+function isBuildValidationFor(configuration, buildDefinitionId) {
+  return sameId(configuration?.type?.id, BUILD_VALIDATION_TYPE_ID) && configuration.settings?.buildDefinitionId === buildDefinitionId;
+}
+
+function hasOnlyScope(configuration, repositoryId, refName) {
+  const scopes = configuration.settings?.scope;
+  return Array.isArray(scopes) &&
+    scopes.length === 1 &&
+    sameId(scopes[0].repositoryId, repositoryId) &&
+    scopes[0].refName === refName &&
+    (scopes[0].matchKind ?? 'exact').toLowerCase() === 'exact';
+}
+
 export function findBuildValidationPolicies(configurations, { repositoryId, refName, buildDefinitionId }) {
-  return configurations.filter((c) =>
-    sameId(c?.type?.id, BUILD_VALIDATION_TYPE_ID) &&
-    c.settings?.buildDefinitionId === buildDefinitionId &&
-    Array.isArray(c.settings.scope) &&
-    c.settings.scope.some((s) => sameId(s.repositoryId, repositoryId) && s.refName === refName && (s.matchKind ?? 'exact').toLowerCase() === 'exact'));
+  return configurations.filter((c) => isBuildValidationFor(c, buildDefinitionId) && hasOnlyScope(c, repositoryId, refName));
+}
+
+export function findOverlappingBuildValidationPolicies(configurations, { repositoryId, refName, buildDefinitionId }) {
+  return policiesForBranch(configurations.filter((c) => isBuildValidationFor(c, buildDefinitionId)), repositoryId, refName)
+    .filter((c) => !hasOnlyScope(c, repositoryId, refName));
+}
+
+export function tokenFromAzOutput(stdout) {
+  const token = String(stdout).trim();
+  if (!/^[A-Za-z0-9._-]+$/.test(token)) {
+    throw new Error('az returned no usable access token.');
+  }
+  return token;
 }
 
 export function summarisePullRequest(organization, pr) {

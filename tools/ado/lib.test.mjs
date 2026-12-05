@@ -9,10 +9,13 @@ import {
   buildBuildValidationPolicy,
   buildCompletePrBody,
   buildCreatePrBody,
+  completionRefusal,
   findBuildValidationPolicies,
+  findOverlappingBuildValidationPolicies,
   httpErrorMessage,
   normaliseDescription,
   parseCommandLine,
+  parseCommitSha,
   parsePathFilter,
   parsePositiveInt,
   parsePrStatus,
@@ -29,6 +32,7 @@ import {
 
 const REPO_ID = '0cb23e0e-1ac4-4db9-9cbe-55469d6f7a9d';
 const OTHER_REPO_ID = '11111111-2222-3333-4444-555555555555';
+const SHA = 'a'.repeat(40);
 const config = {
   organization: 'org',
   project: 'proj',
@@ -189,19 +193,31 @@ describe('request bodies', () => {
     assert.throws(() => buildCreatePrBody({ source: 'main', target: 'refs/heads/main', title: 'T', description: 'D' }), UsageError);
   });
 
-  it('completes with the last merge source commit, no fast forward and source branch deletion', () => {
-    const pr = { pullRequestId: 15, status: 'active', lastMergeSourceCommit: { commitId: 'abc' } };
-    assert.deepEqual(buildCompletePrBody(pr, 'Merge PR 15'), {
+  it('completes at the given commit with no fast forward and source branch deletion', () => {
+    assert.deepEqual(buildCompletePrBody(SHA, 'Merge PR 15'), {
       status: 'completed',
-      lastMergeSourceCommit: { commitId: 'abc' },
+      lastMergeSourceCommit: { commitId: SHA },
       completionOptions: { mergeStrategy: 'noFastForward', deleteSourceBranch: true, mergeCommitMessage: 'Merge PR 15' },
     });
-    assert.equal('mergeCommitMessage' in buildCompletePrBody(pr, undefined).completionOptions, false);
+    assert.equal('mergeCommitMessage' in buildCompletePrBody(SHA, undefined).completionOptions, false);
   });
 
-  it('refuses to complete a pull request that is not active or has no source commit', () => {
-    assert.throws(() => buildCompletePrBody({ pullRequestId: 1, status: 'completed', lastMergeSourceCommit: { commitId: 'a' } }), /completed/);
-    assert.throws(() => buildCompletePrBody({ pullRequestId: 1, status: 'active' }), /lastMergeSourceCommit/);
+  it('accepts only a full commit SHA and lower-cases it', () => {
+    assert.equal(parseCommitSha(SHA.toUpperCase()), SHA);
+    for (const bad of [undefined, 'abc', `${SHA}0`, 'g'.repeat(40)]) {
+      assert.throws(() => parseCommitSha(bad), UsageError, String(bad));
+    }
+  });
+
+  it('allows completion only for an active PR on the expected target at the reviewed commit without conflicts', () => {
+    const expected = { commitId: SHA, targetRefName: 'refs/heads/main' };
+    const pr = { pullRequestId: 1, status: 'active', mergeStatus: 'succeeded', targetRefName: 'refs/heads/main', lastMergeSourceCommit: { commitId: SHA.toUpperCase() } };
+    assert.equal(completionRefusal(pr, expected), undefined);
+    assert.match(completionRefusal({ ...pr, status: 'completed' }, expected), /completed/);
+    assert.match(completionRefusal({ ...pr, targetRefName: 'refs/heads/dev' }, expected), /refs\/heads\/dev/);
+    assert.match(completionRefusal({ ...pr, lastMergeSourceCommit: { commitId: 'b'.repeat(40) } }, expected), /reviewed/);
+    assert.match(completionRefusal({ ...pr, lastMergeSourceCommit: undefined }, expected), /no commit/);
+    assert.match(completionRefusal({ ...pr, mergeStatus: 'conflicts' }, expected), /conflicts/);
   });
 
   it('builds a blocking build-validation policy scoped to one branch', () => {
@@ -239,6 +255,14 @@ describe('policy matching', () => {
     const otherPipeline = buildValidation(7, { buildDefinitionId: 9 });
     const found = findBuildValidationPolicies([projectWide, otherRepo, otherBranch, prefix, exact, otherPipeline], { repositoryId: REPO_ID, refName: 'refs/heads/main', buildDefinitionId: 8 });
     assert.deepEqual(found.map((c) => c.id), [5]);
+  });
+
+  it('flags build-validation policies for the pipeline that also cover other repositories or branches', () => {
+    const multiScope = buildValidation(8);
+    multiScope.settings.scope.push({ repositoryId: REPO_ID, refName: 'refs/heads/dev', matchKind: 'Exact' });
+    const allRepos = buildValidation(9, { repositoryId: null });
+    const found = findOverlappingBuildValidationPolicies([projectWide, otherRepo, otherBranch, prefix, exact, multiScope, allRepos], { repositoryId: REPO_ID, refName: 'refs/heads/main', buildDefinitionId: 8 });
+    assert.deepEqual(found.map((c) => c.id), [4, 8, 9]);
   });
 });
 
