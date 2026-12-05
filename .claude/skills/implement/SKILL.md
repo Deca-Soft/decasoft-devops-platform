@@ -15,7 +15,7 @@ $ARGUMENTS
 
 ## Before any edit
 
-1. Start from a Jira DOP ticket (create it first if there is none). If the argument is a path, read it. If
+1. Start from a Jira DOP ticket (create it first if there is none, with `ticket-writing`). If the argument is a path, read it. If
    what to build is still open (no agreed plan, competing options), stop and ask Sebs rather than choosing.
 2. Read `CLAUDE.md`: invariants, implementer rules, git rules and traps.
 3. Cut the branch from a freshly fetched `main` in a worktree of its own, so other work in the main

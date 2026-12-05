@@ -57,7 +57,7 @@ If round 1 is clean, stop here: the change is ready to commit.
 Every Medium-or-worse finding is proven first: a failing test, and a fresh agent confirms the problem
 exists. A finding that cannot be proven is reported as such, not fixed. Proven findings go by message to
 the implementer that wrote the change (a new **implementer** only when that one is gone); it fixes or
-refuses with a reason. LOW findings go to a Jira ticket instead, except a comment or doc the change made
+refuses with a reason. LOW findings go to a Jira ticket (written with `ticket-writing`) instead, except a comment or doc the change made
 false, which is fixed at once.
 
 Then the next round: a new **code-reviewer** (or **fix-checker** when only the fixes need reading) over

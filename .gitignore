@@ -12,6 +12,7 @@ node_modules/
 # Claude Code local state
 .claude/*.lock
 .claude/settings.local.json
+/.claude/reviews/
 
 # Large demo videos stay out of git (regenerated from docs/demo/tools)
 docs/demo/*.mp4
