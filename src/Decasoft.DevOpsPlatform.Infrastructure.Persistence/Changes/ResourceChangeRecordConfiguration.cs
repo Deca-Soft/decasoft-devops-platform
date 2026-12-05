@@ -26,8 +26,8 @@ internal sealed class ResourceChangeRecordConfiguration : IEntityTypeConfigurati
             .IsUnique()
             .HasDatabaseName("UX_ResourceChangeRecords_EventSource_EventId");
 
-        // Lists of recent changes per resource (newest first, Id last for a unique order).
-        builder.HasIndex(r => new { r.ResourceUri, r.OccurredAtUtc, r.Id })
-            .HasDatabaseName("IX_ResourceChangeRecords_ResourceUri_OccurredAtUtc");
+        // No index on ResourceUri yet: nvarchar(2048) is over the 1700-byte nonclustered key limit
+        // (https://learn.microsoft.com/sql/sql-server/maximum-capacity-specifications-for-sql-server).
+        // When a "changes per resource" grid exists, index a persisted hash column of the URI instead.
     }
 }
