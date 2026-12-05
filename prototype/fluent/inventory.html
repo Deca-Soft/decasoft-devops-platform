@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Inventory · Decasoft Agentic DevOps Platform</title>
+<link rel="stylesheet" href="assets/styles.css">
+<script src="assets/data.js"></script>
+<script src="assets/app.js"></script>
+</head>
+<body>
+<!--
+  Page: Inventory explorer (subscription → resource group → resource; drift, orphans, lifecycle)
+  Components: MainLayout, AppHeader, NavMenu, AppFooter, InventorySummary, InventoryTree, TreeNode,
+              ResourceDetail, ResourceGroupDetail, TagList, ConnectionList, DriftPanel, OrphanPanel,
+              ExpiringEnvironments, OrphanedResources
+-->
+<div class="shell" data-component="MainLayout">
+  <header id="app-header" data-component="AppHeader"></header>
+  <div class="shell-body">
+    <nav id="app-nav" data-component="NavMenu"></nav>
+    <main class="page" id="main">
+      <div class="page-head" data-component="PageHeader">
+        <div><h1>Inventory</h1><div class="sub">Read from Azure Resource Graph across both subscriptions · last scan Dec 4, 06:00 UTC</div></div>
+      </div>
+      <div class="grid-auto" id="summary" data-component="InventorySummary" style="margin-bottom:16px"></div>
+      <div class="cols">
+        <section class="card col-list" data-component="InventoryTree" style="max-width:360px" aria-label="Inventory tree">
+          <div class="card-h" style="display:block">
+            <h2>Subscriptions</h2>
+            <label for="tree-filter" class="visually-hidden">Filter resources</label>
+            <input id="tree-filter" class="input" style="margin-top:8px" placeholder="Filter by name, e.g. billing-prod">
+          </div>
+          <div class="card-b" style="padding:8px"><ul class="tree" id="tree" role="tree" aria-label="Subscriptions, resource groups and resources"></ul></div>
+        </section>
+        <div class="col-main stack" id="detail" aria-live="polite"></div>
+      </div>
+
+      <section class="card" id="lifecycle" data-component="ExpiringEnvironments" style="margin-top:16px">
+        <div class="card-h"><h2>Expiring environments</h2><span class="meta">From the mandatory <code>expires</code> tag · next 30 days</span></div>
+        <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Environment</th><th>Resource group</th><th>Owner</th><th>Expires</th><th>Actions</th></tr></thead><tbody id="expiring"></tbody></table></div>
+      </section>
+
+      <section class="card" id="orphans" data-component="OrphanedResources" style="margin-top:16px">
+        <div class="card-h"><h2>Orphaned resources</h2><span class="meta">No <code>owner</code> tag · flagged by Azure Policy</span></div>
+        <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Resource</th><th>Resource group</th><th>Type</th><th>State</th><th>Actions</th></tr></thead><tbody id="orphan-rows"></tbody></table></div>
+      </section>
+    </main>
+  </div>
+  <footer id="app-footer" data-component="AppFooter"></footer>
+</div>
+
+<script>
+(function () {
+  var A = window.App, esc = A.esc;
+  var V = { sel: null, selKind: 'res', open: {}, filter: '', ownerFor: {} };
+
+  function rgList() {
+    var s = A.state, out = [];
+    s.environments.forEach(function (e) { if (!e.deleted) out.push({ name: e.resourceGroup, subscriptionId: e.subscriptionId, env: e }); });
+    s.resourceGroups.forEach(function (g) { out.push({ name: g.name, subscriptionId: g.subscriptionId, env: null, note: g.note }); });
+    return out;
+  }
+  function resIn(rg) { return A.state.resources.filter(function (r) { return r.resourceGroup === rg; }); }
+  function flags(r) {
+    var f = '';
+    if (r.drift && r.drift.status === 'Open') f += '<span class="badge b-danger" title="Changed outside platform">Drift</span>';
+    if (r.drift && r.drift.status === 'RequestOpen') f += '<span class="badge b-info">Drift · request open</span>';
+    if (!r.tags.owner) f += '<span class="badge b-warn">No owner</span>';
+    if (r.lock) f += '<span class="lock" title="' + esc(r.lock) + ' lock">' + A.icon('lock', 12) + '</span>';
+    return f;
+  }
+
+  function renderSummary() {
+    var s = A.state;
+    var drift = s.resources.filter(function (r) { return r.drift; }).length;
+    var orphans = s.resources.filter(function (r) { return !r.tags.owner; }).length;
+    var exp = s.environments.filter(function (e) { var d = A.daysUntil(e.expiresAt); return !e.deleted && d !== null && d <= 30; }).length;
+    A.$('#summary').innerHTML = [
+      [ s.resources.length, 'Resources in ' + rgList().length + ' resource groups', '' ],
+      [ drift, 'Changed outside platform', drift ? 'danger-text' : '' ],
+      [ orphans, 'Orphaned (no owner tag)', orphans ? 'warn-text' : '' ],
+      [ exp, 'Environments expiring in 30 days', exp ? 'warn-text' : '' ]
+    ].map(function (x) { return '<div class="card stat"><div class="v ' + x[2] + '">' + x[0] + '</div><div class="l">' + esc(x[1]) + '</div></div>'; }).join('');
+  }
+
+  function renderTree() {
+    var q = V.filter.toLowerCase();
+    A.$('#tree').innerHTML = A.state.subscriptions.map(function (sub) {
+      var groups = rgList().filter(function (g) { return g.subscriptionId === sub.id; });
+      var subOpen = V.open[sub.id] !== false;
+      var inner = groups.map(function (g) {
+        var rs = resIn(g.name).filter(function (r) { return !q || r.name.toLowerCase().indexOf(q) >= 0 || g.name.toLowerCase().indexOf(q) >= 0; });
+        if (q && !rs.length && g.name.toLowerCase().indexOf(q) < 0) return '';
+        var open = q ? true : !!V.open[g.name];
+        var hasDrift = rs.some(function (r) { return r.drift && r.drift.status === 'Open'; }), hasOrphan = rs.some(function (r) { return !r.tags.owner; });
+        return '<li role="treeitem" aria-expanded="' + open + '"><button type="button" class="tree-node" data-component="TreeNode" data-rg="' + esc(g.name) + '" aria-expanded="' + open + '" aria-current="' + (V.selKind === 'rg' && V.sel === g.name) + '">' +
+          '<span class="twist">' + A.icon('chev', 14) + '</span><span class="grow"><code>' + esc(g.name) + '</code></span>' +
+          (g.env && g.env.isProduction ? '<span class="badge b-prod">PROD</span>' : '') + (g.env && g.env.locks.length ? '<span class="lock" title="Resource locks">' + A.icon('lock', 12) + '</span>' : '') +
+          (hasDrift ? '<span class="dot d-danger" title="Drift"></span>' : '') + (hasOrphan ? '<span class="dot d-warn" title="Orphaned resources"></span>' : '') + '</button>' +
+          (open ? '<ul role="group">' + rs.map(function (r) {
+            return '<li role="treeitem"><button type="button" class="tree-node" data-component="TreeNode" data-res="' + esc(r.id) + '" aria-current="' + (V.selKind === 'res' && V.sel === r.id) + '"><span class="twist"></span><span class="grow" title="' + esc(r.name) + '">' + esc(r.name) + '</span>' + flags(r) + '</button></li>';
+          }).join('') + '</ul>' : '') + '</li>';
+      }).join('');
+      return '<li role="treeitem" aria-expanded="' + subOpen + '"><button type="button" class="tree-node" data-sub="' + esc(sub.id) + '" aria-expanded="' + subOpen + '"><span class="twist">' + A.icon('chev', 14) + '</span><span class="grow strong">' + esc(sub.name) + '</span><span class="small muted">' + esc(sub.shortId) + '</span></button>' +
+        (subOpen ? '<ul role="group">' + inner + '</ul>' : '') + '</li>';
+    }).join('');
+  }
+
+  function connectionList(r) {
+    var out = (r.connections || []).map(function (c) { return [ 'to', c ]; });
+    A.state.resources.forEach(function (o) { (o.connections || []).forEach(function (c) { if (c.to === r.id) out.push([ 'from', { to: o.id, kind: c.kind } ]); }); });
+    if (!out.length) return '<div class="small muted">No connections found.</div>';
+    return '<ul class="plan-list" data-component="ConnectionList">' + out.map(function (x) {
+      var o = A.resource(x[1].to);
+      return '<li><span class="k">' + (x[0] === 'to' ? 'Uses →' : '← Used by') + '</span><span><button type="button" class="btn-link" data-res="' + esc(x[1].to) + '">' + esc(o ? o.name : x[1].to) + '</button> <span class="muted">· ' + esc(x[1].kind) + '</span></span></li>';
+    }).join('') + '</ul>';
+  }
+
+  function renderResource(r) {
+    var e = A.env(r.environmentId), sub = A.state.subscriptions.filter(function (s) { return s.id === (e ? e.subscriptionId : 'sub-nonprod'); })[0];
+    var h = '<section class="card' + (e && e.isProduction ? ' prod' : '') + '" data-component="ResourceDetail"><div class="card-h"><div style="min-width:0"><div class="small muted">' + esc(r.type) + (e ? ' · ' + esc(A.project(e.projectId).name) : '') + '</div>' +
+      '<h2 style="font-size:18px" class="break">' + esc(r.name) + ' ' + (e ? A.ui.envBadge(e) : '<span class="badge b-outline">no project</span>') + '</h2></div>' +
+      (r.lock ? '<span class="lock">' + A.icon('lock', 14) + esc(r.lock) + ' lock</span>' : '') + '</div><div class="card-b stack">' +
+      '<dl class="kv"><div><dt>Resource group</dt><dd><code>' + esc(r.resourceGroup) + '</code></dd></div><div><dt>Subscription</dt><dd>' + esc(sub.name) + '</dd></div>' +
+      '<div><dt>SKU / plan</dt><dd>' + esc(r.sku) + '</dd></div><div><dt>Configuration</dt><dd>' + esc(r.config) + '</dd></div>' +
+      '<div><dt>Managed by</dt><dd>' + (r.managedBy === 'platform' ? 'Platform template' : '<span class="warn-text">Created in the portal</span> <span class="muted">(not in a template yet)</span>') + '</dd></div>' +
+      '<div><dt>Region</dt><dd>' + esc(e ? e.region : 'East US 2') + '</dd></div></dl>' +
+      '<div data-component="TagList"><div class="small strong text-2" style="margin-bottom:6px">Tags</div><div class="chips">' +
+      [ 'owner', 'cost-center', 'expires', 'environment' ].map(function (k) {
+        var v = r.tags[k];
+        if (!v && k === 'expires' && e && e.isProduction) return '';
+        return v ? '<span class="tag">' + esc(k) + ': ' + esc(v) + '</span>' : '<span class="tag missing">' + esc(k) + ': missing</span>';
+      }).join('') + '</div></div>';
+    if (r.settings) h += '<div><div class="small strong text-2" style="margin-bottom:6px">App settings (non-secret)</div><div class="tbl-wrap"><table class="tbl"><tbody>' + Object.keys(r.settings).map(function (k) {
+      var drifted = r.drift && r.drift.changes.some(function (c) { return c.property === 'App setting ' + k; });
+      return '<tr' + (drifted ? ' class="row-danger"' : '') + '><td><code>' + esc(k) + '</code></td><td>' + esc(r.settings[k]) + (drifted ? ' <strong>· changed outside platform</strong>' : '') + '</td></tr>';
+    }).join('') + '</tbody></table></div></div>';
+    h += '<div><div class="small strong text-2" style="margin-bottom:6px">Connections</div>' + connectionList(r) + '</div></div></section>';
+
+    if (r.drift) {
+      var d = r.drift;
+      if (d.status === 'Open') {
+        h += '<section class="card prod" data-component="DriftPanel"><div class="card-h"><h2 class="danger-text">' + A.icon('alert') + ' Changed outside platform</h2><span class="meta">Detected ' + A.fmtDateTime(d.detectedAt) + ' · ' + esc(d.detectedBy) + '</span></div><div class="card-b stack">' +
+          '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Property</th><th>Template (' + esc(d.template) + ')</th><th>Actual in Azure</th></tr></thead><tbody>' +
+          d.changes.map(function (c) { return '<tr><td>' + esc(c.property) + '</td><td><code>' + esc(c.templateValue) + '</code></td><td><code class="danger-text">' + esc(c.actualValue) + '</code></td></tr>'; }).join('') + '</tbody></table></div>' +
+          '<div class="small">Changed by <strong>' + esc(A.user(d.changedBy).name) + '</strong> on ' + A.fmtDateTime(d.changedAt) + ' · ' + esc(d.via) +
+          (d.breakGlassId ? ' · <a href="history.html?text=' + esc(d.breakGlassId) + '" data-hist="' + esc(d.breakGlassId) + '">see ' + esc(d.breakGlassId) + ' in history</a>' : '') + '</div>' +
+          '<div class="callout callout-info">' + A.icon('info') + '<div>Both options create a request with its own approval. Production: the extra approver applies' + (A.me().id === 'u-srojo' ? '; since you would be the requester, Lucía Gómez and Nicolás Vega approve.' : '.') + '</div></div>' +
+          '<div class="row"><button type="button" class="btn btn-primary" data-drift="adopt">Adopt into template</button><button type="button" class="btn btn-danger" data-drift="revert">Revert to template</button></div></div></section>';
+      } else {
+        var rq = A.request(d.requestId);
+        h += '<section class="card" data-component="DriftPanel"><div class="card-b"><div class="callout callout-info">' + A.icon('info') + '<div><strong>Drift handled in ' + esc(d.requestId) + '</strong> (' + esc(rq ? A.STATUS[rq.status][0] : '') + '). The flag clears when that request is verified. <a href="approval-inbox.html?id=' + esc(d.requestId) + '">Open request</a></div></div></div></section>';
+      }
+    }
+    if (!r.tags.owner) {
+      h += '<section class="card" data-component="OrphanPanel"><div class="card-b stack-sm"><div class="callout callout-warn">' + A.icon('alert') + '<div><strong>Orphaned:</strong> no owner tag. Assign an owner (pre-approved tag change) or request its deletion (needs approval).</div></div>' +
+        orphanActions(r) + '</div></section>';
+    }
+    return h;
+  }
+  function orphanActions(r) {
+    return '<div class="row"><label class="visually-hidden" for="owner-' + esc(r.id) + '">Owner for ' + esc(r.name) + '</label><select class="select" style="width:auto" id="owner-' + esc(r.id) + '" data-owner-sel="' + esc(r.id) + '">' +
+      A.state.users.filter(function (u) { return !u.system; }).map(function (u) { return '<option value="' + u.upn + '">' + esc(u.name) + '</option>'; }).join('') + '</select>' +
+      '<button type="button" class="btn btn-sm" data-assign="' + esc(r.id) + '">Assign owner</button><button type="button" class="btn btn-sm btn-danger" data-delres="' + esc(r.id) + '">Request deletion</button></div>';
+  }
+
+  function renderRg(name) {
+    var g = rgList().filter(function (x) { return x.name === name; })[0]; if (!g) return '';
+    var e = g.env, rs = resIn(name);
+    var h = '<section class="card' + (e && e.isProduction ? ' prod' : '') + '" data-component="ResourceGroupDetail"><div class="card-h"><div><div class="small muted">Resource group' + (e ? ' · ' + esc(A.project(e.projectId).name) + ' · ' + esc(e.name) : '') + '</div><h2 style="font-size:18px"><code>' + esc(name) + '</code> ' + (e ? A.ui.envBadge(e) : '') + '</h2></div></div><div class="card-b stack">';
+    if (e) {
+      var d = A.daysUntil(e.expiresAt);
+      h += '<dl class="kv"><div><dt>Owner</dt><dd>' + esc(A.user(e.ownerId).name) + '</dd></div><div><dt>Region</dt><dd>' + esc(e.region) + '</dd></div><div><dt>Expires</dt><dd>' + (e.expiresAt ? A.fmtDate(e.expiresAt) + (d <= 14 ? ' <span class="age-old">in ' + d + ' days</span>' : '') : 'Never (production)') + '</dd></div>' +
+        '<div><dt>Resources</dt><dd>' + rs.length + '</dd></div></dl>';
+      if (e.locks.length) h += '<div class="callout callout-danger">' + A.icon('lock') + '<div><strong>Resource locks:</strong> ' + e.locks.map(function (l) { return esc(l.name) + ' (' + esc(l.level) + ' on ' + esc(l.scope) + ')'; }).join(', ') + '. Deletes and replacements must remove a lock first, which the reviewer flags.</div></div>';
+      h += '<div class="row"><a class="btn btn-sm" href="compare.html?project=' + esc(e.projectId) + '">Compare environments</a><a class="btn btn-sm" href="history.html?project=' + esc(e.projectId) + '">History</a></div>';
+    } else h += '<div class="callout callout-warn">' + A.icon('alert') + '<div>' + esc(g.note) + '. Resources here have no project and some have no owner.</div></div>';
+    h += '<ul class="plan-list">' + rs.map(function (r) { return '<li><span class="k">' + esc(r.type.split(' ')[0]) + '</span><span><button type="button" class="btn-link" data-res="' + esc(r.id) + '">' + esc(r.name) + '</button> ' + flags(r) + '</span></li>'; }).join('') + '</ul></div></section>';
+    return h;
+  }
+
+  function renderLifecycle() {
+    var envs = A.state.environments.filter(function (e) { var d = A.daysUntil(e.expiresAt); return !e.deleted && d !== null && d <= 30; }).sort(function (a, b) { return Date.parse(a.expiresAt) - Date.parse(b.expiresAt); });
+    A.$('#expiring').innerHTML = envs.length ? envs.map(function (e) {
+      var d = A.daysUntil(e.expiresAt), pending = A.state.requests.filter(function (r) { return r.type === 'EnvironmentDelete' && r.links && r.links.environmentId === e.id && r.status !== 'Rejected'; })[0];
+      return '<tr><td>' + esc(A.project(e.projectId).name) + ' · ' + esc(e.name) + '</td><td><code>' + esc(e.resourceGroup) + '</code></td><td>' + esc(A.user(e.ownerId).name) + '</td>' +
+        '<td class="nowrap"><span class="' + (d <= 7 ? 'age-old' : '') + '">Expires in ' + d + ' days</span><div class="small muted">' + A.fmtDate(e.expiresAt) + '</div></td>' +
+        '<td>' + (pending ? '<a href="approval-inbox.html?id=' + esc(pending.id) + '">' + esc(pending.id) + '</a> deletion ' + esc(A.STATUS[pending.status][0].toLowerCase()) :
+        '<div class="row"><button type="button" class="btn btn-sm" data-extend="' + esc(e.id) + '">Extend 30 days</button><button type="button" class="btn btn-sm btn-danger" data-delenv="' + esc(e.id) + '">Delete</button></div>') + '</td></tr>';
+    }).join('') : '<tr><td colspan="5" class="empty">Nothing expires in the next 30 days.</td></tr>';
+    var orph = A.state.resources.filter(function (r) { return !r.tags.owner; });
+    A.$('#orphan-rows').innerHTML = orph.length ? orph.map(function (r) {
+      return '<tr><td><button type="button" class="btn-link" data-res="' + esc(r.id) + '">' + esc(r.name) + '</button></td><td><code>' + esc(r.resourceGroup) + '</code></td><td>' + esc(r.type) + '</td><td>' + esc(r.config) + '</td><td>' + orphanActions(r) + '</td></tr>';
+    }).join('') : '<tr><td colspan="5" class="empty">No orphaned resources.</td></tr>';
+  }
+
+  function renderDetail() {
+    var el = A.$('#detail');
+    if (V.selKind === 'rg') el.innerHTML = renderRg(V.sel);
+    else { var r = A.resource(V.sel); el.innerHTML = r ? renderResource(r) : '<div class="placeholder-box">Select a resource in the tree.</div>'; }
+  }
+  function render() { renderSummary(); renderTree(); renderDetail(); renderLifecycle(); }
+  function select(kind, id) {
+    V.selKind = kind; V.sel = id;
+    if (kind === 'res') { var r = A.resource(id); if (r) V.open[r.resourceGroup] = true; }
+    else V.open[id] = true;
+    renderTree(); renderDetail();
+  }
+  function createAndSubmit(req, msg) {
+    var nr = A.addRequest(req);
+    var who = A.submit(nr);
+    A.toast({ title: nr.id + ' created', body: msg + ' Approval: ' + who.map(function (u) { return A.user(u).name; }).join(' and ') + '.', href: 'approval-inbox.html?id=' + nr.id, action: 'Open request' });
+    A.refreshShell();
+    return nr;
+  }
+
+  A.mount({
+    page: 'inventory',
+    render: function () {
+      var rq = A.qs('resource'), envQ = A.qs('env');
+      if (rq && A.resource(rq)) select('res', rq);
+      else if (envQ && A.env(envQ)) select('rg', A.env(envQ).resourceGroup);
+      else { var d = A.state.resources.filter(function (r) { return r.drift; })[0] || A.state.resources[0]; select('res', d.id); }
+      render();
+      var main = A.$('#main');
+      A.$('#tree-filter').addEventListener('input', function (e) { V.filter = e.target.value; renderTree(); });
+      A.on(main, 'click', '[data-sub]', function (e, b) { var id = b.getAttribute('data-sub'); V.open[id] = V.open[id] === false; renderTree(); });
+      A.on(main, 'click', '[data-rg]', function (e, b) {
+        var n = b.getAttribute('data-rg');
+        if (V.selKind === 'rg' && V.sel === n) { V.open[n] = !V.open[n]; renderTree(); } else select('rg', n);
+      });
+      A.on(main, 'click', '[data-res]', function (e, b) { select('res', b.getAttribute('data-res')); A.$('#detail').scrollIntoView({ block: 'nearest' }); });
+      A.on(main, 'click', '[data-drift]', function (e, b) {
+        var r = A.resource(V.sel), mode = b.getAttribute('data-drift');
+        var nr = createAndSubmit(A.build.drift(r, mode), mode === 'adopt' ? 'Adopt the portal change into the template.' : 'Revert Azure to the template.');
+        A.addEvent({ type: 'Comment', projectId: nr.projectId, requestId: nr.id, summary: 'Created from the drift flag on ' + r.name, related: r.drift.eventIds });
+        r.drift.status = 'RequestOpen'; r.drift.requestId = nr.id;
+        A.save(); render();
+      });
+      A.on(main, 'click', '[data-assign]', function (e, b) {
+        var id = b.getAttribute('data-assign'), r = A.resource(id), sel = main.querySelector('[data-owner-sel="' + id + '"]');
+        r.tags.owner = sel.value; A.tick(2);
+        A.addEvent({ type: 'TagUpdated', resourceId: r.id, summary: 'Owner tag set to ' + sel.value + ' on ' + r.name + ' (pre-approved standard change)' });
+        A.save(); A.toast({ title: 'Owner assigned', body: r.name + ' · owner: ' + sel.value }); render();
+      });
+      A.on(main, 'click', '[data-delres]', function (e, b) {
+        var r = A.resource(b.getAttribute('data-delres'));
+        createAndSubmit(A.build.deleteResource(r), 'Delete ' + r.name + '.'); A.save(); render();
+      });
+      A.on(main, 'click', '[data-extend]', function (e, b) {
+        var en = A.env(b.getAttribute('data-extend'));
+        var d = new Date(Date.parse(en.expiresAt + 'T00:00:00Z') + 30 * 86400000).toISOString().slice(0, 10);
+        A.tick(2);
+        A.addEvent({ type: 'EnvironmentExtended', projectId: en.projectId, environmentId: en.id, summary: en.resourceGroup + ' expiry extended ' + en.expiresAt + ' → ' + d + ' (expires tag, pre-approved standard change)' });
+        en.expiresAt = d; A.resourcesOf(en.id).forEach(function (r) { if (r.tags.expires) r.tags.expires = d; });
+        A.save(); A.toast({ title: 'Expiry extended', body: en.resourceGroup + ' now expires ' + A.fmtDate(d) + '.' }); A.refreshShell(); render();
+      });
+      A.on(main, 'click', '[data-delenv]', function (e, b) {
+        var en = A.env(b.getAttribute('data-delenv'));
+        A.modal({ title: 'Request deletion of ' + en.resourceGroup + '?', body: '<p>This creates a request to delete ' + A.resourcesOf(en.id).length + ' resources. It needs approval and is recorded in the history.</p>',
+          actions: [ { label: 'Cancel' }, { label: 'Create deletion request', cls: 'btn-danger', onClick: function () { createAndSubmit(A.build.deleteEnvironment(en), 'Delete ' + en.resourceGroup + '.'); A.save(); render(); } } ] });
+      });
+      if (location.hash === '#lifecycle' || location.hash === '#orphans') { var t = A.$(location.hash); if (t) t.scrollIntoView(); }
+    }
+  });
+})();
+</script>
+<link rel="stylesheet" href="tour/tour.css">
+<script src="tour/tour.js"></script>
+</body>
+</html>

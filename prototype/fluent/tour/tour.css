@@ -1,0 +1,37 @@
+/* Guided demo tour: overlay, highlight ring, card and launcher. Self-contained colors so it reads on light and dark. */
+.tour-root { position: fixed; inset: 0; z-index: 2147483640; pointer-events: none; }
+.tour-dim { position: fixed; inset: 0; background: rgba(0, 0, 0, .18); }
+.tour-root.is-card .tour-dim { background: rgba(8, 11, 16, .82); }
+.tour-ring { position: fixed; border: 4px solid #F5B427; border-radius: 12px;
+  box-shadow: 0 0 0 6px rgba(245, 180, 39, .28), 0 0 30px rgba(245, 180, 39, .55);
+  transition: left .35s ease, top .35s ease, width .35s ease, height .35s ease; }
+.tour-root.is-card .tour-ring { display: none !important; }
+.tour-card { position: fixed; pointer-events: auto; width: min(460px, calc(100vw - 40px)); padding: 18px 20px 16px 20px;
+  border-radius: 14px; background: rgba(12, 15, 21, .97); color: #EEF1F6; border: 1px solid rgba(255, 255, 255, .14);
+  border-left: 6px solid #F5B427; box-shadow: 0 18px 50px rgba(0, 0, 0, .5);
+  font-family: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif; transition: left .3s ease, top .3s ease; }
+.tour-root.is-card .tour-card { width: min(640px, calc(100vw - 40px)); left: 50% !important; top: 50% !important; transform: translate(-50%, -50%); padding: 28px 30px 22px; }
+.tour-kicker { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: #F5B427; font-weight: 700; margin-bottom: 6px; }
+.tour-kicker span { color: #9FB4D6; letter-spacing: .06em; }
+.tour-card h3 { margin: 0; font-size: 22px; line-height: 1.25; font-weight: 700; color: #fff; }
+.tour-root.is-card .tour-card h3 { font-size: 32px; margin-bottom: 10px; }
+.tour-card p { margin: 0; font-size: 17px; line-height: 1.55; color: #D3D9E4; }
+.tour-ctrl { display: flex; align-items: center; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+.tour-sp { flex: 1; }
+.tour-btn { font: inherit; font-size: 14px; font-weight: 600; min-height: 36px; padding: 0 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, .22); background: transparent; color: #EEF1F6; }
+.tour-btn:hover { background: rgba(255, 255, 255, .08); }
+.tour-btn:focus-visible, .tour-launch:focus-visible { outline: 2px solid #F5B427; outline-offset: 2px; }
+.tour-pri { background: #F5B427; border-color: #F5B427; color: #12161F; }
+.tour-pri:hover { background: #FFC94D; }
+.tour-auto { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #C9D1DE; cursor: pointer; }
+.tour-pulse { animation: tour-pulse 1.2s ease-in-out infinite; border-color: #F5B427; }
+@keyframes tour-pulse { 50% { box-shadow: 0 0 0 6px rgba(245, 180, 39, .35); } }
+.tour-launch { position: fixed; right: 20px; bottom: 56px; z-index: 2147483639; font: 600 15px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  padding: 12px 18px; border-radius: 999px; border: 0; cursor: pointer; background: #F5B427; color: #12161F;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .35); }
+.tour-launch span { font-weight: 500; opacity: .75; margin-left: 4px; }
+@media (prefers-reduced-motion: reduce) { .tour-ring, .tour-card { transition: none; } .tour-pulse { animation: none; } }
+
+/* Second launcher, stacked above the first one */
+.tour-launch.second { bottom: 112px; }

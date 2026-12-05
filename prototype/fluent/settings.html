@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Settings · Decasoft Agentic DevOps Platform</title>
+<link rel="stylesheet" href="assets/styles.css">
+<script src="assets/data.js"></script>
+<script src="assets/app.js"></script>
+</head>
+<body>
+<!--
+  Page: Settings (docs/10-platform-settings.md). Only the Admin role changes them; no second person is needed
+  and every change is recorded as self-approved. Prototype: values are recorded, they don't change behaviour.
+  Components: MainLayout, AppHeader, NavMenu, AppFooter, PageHeader, SettingsTable, AdminList, SettingsLog
+-->
+<div class="shell" data-component="MainLayout">
+  <header id="app-header" data-component="AppHeader"></header>
+  <div class="shell-body">
+    <nav id="app-nav" data-component="NavMenu"></nav>
+    <main class="page" id="main">
+      <div class="page-head" data-component="PageHeader">
+        <div><h1>Settings</h1><div class="sub">Platform rules managed by the Admin role. In this prototype the values are recorded but don't change how the screens behave.</div></div>
+      </div>
+      <div class="stack">
+        <div id="readonly"></div>
+        <section class="card" data-component="SettingsTable">
+          <div class="card-h"><h2>Platform settings</h2><span class="meta">A change applies to new request versions, never to approvals already given</span></div>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Setting</th><th>Value</th><th></th></tr></thead><tbody id="settings"></tbody></table></div>
+          <div class="card-f small muted">Not configurable: a requester never approves their own request, agents never get write access, and nothing runs without a recorded approval.</div>
+        </section>
+        <section class="card" data-component="AdminList">
+          <div class="card-h"><h2>Admins</h2><span class="meta">At least one is required</span></div>
+          <div class="card-b stack-sm" id="admins"></div>
+        </section>
+        <section class="card" data-component="SettingsLog">
+          <div class="card-h"><h2>Changes</h2><span class="meta">Recorded as self-approved by the Admin</span></div>
+          <ol class="timeline card-b" id="log" style="padding-bottom:4px"></ol>
+        </section>
+      </div>
+    </main>
+  </div>
+  <footer id="app-footer" data-component="AppFooter"></footer>
+</div>
+
+<script>
+(function () {
+  var A = window.App, esc = A.esc;
+  function isAdmin() { return A.role().key === 'admin' && A.state.admins.indexOf(A.me().id) >= 0; }
+
+  function render() {
+    var can = isAdmin();
+    A.$('#readonly').innerHTML = can ? '' : '<div class="callout callout-info">' + A.icon('info') + '<div>Read-only. Switch to the <strong>Admin</strong> role in the header to change settings.</div></div>';
+    A.$('#settings').innerHTML = A.state.settings.map(function (s) {
+      return '<tr><td><strong>' + esc(s.name) + '</strong><div class="small muted">' + esc(s.help) + '</div></td><td>' + esc(s.value) + '</td>' +
+        '<td class="num"><button type="button" class="btn btn-sm" data-change="' + esc(s.key) + '"' + (can ? '' : ' disabled') + '>Change</button></td></tr>';
+    }).join('');
+    var others = A.state.users.filter(function (u) { return !u.system && A.state.admins.indexOf(u.id) < 0; });
+    A.$('#admins').innerHTML = '<ul class="list-plain">' + A.state.admins.map(function (id) {
+      var last = A.state.admins.length === 1;
+      return '<li>' + A.ui.userChip(id) + ' <button type="button" class="btn btn-sm" data-remove="' + esc(id) + '"' + (can && !last ? '' : ' disabled') + (last ? ' title="At least one admin is required"' : '') + '>Remove</button></li>';
+    }).join('') + '</ul><div class="row"><label class="visually-hidden" for="new-admin">New admin</label><select class="select" style="width:auto" id="new-admin"' + (can ? '' : ' disabled') + '>' +
+      others.map(function (u) { return '<option value="' + u.id + '">' + esc(u.name) + '</option>'; }).join('') + '</select><button type="button" class="btn btn-sm" id="add-admin"' + (can && others.length ? '' : ' disabled') + '>Add admin</button></div>';
+    A.$('#log').innerHTML = A.state.settingsLog.length ? A.state.settingsLog.slice().reverse().map(function (c) {
+      return '<li><span class="tl-dot d-ok" aria-hidden="true"></span><div><strong>' + esc(c.what) + '</strong>: ' + esc(c.before) + ' → ' + esc(c.after) + '</div><div class="tl-meta">' + esc(A.user(c.by).name) + ' · ' + A.fmtDateTime(c.at) + ' · <span class="badge b-warn">self-approved by Admin</span></div><div class="tl-comment c-plain">“' + esc(c.reason) + '”</div></li>';
+    }).join('') : '<li class="muted">No changes yet.</li>';
+  }
+
+  function record(what, before, after, reason) {
+    A.tick(2);
+    A.state.settingsLog.push({ what: what, before: before, after: after, reason: reason, by: A.me().id, at: A.nowIso() });
+    A.addEvent({ type: 'SettingChanged', summary: what + ': ' + before + ' → ' + after + ' · self-approved by Admin', comment: reason });
+    A.save(); A.refreshShell(); render();
+  }
+
+  function edit(s) {
+    var control = s.options
+      ? '<select class="select" id="set-value">' + s.options.map(function (o) { return '<option' + (o === s.value ? ' selected' : '') + '>' + esc(o) + '</option>'; }).join('') + '</select>'
+      : '<input class="input" id="set-value" value="' + esc(s.value) + '">';
+    A.modal({ title: 'Change: ' + s.name, component: 'SettingEditor',
+      body: '<div class="stack-sm"><div class="field"><label for="set-value">New value</label>' + control + '</div><div class="field"><label for="set-reason">Why? <span class="muted">(required)</span></label><input class="input" id="set-reason"></div><div class="small muted">No second person is needed. It is recorded as self-approved.</div><div class="error-text" id="set-error" role="alert"></div></div>',
+      actions: [ { label: 'Cancel' }, { label: 'Save change', cls: 'btn-primary', onClick: function (d) {
+        var value = d.querySelector('#set-value').value.trim(), reason = d.querySelector('#set-reason').value.trim(), error = d.querySelector('#set-error');
+        if (!value || value === s.value) { error.textContent = 'Choose a different value.'; return false; }
+        if (!reason) { error.textContent = 'Write why you are changing it.'; return false; }
+        var before = s.value; s.value = value; record(s.name, before, value, reason);
+      } } ] });
+  }
+
+  A.mount({
+    page: 'settings',
+    render: function () {
+      render();
+      var main = A.$('#main');
+      A.on(main, 'click', '[data-change]', function (e, b) { if (isAdmin()) edit(A.state.settings.filter(function (s) { return s.key === b.getAttribute('data-change'); })[0]); });
+      A.on(main, 'click', '#add-admin', function () {
+        var id = A.$('#new-admin').value; if (!isAdmin() || !id) return;
+        A.state.admins.push(id); record('Admins', '—', 'added ' + A.user(id).name, 'Added from the settings screen');
+      });
+      A.on(main, 'click', '[data-remove]', function (e, b) {
+        var id = b.getAttribute('data-remove'); if (!isAdmin() || A.state.admins.length < 2) return;
+        A.state.admins = A.state.admins.filter(function (x) { return x !== id; }); record('Admins', A.user(id).name, 'removed', 'Removed from the settings screen');
+      });
+    }
+  });
+})();
+</script>
+<link rel="stylesheet" href="tour/tour.css">
+<script src="tour/tour.js"></script>
+</body>
+</html>

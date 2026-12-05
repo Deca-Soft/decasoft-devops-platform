@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Policies and budgets · Decasoft Agentic DevOps Platform</title>
+<link rel="stylesheet" href="assets/styles.css">
+<script src="assets/data.js"></script>
+<script src="assets/app.js"></script>
+</head>
+<body>
+<!--
+  Page: Policies and budgets (read-only view of Azure Policy assignments and per-project budgets)
+  Components: MainLayout, TierProfiles, AppHeader, NavMenu, AppFooter, PageHeader, PolicyTable, ComplianceBar, BudgetList, BudgetRow
+-->
+<div class="shell" data-component="MainLayout">
+  <header id="app-header" data-component="AppHeader"></header>
+  <div class="shell-body">
+    <nav id="app-nav" data-component="NavMenu"></nav>
+    <main class="page" id="main">
+      <div class="page-head" data-component="PageHeader">
+        <div><h1>Policies and budgets</h1><div class="sub">Read-only. These are the deterministic guardrails: Azure enforces them no matter what the AI proposes. Managed in Azure, not here.</div></div>
+      </div>
+      <div class="stack">
+        <section class="card" data-component="TierProfiles">
+          <div class="card-h"><h2>Default tiers per environment</h2>
+            <div class="seg2" role="group" aria-label="Dev profile"><button type="button" data-devp="free" aria-pressed="true">Dev: free first</button><button type="button" data-devp="private" aria-pressed="false">Dev: private network</button></div></div>
+          <div class="card-b small muted" style="padding-bottom:0">Every template uses these tiers unless the requester changes them, and Azure Policy only allows the listed SKUs in each environment. Prices are approximate monthly estimates (East US 2); the real platform reads them from the Azure Retail Prices API.</div>
+          <div class="tbl-wrap"><table class="tbl tier-tbl"><thead><tr><th>Resource</th><th>dev</th><th>test</th><th>prod</th></tr></thead><tbody id="tiers"></tbody>
+            <tfoot><tr><th>Typical monthly total</th><td id="tier-dev-total"></td><td>about USD 60</td><td>about USD 560</td></tr></tfoot></table></div>
+          <div class="card-f small" id="tier-note"></div>
+        </section>
+        <section class="card" data-component="PolicyTable">
+          <div class="card-h"><h2>Active Azure Policy rules</h2><span class="meta" id="pol-meta"></span></div>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Rule</th><th>Effect</th><th>Scope</th><th style="min-width:180px">Compliance</th></tr></thead><tbody id="policies"></tbody></table></div>
+        </section>
+        <section class="card" data-component="BudgetList">
+          <div class="card-h"><h2>Budgets per project</h2><span class="meta">Month to date: Dec 1–4 · alerts at 80% and 100% of forecast</span></div>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Project</th><th class="num">Budget / mo</th><th class="num">Spent to date</th><th class="num">Forecast</th><th style="min-width:220px">Forecast vs budget</th><th>Status</th></tr></thead><tbody id="budgets"></tbody></table></div>
+          <div class="card-f small muted">Budgets alert by email and Teams; they don't stop resources. The cost card in each request shows its effect on this forecast before anyone approves.</div>
+        </section>
+      </div>
+    </main>
+  </div>
+  <footer id="app-footer" data-component="AppFooter"></footer>
+</div>
+
+<script>
+(function () {
+  var A = window.App, esc = A.esc;
+  var EFFECT = { Deny: 'b-danger', Audit: 'b-info', DeployIfNotExists: 'b-ok', Modify: 'b-ok' };
+  A.mount({
+    page: 'policies',
+    render: function () {
+      var ps = A.state.policies, nc = ps.reduce(function (a, p) { return a + p.nonCompliant; }, 0);
+      A.$('#pol-meta').textContent = ps.length + ' assignments · ' + nc + ' non-compliant resources';
+      A.$('#policies').innerHTML = ps.map(function (p) {
+        var total = p.compliant + p.nonCompliant, pct = total ? Math.round(p.compliant / total * 100) : 100;
+        return '<tr><td><strong>' + esc(p.name) + '</strong><div class="small muted">' + esc(p.description) + '</div></td><td><span class="badge ' + (EFFECT[p.effect] || '') + '">' + esc(p.effect) + '</span></td><td class="small">' + esc(p.scope) + '</td>' +
+          '<td data-component="ComplianceBar"><div class="small"><strong>' + pct + '%</strong> · ' + p.compliant + ' compliant' + (p.nonCompliant ? ' · <span class="danger-text strong">' + p.nonCompliant + ' non-compliant</span>' : '') + '</div>' +
+          '<div class="bar" style="margin-top:4px" role="img" aria-label="' + pct + '% compliant"><div class="bar-fill' + (pct < 90 ? ' warn' : '') + '" style="width:' + pct + '%"></div></div></td></tr>';
+      }).join('');
+      A.$('#budgets').innerHTML = A.state.budgets.map(function (b) {
+        var p = A.project(b.projectId), pct = b.monthly ? Math.round(b.forecast / b.monthly * 100) : 0, spentPct = b.monthly ? b.spentToDate / b.monthly * 100 : 0;
+        var scale = Math.max(b.forecast, b.monthly) * 1.1 || 1, lvl = pct > 100 ? 'danger' : pct >= 80 ? 'warn' : '';
+        return '<tr data-component="BudgetRow"><td><strong>' + esc(p.name) + '</strong>' + (p.status === 'Proposed' ? ' <span class="badge b-outline">Proposed</span>' : '') + '<div class="small muted">' + esc(p.costCenter) + '</div></td>' +
+          '<td class="num">' + A.money(b.monthly) + '</td><td class="num">' + A.money(b.spentToDate) + '</td><td class="num">' + A.money(b.forecast) + '</td>' +
+          '<td><div class="bar" role="img" aria-label="Forecast ' + pct + '% of budget"><div class="bar-fill ' + lvl + '" style="width:' + (b.forecast / scale * 100).toFixed(1) + '%;opacity:.45"></div><div class="bar-fill ' + lvl + '" style="width:' + (b.spentToDate / scale * 100).toFixed(1) + '%"></div>' +
+          '<div class="bar-mark" style="left:' + (b.monthly * .8 / scale * 100).toFixed(1) + '%;opacity:.4" title="80% alert"></div><div class="bar-mark" style="left:' + (b.monthly / scale * 100).toFixed(1) + '%" title="Budget"></div></div>' +
+          '<div class="small muted" style="margin-top:3px">' + pct + '% forecast · ' + Math.round(spentPct) + '% spent</div></td>' +
+          '<td>' + (pct > 100 ? '<span class="badge b-danger">Over forecast</span>' : pct >= 80 ? '<span class="badge b-warn">80% alert</span>' : b.monthly && b.forecast ? '<span class="badge b-ok">On track</span>' : '<span class="badge b-outline">No spend yet</span>') + '</td></tr>';
+      }).join('');
+    }
+  });
+})();
+</script>
+
+<script>
+/* Component: TierProfiles — default SKU per resource type and environment, enforced by Azure Policy (allowed SKUs). */
+(function () {
+  var FREE = '<span class="badge b-ok">Free</span>';
+  var rows = {
+    free: [
+      ['App Service plan', 'F1 ' + FREE + '<div class="muted">No Always On, no VNet</div>', 'B1 · ~USD 13', 'P1v3 · ~USD 146 each'],
+      ['Azure SQL', 'Free offer, serverless ' + FREE + '<div class="muted">Monthly vCore-seconds limit</div>', 'S0 · USD 15', 'S2 · USD 75'],
+      ['Function App', 'Consumption ' + FREE + '<div class="muted">Free monthly grant</div>', 'Consumption · ~USD 12', 'EP1 · USD 173'],
+      ['Application Insights', '5 GB/month ' + FREE, '5 GB/month ' + FREE, 'test'],
+      ['Key Vault', 'Standard · cents', 'Standard · cents', 'Standard · cents'],
+      ['Storage', 'Standard LRS · ~USD 1', 'Standard LRS · ~USD 2', 'Standard ZRS · ~USD 10'],
+      ['Private endpoints', '<span class="muted">Not used (public access allowed in dev only)</span>', 'Yes', 'Yes']
+    ],
+    private: [
+      ['App Service plan', 'B1 · ~USD 13<div class="muted">VNet integration</div>', 'B1 · ~USD 13', 'P1v3 · ~USD 146 each'],
+      ['Azure SQL', 'Free offer, serverless ' + FREE, 'S0 · USD 15', 'S2 · USD 75'],
+      ['Function App', 'Consumption ' + FREE, 'Consumption · ~USD 12', 'EP1 · USD 173'],
+      ['Application Insights', '5 GB/month ' + FREE, '5 GB/month ' + FREE, 'test'],
+      ['Key Vault', 'Standard · cents', 'Standard · cents', 'Standard · cents'],
+      ['Storage', 'Standard LRS · ~USD 1', 'Standard LRS · ~USD 2', 'Standard ZRS · ~USD 10'],
+      ['Private endpoints', 'Yes · ~USD 7 each', 'Yes', 'Yes']
+    ]
+  };
+  var notes = {
+    free: '<strong>Free first:</strong> dev costs close to zero. Trade-off: F1 has no VNet or private endpoints, so the "no public access" policy is relaxed for dev only. Test and prod keep it.',
+    private: '<strong>Private network:</strong> dev behaves like test and prod (no public access) for about USD 30/month. Use it when dev holds real or sensitive data.'
+  };
+  var totals = { free: 'about USD 1 ' + FREE, private: 'about USD 30' };
+  function draw(k) {
+    document.getElementById('tiers').innerHTML = rows[k].map(function (r) { return '<tr><th scope="row">' + r[0] + '</th><td>' + r[1] + '</td><td>' + r[2] + '</td><td>' + r[3] + '</td></tr>'; }).join('');
+    document.getElementById('tier-dev-total').innerHTML = totals[k];
+    document.getElementById('tier-note').innerHTML = notes[k];
+    document.querySelectorAll('[data-devp]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-devp') === k)); });
+  }
+  document.addEventListener('click', function (e) { var b = e.target.closest('[data-devp]'); if (b) draw(b.getAttribute('data-devp')); });
+  draw('free');
+})();
+</script>
+<link rel="stylesheet" href="tour/tour.css">
+<script src="tour/tour.js"></script>
+</body>
+</html>

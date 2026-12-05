@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Access requests · Decasoft Agentic DevOps Platform</title>
+<link rel="stylesheet" href="assets/styles.css">
+<script src="assets/data.js"></script>
+<script src="assets/app.js"></script>
+</head>
+<body>
+<!--
+  Page: Access requests (time-bound role on a resource group, PIM-style expiry; break-glass with mandatory follow-up)
+  Components: MainLayout, AppHeader, NavMenu, AppFooter, RequestAccessForm, AccessList, AccessExpiry,
+              BreakGlassPanel, BreakGlassFollowUps
+-->
+<div class="shell" data-component="MainLayout">
+  <header id="app-header" data-component="AppHeader"></header>
+  <div class="shell-body">
+    <nav id="app-nav" data-component="NavMenu"></nav>
+    <main class="page" id="main">
+      <div class="page-head" data-component="PageHeader">
+        <div><h1>Access requests</h1><div class="sub">Time-bound roles on a resource group, approved in the inbox and removed automatically when they expire (Entra PIM-style).</div></div>
+      </div>
+      <div class="cols">
+        <div class="col-main stack">
+          <section class="card" data-component="RequestAccessForm">
+            <div class="card-h"><h2>Request a role</h2><span class="meta">Goes to the approval inbox</span></div>
+            <form class="card-b stack" id="access-form" novalidate>
+              <div class="form-grid">
+                <div class="field"><label for="a-rg">Resource group</label><select class="select" id="a-rg" name="rg"></select></div>
+                <div class="field"><label for="a-role">Role</label><select class="select" id="a-role" name="role">
+                  <option>Reader</option><option>Contributor</option><option>Website Contributor</option><option>Key Vault Secrets User</option><option>SQL DB Contributor</option></select></div>
+                <div class="field"><label for="a-dur">Duration</label><select class="select" id="a-dur" name="dur">
+                  <option value="1">1 hour</option><option value="4">4 hours</option><option value="8" selected>8 hours</option><option value="24">1 day</option><option value="168">7 days</option></select></div>
+              </div>
+              <div class="field"><label for="a-just">Justification</label><textarea class="textarea" id="a-just" name="just" placeholder="What do you need to do, and why can't it go through a change request?" aria-describedby="a-just-hint"></textarea>
+                <div class="hint" id="a-just-hint">Required. The approver and the history see it.</div></div>
+              <div id="a-preview" class="callout callout-info"></div>
+              <div class="row"><button type="submit" class="btn btn-primary">Submit access request</button></div>
+            </form>
+          </section>
+
+          <section class="card" data-component="AccessList">
+            <div class="card-h"><h2 id="list-title">My access</h2><span class="meta" id="list-meta"></span></div>
+            <div class="tbl-wrap"><table class="tbl"><thead><tr><th>ID</th><th>Role and scope</th><th>Who</th><th>Status</th><th>Expiry</th></tr></thead><tbody id="access-rows"></tbody></table></div>
+          </section>
+        </div>
+
+        <div class="col-side stack">
+          <section class="card prod" data-component="BreakGlassPanel">
+            <div class="card-h"><h2 class="danger-text">Emergency elevation (break-glass)</h2></div>
+            <form class="card-b stack-sm" id="bg-form" novalidate>
+              <p class="small text-2">For incidents only. You get <strong>Owner for 1 hour</strong> immediately, without approval. It is logged, DevOps is notified, and a <strong>follow-up within 24 h</strong> is mandatory: any change made in the portal shows up as drift and must be adopted or reverted.</p>
+              <div class="field"><label for="bg-rg">Resource group</label><select class="select" id="bg-rg" name="rg"></select></div>
+              <div class="field"><label for="bg-inc">Incident ID</label><input class="input" id="bg-inc" name="inc" placeholder="INC-4520"></div>
+              <div class="field"><label for="bg-just">What is broken?</label><textarea class="textarea" id="bg-just" name="just" placeholder="Customer-facing impact and what you will do"></textarea></div>
+              <label class="check"><input type="checkbox" name="ack" id="bg-ack"> I understand this is logged and that I must reconcile any change within 24 hours.</label>
+              <div class="error-text" id="bg-error" role="alert"></div>
+              <button type="submit" class="btn btn-danger">Elevate for 1 hour</button>
+            </form>
+          </section>
+
+          <section class="card" data-component="BreakGlassFollowUps">
+            <div class="card-h"><h2>Break-glass follow-ups</h2></div>
+            <ul class="item-list" id="followups"></ul>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+  <footer id="app-footer" data-component="AppFooter"></footer>
+</div>
+
+<script>
+(function () {
+  var A = window.App, esc = A.esc;
+
+  function rgOptions(sel, preferProd) {
+    var envs = A.state.environments.filter(function (e) { return !e.deleted; });
+    A.$(sel).innerHTML = envs.map(function (e) {
+      return '<option value="' + esc(e.resourceGroup) + '" data-project="' + esc(e.projectId) + '"' + (preferProd && e.id === 'billing-prod' ? ' selected' : !preferProd && e.id === 'billing-test' ? ' selected' : '') + '>' + esc(e.resourceGroup) + (e.isProduction ? ' (PROD)' : '') + '</option>';
+    }).join('');
+  }
+  function expireLazily() {
+    var now = Date.parse(A.nowIso()), changed = false;
+    A.state.accessRequests.forEach(function (a) { if (a.status === 'Active' && a.expiresAt && Date.parse(a.expiresAt) <= now) { a.status = 'Expired'; changed = true; } });
+    if (changed) A.save();
+  }
+  function preview() {
+    var f = A.$('#access-form').elements, h = +f.dur.value;
+    var exp = new Date(Date.parse(A.nowIso()) + h * 3600000).toISOString();
+    var prod = /-prod$/.test(f.rg.value);
+    A.$('#a-preview').className = 'callout ' + (prod && f.role.value !== 'Reader' ? 'callout-warn' : 'callout-info');
+    A.$('#a-preview').innerHTML = A.icon('clock') + '<div>If approved now, <strong>' + esc(f.role.value) + '</strong> on <code>' + esc(f.rg.value) + '</code> is active until <strong>' + A.fmtDateTime(exp) + ' UTC</strong> and then removed automatically.' +
+      (prod && f.role.value !== 'Reader' ? ' Write access in production: the reviewer will suggest a change request instead.' : '') + '</div>';
+  }
+  function expiryCell(a) {
+    if (a.status === 'Pending') return '<span class="muted">Starts on approval · ' + a.durationHours + ' h</span>';
+    if (a.status === 'Rejected') return '—';
+    if (a.status === 'Active') {
+      var total = a.durationHours * 60, left = Math.max(0, Math.round((Date.parse(a.expiresAt) - Date.parse(A.nowIso())) / 60000)), pct = Math.round(left / total * 100);
+      var leftTxt = left >= 1440 ? Math.floor(left / 1440) + ' d left' : left >= 60 ? Math.floor(left / 60) + ' h ' + (left % 60) + ' min left' : left + ' min left';
+      return '<div data-component="AccessExpiry" style="min-width:160px"><div class="small"><strong>' + leftTxt + '</strong> · until ' + A.fmtDateTime(a.expiresAt) + '</div><div class="bar" style="margin-top:4px"><div class="bar-fill' + (pct < 20 ? ' warn' : '') + '" style="width:' + pct + '%"></div></div></div>';
+    }
+    return '<span class="muted">Ended ' + A.fmtDateTime(a.expiresAt) + '</span>';
+  }
+  function renderList() {
+    expireLazily();
+    var uid = A.me().id, isAppr = A.isApproverRole();
+    var list = A.state.accessRequests.filter(function (a) { return isAppr || a.requesterId === uid; }).sort(function (a, b) { return Date.parse(b.requestedAt) - Date.parse(a.requestedAt); });
+    A.$('#list-title').textContent = isAppr ? 'All access requests' : 'My access';
+    A.$('#list-meta').textContent = list.filter(function (a) { return a.status === 'Active'; }).length + ' active';
+    A.$('#access-rows').innerHTML = list.length ? list.map(function (a) {
+      var prod = /-prod$/.test(a.resourceGroup);
+      return '<tr id="' + esc(a.id) + '"><td class="nowrap">' + (a.status === 'Pending' && isAppr ? '<a href="approval-inbox.html?id=' + esc(a.id) + '">' + esc(a.id) + '</a>' : esc(a.id)) + '</td>' +
+        '<td><strong>' + esc(a.role) + '</strong> on <code>' + esc(a.resourceGroup) + '</code> ' + (prod ? '<span class="badge b-prod">PROD</span>' : '') + (a.breakGlass ? ' <span class="badge b-danger">Break-glass</span>' : '') + '<div class="small muted">' + esc(a.justification) + '</div></td>' +
+        '<td class="nowrap">' + esc(A.user(a.requesterId).name) + '</td><td>' + A.ui.statusBadge(a.status) + (a.decidedBy && a.decidedBy.indexOf('u-') === 0 ? '<div class="small muted">by ' + esc(A.user(a.decidedBy).name) + '</div>' : '') + '</td><td>' + expiryCell(a) + '</td></tr>';
+    }).join('') : '<tr><td colspan="5" class="empty">No access requests yet.</td></tr>';
+  }
+  function renderFollowUps() {
+    var bgs = A.state.accessRequests.filter(function (a) { return a.breakGlass; }).sort(function (a, b) { return Date.parse(b.requestedAt) - Date.parse(a.requestedAt); });
+    A.$('#followups').innerHTML = bgs.length ? bgs.map(function (b) {
+      var f = b.followUp, open = f.status === 'Open', overdue = open && Date.parse(f.dueAt) < Date.parse(A.nowIso());
+      return '<li class="card-b stack-sm" style="padding:12px 14px"><div class="row-between"><strong>' + esc(b.id) + ' · ' + esc(b.incident || '') + '</strong>' + (open ? '<span class="badge ' + (overdue ? 'b-danger' : 'b-warn attn') + '">' + (overdue ? 'Overdue' : 'Open') + '</span>' : '<span class="badge b-ok">Done</span>') + '</div>' +
+        '<div class="small muted">' + esc(A.user(b.requesterId).name) + ' · ' + esc(b.role) + ' on <code>' + esc(b.resourceGroup) + '</code> · ' + A.fmtDateTime(b.activatedAt) + '</div>' +
+        '<div class="small">' + esc(f.task) + ' <span class="muted">Due ' + A.fmtDateTime(f.dueAt) + '.</span></div>' +
+        '<div class="row">' + (f.resourceId ? '<a class="btn btn-sm" href="inventory.html?resource=' + encodeURIComponent(f.resourceId) + '">Open drift in inventory</a>' : '<a class="btn btn-sm" href="inventory.html">Check inventory for drift</a>') +
+        '<a class="btn btn-sm" href="history.html?text=' + esc(b.id) + '">History</a>' + (open && !f.resourceId && A.isApproverRole() ? '<button type="button" class="btn btn-sm" data-close-fu="' + esc(b.id) + '">Mark reviewed</button>' : '') + '</div></li>';
+    }).join('') : '<li class="empty">No break-glass elevations.</li>';
+  }
+  function render() { renderList(); renderFollowUps(); }
+
+  A.mount({
+    page: 'access',
+    render: function () {
+      rgOptions('#a-rg', false); rgOptions('#bg-rg', true); preview(); render();
+      var form = A.$('#access-form');
+      form.addEventListener('change', preview);
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var f = form.elements, just = f.just.value.trim();
+        if (just.length < 10) { f.just.setAttribute('aria-invalid', 'true'); A.$('#a-just-hint').className = 'error-text'; A.$('#a-just-hint').textContent = 'Add a justification (at least 10 characters).'; f.just.focus(); return; }
+        f.just.removeAttribute('aria-invalid'); A.$('#a-just-hint').className = 'hint'; A.$('#a-just-hint').textContent = 'Required. The approver and the history see it.';
+        A.tick(2);
+        var opt = f.rg.options[f.rg.selectedIndex];
+        var a = { id: A.nextId('access', 'AR-'), requesterId: A.me().id, resourceGroup: f.rg.value, projectId: opt.getAttribute('data-project'), role: f.role.value, durationHours: +f.dur.value, justification: just,
+          status: 'Pending', requestedAt: A.nowIso(), decidedBy: null, decidedAt: null, activatedAt: null, expiresAt: null, breakGlass: false, decisions: [] };
+        A.state.accessRequests.push(a);
+        A.addEvent({ type: 'AccessRequested', projectId: a.projectId, accessId: a.id, summary: 'Requested ' + a.role + ' on ' + a.resourceGroup + ' for ' + a.durationHours + ' h' });
+        A.notifyApprovers(a, a.id + ' access request', A.me().name + ' asks for ' + a.role + ' on ' + a.resourceGroup + ' for ' + a.durationHours + ' h', 'approval-inbox.html?id=' + a.id);
+        A.save(); form.reset(); rgOptions('#a-rg', false); preview();
+        A.toast({ title: a.id + ' submitted', body: 'It is in the approval inbox. You get a Teams message when it is decided.' });
+        A.refreshShell(); render();
+      });
+      var bg = A.$('#bg-form');
+      bg.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var f = bg.elements, err = [];
+        if (!/^INC-\d{3,}$/i.test(f.inc.value.trim())) err.push('an incident ID like INC-4520');
+        if (f.just.value.trim().length < 10) err.push('what is broken');
+        if (!f.ack.checked) err.push('the acknowledgement');
+        if (err.length) { A.$('#bg-error').textContent = 'Required: ' + err.join(', ') + '.'; return; }
+        A.$('#bg-error').textContent = '';
+        A.tick(1);
+        var opt = f.rg.options[f.rg.selectedIndex], id = 'BG-' + (++A.state.seq.breakGlass);
+        var a = { id: id, requesterId: A.me().id, resourceGroup: f.rg.value, projectId: opt.getAttribute('data-project'), role: 'Owner (emergency)', durationHours: 1, justification: f.inc.value.trim().toUpperCase() + ': ' + f.just.value.trim(),
+          incident: f.inc.value.trim().toUpperCase(), status: 'Active', requestedAt: A.nowIso(), decidedBy: 'auto (break-glass)', decidedAt: A.nowIso(), activatedAt: A.nowIso(),
+          expiresAt: new Date(Date.parse(A.nowIso()) + 3600000).toISOString().replace('.000Z', 'Z'), breakGlass: true,
+          followUp: { status: 'Open', dueAt: new Date(Date.parse(A.nowIso()) + 86400000).toISOString().replace('.000Z', 'Z'), task: 'Review what changed during the elevation; adopt or revert any drift.', resourceId: null } };
+        A.state.accessRequests.push(a);
+        A.addEvent({ type: 'BreakGlass', projectId: a.projectId, accessId: id, summary: 'Emergency elevation ' + id + ': Owner on ' + a.resourceGroup + ' for 1 h · ' + a.incident + ' · follow-up due in 24 h' });
+        [ 'u-srojo', 'u-lgomez' ].forEach(function (u) { A.notify(u, { title: 'Break-glass used: ' + id, body: A.me().name + ' is Owner on ' + a.resourceGroup + ' for 1 h (' + a.incident + ')', href: 'access-requests.html' }); });
+        A.save(); bg.reset(); rgOptions('#bg-rg', true);
+        A.toast({ title: 'Elevated until ' + A.fmtDateTime(a.expiresAt), body: 'Logged in history. DevOps was notified. Follow-up due in 24 h.', icon: 'alert' });
+        A.refreshShell(); render();
+      });
+      A.on(A.$('#main'), 'click', '[data-close-fu]', function (e, b) {
+        var a = A.access(b.getAttribute('data-close-fu')); a.followUp.status = 'Done'; A.tick(3);
+        A.addEvent({ type: 'FollowUpClosed', projectId: a.projectId, accessId: a.id, summary: 'Break-glass ' + a.id + ' follow-up closed: no drift found' });
+        A.save(); render();
+      });
+      if (location.hash) { var row = document.getElementById(location.hash.slice(1)); if (row) { row.scrollIntoView({ block: 'center' }); row.classList.add('highlight'); } }
+    }
+  });
+})();
+</script>
+<link rel="stylesheet" href="tour/tour.css">
+<script src="tour/tour.js"></script>
+</body>
+</html>
