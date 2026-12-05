@@ -9,6 +9,17 @@ internal sealed class InMemoryUserRepository : IUserRepository
     private readonly Lock _gate = new();
     private readonly List<User> _users = [];
 
+    public int Count
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _users.Count;
+            }
+        }
+    }
+
     public Task<TResult?> FindByObjectIdAsync<TResult>(Guid objectId, Expression<Func<User, TResult>> selector, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(selector);
@@ -16,6 +27,25 @@ internal sealed class InMemoryUserRepository : IUserRepository
         {
             var user = _users.FirstOrDefault(u => u.ObjectId == objectId);
             return Task.FromResult(user is null ? default : selector.Compile()(user));
+        }
+    }
+
+    public Task<TResult?> FindByIdAsync<TResult>(int userId, Expression<Func<User, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(selector);
+        lock (_gate)
+        {
+            var user = _users.FirstOrDefault(u => u.Id == userId);
+            return Task.FromResult(user is null ? default : selector.Compile()(user));
+        }
+    }
+
+    // The stored instance itself: changes need no save, as tracked entities need one.
+    public Task<User?> GetForUpdateAsync(int userId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult(_users.FirstOrDefault(u => u.Id == userId));
         }
     }
 

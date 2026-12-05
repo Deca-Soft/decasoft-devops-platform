@@ -3,7 +3,7 @@ using Decasoft.DevOpsPlatform.Domain.Common;
 namespace Decasoft.DevOpsPlatform.Domain.Users;
 
 /// <summary>
-/// A person who has signed in at least once. Only the Entra object ID is kept, never names or e-mail.
+/// A person who has signed in at least once with an app role. Only the Entra object ID is kept, never names or e-mail.
 /// Not an <see cref="AuditableEntity"/>: it is created during sign-in, before there is a user to stamp it with.
 /// </summary>
 public sealed class User
@@ -19,6 +19,9 @@ public sealed class User
 
     public DateTimeOffset RegisteredAtUtc { get; private set; }
 
+    /// <summary>Every session this user began at or before this moment is over (set by signing out).</summary>
+    public DateTimeOffset? SessionsRevokedAtUtc { get; private set; }
+
     public int Version { get; private set; }
 
     public static User Register(Guid objectId, DateTimeOffset registeredAtUtc)
@@ -33,5 +36,11 @@ public sealed class User
             ObjectId = objectId,
             RegisteredAtUtc = registeredAtUtc.ToUniversalTime(),
         };
+    }
+
+    public void RevokeSessions(DateTimeOffset revokedAtUtc)
+    {
+        SessionsRevokedAtUtc = revokedAtUtc.ToUniversalTime();
+        Version++;
     }
 }

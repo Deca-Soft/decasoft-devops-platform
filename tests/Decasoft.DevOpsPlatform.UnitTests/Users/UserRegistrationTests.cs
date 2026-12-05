@@ -84,6 +84,12 @@ public sealed class UserRegistrationTests
             return Task.FromResult((TResult?)id);
         }
 
+        public Task<TResult?> FindByIdAsync<TResult>(int userId, Expression<Func<User, TResult>> selector, CancellationToken cancellationToken) =>
+            throw new NotSupportedException("Registration looks users up by object ID only.");
+
+        public Task<User?> GetForUpdateAsync(int userId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException("Registration changes no existing user.");
+
         public void Add(User user) => _pending.Add(user);
 
         public Task SaveAsync(CancellationToken cancellationToken)

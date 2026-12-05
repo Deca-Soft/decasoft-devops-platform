@@ -1,11 +1,12 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Claims;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.WebUtilities;
 
 namespace Decasoft.DevOpsPlatform.WebTests;
 
-internal static class EntraSignIn
+internal static partial class EntraSignIn
 {
     /// <summary>Signs in through the real /signin-oidc callback and cookie, with no test authentication handler.</summary>
     public static async Task SignInThroughTheCallbackAsync(HttpClient client, CancellationToken cancellationToken)
@@ -38,4 +39,24 @@ internal static class EntraSignIn
         var claims = await client.GetFromJsonAsync<SessionClaim[]>(new Uri(ClaimsEchoStartupFilter.Path, UriKind.Relative), cancellationToken);
         return SessionClaim.ToPrincipal(claims!);
     }
+
+    /// <summary>Signs out with the form the layout renders, as the browser does.</summary>
+    public static async Task SignOutAsync(HttpClient client, CancellationToken cancellationToken)
+    {
+        var html = await client.GetStringAsync(new Uri("/not-found", UriKind.Relative), cancellationToken);
+        var token = AntiforgeryField().Match(html);
+        Assert.IsTrue(token.Success, "The layout rendered no sign-out form with an antiforgery token.");
+
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = WebUtility.HtmlDecode(token.Groups["token"].Value),
+        });
+        using var signOut = await client.PostAsync(new Uri("/authentication/sign-out", UriKind.Relative), form, cancellationToken);
+
+        Assert.AreEqual(HttpStatusCode.Redirect, signOut.StatusCode);
+        Assert.StartsWith(WebHostFactory.LoginHost + WebHostFactory.TenantId + "/oauth2/v2.0/logout?", signOut.Headers.Location!.AbsoluteUri);
+    }
+
+    [GeneratedRegex("name=\"__RequestVerificationToken\"[^>]*value=\"(?<token>[^\"]+)\"")]
+    private static partial Regex AntiforgeryField();
 }

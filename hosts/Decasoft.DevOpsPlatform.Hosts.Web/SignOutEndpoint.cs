@@ -1,3 +1,4 @@
+using Decasoft.DevOpsPlatform.Application.Users;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -16,11 +17,17 @@ internal static class SignOutEndpoint
             .RequireAuthorization(policy => policy.RequireAuthenticatedUser());
 
     // Checked here: the antiforgery middleware validates only endpoints that bind a form, and this one binds none.
-    private static async Task<IResult> SignOutAsync(HttpContext context, IAntiforgery antiforgery)
+    private static async Task<IResult> SignOutAsync(HttpContext context, IAntiforgery antiforgery, UserSessions sessions, TimeProvider time)
     {
         if (!await antiforgery.IsRequestValidAsync(context))
         {
             return TypedResults.BadRequest();
+        }
+
+        // Clearing this browser's cookie leaves the user's other cookies and open circuits valid: end them all on the server.
+        if (SignedInUser.FromPrincipal(context.User, time.GetUtcNow()) is { } user)
+        {
+            await sessions.RevokeAllAsync(user.UserId, context.RequestAborted);
         }
 
         return TypedResults.SignOut(

@@ -13,8 +13,8 @@ public interface ICurrentUser
     Guid ObjectId { get; }
 
     /// <summary>
-    /// App roles from the sign-in token, fixed for the session: approval and Admin services re-read them from the
-    /// source of truth (docs/17, "Stale user in a circuit").
+    /// App roles from the sign-in token, fixed until the session ends: a role removed in Entra stays here until then;
+    /// nothing re-reads them.
     /// </summary>
     IReadOnlyList<string> Roles { get; }
 }

@@ -16,7 +16,6 @@ namespace Decasoft.DevOpsPlatform.WebTests;
 public sealed class CircuitUserTests
 {
     private const string UserIdClaim = "platform_user_id";
-    private const string SessionExpiresClaim = "platform_session_expires";
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -36,24 +35,6 @@ public sealed class CircuitUserTests
         Assert.IsGreaterThan(0, seen.UserId);
         Assert.AreEqual(Guid.Parse(LocalEntra.DefaultObjectId), seen.ObjectId);
         Assert.AreEqual("Viewer", Assert.ContainsSingle(seen.Roles));
-    }
-
-    [TestMethod]
-    public async Task ThePlatformClaimsComeFromTheSignInNeverFromTheToken()
-    {
-        using var entra = new LocalEntra { Roles = ["Requester"] };
-        entra.ExtraClaims[UserIdClaim] = "999";
-        entra.ExtraClaims[SessionExpiresClaim] = DateTimeOffset.UtcNow.AddYears(10).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
-        await using var factory = new WebHostFactory(localEntra: entra);
-        using var client = factory.CreateHttpsClient();
-
-        await EntraSignIn.SignInThroughTheCallbackAsync(client, TestContext.CancellationToken);
-        var sessionUser = await EntraSignIn.ReadSessionUserAsync(client, TestContext.CancellationToken);
-
-        var userId = Assert.ContainsSingle(sessionUser.FindAll(UserIdClaim));
-        Assert.AreEqual("1", userId.Value, "The first user the store registered, not the token's 999.");
-        var expires = Assert.ContainsSingle(sessionUser.FindAll(SessionExpiresClaim));
-        Assert.IsLessThan(DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds(), long.Parse(expires.Value, CultureInfo.InvariantCulture));
     }
 
     [TestMethod]

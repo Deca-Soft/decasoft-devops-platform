@@ -78,7 +78,7 @@ builder.Services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.Authentic
 // PostConfigure, so it wraps the token-validated handler Microsoft.Identity.Web sets in its own configuration.
 builder.Services.AddOptions<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme)
     .PostConfigure<IOptions<SignInSessionOptions>, TimeProvider>((options, session, time) =>
-        PlatformSignIn.AddPlatformUserOnTokenValidated(options, session.Value, time));
+        PlatformSignIn.AddPlatformSessionOnTokenValidated(options, session.Value, time));
 builder.Services.AddOptions<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme)
     .Configure<IOptions<SignInSessionOptions>>((options, session) =>
     {
@@ -86,6 +86,9 @@ builder.Services.AddOptions<CookieAuthenticationOptions>(CookieAuthenticationDef
         options.ExpireTimeSpan = session.Value.Lifetime;
         options.SlidingExpiration = false;
     });
+// PostConfigure, so it wraps any principal check Microsoft.Identity.Web sets on the cookie.
+builder.Services.AddOptions<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme)
+    .PostConfigure<TimeProvider>((options, time) => PlatformSignIn.RejectEndedSessionsOnValidatePrincipal(options, time));
 // Deny by default: a signed-in account without one of the app roles gets nothing, whatever Entra's assignment setting.
 builder.Services.AddAuthorization(options =>
     options.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().RequireRole(AppRoles.All).Build());

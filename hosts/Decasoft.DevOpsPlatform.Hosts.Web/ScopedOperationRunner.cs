@@ -1,11 +1,12 @@
 using Decasoft.DevOpsPlatform.Application.Operations;
+using Decasoft.DevOpsPlatform.Application.Users;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Microsoft.AspNetCore.Components.Authorization;
 
 namespace Decasoft.DevOpsPlatform.Hosts.Web;
 
 // One of the two allowed users of IServiceScopeFactory. Scoped, so it lives in the circuit and reads that circuit's
-// AuthenticationStateProvider, which revalidation keeps current.
+// AuthenticationStateProvider.
 internal sealed class ScopedOperationRunner(
     IServiceScopeFactory scopeFactory,
     AuthenticationStateProvider authentication,
@@ -22,7 +23,7 @@ internal sealed class ScopedOperationRunner(
         var scope = scopeFactory.CreateAsyncScope();
         await using (scope.ConfigureAwait(false))
         {
-            scope.ServiceProvider.GetRequiredService<OperationUser>().SignIn(user);
+            await SignInAsync(scope.ServiceProvider, user, cancellationToken).ConfigureAwait(false);
             var service = scope.ServiceProvider.GetRequiredService<TService>();
             return await operation(service, cancellationToken).ConfigureAwait(false);
         }
@@ -37,17 +38,31 @@ internal sealed class ScopedOperationRunner(
         var scope = scopeFactory.CreateAsyncScope();
         await using (scope.ConfigureAwait(false))
         {
-            scope.ServiceProvider.GetRequiredService<OperationUser>().SignIn(user);
+            await SignInAsync(scope.ServiceProvider, user, cancellationToken).ConfigureAwait(false);
             var service = scope.ServiceProvider.GetRequiredService<TService>();
             await operation(service, cancellationToken).ConfigureAwait(false);
         }
     }
 
-    // Checked on every operation, not only at revalidation, so nothing runs after the session's end.
+    // Checked on every operation, not only at revalidation, so no operation through this runner starts once the
+    // session has expired or been signed out.
     private async Task<SignedInUser> GetSignedInUserAsync()
     {
         var state = await authentication.GetAuthenticationStateAsync().ConfigureAwait(false);
-        return SignedInUser.FromPrincipal(state.User, time.GetUtcNow())
-            ?? throw new DomainException(SessionEndedCode, DomainErrorKind.Forbidden, "The session has ended. Sign in again.");
+        return SignedInUser.FromPrincipal(state.User, time.GetUtcNow()) ?? throw SessionEnded();
     }
+
+    private static async Task SignInAsync(IServiceProvider operationServices, SignedInUser user, CancellationToken cancellationToken)
+    {
+        var sessions = operationServices.GetRequiredService<UserSessions>();
+        if (!await sessions.IsOpenAsync(user.UserId, user.SessionIssuedAtUtc, cancellationToken).ConfigureAwait(false))
+        {
+            throw SessionEnded();
+        }
+
+        operationServices.GetRequiredService<OperationUser>().SignIn(user);
+    }
+
+    private static DomainException SessionEnded() =>
+        new(SessionEndedCode, DomainErrorKind.Forbidden, "The session has ended. Sign in again.");
 }

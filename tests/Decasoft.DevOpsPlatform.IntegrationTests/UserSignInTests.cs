@@ -166,6 +166,48 @@ public sealed class UserSignInTests
         Assert.AreEqual("Viewer", Assert.ContainsSingle(seen.Roles));
     }
 
+    [TestMethod]
+    public async Task SigningOutEndsTheUsersOtherSessions()
+    {
+        var connectionString = RequireDatabase();
+        using var entra = new LocalEntra { Roles = ["Requester"], ObjectId = Guid.NewGuid().ToString() };
+        await using var factory = new WebHostFactory(
+            localEntra: entra,
+            sqlConnectionString: connectionString,
+            settings: new Dictionary<string, string> { ["Session:RevalidationInterval"] = "00:00:00.200" });
+        using var signsOut = factory.CreateHttpsClient();
+        using var stays = factory.CreateHttpsClient();
+        await EntraSignIn.SignInThroughTheCallbackAsync(signsOut, TestContext.CancellationToken);
+        await EntraSignIn.SignInThroughTheCallbackAsync(stays, TestContext.CancellationToken);
+        await using var circuit = TestCircuit.Open(factory.Services, await EntraSignIn.ReadSessionUserAsync(stays, TestContext.CancellationToken));
+        await circuit.RunReadingTheCurrentUserAsync(TestContext.CancellationToken);
+        var signedOut = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        circuit.Authentication.AuthenticationStateChanged += state =>
+            _ = state.ContinueWith(t => signedOut.TrySetResult(t.Result.User.Identity?.IsAuthenticated ?? false), TaskScheduler.Default);
+
+        await EntraSignIn.SignOutAsync(signsOut, TestContext.CancellationToken);
+
+        var error = await Assert.ThrowsExactlyAsync<Domain.Common.DomainException>(() => circuit.RunReadingTheCurrentUserAsync(TestContext.CancellationToken));
+        Assert.AreEqual("auth.session_ended", error.Code);
+        Assert.IsFalse(await signedOut.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken), "Revalidation left the circuit signed in.");
+        using var page = await stays.GetAsync(new Uri("/inventory", UriKind.Relative), TestContext.CancellationToken);
+        Assert.AreEqual(HttpStatusCode.Redirect, page.StatusCode, "The other browser's cookie still opened a page.");
+    }
+
+    [TestMethod]
+    public async Task ASignInWithoutAnAppRoleStoresNoRow()
+    {
+        var connectionString = RequireDatabase();
+        var objectId = Guid.NewGuid();
+        using var entra = new LocalEntra { Roles = [], ObjectId = objectId.ToString() };
+        await using var factory = new WebHostFactory(localEntra: entra, sqlConnectionString: connectionString);
+        using var client = factory.CreateHttpsClient();
+
+        await EntraSignIn.SignInThroughTheCallbackAsync(client, TestContext.CancellationToken);
+
+        Assert.IsEmpty(await RowsAsync(objectId));
+    }
+
     private async Task<IReadOnlyList<(int Id, Guid ObjectId)>> RowsAsync(Guid objectId)
     {
         await using var scope = s_services!.CreateAsyncScope();

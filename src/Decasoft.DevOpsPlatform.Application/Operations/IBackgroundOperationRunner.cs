@@ -1,7 +1,8 @@
 namespace Decasoft.DevOpsPlatform.Application.Operations;
 
 /// <summary>
-/// Runs each step of a background job in its own DI scope with no signed-in user: reading the current user throws.
+/// Runs work that acts for nobody (background job steps, session revalidation) in its own DI scope: reading the current
+/// user there throws. Pages and components never use it (architecture test).
 /// </summary>
 public interface IBackgroundOperationRunner
 {

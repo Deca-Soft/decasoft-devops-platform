@@ -2,8 +2,8 @@ using Decasoft.DevOpsPlatform.Application.Operations;
 
 namespace Decasoft.DevOpsPlatform.Hosts.Web;
 
-// The background jobs' side of the two allowed users of IServiceScopeFactory. Signs nobody in, so the scope's
-// ICurrentUser throws when read.
+// The other allowed user of IServiceScopeFactory, for work that acts for nobody: background jobs and session
+// revalidation. Signs nobody in, so the scope's ICurrentUser throws when read.
 internal sealed class BackgroundOperationRunner(IServiceScopeFactory scopeFactory) : IBackgroundOperationRunner
 {
     public async Task<TResult> RunAsync<TService, TResult>(Func<TService, CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken)

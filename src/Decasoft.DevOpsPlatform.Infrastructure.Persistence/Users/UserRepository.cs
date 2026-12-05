@@ -15,5 +15,17 @@ internal sealed class UserRepository(PlatformDbContext db) : IUserRepository
             .FirstOrDefaultAsync(cancellationToken);
     }
 
+    public Task<TResult?> FindByIdAsync<TResult>(int userId, Expression<Func<User, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ReadSelectorGuard.EnsureNoEntity<TResult>();
+        return db.Set<User>()
+            .Where(u => u.Id == userId)
+            .Select(selector)
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    public Task<User?> GetForUpdateAsync(int userId, CancellationToken cancellationToken) =>
+        db.Set<User>().AsTracking().FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
+
     public void Add(User user) => db.Set<User>().Add(user);
 }
