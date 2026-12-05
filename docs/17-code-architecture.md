@@ -192,6 +192,34 @@ Details (frameworks, sign-in in E2E, test data, CI) come from the analysis in pr
 
 No Redis at the start. `HybridCache` with its in-memory level only (stampede protection included); an out-of-process level can be added later without changing calling code ([HybridCache](https://learn.microsoft.com/aspnet/core/performance/caching/hybrid#cache-storage)). Learn: "For single-server applications with simple caching needs, in-memory caching might be sufficient" ([caching in .NET](https://learn.microsoft.com/dotnet/core/extensions/caching#hybrid-caching)). When the Web host runs on more than one instance: session affinity for Blazor circuits ([Blazor SignalR](https://learn.microsoft.com/aspnet/core/blazor/fundamentals/signalr#use-session-affinity-sticky-sessions-for-server-side-web-farm-hosting)), a shared Data Protection key ring in Blob Storage protected by Key Vault, and, if user tokens are cached for on-behalf-of reads, a distributed token cache (SQL Server or Redis) ([Blazor with Entra](https://learn.microsoft.com/aspnet/core/blazor/security/blazor-web-app-with-entra#use-a-production-distributed-token-cache-provider)). Never cache secret values or redacted settings.
 
+### Grids and large reads (proposed 2026-12-05, Sebs: "be careful with database calls, but we can be flexible")
+
+**Grid component: `QuickGrid`** (Microsoft, free, sorting, paging and virtualization built in) ([QuickGrid](https://learn.microsoft.com/aspnet/core/blazor/components/quickgrid)). A third-party grid only if a real need appears that QuickGrid can't cover.
+
+| Case | How |
+| --- | --- |
+| Small list with a known limit (a few hundred rows at most, for example environments of a project) | Load once through the service, `QuickGrid Items=` plus `Paginator`. No virtualization |
+| Large or unbounded list (audit log, change history, inventory) | `QuickGrid ItemsProvider=` calling an Application service: the server sorts and filters and returns only the requested rows **plus the total count** (required for paging and virtualization). Either `Paginator` or `Virtualize="true"` |
+| "Buffer" while scrolling | `Virtualize="true"` with `OverscanCount`: extra rows rendered before and after the visible ones (QuickGrid default 3). Raise it only if scrolling shows gaps; higher values cost initial load ([OverscanCount](https://learn.microsoft.com/dotnet/api/microsoft.aspnetcore.components.quickgrid.quickgrid-1.overscancount)). `ItemSize` set to the real row height |
+| Long feed read forward (activity, "load more") | Keyset pagination (see below), no total count needed |
+
+Rules:
+
+- **No `QuickGrid.EntityFrameworkAdapter`**: it needs an `IQueryable` in the UI, and no `IQueryable` leaves Persistence. The `ItemsProvider` calls an Application service, which calls the repository with its projection.
+- **Each `ItemsProvider` call runs in its own DI scope** (the per-operation scope runner), so it gets its own `DbContext`. Scrolling fires overlapping requests, and Learn warns that concurrent queries on one context throw `InvalidOperationException` ([QuickGrid and EF Core](https://learn.microsoft.com/aspnet/core/blazor/components/quickgrid#multiple-concurrent-ef-core-queries-trigger-systeminvalidoperationexception), [Blazor with EF Core](https://learn.microsoft.com/aspnet/core/blazor/blazor-ef-core)). The request's `CancellationToken` goes all the way to `ToListAsync(ct)`, so a scroll cancels the previous query.
+- **Every list is limited.** The repository caps the page size (for example 200) whatever the UI asks; a query without `Take` is a review finding ([limit the result set](https://learn.microsoft.com/ef/core/performance/efficient-querying#limit-the-resultset-size)).
+- **Order is always fully unique** (the sort column plus `Id` last); otherwise pages skip or repeat rows ([pagination](https://learn.microsoft.com/ef/core/querying/pagination)).
+- **Sorting from the UI is a closed list** (an enum of sortable columns per grid) that the repository maps to `OrderBy`; the UI never sends an expression or a column name string.
+- **Offset or keyset:** virtualization and "jump to page N" need a start index, so they use `Skip/Take` (offset). Learn recommends keyset (`WHERE (Sort, Id) > (last)`) because offset scans every skipped row and shifts when rows change, but keyset can't jump to a page. So: offset for grids, keyset for forward feeds and for every background batch. Indexes match the ordering (composite when ordering by more than one column).
+- **Total count:** one `COUNT` per filter change, not per scroll. For heavy lists, cache it briefly in `HybridCache` keyed by the filter.
+- Repository shape: `Task<Page<TResult>> ListPageAsync<TResult>(TFilter filter, PageRequest page, Expression<Func<Entity, TResult>> selector, CancellationToken ct)` with `PageRequest(StartIndex, Count, SortKey, Descending)` and `Page<TResult>(IReadOnlyList<TResult> Items, int TotalCount)`. The filter includes what the user may see (the repository's job, as above).
+
+**Large background reads** (exports, sync, recalculations):
+
+- **Never one giant query.** With `EnableRetryOnFailure`, EF buffers the whole result in memory even when streaming with `AsAsyncEnumerable` ([buffering and streaming](https://learn.microsoft.com/ef/core/performance/efficient-querying#buffering-and-streaming), [connection resiliency](https://learn.microsoft.com/ef/core/miscellaneous/connection-resiliency)).
+- Process in **keyset batches** (500 to 1000 rows). Each batch gets a fresh scope and `DbContext`, and is idempotent, and the job saves the last key processed as a checkpoint so a restart continues instead of repeating (see Idempotency).
+- **Azure Resource Graph**: at most 1000 rows per page, so loop with `$skipToken`, always with an `order by` (without one, results are random), never with `limit`/`take` (they disable the token). Each page uses throttling quota ([paging results](https://learn.microsoft.com/azure/governance/resource-graph/concepts/paging-results), [throttling](https://learn.microsoft.com/azure/governance/resource-graph/concepts/guidance-for-throttled-requests)). The inventory is copied into SQL by a background job, and **grids read SQL, never Resource Graph directly**.
+
 ### Base of every entity and auditing
 
 Three layers, each with its own job (Sebs, 2026-12-05; proposed, built from Learn):
