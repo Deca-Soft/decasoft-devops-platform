@@ -38,6 +38,43 @@ public sealed class InventoryScanDescriptionTests
         Assert.DoesNotContain("inventory.", line);
     }
 
+    [TestMethod]
+    public void EveryGroupRemovedInTheLatestRunIsNamedWithTheTotal()
+    {
+        IReadOnlyList<InventoryScanDto> latestPerGroup =
+        [
+            Removal("rg-old", 4, Started),
+            Removal("rg-b", 5, Started.AddHours(1)),
+            Removal("rg-a", 7, Started.AddHours(1)),
+            Removal("rg-empty", 0, Started.AddHours(1)),
+        ];
+
+        var line = InventoryViewModelMapper.DescribeLatestRemoval(latestPerGroup, isConfigured: true);
+
+        Assert.AreEqual("Removed 12 resources of rg-a, rg-b at Dec 5, 09:00 UTC (no longer configured in Inventory:ResourceGroups).", line);
+    }
+
+    [TestMethod]
+    public void AManyGroupRemovalNamesTheFirstFiveAndCountsTheRest()
+    {
+        IReadOnlyList<InventoryScanDto> latestPerGroup = [.. Enumerable.Range(1, 7).Select(i => Removal($"rg-{i}", 1, Started))];
+
+        var line = InventoryViewModelMapper.DescribeLatestRemoval(latestPerGroup, isConfigured: true);
+
+        Assert.AreEqual("Removed 7 resources of rg-1, rg-2, rg-3, rg-4, rg-5 and 2 more at Dec 5, 08:00 UTC (no longer configured in Inventory:ResourceGroups).", line);
+    }
+
+    [TestMethod]
+    public void ARemovalThatDeletedNothingShowsNoLine()
+    {
+        var line = InventoryViewModelMapper.DescribeLatestRemoval([Removal("rg-a", 0, Started)], isConfigured: true);
+
+        Assert.IsNull(line);
+    }
+
     private static InventoryScanDto Failed(string? failureCode) =>
         new("rg-test", InventoryScanStatus.Failed, Started, Started.AddMinutes(1), ItemsSeen: 0, ItemsRemoved: 0, failureCode, InventoryScanKind.Scan);
+
+    private static InventoryScanDto Removal(string resourceGroup, int removed, DateTimeOffset at) =>
+        new(resourceGroup, InventoryScanStatus.Completed, at, at, ItemsSeen: 0, ItemsRemoved: removed, FailureCode: null, InventoryScanKind.Removal);
 }

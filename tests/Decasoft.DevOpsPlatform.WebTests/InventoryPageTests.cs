@@ -152,6 +152,24 @@ public sealed class InventoryPageTests
     }
 
     [TestMethod]
+    public async Task TheRemovalLineNamesEveryGroupRemovedInTheSameRun()
+    {
+        var subscription = Guid.Parse("00000000-0000-0000-0000-0000000000a1");
+        var at = DateTimeOffset.Parse("2026-12-05T10:02:00Z", CultureInfo.InvariantCulture);
+        var inventory = new InMemoryInventory().WithResource(Resource)
+            .WithScan(InventoryScan.RecordRemoval(subscription, "rg-b", 3, at))
+            .WithScan(InventoryScan.RecordRemoval(subscription, "rg-c", 9, at));
+        using var entra = new LocalEntra { Roles = ["Viewer"] };
+        await using var factory = CreateFactory(entra, settings: Configured("rg-a"), inventory: inventory);
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+
+        await using var page = await RenderedPage.RenderAsync<Inventory>(circuit, "/inventory");
+        var html = WebUtility.HtmlDecode(await page.HtmlAsync());
+
+        Assert.Contains(">Removed 12 resources of rg-b, rg-c at Dec 5, 10:02 UTC (no longer configured in Inventory:ResourceGroups).</p>", html);
+    }
+
+    [TestMethod]
     public async Task TheRouterShowsThePermissionMessageWhenACircuitHasNoAppRole()
     {
         using var entra = new LocalEntra { Roles = ["Viewer"] };

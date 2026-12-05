@@ -118,7 +118,7 @@ public sealed class InventorySync(
     }
 
     /// <summary>
-    /// Each removed group gets a completed scan recording what was deleted, so its last failed scan no longer shows.
+    /// Each removed group gets a removal record, so its last failed scan no longer shows.
     /// Repeating it finds nothing left to do.
     /// </summary>
     public async Task<IReadOnlyList<UnconfiguredGroupRemoval>> RemoveUnconfiguredGroupsAsync(IReadOnlyList<ResourceGroupScope> configured, CancellationToken cancellationToken)
