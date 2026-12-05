@@ -4,12 +4,8 @@ using Microsoft.Extensions.Options;
 
 namespace Decasoft.DevOpsPlatform.Hosts.Web.Inventory;
 
-/// <summary>
-/// Runs the inventory sync on a timer and when someone presses "Scan now". One scan at a time, and at most
-/// one more queued behind it (a channel of capacity 1 that drops extra requests).
-/// Runs in this host for now; with more than one Web instance it moves to its own job host with a lease
-/// (docs/17, "Background jobs restarting or overlapping").
-/// </summary>
+// Assumes a single Web instance: with more, this job moves to its own host with a lease
+// (docs/17, "Background jobs restarting or overlapping").
 internal sealed partial class InventorySyncJob(
     InventorySyncCoordinator coordinator,
     IOptions<InventorySyncOptions> options,
@@ -89,7 +85,6 @@ internal sealed partial class InventorySyncJob(
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
-            // Host is stopping.
         }
 #pragma warning disable CA1031 // A background job must survive any failure and try again on the next tick.
         catch (Exception error)

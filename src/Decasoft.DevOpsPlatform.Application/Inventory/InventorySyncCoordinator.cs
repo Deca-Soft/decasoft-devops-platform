@@ -5,14 +5,9 @@ using Microsoft.Extensions.Logging;
 
 namespace Decasoft.DevOpsPlatform.Application.Inventory;
 
-/// <summary>
-/// Copies the inventory of each configured resource group from Azure into SQL. Reads Resource Graph as a
-/// stream and writes in batches of <see cref="BatchSize"/>, each batch in a fresh scope. A failure marks the
-/// scan failed and deletes nothing; the other resource groups still run.
-/// </summary>
+/// <summary>A failed scan deletes nothing, and the other resource groups still run.</summary>
 public sealed partial class InventorySyncCoordinator(IOperationRunner runner, ILogger<InventorySyncCoordinator> logger)
 {
-    /// <summary>Rows per write batch (docs/17: 500 to 1000).</summary>
     public const int BatchSize = 500;
 
     public async Task<IReadOnlyList<InventoryScanOutcome>> SyncAsync(IReadOnlyList<ResourceGroupScope> scopes, CancellationToken cancellationToken)

@@ -3,12 +3,8 @@ using Decasoft.DevOpsPlatform.Domain.Inventory;
 
 namespace Decasoft.DevOpsPlatform.Application.Inventory;
 
-/// <summary>
-/// Reads for the inventory page. A page call never counts; the grid asks for the count separately and
-/// only when the filter changes (docs/17, "Total count").
-/// Visibility: until Entra sign-in exists every reader sees the whole inventory. When it arrives, the
-/// visible scopes are added to the filter here, from ICurrentUser, never from the UI (docs/12 options A–D).
-/// </summary>
+// Until Entra sign-in exists every reader sees the whole inventory. Then the visible scopes are added to the
+// filter here, from ICurrentUser, never from the UI (docs/12 options A–D).
 public sealed class InventoryQueries(IInventoryItemRepository items, IInventoryScanRepository scans)
 {
     public Task<IReadOnlyList<InventoryItemDto>> ListPageAsync(
@@ -30,7 +26,7 @@ public sealed class InventoryQueries(IInventoryItemRepository items, IInventoryS
     public Task<InventoryScanDto?> GetLatestScanAsync(CancellationToken cancellationToken) =>
         scans.GetLatestAsync(InventoryProjections.Scan, cancellationToken);
 
-    /// <summary>Blank text means "no filter"; surrounding spaces are dropped so equal filters compare equal.</summary>
+    // Trimmed so equal filters compare equal.
     internal static InventoryItemFilter Normalize(InventoryItemFilter filter) => new(
         Clean(filter.ResourceGroup),
         Clean(filter.Type),

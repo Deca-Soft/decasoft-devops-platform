@@ -33,11 +33,12 @@ builder.Services.AddScoped<ICurrentUser, NotSignedInUser>();
 // Singleton: holds only the root IServiceScopeFactory and opens a new scope per operation.
 builder.Services.AddSingleton<IOperationRunner, ScopedOperationRunner>();
 
-// Inventory sync: one Singleton that is both the background job and the "Scan now" trigger.
 builder.Services.AddOptions<InventorySyncOptions>()
     .BindConfiguration(InventorySyncOptions.SectionName)
     .ValidateOnStart();
+// Singleton: stateless, like the validators the options system registers itself.
 builder.Services.AddSingleton<IValidateOptions<InventorySyncOptions>, InventorySyncOptionsValidator>();
+// Singleton: the hosted job lives as long as the app, and "Scan now" must reach that same instance's queue.
 builder.Services.AddSingleton<InventorySyncJob>();
 builder.Services.AddSingleton<IInventorySyncTrigger>(sp => sp.GetRequiredService<InventorySyncJob>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<InventorySyncJob>());

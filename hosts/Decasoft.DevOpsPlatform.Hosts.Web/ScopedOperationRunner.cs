@@ -2,11 +2,8 @@ using Decasoft.DevOpsPlatform.Application.Operations;
 
 namespace Decasoft.DevOpsPlatform.Hosts.Web;
 
-/// <summary>
-/// Runs each operation in a new DI scope, disposed even when the operation is cancelled (docs/17, "Grids and
-/// large reads"). One of the two allowed users of <see cref="IServiceScopeFactory"/>.
-/// When Entra sign-in arrives, this is where the circuit's user is copied into the new scope's ICurrentUser.
-/// </summary>
+// One of the two allowed users of IServiceScopeFactory. A new scope doesn't carry the circuit's user:
+// when Entra sign-in arrives, it is copied into the scope's ICurrentUser here.
 internal sealed class ScopedOperationRunner(IServiceScopeFactory scopeFactory) : IOperationRunner
 {
     public async Task<TResult> RunAsync<TService, TResult>(Func<TService, CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken)

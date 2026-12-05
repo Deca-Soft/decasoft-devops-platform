@@ -89,7 +89,6 @@
 
             // Calls can overlap at every await (QuickGrid cancels the old one), so work on locals and publish
             // to the shared fields only from a call that wasn't superseded.
-            // The count runs only when the filter changed, not on every page (docs/17, "Total count").
             var count = countedFilter == filter
                 ? total
                 : await Runner.RunAsync<InventoryQueries, int>((q, token) => q.CountAsync(filter, token), ct);
@@ -113,7 +112,7 @@
             // QuickGrid cancelled this request itself and handles the exception.
             throw;
         }
-#pragma warning disable CA1031 // An exception escaping the provider would end the user's circuit (docs/17, "Errors").
+#pragma warning disable CA1031 // An exception escaping the provider would end the user's circuit.
         catch (Exception exception)
 #pragma warning restore CA1031
         {
@@ -139,7 +138,6 @@
         }
     }
 
-    // Closed list: a column that isn't mapped here falls back to the default sort (docs/17).
     private InventoryItemSort MapSort(ColumnBase<InventoryRowViewModel>? column) =>
         column == typeColumn ? InventoryItemSort.Type
         : column == resourceGroupColumn ? InventoryItemSort.ResourceGroup

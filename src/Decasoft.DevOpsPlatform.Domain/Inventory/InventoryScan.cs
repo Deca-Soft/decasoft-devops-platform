@@ -9,11 +9,7 @@ public enum InventoryScanStatus
     Failed = 3,
 }
 
-/// <summary>
-/// One run of the inventory sync over one resource group. Rows that Azure no longer reports are deleted
-/// only when a run completes; a run that failed halfway deletes nothing (docs/17, Azure Resource Graph).
-/// Written by the sync job, not by a person.
-/// </summary>
+/// <summary>Written only by the sync job, so it has no user audit columns.</summary>
 public sealed class InventoryScan
 {
     public const int ResourceGroupMaxLength = InventoryItem.ResourceGroupMaxLength;
@@ -55,16 +51,14 @@ public sealed class InventoryScan
     }
 
     /// <summary>
-    /// A scan may delete at most this share of a resource group's rows. Resource Graph silently leaves out
-    /// resources the identity can't read (learn.microsoft.com/azure/governance/resource-graph/overview#permissions-in-azure-resource-graph),
-    /// so a lost role assignment looks like "everything was deleted". Above this share the scan fails instead.
+    /// Resource Graph silently leaves out resources the identity can't read (learn.microsoft.com/azure/governance/resource-graph/overview#permissions-in-azure-resource-graph),
+    /// so a lost role assignment looks like mass deletion: above this share the scan fails instead.
     /// </summary>
     public const double MaxRemovedShare = 0.5;
 
-    /// <summary>Below this many rows a group is small enough that removing most of them is believable.</summary>
+    /// <summary>Below this many rows, removing most of a group is believable.</summary>
     public const int MinRowsForShareCheck = 10;
 
-    /// <summary>Throws when deleting <paramref name="notSeen"/> of <paramref name="total"/> rows looks like a read problem, not real deletions.</summary>
     public static void EnsurePlausibleRemoval(int itemsSeen, int total, int notSeen)
     {
         var emptyButHadRows = itemsSeen == 0 && total > 0;

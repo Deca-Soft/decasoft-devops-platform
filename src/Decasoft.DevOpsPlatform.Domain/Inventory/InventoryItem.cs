@@ -5,10 +5,8 @@ using Decasoft.DevOpsPlatform.Domain.Common;
 namespace Decasoft.DevOpsPlatform.Domain.Inventory;
 
 /// <summary>
-/// One Azure resource as last seen by the inventory sync (Resource Graph → SQL, docs/17 "Large background reads").
-/// Written only by the sync job, never by a person, so it has no user audit columns.
-/// The resource ID is up to 2048 characters, over SQL Server's 1700-byte index key limit, so uniqueness is
-/// enforced on <see cref="ResourceIdHash"/>: SHA-256 of the lower-case ID (Azure resource IDs are case-insensitive).
+/// Written only by the sync job, so it has no user audit columns. The resource ID (up to 2048 characters) is over
+/// SQL Server's 1700-byte index key limit, so uniqueness is enforced on <see cref="ResourceIdHash"/>.
 /// </summary>
 public sealed class InventoryItem
 {
@@ -39,14 +37,14 @@ public sealed class InventoryItem
 
     public string Location { get; private set; } = string.Empty;
 
-    /// <summary>Tags as a JSON object, shown as they are; never used to decide access.</summary>
+    /// <summary>Untrusted text from Azure: never used to decide access.</summary>
     public string TagsJson { get; private set; } = "{}";
 
     public DateTimeOffset FirstSeenAtUtc { get; private set; }
 
     public DateTimeOffset LastSeenAtUtc { get; private set; }
 
-    /// <summary>The scan that last saw this resource; rows of a completed scan's scope with an older value were deleted in Azure.</summary>
+    /// <summary>When a scan completes, rows of its resource group with an older value are deleted.</summary>
     public int LastScanId { get; private set; }
 
     public static InventoryItem Create(
@@ -72,7 +70,6 @@ public sealed class InventoryItem
         return item;
     }
 
-    /// <summary>Records what Azure reports now. Repeating it with the same values is harmless (idempotent).</summary>
     public void Refresh(string name, string type, string location, string tagsJson, int scanId, DateTimeOffset seenAtUtc)
     {
         if (scanId <= 0)
@@ -101,8 +98,8 @@ public sealed class InventoryItem
     }
 
     /// <summary>
-    /// The resource still exists but Azure now reports something this row can't hold (for example a name
-    /// longer than the column): keep the last good values, only record that the scan saw it, so it isn't deleted.
+    /// For a resource Azure reports with values this row can't hold: keep the last good values, but record that
+    /// the scan saw it, so it isn't deleted.
     /// </summary>
     public void MarkSeen(int scanId, DateTimeOffset seenAtUtc)
     {
@@ -120,7 +117,7 @@ public sealed class InventoryItem
         LastSeenAtUtc = seenAtUtc.ToUniversalTime();
     }
 
-    /// <summary>SHA-256 of the lower-case resource ID: the unique, indexable key of an inventory row.</summary>
+    // Lower-cased first: Azure resource IDs ignore case.
     public static byte[] HashResourceId(string resourceId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(resourceId);

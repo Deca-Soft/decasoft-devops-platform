@@ -10,7 +10,6 @@ internal sealed class InventoryItemConfiguration : IEntityTypeConfiguration<Inve
     {
         builder.ToTable("InventoryItems");
 
-        // int IDENTITY(1,1), clustered (docs/17, Database).
         builder.HasKey(i => i.Id);
 
         builder.Property(i => i.ResourceId).HasMaxLength(InventoryItem.ResourceIdMaxLength).IsRequired();
@@ -21,13 +20,11 @@ internal sealed class InventoryItemConfiguration : IEntityTypeConfiguration<Inve
         builder.Property(i => i.Location).HasMaxLength(InventoryItem.LocationMaxLength).IsRequired();
         builder.Property(i => i.TagsJson).IsRequired();
 
-        // One row per Azure resource: the sync upserts by this key, so a repeated page or run is a no-op.
-        // The ID itself (up to 2048 characters) is over the 1700-byte index key limit, hence the hash.
+        // The sync's upsert key. The ID itself (up to 2048 characters) is over the 1700-byte index key limit, hence the hash.
         builder.HasIndex(i => i.ResourceIdHash)
             .IsUnique()
             .HasDatabaseName("UX_InventoryItems_ResourceIdHash");
 
-        // One index per grid sort (sort column, then Id), docs/17 "Indexes".
         builder.HasIndex(i => new { i.Name, i.Id }).HasDatabaseName("IX_InventoryItems_Name_Id");
         builder.HasIndex(i => new { i.ResourceGroup, i.Id }).HasDatabaseName("IX_InventoryItems_ResourceGroup_Id");
         builder.HasIndex(i => new { i.Type, i.Id }).HasDatabaseName("IX_InventoryItems_Type_Id");
@@ -37,7 +34,7 @@ internal sealed class InventoryItemConfiguration : IEntityTypeConfiguration<Inve
         builder.HasIndex(i => new { i.ResourceGroup, i.Name, i.Id }).HasDatabaseName("IX_InventoryItems_ResourceGroup_Name_Id");
         builder.HasIndex(i => new { i.Type, i.Name, i.Id }).HasDatabaseName("IX_InventoryItems_Type_Name_Id");
 
-        // The "delete what the completed scan did not see" query of one resource group.
+        // For deleting what a completed scan did not see.
         builder.HasIndex(i => new { i.SubscriptionId, i.ResourceGroup, i.LastScanId })
             .HasDatabaseName("IX_InventoryItems_SubscriptionId_ResourceGroup_LastScanId");
     }

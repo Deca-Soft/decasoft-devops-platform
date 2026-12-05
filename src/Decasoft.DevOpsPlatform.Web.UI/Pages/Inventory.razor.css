@@ -63,7 +63,7 @@
     overflow-x: auto;
 }
 
-/* QuickGrid renders its own table; reach it through ::deep. Rows keep one line so the row height stays constant. */
+/* QuickGrid renders its own table, so styles reach it only through ::deep. */
 .grid ::deep table {
     width: 100%;
     border-collapse: collapse;

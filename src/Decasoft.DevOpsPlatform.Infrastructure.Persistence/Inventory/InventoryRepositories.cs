@@ -78,15 +78,14 @@ internal sealed class InventoryItemRepository(PlatformDbContext db) : IInventory
 
         if (filter.NameContains is { } text)
         {
-            // Translates to LIKE with the wildcards in the user's text escaped. A scan of the name index:
-            // fine for an inventory of thousands of rows; full-text search if it grows much larger.
+            // LIKE with the user's wildcards escaped. A leading wildcard means a scan: fine for thousands of rows,
+            // full-text search if it grows much larger.
             query = query.Where(i => i.Name.Contains(text));
         }
 
         return query;
     }
 
-    // Always the sort column plus Id, so the order is unique and pages never skip or repeat rows.
     private static IQueryable<InventoryItem> Order(IQueryable<InventoryItem> query, InventoryItemSort sort, bool descending) =>
         (sort, descending) switch
         {

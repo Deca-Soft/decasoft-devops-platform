@@ -8,7 +8,6 @@ using Decasoft.DevOpsPlatform.Domain.Inventory;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Inventory;
 
-/// <summary>In-memory inventory tables with the same contract as the SQL repositories.</summary>
 internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryScanRepository, IUnitOfWork
 {
     private readonly List<InventoryItem> _pendingItems = [];
@@ -96,7 +95,6 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
     }
 }
 
-/// <summary>Pages of resources, as Resource Graph would return them. Can fail on a chosen page.</summary>
 internal sealed class FakeInventoryReader(IReadOnlyList<IReadOnlyList<InventoryResource>> pages) : IInventoryReader
 {
     public int? FailOnPage { get; init; }
@@ -116,7 +114,6 @@ internal sealed class FakeInventoryReader(IReadOnlyList<IReadOnlyList<InventoryR
     }
 }
 
-/// <summary>Resolves services from a fixed set instead of opening real DI scopes.</summary>
 internal sealed class FakeOperationRunner(params object[] services) : IOperationRunner
 {
     public Task<TResult> RunAsync<TService, TResult>(Func<TService, CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken)

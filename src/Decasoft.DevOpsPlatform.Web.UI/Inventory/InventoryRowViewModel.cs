@@ -4,7 +4,6 @@ using Decasoft.DevOpsPlatform.Domain.Inventory;
 
 namespace Decasoft.DevOpsPlatform.Web.UI.Inventory;
 
-/// <summary>One row of the inventory grid as the page shows it.</summary>
 public sealed record InventoryRowViewModel(
     int InventoryItemId,
     string Name,
@@ -13,7 +12,6 @@ public sealed record InventoryRowViewModel(
     string Location,
     string LastSeen);
 
-/// <summary>DTO → ViewModel for the inventory page (one mapper per border, docs/17).</summary>
 public static class InventoryViewModelMapper
 {
     public static InventoryRowViewModel ToViewModel(this InventoryItemDto dto)
@@ -28,7 +26,6 @@ public static class InventoryViewModelMapper
             FormatUtc(dto.LastSeenAtUtc));
     }
 
-    /// <summary>The "last scan" line under the title.</summary>
     public static string DescribeScan(InventoryScanDto? scan, bool isConfigured)
     {
         if (!isConfigured)

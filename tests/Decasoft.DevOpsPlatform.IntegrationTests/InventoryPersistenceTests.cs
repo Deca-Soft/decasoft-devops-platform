@@ -11,11 +11,6 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Decasoft.DevOpsPlatform.IntegrationTests;
 
-/// <summary>
-/// The inventory tables on a real SQL Server: the migration applies, every projection translates, the hash
-/// lookup and the unique key make the sync an upsert, paging and sorting are stable, and only rows the
-/// completed scan did not see are deleted. Throwaway database (DEVOPSAPP_SQL_TESTS=1, DEVOPSAPP_TEST_SQL).
-/// </summary>
 [TestClass]
 [TestCategory("LocalOnly")]
 [CICondition(ConditionMode.Exclude)]

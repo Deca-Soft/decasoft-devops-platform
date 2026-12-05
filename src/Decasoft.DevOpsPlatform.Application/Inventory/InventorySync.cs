@@ -8,9 +8,7 @@ using Decasoft.DevOpsPlatform.Domain.Inventory;
 namespace Decasoft.DevOpsPlatform.Application.Inventory;
 
 /// <summary>
-/// The steps of one inventory scan. Each step runs in its own DI scope (one <c>DbContext</c> per batch, docs/17
-/// "Large background reads"); <see cref="InventorySyncCoordinator"/> chains them. Every step is safe to repeat:
-/// rows are upserted by resource ID hash, and deletions happen only when a scan completes.
+/// Every step is safe to repeat: rows are upserted by resource ID hash, and deletions happen only when a scan completes.
 /// </summary>
 public sealed class InventorySync(
     IInventoryItemRepository items,
@@ -28,7 +26,6 @@ public sealed class InventorySync(
         return scan.Id;
     }
 
-    /// <summary>Upserts one batch of resources. A resource seen twice in the batch is written once.</summary>
     public async Task<InventoryBatchResult> ApplyBatchAsync(
         int inventoryScanId,
         ResourceGroupScope scope,
@@ -88,9 +85,8 @@ public sealed class InventorySync(
     }
 
     /// <summary>
-    /// Deletes what the scan did not see and marks it completed, in one transaction: either both happen or neither.
-    /// Refuses (and deletes nothing) when the deletions look like lost read access. Safe to repeat: a scan that is
-    /// already completed returns what it removed. Returns the number of rows deleted.
+    /// Deletes what the scan did not see and completes it in one transaction, or does neither when the deletions
+    /// look like lost read access. Repeating it returns the first result.
     /// </summary>
     public async Task<int> CompleteAsync(int inventoryScanId, ResourceGroupScope scope, int itemsSeen, CancellationToken cancellationToken)
     {
@@ -132,7 +128,7 @@ public sealed class InventorySync(
         await unitOfWork.SaveAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Tags as a JSON object with keys in a stable order, so an unchanged resource writes the same text.</summary>
+    // Keys in a stable order, so an unchanged resource writes the same text.
     internal static string TagsToJson(IReadOnlyDictionary<string, string> tags)
     {
         if (tags.Count == 0)
@@ -154,5 +150,5 @@ public sealed class InventorySync(
             ?? throw new DomainException("inventory.scan_not_found", DomainErrorKind.NotFound, "The inventory scan doesn't exist.");
 }
 
-/// <summary>What one batch did. <see cref="Skipped"/>: resources Azure reported with values the table can't hold.</summary>
+/// <summary><see cref="Skipped"/>: resources Azure reported with values the table can't hold.</summary>
 public sealed record InventoryBatchResult(int Added, int Updated, int Skipped);

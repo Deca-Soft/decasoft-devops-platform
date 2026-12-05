@@ -15,8 +15,7 @@ internal sealed class EfUnitOfWork(PlatformDbContext context) : IUnitOfWork
     {
         ArgumentNullException.ThrowIfNull(operation);
 
-        // With EnableRetryOnFailure, a user transaction must run inside the execution strategy so the whole unit
-        // can be retried (learn.microsoft.com/ef/core/miscellaneous/connection-resiliency#execution-strategies-and-transactions).
+        // EnableRetryOnFailure needs the transaction inside the execution strategy (learn.microsoft.com/ef/core/miscellaneous/connection-resiliency#execution-strategies-and-transactions);
         // ExecuteDelete/ExecuteUpdate join the open transaction (learn.microsoft.com/ef/core/saving/execute-insert-update-delete#transactions).
         var strategy = context.Database.CreateExecutionStrategy();
         return strategy.ExecuteAsync(

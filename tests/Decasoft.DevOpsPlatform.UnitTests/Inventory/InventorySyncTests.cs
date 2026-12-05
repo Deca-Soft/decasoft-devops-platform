@@ -52,7 +52,7 @@ public sealed class InventorySyncTests
     [TestMethod]
     public async Task TheSameResourceInTwoBatchesIsStoredOnce()
     {
-        // Resource Graph can repeat a row when resources change while paging (docs/17). The second copy lands in a
+        // Resource Graph can repeat a row when resources change while paging. The second copy lands in a
         // later batch, so it must be found through the stored hash, not the in-memory dedupe.
         var store = new FakeInventoryStore();
         var firstPage = Enumerable.Range(0, InventorySyncCoordinator.BatchSize - 1).Select(n => Resource($"r{n}")).Append(Resource("a")).ToList();

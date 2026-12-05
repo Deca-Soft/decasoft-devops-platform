@@ -4,11 +4,8 @@ using Decasoft.DevOpsPlatform.Domain.Inventory;
 
 namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence;
 
-/// <summary>
-/// Read methods run with NoTracking, so an entity returned from one loses every later change silently.
-/// They therefore reject a selector whose result type is, or contains, an entity type (docs/17, "Repositories
-/// and services"). Touching navigations inside the expression is fine; only the result type is checked.
-/// </summary>
+// Reads run with NoTracking, so a returned entity would silently lose every later change. Only the result
+// type is checked: navigations inside the expression are fine.
 internal static class ReadSelectorGuard
 {
     private static readonly Type[] EntityTypes =
@@ -30,7 +27,7 @@ internal static class ReadSelectorGuard
 
     internal static bool ContainsEntity(Type type, int depth)
     {
-        // Anonymous wrappers, tuples, collections and their element types; a short depth is enough for projections.
+        // Projections nest shallowly (wrappers, tuples, collections), so a short depth is enough.
         if (depth > 3 || type.IsPrimitive || type == typeof(string))
         {
             return false;
@@ -51,7 +48,7 @@ internal static class ReadSelectorGuard
             return true;
         }
 
-        // Anonymous types and other compiler-made wrappers: look at their properties.
+        // Anonymous types have no namespace: look at their properties.
         return type.Namespace is null
             && type.GetProperties().Any(property => ContainsEntity(property.PropertyType, depth + 1));
     }

@@ -3,7 +3,7 @@ using Decasoft.DevOpsPlatform.Domain.Inventory;
 
 namespace Decasoft.DevOpsPlatform.Application.Inventory;
 
-/// <summary>One row of the inventory grid. Name, type and tags come from Azure: untrusted text, shown encoded.</summary>
+/// <summary>Every text field comes from Azure: untrusted, always rendered encoded, never as markup.</summary>
 public sealed record InventoryItemDto(
     int InventoryItemId,
     string Name,
@@ -13,7 +13,6 @@ public sealed record InventoryItemDto(
     string ResourceId,
     DateTimeOffset LastSeenAtUtc);
 
-/// <summary>The latest inventory scan, for the "last scan" line of the page.</summary>
 public sealed record InventoryScanDto(
     string ResourceGroup,
     InventoryScanStatus Status,
@@ -22,7 +21,7 @@ public sealed record InventoryScanDto(
     int ItemsSeen,
     int ItemsRemoved);
 
-/// <summary>Projections passed to the repositories: property access and constructors only (docs/17).</summary>
+// Property access and constructors only: the repositories translate these to SQL.
 internal static class InventoryProjections
 {
     public static readonly Expression<Func<InventoryItem, InventoryItemDto>> Row = i =>

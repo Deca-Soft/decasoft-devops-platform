@@ -4,18 +4,16 @@ using Microsoft.Extensions.Options;
 
 namespace Decasoft.DevOpsPlatform.Hosts.Web.Inventory;
 
-/// <summary>Bound from the <c>Inventory</c> section: which resource groups to copy, and how often.</summary>
 internal sealed class InventorySyncOptions
 {
     public const string SectionName = "Inventory";
 
-    /// <summary>Resource groups to scan. Empty means the job stays idle and the page says so.</summary>
+    // Empty means the job stays idle and the page says so.
     public IList<InventoryScopeOptions> ResourceGroups { get; } = [];
 
-    /// <summary>Time between automatic scans. Each scan costs Resource Graph quota, so not less than 15 minutes.</summary>
+    // Each scan costs Resource Graph quota, hence the 15-minute minimum.
     public TimeSpan Interval { get; set; } = TimeSpan.FromHours(6);
 
-    /// <summary>Scan once at start, so a fresh database is not empty for hours.</summary>
     public bool ScanOnStart { get; set; } = true;
 
     public IReadOnlyList<ResourceGroupScope> ToScopes() =>
