@@ -51,8 +51,8 @@
       "PowerShell(dotnet test *)",
       "Bash(dotnet ef migrations list --no-connect *)",
       "PowerShell(dotnet ef migrations list --no-connect *)",
-      "Bash(dotnet ef database update *--connection*LOCALHOST*)",
-      "PowerShell(dotnet ef database update *--connection*LOCALHOST*)",
+      "Bash(dotnet ef database update * --connection \"Server=.\\LOCALHOST;*)",
+      "PowerShell(dotnet ef database update * --connection \"Server=.\\LOCALHOST;*)",
       "WebFetch(domain:learn.microsoft.com)",
       "WebFetch(domain:code.claude.com)"
     ],
