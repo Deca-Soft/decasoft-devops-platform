@@ -1,0 +1,46 @@
+[
+ {
+  "id": "f-00",
+  "text": "DevOps fixes and approves. In this demo, DevOps finds a mistake in a request, corrects it, and approves it. The developer sees exactly what changed."
+ },
+ {
+  "id": "f-01",
+  "text": "This scenario starts in the approval inbox, seen by Sebastián, the DevOps approver."
+ },
+ {
+  "id": "f-02",
+  "text": "The reviewer points out a problem. The name of the new storage account does not follow the naming convention."
+ },
+ {
+  "id": "f-03",
+  "text": "Instead of sending it back and waiting, Sebastián can edit the request himself: the template, the parameters and the script."
+ },
+ {
+  "id": "f-04",
+  "text": "Before saving, he validates. Syntax first, then the rules of the platform. Nothing in Azure is touched."
+ },
+ {
+  "id": "f-05",
+  "text": "The reviewer helps by suggesting a fix. Sebastián decides whether to apply it or dismiss it."
+ },
+ {
+  "id": "f-06",
+  "text": "He says why he changed it, and saves. This creates a new version."
+ },
+ {
+  "id": "f-07",
+  "text": "The platform shows what was asked next to what is proposed now, line by line."
+ },
+ {
+  "id": "f-08",
+  "text": "He can approve his own correction. The platform records that he edited it and approved it."
+ },
+ {
+  "id": "f-09",
+  "text": "Martina receives the report: what she asked for, what was approved, who changed it and why."
+ },
+ {
+  "id": "f-end",
+  "text": "No waiting for a small mistake, and nothing changes without a record."
+ }
+]

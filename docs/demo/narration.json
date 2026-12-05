@@ -1,0 +1,106 @@
+[
+ {
+  "id": "00-title",
+  "text": "Decasoft Agentic DevOps Platform. In this demo, a developer asks for a test environment that matches development."
+ },
+ {
+  "id": "01",
+  "text": "Welcome to the Decasoft Agentic DevOps Platform. This is the home screen. Martina, a developer, sees what is waiting for her and can start new work."
+ },
+ {
+  "id": "02",
+  "text": "Martina needs a test environment. She wants the test environment of the Billing project to work exactly like development."
+ },
+ {
+  "id": "03",
+  "text": "She asks in plain words. No forms, no portal. She just writes what she needs, like a message to a colleague."
+ },
+ {
+  "id": "04",
+  "text": "The assistant checks both environments. It looks at what exists today and explains what test is missing. Then it asks one simple question: should the test database be as big as the development one?"
+ },
+ {
+  "id": "05",
+  "text": "Safe by default. The assistant explains that test gets its own new keys and passwords. Nothing is ever copied from production."
+ },
+ {
+  "id": "06",
+  "text": "The proposal is ready. On the right, everything is filled in for her: 3 things will be created, 4 will be changed, and nothing will be deleted."
+ },
+ {
+  "id": "07",
+  "text": "Development vs test, side by side. A simple table shows what development has and what test has today, so the difference is easy to see."
+ },
+ {
+  "id": "08",
+  "text": "The cost is visible before anything happens. She can see how much the change adds per month and how it fits in the project budget."
+ },
+ {
+  "id": "09",
+  "text": "Send it for approval. Martina cannot create anything on her own. She sends the proposal to DevOps for a decision."
+ },
+ {
+  "id": "10",
+  "text": "Submitted. The request is now waiting for approval, and the DevOps team was notified."
+ },
+ {
+  "id": "11",
+  "text": "Now we switch people. Let us see the same request through the eyes of Sebastián Rojo, the DevOps approver."
+ },
+ {
+  "id": "12",
+  "text": "He gets a Teams message. Sebastián is told right away that a request is waiting for him."
+ },
+ {
+  "id": "13",
+  "text": "His approval inbox. Everything waiting for him, with how long each item has been waiting. He opens Martina's request."
+ },
+ {
+  "id": "14",
+  "text": "A second assistant double-checks. A separate reviewer looks for risks. Yellow means: a couple of things deserve a look before approving."
+ },
+ {
+  "id": "15",
+  "text": "He can ask questions. Sebastián asks the reviewer why public file access is a problem."
+ },
+ {
+  "id": "16",
+  "text": "A clear answer. The reviewer explains the risk and what to change. The decision is still his."
+ },
+ {
+  "id": "17",
+  "text": "He asks for a small change. Instead of approving, he writes a short comment for Martina and sends it back."
+ },
+ {
+  "id": "18",
+  "text": "Martina sees the feedback. Back as Martina, she reads Sebastián's comment. The assistant can apply it for her."
+ },
+ {
+  "id": "19",
+  "text": "Version 2 is ready. It shows exactly what changed from version 1. Any earlier approval no longer counts, so it must be approved again."
+ },
+ {
+  "id": "20",
+  "text": "Green light. The reviewer is happy with version 2. Sebastián approves it."
+ },
+ {
+  "id": "21",
+  "text": "Approve. For now he runs the changes himself. Automatic execution comes later, once the team trusts the platform."
+ },
+ {
+  "id": "22",
+  "text": "Run it. Sebastián runs the approved steps and marks the request as done."
+ },
+ {
+  "id": "23",
+  "text": "Double-checked automatically. The platform compares what exists now with what was approved. No differences: the request is verified."
+ },
+ {
+  "id": "24",
+  "text": "Everything is on record. Who asked, who reviewed, who approved and when. Every step of this request is in the history."
+ },
+ {
+  "id": "99-end",
+  "text": "From request to verified, with nobody in the portal. Next: a risky production change, a run that fails halfway, and a change made by hand."
+ }
+]

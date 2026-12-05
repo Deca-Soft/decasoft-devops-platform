@@ -1,0 +1,26 @@
+# Build output and IDE
+bin/
+obj/
+.vs/
+*.user
+*.suo
+TestResults/
+
+# Node and tooling
+node_modules/
+
+# Claude Code local state
+.claude/*.lock
+.claude/settings.local.json
+
+# Large demo videos stay out of git (regenerated from docs/demo/tools)
+docs/demo/*.mp4
+
+# Secrets and certificates never live in the repo
+*.pfx
+*.pem
+*.key
+*.clixml
+.env
+.env.*
+canaries.env
