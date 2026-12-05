@@ -156,6 +156,28 @@ public sealed class InventoryPersistenceTests
     }
 
     [TestMethod]
+    public async Task ARefusedCompletionThenFailedStoresItsCodeAndKeepsTheRows()
+    {
+        var services = RequireDatabase();
+        var ct = TestContext.CancellationToken;
+        var scope = ResourceGroupScope.Create(Scope.SubscriptionId, "rg-refused-code");
+
+        var first = await InScopeAsync<InventorySync, int>(services, s => s.StartAsync(scope, ct));
+        await InScopeAsync<InventorySync>(services, s => s.ApplyBatchAsync(first, scope, [Resource("one", scope: scope), Resource("two", scope: scope)], ct));
+        await InScopeAsync<InventorySync, int>(services, s => s.CompleteAsync(first, scope, 2, ct));
+
+        // As InventorySyncCoordinator does: the refused completion rolls back, then FailAsync runs in its own scope.
+        var second = await InScopeAsync<InventorySync, int>(services, s => s.StartAsync(scope, ct));
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => InScopeAsync<InventorySync, int>(services, s => s.CompleteAsync(second, scope, 0, ct)));
+        await InScopeAsync<InventorySync>(services, s => s.FailAsync(second, 0, error.Code, ct));
+
+        var stored = await InScopeAsync<IInventoryScanRepository, InventoryScan?>(services, r => r.GetForUpdateAsync(second, ct));
+        Assert.AreEqual(InventoryScanStatus.Failed, stored?.Status);
+        Assert.AreEqual(InventoryScan.RemovalImplausibleCode, stored?.FailureCode);
+        Assert.AreEqual(2, await InScopeAsync<InventoryQueries, int>(services, q => q.CountAsync(new InventoryItemFilter("rg-refused-code"), ct)));
+    }
+
+    [TestMethod]
     public async Task AReadSelectorThatReturnsAnEntityIsRejected()
     {
         var services = RequireDatabase();

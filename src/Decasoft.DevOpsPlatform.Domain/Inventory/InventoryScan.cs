@@ -14,6 +14,12 @@ public sealed class InventoryScan
 {
     public const int ResourceGroupMaxLength = InventoryItem.ResourceGroupMaxLength;
 
+    public const int FailureCodeMaxLength = 64;
+
+    public const string RemovalImplausibleCode = "inventory.removal_implausible";
+
+    public const string ScanErrorCode = "inventory.scan_error";
+
     private InventoryScan()
     {
     }
@@ -33,6 +39,8 @@ public sealed class InventoryScan
     public int ItemsSeen { get; private set; }
 
     public int ItemsRemoved { get; private set; }
+
+    public string? FailureCode { get; private set; }
 
     public static InventoryScan Start(Guid subscriptionId, string resourceGroup, DateTimeOffset startedAtUtc)
     {
@@ -66,7 +74,7 @@ public sealed class InventoryScan
         if (emptyButHadRows || tooMany)
         {
             throw new DomainException(
-                "inventory.removal_implausible",
+                RemovalImplausibleCode,
                 DomainErrorKind.Rule,
                 $"The scan would delete {notSeen} of {total} rows; that looks like missing read access, so nothing was deleted.");
         }
@@ -81,10 +89,13 @@ public sealed class InventoryScan
         FinishedAtUtc = finishedAtUtc.ToUniversalTime();
     }
 
-    public void Fail(int itemsSeen, DateTimeOffset finishedAtUtc)
+    public void Fail(int itemsSeen, string failureCode, DateTimeOffset finishedAtUtc)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(failureCode);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(failureCode.Length, FailureCodeMaxLength, nameof(failureCode));
         EnsureRunning();
         ItemsSeen = Math.Max(itemsSeen, 0);
+        FailureCode = failureCode;
         Status = InventoryScanStatus.Failed;
         FinishedAtUtc = finishedAtUtc.ToUniversalTime();
     }

@@ -5,6 +5,7 @@ using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Microsoft.Extensions.Logging;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Inventory;
 
@@ -126,4 +127,17 @@ internal sealed class FakeOperationRunner(params object[] services) : IOperation
 internal sealed class FixedTime(DateTimeOffset now) : TimeProvider
 {
     public override DateTimeOffset GetUtcNow() => now;
+}
+
+internal sealed class RecordingLogger<T> : ILogger<T>
+{
+    public List<(LogLevel Level, IReadOnlyList<KeyValuePair<string, object?>> State, Exception? Exception)> Entries { get; } = [];
+
+    public IDisposable? BeginScope<TState>(TState state)
+        where TState : notnull => null;
+
+    public bool IsEnabled(LogLevel logLevel) => true;
+
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+        Entries.Add((logLevel, state as IReadOnlyList<KeyValuePair<string, object?>> ?? [], exception));
 }

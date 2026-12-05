@@ -43,6 +43,8 @@ public static class InventoryViewModelMapper
             InventoryScanStatus.Running => $"Scanning {scan.ResourceGroup} since {FormatUtc(scan.StartedAtUtc)}…",
             // The latest scan covers one resource group only, so its counts would mislead next to the whole list.
             InventoryScanStatus.Completed => $"Read from Azure Resource Graph · last scan {FormatUtc(scan.FinishedAtUtc ?? scan.StartedAtUtc)}",
+            InventoryScanStatus.Failed when scan.FailureCode == InventoryScan.RemovalImplausibleCode =>
+                $"The last scan of {scan.ResourceGroup} stopped: it would have removed most of the inventory, which usually means lost read access. Nothing was deleted.",
             _ => $"The last scan of {scan.ResourceGroup} failed at {FormatUtc(scan.FinishedAtUtc ?? scan.StartedAtUtc)}; the list shows the previous data.",
         };
     }

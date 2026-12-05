@@ -1,6 +1,8 @@
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Operations;
+using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Microsoft.Extensions.Logging;
 
 namespace Decasoft.DevOpsPlatform.Application.Inventory;
@@ -38,8 +40,19 @@ public sealed partial class InventorySyncCoordinator(IOperationRunner runner, IL
         catch (Exception error) when (!cancellationToken.IsCancellationRequested)
         {
             // Includes TaskCanceledException from an HTTP timeout: only the host stopping skips this branch.
-            LogScanFailed(logger, scope.ResourceGroupName, scanId, error.GetType().Name);
-            await runner.RunAsync<InventorySync>((sync, ct) => sync.FailAsync(scanId, seen, ct), CancellationToken.None).ConfigureAwait(false);
+            string failureCode;
+            if (error is DomainException { Code.Length: <= InventoryScan.FailureCodeMaxLength } domainError)
+            {
+                failureCode = domainError.Code;
+                LogScanRefused(logger, scope.ResourceGroupName, scanId, failureCode);
+            }
+            else
+            {
+                failureCode = InventoryScan.ScanErrorCode;
+                LogScanFailed(logger, scope.ResourceGroupName, scanId, error.GetType().Name);
+            }
+
+            await runner.RunAsync<InventorySync>((sync, ct) => sync.FailAsync(scanId, seen, failureCode, ct), CancellationToken.None).ConfigureAwait(false);
             return new InventoryScanOutcome(scope, scanId, Succeeded: false, seen, 0);
         }
     }
@@ -80,9 +93,12 @@ public sealed partial class InventorySyncCoordinator(IOperationRunner runner, IL
         return result.Added + result.Updated + result.Skipped;
     }
 
-    // Only the exception type is logged: Azure error messages can carry resource names and request details.
+    // Never the exception message: Azure error messages can carry resource names and request details.
     [LoggerMessage(Level = LogLevel.Warning, Message = "Inventory scan {ScanId} of resource group {ResourceGroup} failed with {ErrorType}; nothing was deleted.")]
     private static partial void LogScanFailed(ILogger logger, string resourceGroup, int scanId, string errorType);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Inventory scan {ScanId} of resource group {ResourceGroup} was refused with {ErrorCode}; nothing was deleted.")]
+    private static partial void LogScanRefused(ILogger logger, string resourceGroup, int scanId, string errorCode);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Inventory of resource group {ResourceGroup}: {Count} resources had values the table can't hold and were skipped.")]
     private static partial void LogSkipped(ILogger logger, string resourceGroup, int count);

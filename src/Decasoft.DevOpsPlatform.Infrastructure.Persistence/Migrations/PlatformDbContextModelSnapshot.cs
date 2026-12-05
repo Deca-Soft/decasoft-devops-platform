@@ -175,6 +175,10 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("FailureCode")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
                     b.Property<DateTimeOffset?>("FinishedAtUtc")
                         .HasColumnType("datetimeoffset");
 

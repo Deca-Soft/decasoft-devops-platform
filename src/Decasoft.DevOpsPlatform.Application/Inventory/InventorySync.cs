@@ -116,8 +116,10 @@ public sealed class InventorySync(
         return removed;
     }
 
-    public async Task FailAsync(int inventoryScanId, int itemsSeen, CancellationToken cancellationToken)
+    public async Task FailAsync(int inventoryScanId, int itemsSeen, string failureCode, CancellationToken cancellationToken)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(failureCode);
+
         var scan = await LoadAsync(inventoryScanId, cancellationToken).ConfigureAwait(false);
         if (scan.Status != InventoryScanStatus.Running)
         {
@@ -125,7 +127,7 @@ public sealed class InventorySync(
             return;
         }
 
-        scan.Fail(itemsSeen, time.GetUtcNow());
+        scan.Fail(itemsSeen, failureCode, time.GetUtcNow());
         await unitOfWork.SaveAsync(cancellationToken).ConfigureAwait(false);
     }
 

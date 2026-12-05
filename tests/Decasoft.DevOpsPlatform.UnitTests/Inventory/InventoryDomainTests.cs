@@ -86,8 +86,31 @@ public sealed class InventoryDomainTests
         scan.Complete(itemsSeen: 10, itemsRemoved: 2, Now.AddMinutes(1));
 
         Assert.AreEqual(InventoryScanStatus.Completed, scan.Status);
-        var error = Assert.ThrowsExactly<DomainException>(() => scan.Fail(10, Now.AddMinutes(2)));
+        var error = Assert.ThrowsExactly<DomainException>(() => scan.Fail(10, InventoryScan.ScanErrorCode, Now.AddMinutes(2)));
         Assert.AreEqual("inventory.scan_finished", error.Code);
+        Assert.IsNull(scan.FailureCode);
+    }
+
+    [TestMethod]
+    public void AFailedScanKeepsWhyItFailed()
+    {
+        var scan = InventoryScan.Start(Subscription, "rg", Now);
+
+        scan.Fail(3, InventoryScan.RemovalImplausibleCode, Now.AddMinutes(1));
+
+        Assert.AreEqual(InventoryScanStatus.Failed, scan.Status);
+        Assert.AreEqual(InventoryScan.RemovalImplausibleCode, scan.FailureCode);
+    }
+
+    [TestMethod]
+    public void AFailureCodeLongerThanTheColumnIsRejectedAndTheScanKeepsRunning()
+    {
+        var scan = InventoryScan.Start(Subscription, "rg", Now);
+
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => scan.Fail(0, new string('c', InventoryScan.FailureCodeMaxLength + 1), Now));
+
+        Assert.AreEqual(InventoryScanStatus.Running, scan.Status);
+        Assert.IsNull(scan.FailureCode);
     }
 
     [TestMethod]

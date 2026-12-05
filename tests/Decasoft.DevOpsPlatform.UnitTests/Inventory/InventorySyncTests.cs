@@ -2,6 +2,7 @@ using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Inventory;
@@ -133,6 +134,47 @@ public sealed class InventorySyncTests
     }
 
     [TestMethod]
+    public async Task ARefusedRemovalStoresAndLogsItsCodeButNotItsMessage()
+    {
+        var store = new FakeInventoryStore();
+        await Coordinator(store, [[Resource("a"), Resource("b")]]).SyncAsync([Scope], CancellationToken.None);
+        var logger = new RecordingLogger<InventorySyncCoordinator>();
+
+        await Coordinator(store, new FakeInventoryReader([[]]), logger).SyncAsync([Scope], CancellationToken.None);
+
+        Assert.AreEqual(InventoryScan.RemovalImplausibleCode, store.Scans[^1].FailureCode);
+        Assert.AreEqual(LogLevel.Warning, logger.Entries.Single().Level);
+        Assert.AreEqual(InventoryScan.RemovalImplausibleCode, LoggedValue(logger, "ErrorCode"));
+        Assert.IsNull(logger.Entries.Single().Exception, "The exception, and its message, stay out of the log.");
+        Assert.IsFalse(logger.Entries.Single().State.Any(p => p.Value is string text && text.Contains("would delete", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
+    public async Task AnAzureFailureStoresTheGenericCodeAndLogsOnlyTheErrorType()
+    {
+        var store = new FakeInventoryStore();
+        var logger = new RecordingLogger<InventorySyncCoordinator>();
+        var reader = new FakeInventoryReader([[Resource("a")]]) { FailOnPage = 0 };
+
+        await Coordinator(store, reader, logger).SyncAsync([Scope], CancellationToken.None);
+
+        Assert.AreEqual(InventoryScan.ScanErrorCode, store.Scans.Single().FailureCode);
+        Assert.AreEqual(nameof(InvalidOperationException), LoggedValue(logger, "ErrorType"));
+        Assert.IsNull(LoggedValue(logger, "ErrorCode"));
+        Assert.IsNull(logger.Entries.Single().Exception, "Azure messages can carry resource names and request details.");
+    }
+
+    [TestMethod]
+    public async Task ACompletedScanHasNoFailureCode()
+    {
+        var store = new FakeInventoryStore();
+
+        await Coordinator(store, [[Resource("a")]]).SyncAsync([Scope], CancellationToken.None);
+
+        Assert.IsNull(store.Scans.Single().FailureCode);
+    }
+
+    [TestMethod]
     public async Task ShuttingDownStartsNoScan()
     {
         var store = new FakeInventoryStore();
@@ -190,12 +232,15 @@ public sealed class InventorySyncTests
     private static InventorySyncCoordinator Coordinator(FakeInventoryStore store, IReadOnlyList<IReadOnlyList<InventoryResource>> pages) =>
         Coordinator(store, new FakeInventoryReader(pages));
 
-    private static InventorySyncCoordinator Coordinator(FakeInventoryStore store, FakeInventoryReader reader)
+    private static InventorySyncCoordinator Coordinator(FakeInventoryStore store, FakeInventoryReader reader, ILogger<InventorySyncCoordinator>? logger = null)
     {
         var sync = new InventorySync(store, store, store, new FixedTime(Now));
         var runner = new FakeOperationRunner(sync, new InventoryScanner(reader));
-        return new InventorySyncCoordinator(runner, NullLogger<InventorySyncCoordinator>.Instance);
+        return new InventorySyncCoordinator(runner, logger ?? NullLogger<InventorySyncCoordinator>.Instance);
     }
+
+    private static object? LoggedValue(RecordingLogger<InventorySyncCoordinator> logger, string key) =>
+        logger.Entries.Single().State.SingleOrDefault(p => p.Key == key).Value;
 
     private static InventoryResource Resource(string name, string location = "westeurope") => new(
         $"/subscriptions/{Scope.SubscriptionId}/resourceGroups/{Scope.ResourceGroupName}/providers/Microsoft.Web/sites/{name}",
