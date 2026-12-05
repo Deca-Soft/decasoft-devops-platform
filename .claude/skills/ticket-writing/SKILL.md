@@ -103,9 +103,9 @@ Done when. The same test gets the same rows in the same order on two reads.
 ### The reviewer step
 
 `CLAUDE.md` ("Working process", step 1) has a fresh reviewer read the ticket before work starts. The
-reviewer is a read-only agent that did not write the ticket. The `investigator` cannot read Jira, so
-paste the ticket text and its comments into its prompt, or use a general-purpose reader that can read
-Jira. It reads the ticket against the code, not as prose:
+reviewer did not write the ticket and edits nothing. The `investigator` cannot read Jira, so paste the
+ticket text and its comments into its prompt, or brief a general-purpose reader that can read Jira to
+stay read-only. It reads the ticket against the code, not as prose:
 
 - whether what it says is true today still is;
 - whether every item carries a check;
