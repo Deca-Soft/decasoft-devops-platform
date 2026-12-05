@@ -3,10 +3,40 @@ using Decasoft.DevOpsPlatform.Domain.Abstractions;
 namespace Decasoft.DevOpsPlatform.Hosts.Web;
 
 /// <summary>
-/// Placeholder until signed-in Entra users are mapped to platform users. Fails closed: reading the user
-/// throws, so nothing can be saved on behalf of nobody.
+/// The user of every scope the circuit runner did not open: HTTP requests (sign-in included) and background jobs.
+/// Fails closed: reading the user throws, so nothing can be saved on behalf of nobody.
 /// </summary>
 internal sealed class NotSignedInUser : ICurrentUser
 {
-    public int UserId => throw new InvalidOperationException("No platform user: signed-in users are not mapped to platform users yet.");
+    public int UserId => throw NoUser();
+
+    public Guid ObjectId => throw NoUser();
+
+    public IReadOnlyList<string> Roles => throw NoUser();
+
+    private static InvalidOperationException NoUser() =>
+        new("No signed-in user in this scope: only operations run from a circuit act as a user.");
+}
+
+/// <summary>The scope's <see cref="ICurrentUser"/>: nobody until the circuit runner signs its user in.</summary>
+internal sealed class OperationUser : ICurrentUser
+{
+    private ICurrentUser _user = new NotSignedInUser();
+
+    public int UserId => _user.UserId;
+
+    public Guid ObjectId => _user.ObjectId;
+
+    public IReadOnlyList<string> Roles => _user.Roles;
+
+    public void SignIn(SignedInUser user)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        if (_user is SignedInUser)
+        {
+            throw new InvalidOperationException("This scope already has a user.");
+        }
+
+        _user = user;
+    }
 }

@@ -8,7 +8,7 @@ using Microsoft.Extensions.Logging;
 namespace Decasoft.DevOpsPlatform.Application.Inventory;
 
 /// <summary>A failed scan deletes nothing, and the other resource groups still run.</summary>
-public sealed partial class InventorySyncCoordinator(IOperationRunner runner, ILogger<InventorySyncCoordinator> logger)
+public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner runner, ILogger<InventorySyncCoordinator> logger)
 {
     public const int BatchSize = 500;
 

@@ -8,4 +8,13 @@ public interface ICurrentUser
 {
     /// <summary>Platform user id (int key of the Users table).</summary>
     int UserId { get; }
+
+    /// <summary>Microsoft Entra object ID (the token's <c>oid</c> claim).</summary>
+    Guid ObjectId { get; }
+
+    /// <summary>
+    /// App roles from the sign-in token, fixed until the session ends: a role removed in Entra stays here until then;
+    /// nothing re-reads them.
+    /// </summary>
+    IReadOnlyList<string> Roles { get; }
 }

@@ -18,7 +18,10 @@ public static class DependencyInjection
         services.AddScoped<Inventory.InventoryQueries>();
         services.AddScoped<Inventory.InventorySync>();
 
-        // Singleton: stateless; it opens a scope per step through the IOperationRunner (itself a Singleton).
+        services.AddScoped<Users.UserRegistration>();
+        services.AddScoped<Users.UserSessions>();
+
+        // Singleton: stateless; it opens a scope per step through the IBackgroundOperationRunner (itself a Singleton).
         services.AddSingleton<Inventory.InventorySyncCoordinator>();
 
         return services;

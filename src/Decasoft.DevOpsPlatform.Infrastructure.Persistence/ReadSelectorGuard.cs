@@ -1,6 +1,7 @@
 using Decasoft.DevOpsPlatform.Domain.Changes;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Domain.Users;
 
 namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence;
 
@@ -14,6 +15,7 @@ internal static class ReadSelectorGuard
         typeof(ResourceChangeRecord),
         typeof(InventoryItem),
         typeof(InventoryScan),
+        typeof(User),
     ];
 
     public static void EnsureNoEntity<TResult>()

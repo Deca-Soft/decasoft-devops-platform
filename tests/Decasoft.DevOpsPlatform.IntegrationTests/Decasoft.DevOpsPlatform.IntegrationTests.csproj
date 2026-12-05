@@ -1,15 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- Database integration tests. For now local only, against the developer's SQL Server (docs/17);
-       CI will run them on Testcontainers once the agent has Docker set up (docs/18). -->
+       CI will run them on Testcontainers once the agent has Docker set up (docs/18). MigrationTests needs no
+       database and runs in CI. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
-    <!-- Every test here is LocalOnly today, so CI's filter leaves zero tests: exit code 8 is expected. -->
-    <TestingPlatformCommandLineArguments>$(TestingPlatformCommandLineArguments) --ignore-exit-code 8</TestingPlatformCommandLineArguments>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="MSTest" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     <PackageReference Include="Microsoft.Extensions.Logging" />
   </ItemGroup>
@@ -21,6 +21,19 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Decasoft.DevOpsPlatform.Application\Decasoft.DevOpsPlatform.Application.csproj" />
     <ProjectReference Include="..\..\src\Decasoft.DevOpsPlatform.Infrastructure.Persistence\Decasoft.DevOpsPlatform.Infrastructure.Persistence.csproj" />
+    <ProjectReference Include="..\..\hosts\Decasoft.DevOpsPlatform.Hosts.Web\Decasoft.DevOpsPlatform.Hosts.Web.csproj" />
+    <ProjectReference Include="..\Decasoft.DevOpsPlatform.TestAuth\Decasoft.DevOpsPlatform.TestAuth.csproj" />
+  </ItemGroup>
+
+  <!-- The web host over real SQL runs with the SQL tests, so it shares the WebTests host helpers. -->
+  <ItemGroup>
+    <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\WebHostFactory.cs" Link="WebHost\WebHostFactory.cs" />
+    <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\LocalEntra.cs" Link="WebHost\LocalEntra.cs" />
+    <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\EntraSignIn.cs" Link="WebHost\EntraSignIn.cs" />
+    <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\TestCircuit.cs" Link="WebHost\TestCircuit.cs" />
+    <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\ClaimsEchoStartupFilter.cs" Link="WebHost\ClaimsEchoStartupFilter.cs" />
+    <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\CookieSignInStartupFilter.cs" Link="WebHost\CookieSignInStartupFilter.cs" />
+    <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\InMemoryUserRepository.cs" Link="WebHost\InMemoryUserRepository.cs" />
   </ItemGroup>
 
 </Project>

@@ -262,5 +262,9 @@ public sealed class InventoryPersistenceTests
     private sealed class NoUser : ICurrentUser
     {
         public int UserId => throw new InvalidOperationException("The inventory sync must not need a signed-in user.");
+
+        public Guid ObjectId => throw new InvalidOperationException("The inventory sync must not need a signed-in user.");
+
+        public IReadOnlyList<string> Roles => throw new InvalidOperationException("The inventory sync must not need a signed-in user.");
     }
 }

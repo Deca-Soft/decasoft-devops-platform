@@ -22,5 +22,9 @@ internal sealed class PlatformDbContextDesignTimeFactory : IDesignTimeDbContextF
     private sealed class DesignTimeUser : ICurrentUser
     {
         public int UserId => throw new InvalidOperationException("No user at design time.");
+
+        public Guid ObjectId => throw new InvalidOperationException("No user at design time.");
+
+        public IReadOnlyList<string> Roles => throw new InvalidOperationException("No user at design time.");
     }
 }

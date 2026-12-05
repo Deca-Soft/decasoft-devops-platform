@@ -10,6 +10,7 @@ using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.Options;
 using Microsoft.Identity.Web;
 
@@ -31,12 +32,11 @@ builder.Services.AddPersistence(
         ?? throw new InvalidOperationException("Connection string 'platformdb' is missing."));
 builder.Services.AddAzureAdapters();
 
-// Fails closed until signed-in users are mapped to platform users: saving an auditable entity throws
-// (no entity derives from AuditableEntity yet, so no save reads the user today).
-builder.Services.AddScoped<ICurrentUser, NotSignedInUser>();
-
-// Singleton: holds only the root IServiceScopeFactory and opens a new scope per operation.
-builder.Services.AddSingleton<IOperationRunner, ScopedOperationRunner>();
+builder.Services.AddScoped<OperationUser>();
+builder.Services.AddScoped<ICurrentUser>(sp => sp.GetRequiredService<OperationUser>());
+builder.Services.AddScoped<IOperationRunner, ScopedOperationRunner>();
+// Singleton: holds only the root scope factory and opens a new scope per job step.
+builder.Services.AddSingleton<IBackgroundOperationRunner, BackgroundOperationRunner>();
 
 builder.Services.AddOptions<InventorySyncOptions>()
     .BindConfiguration(InventorySyncOptions.SectionName)
@@ -54,6 +54,12 @@ builder.Services.AddOptions<EntraSignInOptions>()
 // Singleton: stateless, like the validators the options system registers itself.
 builder.Services.AddSingleton<IValidateOptions<EntraSignInOptions>, EntraSignInOptionsValidator>();
 
+builder.Services.AddOptions<SignInSessionOptions>()
+    .BindConfiguration(SignInSessionOptions.SectionName)
+    .ValidateOnStart();
+// Singleton: stateless, like the validators the options system registers itself.
+builder.Services.AddSingleton<IValidateOptions<SignInSessionOptions>, SignInSessionOptionsValidator>();
+
 builder.Services.AddAuthentication(OpenIdConnectDefaults.AuthenticationScheme)
     .AddMicrosoftIdentityWebApp(builder.Configuration.GetSection(EntraSignInOptions.SectionName))
     // Without this Microsoft.Identity.Web signs in with an implicit id_token; this switches to the auth code
@@ -69,8 +75,20 @@ builder.Services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.Authentic
     options.TokenValidationParameters.RoleClaimType = "roles";
     options.TokenValidationParameters.NameClaimType = "name";
 });
-builder.Services.Configure<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme, options =>
-    options.AccessDeniedPath = "/access-denied");
+// PostConfigure, so it wraps the token-validated handler Microsoft.Identity.Web sets in its own configuration.
+builder.Services.AddOptions<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme)
+    .PostConfigure<IOptions<SignInSessionOptions>, TimeProvider>((options, session, time) =>
+        PlatformSignIn.AddPlatformSessionOnTokenValidated(options, session.Value, time));
+builder.Services.AddOptions<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme)
+    .Configure<IOptions<SignInSessionOptions>>((options, session) =>
+    {
+        options.AccessDeniedPath = "/access-denied";
+        options.ExpireTimeSpan = session.Value.Lifetime;
+        options.SlidingExpiration = false;
+    });
+// PostConfigure, so it wraps any principal check Microsoft.Identity.Web sets on the cookie.
+builder.Services.AddOptions<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme)
+    .PostConfigure<TimeProvider>((options, time) => PlatformSignIn.RejectEndedSessionsOnValidatePrincipal(options, time));
 // Deny by default: a signed-in account without one of the app roles gets nothing, whatever Entra's assignment setting.
 builder.Services.AddAuthorization(options =>
     options.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().RequireRole(AppRoles.All).Build());
@@ -78,6 +96,8 @@ builder.Services.AddCascadingAuthenticationState();
 
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
+// After AddRazorComponents, so it replaces the non-revalidating provider registered there.
+builder.Services.AddScoped<AuthenticationStateProvider, SessionAuthenticationStateProvider>();
 
 var app = builder.Build();
 

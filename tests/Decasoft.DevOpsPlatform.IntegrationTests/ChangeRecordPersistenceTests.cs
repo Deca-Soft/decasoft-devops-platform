@@ -129,6 +129,10 @@ public sealed class ChangeRecordPersistenceTests
     private sealed class TestUser : ICurrentUser
     {
         public int UserId => 1;
+
+        public Guid ObjectId => Guid.Parse("00000000-0000-0000-0000-000000000001");
+
+        public IReadOnlyList<string> Roles => [];
     }
 
     private sealed class ListFeed : IChangeFeed
