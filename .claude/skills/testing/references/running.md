@@ -5,8 +5,8 @@
   MTP options; check the `run-tests` plugin skill before adding flags.
 - Narrowing a run with an extra `--filter` while working is fine; the result that counts is the
   registered command.
-- `LocalOnly` tests run only when Sebs asks. Claude never sets the variables that switch them on
-  (`CLAUDE.md` names them): Sebs sets them, or says so explicitly in the request.
+- `LocalOnly` SQL tests run through their own command in `CLAUDE.md` when a change touches persistence.
+  The Azure and Claude ones run only when Sebs asks; Claude never sets their variables on its own.
 - Read the exit code and the output, not the summary line alone. Compare with the baseline in
   `CLAUDE.md`. A local-only test whose variable is unset ends inconclusive or returns early without
   testing anything, so a report always says whether `LocalOnly` tests actually ran.

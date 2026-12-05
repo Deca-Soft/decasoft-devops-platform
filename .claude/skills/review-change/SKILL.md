@@ -29,13 +29,13 @@ git diff main...HEAD
 branch name, review `git diff main...<branch>`. Record the revision (`git rev-parse HEAD`) and whether
 the tree had uncommitted changes. If the scope is empty, say so and stop.
 
-## 2. Review 1: code-reviewer
+## 2. Round 1, first reader: code-reviewer
 
 Delegate to the **code-reviewer** agent with the scope (target, base, revision) and nothing else: no
 opinion of yours about the risks. It returns a verdict, numbered findings, its verification and a "Not
 reviewed" line.
 
-## 3. Review 2: adversarial-review
+## 3. Round 1, second reader: adversarial-review
 
 Invoke the **adversarial-review** skill with the same target (the branch name, or nothing for the
 working tree). It runs in a fresh subagent that has not seen this conversation or review 1, and you get

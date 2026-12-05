@@ -7,7 +7,7 @@ description: >-
   defect; the findings are then verified against the code before they are reported. Add `deep` for a
   second, differently primed reader.
 when_to_use: >-
-  Called by /review-change as review 2, or when Sebs asks for an adversarial review, "what would a
+  Called by /review-change as round 1's second reader, or when Sebs asks for an adversarial review, "what would a
   reviewer find", or a cold review before committing or merging. Argument: a branch name, or nothing for
   the working tree plus the current branch against main. The bundled /code-review and the code-review
   plugin are for when Sebs types them.
@@ -140,9 +140,9 @@ verifying.
 Report as a markdown table, most severe first: number, title, locations, scenario, severity,
 `CONFIRMED` (reproduced by reading) or `PLAUSIBLE` (could not rule out), smallest fix. Then, in prose:
 the scope and revision read, and the coverage list. If nothing survives, say so plainly: that is what
-lets `/review-change` skip review 3.
+lets `/review-change` end at round 1.
 
 ## 4. What this is not
 
-It does not fix anything, commit, or post anything: Sebs decides. It does not replace the build and test
-commands in `CLAUDE.md`, and it is not review 3: checking fixes is the `fix-checker` agent's job.
+It does not fix anything, commit, or post anything: the findings go to the implementer. It does not replace the build and test
+commands in `CLAUDE.md`, and it does not check fixes: later rounds do (`fix-checker` or a new `code-reviewer`).
