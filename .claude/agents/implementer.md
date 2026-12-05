@@ -51,8 +51,24 @@ when nothing ran, is the most damaging thing you can write.
 ## Scope and style
 
 Only the files the change implicates, plus their tests. A file nobody mentioned is a deviation and must
-be declared as one. Match the surrounding file. Add a comment only where the code alone would mislead,
-one or two lines of *why*, never a narration of the change.
+be declared as one. Match the surrounding file.
+
+**Comments: the default is none.** Sebs rejects comments that don't explain something truly necessary.
+Write one only where the code alone would mislead (a hidden constraint, a workaround, a security or
+fail-closed choice, something that looks wrong on purpose, the one-line reason on a non-Scoped
+registration): one or two lines, the *why* only. Never restate the code, narrate the change, summarise
+an obvious type or member, or cite a doc a reader doesn't need at that line. Before reporting, read every
+comment you added and delete each one the code already says.
+
+```csharp
+// Good: says what the code cannot.
+// Azure resource IDs ignore case; a culture-aware compare could match two different IDs.
+if (resourceId.StartsWith(scopePrefix, StringComparison.OrdinalIgnoreCase))
+
+// Bad: restates the code.
+// Check whether the resource ID starts with the scope prefix.
+if (resourceId.StartsWith(scopePrefix, StringComparison.OrdinalIgnoreCase))
+```
 
 Write tests for the behaviour that was asked for, including the failure path, and say what breaks if
 each one fails.

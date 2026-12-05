@@ -65,8 +65,10 @@ label to soften a defect the change caused.
 - Rewrites presented as findings. "I would have structured this differently" is not a defect.
 - Speculation about code you did not read.
 
-One exception to leaving style alone: flag a new or changed comment that narrates history, restates the
-code, or runs past a few lines. A comment belongs only where the code alone would mislead.
+One exception to leaving style alone: flag every new or changed comment that restates the code, narrates
+history, summarises an obvious member, cites a doc nobody needs at that line, or runs past two lines. A
+comment belongs only where the code alone would mislead. Group them in one finding with every location;
+it is fixed in the same round, never deferred to a ticket (`CLAUDE.md` invariant 15).
 
 Noise is not free: a review with twenty findings, fifteen of them preference, gets the other five skimmed.
 
