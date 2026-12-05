@@ -1,0 +1,59 @@
+using Decasoft.DevOpsPlatform.Web.UI;
+
+namespace Decasoft.DevOpsPlatform.EndToEndTests;
+
+[TestClass]
+[TestCategory("LocalOnly")]
+[CICondition(ConditionMode.Exclude)]
+public sealed class LayoutTests : BrowserTest
+{
+    [TestMethod]
+    [DataRow(Screen.InventoryAdmin)]
+    [DataRow(Screen.InventoryViewer)]
+    [DataRow(Screen.AccessDenied)]
+    public async Task AtPhoneWidthTheUserNameAndSignOutAreOnTheFirstScreenAndUncovered(Screen screen)
+    {
+        var page = await OpenScreenAsync(screen, PhoneWidth);
+
+        var problems = await ScreenChecks.LayoutProblemsAsync(page, [TestIds.LayoutUserName, TestIds.SignOut]);
+
+        Assert.IsEmpty(problems, string.Join(Environment.NewLine, problems));
+    }
+
+    [TestMethod]
+    [DataRow(Screen.InventoryAdmin, DesktopWidth)]
+    [DataRow(Screen.InventoryAdmin, PhoneWidth)]
+    [DataRow(Screen.InventoryViewer, DesktopWidth)]
+    [DataRow(Screen.InventoryViewer, PhoneWidth)]
+    [DataRow(Screen.AccessDenied, DesktopWidth)]
+    [DataRow(Screen.AccessDenied, PhoneWidth)]
+    [DataRow(Screen.SignedOut, DesktopWidth)]
+    [DataRow(Screen.SignedOut, PhoneWidth)]
+    public async Task EachScreenFitsItsWidthWithItsKeyElementsVisibleAndApart(Screen screen, int width)
+    {
+        var page = await OpenScreenAsync(screen, width);
+
+        var problems = await ScreenChecks.LayoutProblemsAsync(page, ScreenChecks.KeyElements(screen));
+
+        Assert.IsEmpty(problems, string.Join(Environment.NewLine, problems));
+    }
+
+    [TestMethod]
+    public async Task TheLayoutCheckFindsAHiddenSignOutAndACoveredUserName()
+    {
+        var page = await OpenScreenAsync(Screen.InventoryViewer, PhoneWidth);
+        await page.AddStyleTagAsync(new() { Content = $"[data-testid=\"{TestIds.SignOut}\"] {{ visibility: hidden; }}" });
+        await page.EvaluateAsync("""
+            () => {
+                const cover = document.createElement('div');
+                cover.style.cssText = 'position: fixed; top: 0; left: 0; right: 0; height: 120px; background: #fff;';
+                document.body.append(cover);
+            }
+            """);
+
+        var problems = await ScreenChecks.LayoutProblemsAsync(page, ScreenChecks.KeyElements(Screen.InventoryViewer));
+
+        Assert.Contains($"{TestIds.SignOut} is not visible.", problems);
+        Assert.Contains($"{TestIds.LayoutUserName} is outside the first screen or covered by another element.", problems);
+    }
+}

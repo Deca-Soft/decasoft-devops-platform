@@ -6,8 +6,9 @@
 | `Decasoft.DevOpsPlatform.ArchitectureTests` | The rules in `docs/17-code-architecture.md` "Enforced by architecture tests": project references, no DTO in Persistence, no `Include` outside `GetForUpdate*`, lifetimes; reads `.csproj` files and sources, no third-party library | Yes |
 | `Decasoft.DevOpsPlatform.IntegrationTests` | Repositories, projections, migrations, unique indexes and concurrency against real SQL Server | Today `LocalOnly` (local `.\LOCALHOST`); planned on Testcontainers in CI |
 | `Decasoft.DevOpsPlatform.AzureTests` | Adapters against the Azure test environment | `LocalOnly` |
+| `Decasoft.DevOpsPlatform.EndToEndTests` | Playwright in headless Chromium: sign-in through `tools/LocalOidc`, roles, sign-out across tabs, and per screen at 1280 and 390 px the layout, axe (WCAG 2.1 AA) and approved-image checks; in-memory data, no SQL, Azure or Claude | `LocalOnly`, gated by `DEVOPSAPP_E2E_TESTS=1`; a nightly pipeline is DOP-50 |
 
-Later levels (bUnit components, Playwright end to end, Claude in Chrome charters) are described in
+Later levels (bUnit components, Claude in Chrome charters) are described in
 `docs/18-architecture-gaps.md` "Testing strategy"; Claude in Chrome charters are not .NET tests.
 
 - Every projection gets an integration test proving it translates to SQL. Every architecture rule in 17

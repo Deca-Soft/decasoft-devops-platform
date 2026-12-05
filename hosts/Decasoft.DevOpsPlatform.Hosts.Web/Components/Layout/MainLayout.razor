@@ -6,10 +6,10 @@
     <NavLink href="inventory">Inventory</NavLink>
     <AuthorizeView Policy="@Decasoft.DevOpsPlatform.Web.UI.AuthorizationPolicies.SignedIn">
         <Authorized>
-            <span class="user">@context.User.Identity?.Name</span>
+            <span class="user" data-testid="@Decasoft.DevOpsPlatform.Web.UI.TestIds.LayoutUserName">@context.User.Identity?.Name</span>
             <form class="sign-out" method="post" action="@SignOutEndpoint.Path">
                 <AntiforgeryToken />
-                <button type="submit">Sign out</button>
+                <button type="submit" data-testid="@Decasoft.DevOpsPlatform.Web.UI.TestIds.SignOut">Sign out</button>
             </form>
         </Authorized>
     </AuthorizeView>

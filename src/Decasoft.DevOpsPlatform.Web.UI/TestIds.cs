@@ -11,4 +11,8 @@ public static class TestIds
     public const string InventoryScanNow = "inventory-scan-now";
     public const string InventoryError = "inventory-error";
     public const string AccessMessage = "access-message";
+    public const string LayoutUserName = "layout-user-name";
+    public const string SignOut = "sign-out";
+    public const string AccessDeniedTitle = "access-denied-title";
+    public const string SignedOutTitle = "signed-out-title";
 }
