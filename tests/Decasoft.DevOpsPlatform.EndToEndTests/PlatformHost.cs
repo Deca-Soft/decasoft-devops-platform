@@ -13,7 +13,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Microsoft.Identity.Client;
 using Microsoft.Identity.Web;
 
 namespace Decasoft.DevOpsPlatform.EndToEndTests;
@@ -105,9 +104,10 @@ internal sealed class PlatformHost : WebApplicationFactory<Program>
 
             services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, options =>
                 options.BackchannelHttpHandler = CreateProviderHandler());
+            // Without a name the issuer check uses IdentityModel's own HttpClient instead of the factory.
             services.Configure<AadIssuerValidatorOptions>(options => options.HttpClientName = ProviderClientName);
-            services.AddHttpClient(ProviderClientName).ConfigurePrimaryHttpMessageHandler(CreateProviderHandler);
-            services.AddSingleton<IMsalHttpClientFactory>(new MsalHttpClientFactory(new HttpClient(CreateProviderHandler())));
+            // Only the network under the factory clients: MSAL keeps the web host's own IMsalHttpClientFactory and its handlers.
+            services.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(CreateProviderHandler));
         });
     }
 
@@ -135,10 +135,5 @@ internal sealed class PlatformHost : WebApplicationFactory<Program>
             refusedCalls.Enqueue(request.RequestUri);
             throw new HttpRequestException($"The web host called {request.RequestUri} instead of the local provider.");
         }
-    }
-
-    private sealed class MsalHttpClientFactory(HttpClient client) : IMsalHttpClientFactory
-    {
-        public HttpClient GetHttpClient() => client;
     }
 }

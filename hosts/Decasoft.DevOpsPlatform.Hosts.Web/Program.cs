@@ -13,7 +13,9 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Microsoft.Identity.Client;
 using Microsoft.Identity.Web;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -68,6 +70,13 @@ builder.Services.AddAuthentication(OpenIdConnectDefaults.AuthenticationScheme)
     // flow, redeemed by MSAL with the configured client credential. No downstream API is called.
     .EnableTokenAcquisitionToCallDownstreamApi()
     .AddInMemoryTokenCaches();
+// The code redemption POST spends a one-time code: a resilience retry, or its 10 s attempt timeout, makes MSAL post it
+// again and the sign-in fails with invalid_grant. MSAL keeps its own retry-once on 5xx (docs/17 "HTTP clients").
+#pragma warning disable EXTEXP0001 // Experimental API; the documented way to take ServiceDefaults' handler off one client.
+builder.Services.AddHttpClient(MsalHttpClientFactory.HttpClientName).RemoveAllResilienceHandlers();
+#pragma warning restore EXTEXP0001
+// Singleton: MSAL keeps the factory for the app's lifetime; it asks IHttpClientFactory for a new client on every call.
+builder.Services.Replace(ServiceDescriptor.Singleton<IMsalHttpClientFactory, MsalHttpClientFactory>());
 // Singleton: stateless, like the validators the options system registers itself.
 builder.Services.AddSingleton<IValidateOptions<OpenIdConnectOptions>, OpenIdConnectOptionsValidator>();
 // Mapping would rename the token's "roles" claim to the ClaimTypes.Role URI, which RoleClaimType "roles" never matches.
