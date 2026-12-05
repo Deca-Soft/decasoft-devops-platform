@@ -28,7 +28,13 @@ public sealed class SignInTests : BrowserTest
             await Expect(page.GetByTestId(TestIds.InventoryGrid).GetByRole(AriaRole.Row).Filter(new() { HasText = resource })).ToHaveCountAsync(1);
         }
 
-        await Expect(page.GetByTestId(TestIds.InventoryScanNow)).ToHaveCountAsync(seesScanNow ? 1 : 0);
+        var scanNow = page.GetByTestId(TestIds.InventoryScanNow);
+        Assert.AreEqual(seesScanNow ? 1 : 0, await scanNow.CountAsync(), "Scan now comes with the scan line, drawn before the rows.");
+        if (!seesScanNow)
+        {
+            // An absence is true at any instant, so it is watched for a while: a button drawn after the rows still fails.
+            await AssertNotDrawnWithinAsync(scanNow, TimeSpan.FromSeconds(1));
+        }
     }
 
     [TestMethod]
@@ -50,5 +56,19 @@ public sealed class SignInTests : BrowserTest
         await WaitForPathAsync(page, "/signed-out");
         await Expect(page.GetByTestId(TestIds.SignedOutTitle)).ToBeVisibleAsync();
         await Expect(page.GetByTestId(TestIds.LayoutUserName)).ToHaveCountAsync(0);
+    }
+
+    private static async Task AssertNotDrawnWithinAsync(ILocator locator, TimeSpan period)
+    {
+        try
+        {
+            await locator.WaitForAsync(new() { State = WaitForSelectorState.Attached, Timeout = (float)period.TotalMilliseconds });
+        }
+        catch (TimeoutException)
+        {
+            return;
+        }
+
+        Assert.Fail($"{locator} was drawn within {period.TotalSeconds} s after the rows.");
     }
 }

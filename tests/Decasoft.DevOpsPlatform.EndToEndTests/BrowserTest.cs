@@ -84,7 +84,14 @@ public abstract class BrowserTest : IAsyncDisposable
             var page = _pages[i];
             if (!page.IsClosed)
             {
-                await AttachAsync($"failure-tab{i + 1}.png", path => page.ScreenshotAsync(new() { Path = path, FullPage = true }));
+                try
+                {
+                    await AttachAsync($"failure-tab{i + 1}.png", path => page.ScreenshotAsync(new() { Path = path, FullPage = true }));
+                }
+                catch (PlaywrightException exception)
+                {
+                    TestContext.WriteLine($"No screenshot of tab {i + 1}: {exception.Message}");
+                }
             }
         }
 
@@ -156,6 +163,10 @@ public abstract class BrowserTest : IAsyncDisposable
         // The provider's picker is not a platform page, so it has no test IDs; its buttons are named by the user key.
         await page.Locator($"button[name='user'][value='{user}']").ClickAsync();
         await page.WaitForURLAsync(url => url.StartsWith(Host.Root.AbsoluteUri, StringComparison.Ordinal) && !url.Contains("/signin-oidc", StringComparison.Ordinal));
+        Assert.ContainsSingle(
+            uri => uri.GetLeftPart(UriPartial.Path) == Provider.TokenEndpoint,
+            Host.ProviderCalls,
+            "One code redemption through the provider-only handler; none means MSAL bypassed it and the leak check saw none of MSAL's calls.");
     }
 
     /// <summary>Any query string allowed: the cookie handler adds a ReturnUrl to the access-denied redirect.</summary>

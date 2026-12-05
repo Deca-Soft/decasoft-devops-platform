@@ -37,7 +37,9 @@ Nothing leaves the machine, and each test checks it:
 - `Azure:Credential` is pinned to `None` (no credential can be built) and `OTEL_EXPORTER_OTLP_ENDPOINT` to empty,
   whatever the machine's environment says; each test fails at start if either is not in effect;
 - the database connection string points at `127.0.0.1` port 1, so a stray database call is refused locally;
-- after every test, any refused backchannel call or Azure port call fails the test.
+- after every test, any refused backchannel call or Azure port call fails the test;
+- every sign-in fails unless MSAL's one `/token` call went through the provider-only handler, so the check above
+  cannot pass only because the handler was never wired.
 
 ## One-time setup per machine
 
