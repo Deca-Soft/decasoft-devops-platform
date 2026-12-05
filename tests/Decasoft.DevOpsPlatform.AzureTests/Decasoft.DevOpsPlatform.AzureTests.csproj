@@ -1,11 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Live tests against the Azure test resource group. Local only: CI skips them (docs/18, "Local-only tests"). -->
+  <!-- Live tests against the Azure test resource group. Local only: CI skips them (docs/18, "Local-only tests"),
+       and runs only the check that their container builds. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
-    <!-- Every test here is LocalOnly, so CI's filter leaves zero tests: exit code 8 is expected for this project only
-         (https://learn.microsoft.com/dotnet/core/testing/microsoft-testing-platform-exit-codes). -->
-    <TestingPlatformCommandLineArguments>$(TestingPlatformCommandLineArguments) --ignore-exit-code 8</TestingPlatformCommandLineArguments>
   </PropertyGroup>
 
   <ItemGroup>
