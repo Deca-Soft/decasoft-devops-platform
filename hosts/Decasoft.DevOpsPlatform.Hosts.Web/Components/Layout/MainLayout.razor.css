@@ -23,6 +23,14 @@
     text-decoration: underline;
 }
 
+.top-nav .user {
+    margin-left: auto;
+}
+
+.top-nav .sign-out {
+    margin: 0;
+}
+
 .page {
     padding: 16px;
     font-family: system-ui, sans-serif;

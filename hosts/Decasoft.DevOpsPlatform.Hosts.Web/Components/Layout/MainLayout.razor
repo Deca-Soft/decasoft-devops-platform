@@ -4,6 +4,15 @@
     <span class="brand">Decasoft DevOps Platform</span>
     <NavLink href="" Match="NavLinkMatch.All">Home</NavLink>
     <NavLink href="inventory">Inventory</NavLink>
+    <AuthorizeView>
+        <Authorized>
+            <span class="user">@context.User.Identity?.Name</span>
+            <form class="sign-out" method="post" action="@SignOutEndpoint.Path">
+                <AntiforgeryToken />
+                <button type="submit">Sign out</button>
+            </form>
+        </Authorized>
+    </AuthorizeView>
 </nav>
 
 <main class="page">

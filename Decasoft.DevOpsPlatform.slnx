@@ -15,7 +15,9 @@
     <Project Path="tests/Decasoft.DevOpsPlatform.ArchitectureTests/Decasoft.DevOpsPlatform.ArchitectureTests.csproj" />
     <Project Path="tests/Decasoft.DevOpsPlatform.AzureTests/Decasoft.DevOpsPlatform.AzureTests.csproj" />
     <Project Path="tests/Decasoft.DevOpsPlatform.IntegrationTests/Decasoft.DevOpsPlatform.IntegrationTests.csproj" />
+    <Project Path="tests/Decasoft.DevOpsPlatform.TestAuth/Decasoft.DevOpsPlatform.TestAuth.csproj" />
     <Project Path="tests/Decasoft.DevOpsPlatform.UnitTests/Decasoft.DevOpsPlatform.UnitTests.csproj" />
+    <Project Path="tests/Decasoft.DevOpsPlatform.WebTests/Decasoft.DevOpsPlatform.WebTests.csproj" />
   </Folder>
   <Folder Name="/Solution Items/">
     <File Path="global.json" />

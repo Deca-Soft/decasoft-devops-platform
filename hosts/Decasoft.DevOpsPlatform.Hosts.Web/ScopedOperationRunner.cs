@@ -3,7 +3,7 @@ using Decasoft.DevOpsPlatform.Application.Operations;
 namespace Decasoft.DevOpsPlatform.Hosts.Web;
 
 // One of the two allowed users of IServiceScopeFactory. A new scope doesn't carry the circuit's user:
-// when Entra sign-in arrives, it is copied into the scope's ICurrentUser here.
+// once signed-in users are mapped to platform users, the user is copied into the scope's ICurrentUser here.
 internal sealed class ScopedOperationRunner(IServiceScopeFactory scopeFactory) : IOperationRunner
 {
     public async Task<TResult> RunAsync<TService, TResult>(Func<TService, CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken)
