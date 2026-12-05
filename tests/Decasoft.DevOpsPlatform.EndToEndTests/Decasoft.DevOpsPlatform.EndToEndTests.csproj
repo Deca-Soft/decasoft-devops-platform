@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Real-browser tests, local only (README.md in this folder). The provider and the web host run on Kestrel over
+       loopback https with the ASP.NET Core development certificate; data is in memory. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- Every test here is LocalOnly, so CI's filter leaves zero tests: exit code 8 is expected for this project only
+         (https://learn.microsoft.com/dotnet/core/testing/microsoft-testing-platform-exit-codes). -->
+    <TestingPlatformCommandLineArguments>$(TestingPlatformCommandLineArguments) --ignore-exit-code 8</TestingPlatformCommandLineArguments>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MSTest" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+    <PackageReference Include="Microsoft.Playwright" />
+    <PackageReference Include="Deque.AxeCore.Playwright" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\hosts\Decasoft.DevOpsPlatform.Hosts.Web\Decasoft.DevOpsPlatform.Hosts.Web.csproj" />
+    <ProjectReference Include="..\..\tools\LocalOidc\Decasoft.DevOpsPlatform.Tools.LocalOidc.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\InMemoryInventory.cs" Link="WebHost\InMemoryInventory.cs" />
+    <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\InMemoryUserRepository.cs" Link="WebHost\InMemoryUserRepository.cs" />
+  </ItemGroup>
+
+</Project>
