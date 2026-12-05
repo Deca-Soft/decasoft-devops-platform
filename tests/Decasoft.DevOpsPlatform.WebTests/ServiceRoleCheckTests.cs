@@ -20,26 +20,37 @@ public sealed class ServiceRoleCheckTests
         [typeof(PageRequest<InventoryItemSort>)] = new PageRequest<InventoryItemSort>(0, null, InventoryItemSort.Name, Descending: false),
     };
 
+    // "Touches nothing" holds only for ports this test replaces with a counting fake.
+    private static readonly HashSet<Type> CountedConstructorParameters =
+    [
+        typeof(IAuthorizer),
+        typeof(IInventoryItemRepository),
+        typeof(IInventoryScanRepository),
+        typeof(IInventorySyncTrigger),
+    ];
+
     public TestContext TestContext { get; set; } = null!;
 
     public static IEnumerable<object[]> ServiceMethods =>
-        ServicesTakingTheAuthorizer().SelectMany(service => PublicMethods(service).Select(method => new object[] { service.Name, Signature(method) }));
+        ServicesTakingTheAuthorizer().SelectMany(service => PublicMethods(service).Select(method => new object[] { service.FullName!, Signature(method) }));
 
     [TestMethod]
     public void TheServicesTheInventoryPageRunsAreChecked()
     {
-        var services = ServicesTakingTheAuthorizer().Select(service => service.Name).ToList();
+        var services = ServicesTakingTheAuthorizer().ToList();
 
-        Assert.Contains(nameof(InventoryQueries), services);
-        Assert.Contains(nameof(InventoryScanRequests), services);
+        Assert.Contains(typeof(InventoryQueries), services);
+        Assert.Contains(typeof(InventoryScanRequests), services);
     }
 
     [TestMethod]
     [DynamicData(nameof(ServiceMethods))]
     public async Task EveryServiceMethodRunFromACircuitWithoutAnAppRoleIsForbiddenAndTouchesNothing(string service, string method)
     {
-        var serviceType = ServicesTakingTheAuthorizer().Single(type => type.Name == service);
+        var serviceType = ServicesTakingTheAuthorizer().Single(type => type.FullName == service);
         var methodInfo = PublicMethods(serviceType).Single(candidate => Signature(candidate) == method);
+        AssertEveryDependencyIsCounted(serviceType);
+        var awaitResult = AwaiterFor(methodInfo);
         var arguments = ArgumentsFor(methodInfo, TestContext.CancellationToken);
         var inventory = new InMemoryInventory().WithResource("app-one");
         var trigger = new TouchCountingSyncTrigger();
@@ -51,7 +62,8 @@ public sealed class ServiceRoleCheckTests
         });
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken, withoutRoles: true);
 
-        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => RunAsync(circuit.Runner, serviceType, methodInfo, arguments, TestContext.CancellationToken));
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() =>
+            RunAsync(circuit.Runner, serviceType, service => awaitResult(methodInfo.Invoke(service, BindingFlags.DoNotWrapExceptions, null, arguments, null)), TestContext.CancellationToken));
 
         Assert.AreEqual(DomainErrorKind.Forbidden, error.Kind);
         Assert.AreEqual(AuthErrorCodes.Forbidden, error.Code);
@@ -66,24 +78,70 @@ public sealed class ServiceRoleCheckTests
             .OrderBy(type => type.FullName, StringComparer.Ordinal);
 
     private static IEnumerable<MethodInfo> PublicMethods(Type service) =>
-        service.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
-            .Where(method => !method.IsSpecialName)
+        service.GetMethods(BindingFlags.Public | BindingFlags.Instance)
+            .Where(method => method.DeclaringType != typeof(object) && !method.IsSpecialName)
             .OrderBy(Signature, StringComparer.Ordinal);
 
-    private static string Signature(MethodInfo method) =>
-        $"{method.Name}({string.Join(", ", method.GetParameters().Select(parameter => parameter.ParameterType.Name))})";
+    private static string Signature(MethodInfo method)
+    {
+        var typeParameters = method.IsGenericMethodDefinition ? $"<{string.Join(", ", method.GetGenericArguments().Select(TypeName))}>" : "";
+        return $"{method.Name}{typeParameters}({string.Join(", ", method.GetParameters().Select(parameter => TypeName(parameter.ParameterType)))})";
+    }
 
-    private static Task RunAsync(IOperationRunner runner, Type serviceType, MethodInfo method, object[] arguments, CancellationToken cancellationToken) =>
+    private static string TypeName(Type type) =>
+        type switch
+        {
+            { IsGenericParameter: true } => type.Name,
+            { IsGenericType: true } => $"{type.Namespace}.{type.Name[..type.Name.IndexOf('`', StringComparison.Ordinal)]}<{string.Join(", ", type.GetGenericArguments().Select(TypeName))}>",
+            _ => type.FullName ?? type.Name,
+        };
+
+    private static void AssertEveryDependencyIsCounted(Type service)
+    {
+        var uncounted = service.GetConstructors()
+            .SelectMany(constructor => constructor.GetParameters())
+            .Select(parameter => parameter.ParameterType)
+            .Where(type => !CountedConstructorParameters.Contains(type))
+            .Select(TypeName)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        Assert.IsEmpty(uncounted, $"{service.Name} takes {string.Join(", ", uncounted)}: add a counting fake for it to this test so a call made before the role check is caught.");
+    }
+
+    private static Func<object?, Task> AwaiterFor(MethodInfo method)
+    {
+        Assert.IsFalse(method.ContainsGenericParameters, $"{Signature(method)} is generic: teach this test which type arguments to call it with.");
+
+        var returnType = method.ReturnType;
+        Func<object?, Task>? awaiter = null;
+        if (typeof(Task).IsAssignableFrom(returnType))
+        {
+            awaiter = result => (Task)result!;
+        }
+        else if (returnType == typeof(ValueTask))
+        {
+            awaiter = result => ((ValueTask)result!).AsTask();
+        }
+        else if (returnType.IsGenericType && returnType.GetGenericTypeDefinition() == typeof(ValueTask<>))
+        {
+            var asTask = returnType.GetMethod(nameof(ValueTask<int>.AsTask))!;
+            awaiter = result => (Task)asTask.Invoke(result, null)!;
+        }
+
+        Assert.IsNotNull(awaiter, $"{Signature(method)} returns {TypeName(returnType)}: this test awaits only Task and ValueTask; teach it this shape.");
+        return awaiter;
+    }
+
+    private static Task RunAsync(IOperationRunner runner, Type serviceType, Func<object, Task> operation, CancellationToken cancellationToken) =>
         (Task)typeof(ServiceRoleCheckTests)
             .GetMethod(nameof(RunAsServiceAsync), BindingFlags.NonPublic | BindingFlags.Static)!
             .MakeGenericMethod(serviceType)
-            .Invoke(null, BindingFlags.DoNotWrapExceptions, null, [runner, method, arguments, cancellationToken], null)!;
+            .Invoke(null, BindingFlags.DoNotWrapExceptions, null, [runner, operation, cancellationToken], null)!;
 
-    private static Task RunAsServiceAsync<TService>(IOperationRunner runner, MethodInfo method, object[] arguments, CancellationToken cancellationToken)
+    private static Task RunAsServiceAsync<TService>(IOperationRunner runner, Func<object, Task> operation, CancellationToken cancellationToken)
         where TService : notnull =>
-        runner.RunAsync<TService>(
-            (service, _) => method.Invoke(service, BindingFlags.DoNotWrapExceptions, null, arguments, null) as Task ?? Task.CompletedTask,
-            cancellationToken);
+        runner.RunAsync<TService>((service, _) => operation(service), cancellationToken);
 
     private static object[] ArgumentsFor(MethodInfo method, CancellationToken cancellationToken) =>
         [.. method.GetParameters().Select(parameter => ArgumentFor(parameter, method, cancellationToken))];
@@ -97,7 +155,7 @@ public sealed class ServiceRoleCheckTests
 
         Assert.IsTrue(
             SampleArguments.TryGetValue(parameter.ParameterType, out var sample),
-            $"{method.DeclaringType?.Name}.{method.Name} takes a {parameter.ParameterType.Name}: add a valid sample to {nameof(SampleArguments)}.");
+            $"{method.DeclaringType?.Name}.{method.Name} takes a {TypeName(parameter.ParameterType)}: add a valid sample to {nameof(SampleArguments)}.");
         return sample;
     }
 

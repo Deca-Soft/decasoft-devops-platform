@@ -1,7 +1,6 @@
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Common;
-using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -47,22 +46,6 @@ public sealed class RoleAuthorizationTests
     }
 
     [TestMethod]
-    public async Task AnInventoryReadFromACircuitWithoutAnAppRoleIsForbiddenAndReadsNothing()
-    {
-        var inventory = new InMemoryInventory().WithResource("app-one");
-        using var entra = new LocalEntra { Roles = ["Viewer"] };
-        await using var factory = new WebHostFactory(localEntra: entra, configureServices: inventory.ReplaceRepositories);
-        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken, withoutRoles: true);
-
-        var error = await Assert.ThrowsExactlyAsync<DomainException>(() =>
-            circuit.Runner.RunAsync<InventoryQueries, int>((queries, ct) => queries.CountAsync(new InventoryItemFilter(), ct), TestContext.CancellationToken));
-
-        Assert.AreEqual(DomainErrorKind.Forbidden, error.Kind);
-        Assert.AreEqual(AuthErrorCodes.Forbidden, error.Code);
-        Assert.AreEqual(0, inventory.Reads);
-    }
-
-    [TestMethod]
     [DataRow(AppRoles.Viewer)]
     [DataRow(AppRoles.Requester)]
     [DataRow(AppRoles.Approver)]
@@ -96,21 +79,6 @@ public sealed class RoleAuthorizationTests
 
         Assert.IsTrue(access.CanRequest);
         Assert.AreEqual(1, trigger.Requests);
-    }
-
-    [TestMethod]
-    public async Task AScanRequestFromACircuitWithoutAnAppRoleIsForbidden()
-    {
-        var trigger = new RecordingSyncTrigger();
-        using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
-        await using var factory = new WebHostFactory(localEntra: entra, configureServices: trigger.Replace);
-        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken, withoutRoles: true);
-
-        var error = await Assert.ThrowsExactlyAsync<DomainException>(() =>
-            circuit.Runner.RunAsync<InventoryScanRequests>((requests, ct) => requests.RequestScanAsync(ct), TestContext.CancellationToken));
-
-        Assert.AreEqual(DomainErrorKind.Forbidden, error.Kind);
-        Assert.AreEqual(0, trigger.Requests);
     }
 
     [TestMethod]
