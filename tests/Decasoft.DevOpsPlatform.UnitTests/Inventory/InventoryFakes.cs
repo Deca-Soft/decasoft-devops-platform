@@ -120,7 +120,7 @@ internal sealed class FakeInventoryReader(IReadOnlyList<IReadOnlyList<InventoryR
     }
 }
 
-internal sealed class FakeOperationRunner(params object[] services) : IOperationRunner
+internal sealed class FakeOperationRunner(params object[] services) : IBackgroundOperationRunner
 {
     public Task<TResult> RunAsync<TService, TResult>(Func<TService, CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken)
         where TService : notnull => operation(services.OfType<TService>().Single(), cancellationToken);

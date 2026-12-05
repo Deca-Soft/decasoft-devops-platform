@@ -1,9 +1,11 @@
+using Decasoft.DevOpsPlatform.Domain.Users;
 using Decasoft.DevOpsPlatform.TestAuth;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
@@ -16,7 +18,10 @@ internal sealed class WebHostFactory(
     bool useCookieSignIn = false,
     IReadOnlyList<string>? testRoles = null,
     Action<IDictionary<string, string>>? editAzureAd = null,
-    LocalEntra? localEntra = null) : WebApplicationFactory<Program>
+    LocalEntra? localEntra = null,
+    string? sqlConnectionString = null,
+    TimeProvider? timeProvider = null,
+    IReadOnlyDictionary<string, string>? settings = null) : WebApplicationFactory<Program>
 {
     public const string TestingEnvironment = "Testing";
     public const string TenantId = "11111111-2222-3333-4444-555555555555";
@@ -33,7 +38,11 @@ internal sealed class WebHostFactory(
     {
         builder.UseEnvironment(environment);
         builder.UseStaticWebAssets();
-        builder.UseSetting("ConnectionStrings:platformdb", "Server=unused.invalid;Database=unused;Integrated Security=true");
+        builder.UseSetting("ConnectionStrings:platformdb", sqlConnectionString ?? "Server=unused.invalid;Database=unused;Integrated Security=true");
+        foreach (var (key, value) in settings ?? new Dictionary<string, string>())
+        {
+            builder.UseSetting(key, value);
+        }
 
         var azureAd = new Dictionary<string, string>
         {
@@ -56,6 +65,20 @@ internal sealed class WebHostFactory(
         {
             RemoveInventorySyncJob(services);
             services.PostConfigure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, UseStaticEntraMetadata);
+            services.AddTransient<IStartupFilter, ClaimsEchoStartupFilter>();
+
+            if (sqlConnectionString is null)
+            {
+                // No database behind this host, so sign-in registers users in memory; the SQL-backed host runs in the LocalOnly tests.
+                services.RemoveAll<IUserRepository>();
+                services.AddSingleton<IUserRepository>(new InMemoryUserRepository());
+            }
+
+            if (timeProvider is not null)
+            {
+                services.RemoveAll<TimeProvider>();
+                services.AddSingleton(timeProvider);
+            }
 
             if (useTestAuthentication)
             {
@@ -99,9 +122,10 @@ internal sealed class WebHostFactory(
             options.TokenValidationParameters.IssuerValidator = null;
             options.TokenValidationParameters.ValidIssuer = LocalEntra.Issuer;
             // Stands in for MSAL's code redemption at Entra's token endpoint; everything after it is the real handler.
+            // The sign-in posts its nonce as the code, so simultaneous sign-ins each get their own token.
             options.Events.OnAuthorizationCodeReceived = context =>
             {
-                context.HandleCodeRedemption(new OpenIdConnectMessage { IdToken = localEntra.CreateIdToken() });
+                context.HandleCodeRedemption(new OpenIdConnectMessage { IdToken = localEntra.CreateIdToken(context.ProtocolMessage.Code) });
                 return Task.CompletedTask;
             };
         }

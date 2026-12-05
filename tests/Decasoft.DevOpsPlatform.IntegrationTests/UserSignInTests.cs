@@ -1,0 +1,198 @@
+using System.Globalization;
+using System.Net;
+using Decasoft.DevOpsPlatform.Application;
+using Decasoft.DevOpsPlatform.Application.Users;
+using Decasoft.DevOpsPlatform.Domain.Abstractions;
+using Decasoft.DevOpsPlatform.Domain.Users;
+using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
+using Decasoft.DevOpsPlatform.WebTests;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Decasoft.DevOpsPlatform.IntegrationTests;
+
+/// <summary>
+/// The real web host (Program.cs, the /signin-oidc callback with LocalEntra, the circuit runner) over a throwaway
+/// database on the developer's SQL Server (DEVOPSAPP_TEST_SQL, default <c>.\LOCALHOST</c>).
+/// </summary>
+[TestClass]
+[TestCategory("LocalOnly")]
+[CICondition(ConditionMode.Exclude)]
+public sealed class UserSignInTests
+{
+    private static string? s_connectionString;
+    private static ServiceProvider? s_services;
+
+    public TestContext TestContext { get; set; } = null!;
+
+    [ClassInitialize]
+    public static async Task CreateDatabaseAsync(TestContext context)
+    {
+        if (Environment.GetEnvironmentVariable("DEVOPSAPP_SQL_TESTS") != "1")
+        {
+            return;
+        }
+
+        var server = Environment.GetEnvironmentVariable("DEVOPSAPP_TEST_SQL")
+            ?? @"Server=.\LOCALHOST;Trusted_Connection=True;TrustServerCertificate=True;Encrypt=True";
+        s_connectionString = $"{server};Database=DevopsAppTest_{Guid.NewGuid():N}";
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddApplication();
+        services.AddPersistence(s_connectionString);
+        services.AddScoped<ICurrentUser, NoUser>();
+        s_services = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+
+        // A test database only: production migrations run from a script or bundle, never from code (docs/18).
+        await using var scope = s_services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<PlatformDbContext>().Database.MigrateAsync(context.CancellationToken);
+    }
+
+    [ClassCleanup]
+    public static async Task DropDatabaseAsync()
+    {
+        if (s_services is null)
+        {
+            return;
+        }
+
+        await using (var scope = s_services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<PlatformDbContext>().Database.EnsureDeletedAsync();
+        }
+
+        await s_services.DisposeAsync();
+    }
+
+    [TestMethod]
+    public async Task SigningInThroughTheCallbackStoresTheTokensObjectId()
+    {
+        var connectionString = RequireDatabase();
+        var objectId = Guid.NewGuid();
+        using var entra = new LocalEntra { Roles = ["Requester"], ObjectId = objectId.ToString() };
+        await using var factory = new WebHostFactory(localEntra: entra, sqlConnectionString: connectionString);
+        using var client = factory.CreateHttpsClient();
+
+        await EntraSignIn.SignInThroughTheCallbackAsync(client, TestContext.CancellationToken);
+        var sessionUser = await EntraSignIn.ReadSessionUserAsync(client, TestContext.CancellationToken);
+
+        var row = Assert.ContainsSingle(await RowsAsync(objectId));
+        Assert.AreEqual(row.Id.ToString(CultureInfo.InvariantCulture), sessionUser.FindFirst("platform_user_id")?.Value);
+    }
+
+    [TestMethod]
+    public async Task SigningInAgainReusesTheRow()
+    {
+        var connectionString = RequireDatabase();
+        var objectId = Guid.NewGuid();
+        using var entra = new LocalEntra { Roles = ["Requester"], ObjectId = objectId.ToString() };
+        await using var factory = new WebHostFactory(localEntra: entra, sqlConnectionString: connectionString);
+        using var first = factory.CreateHttpsClient();
+        using var second = factory.CreateHttpsClient();
+
+        await EntraSignIn.SignInThroughTheCallbackAsync(first, TestContext.CancellationToken);
+        await EntraSignIn.SignInThroughTheCallbackAsync(second, TestContext.CancellationToken);
+
+        Assert.ContainsSingle(await RowsAsync(objectId));
+        Assert.AreEqual(
+            (await EntraSignIn.ReadSessionUserAsync(first, TestContext.CancellationToken)).FindFirst("platform_user_id")?.Value,
+            (await EntraSignIn.ReadSessionUserAsync(second, TestContext.CancellationToken)).FindFirst("platform_user_id")?.Value);
+    }
+
+    [TestMethod]
+    public async Task TwoSimultaneousSignInsOfTheSameObjectIdLeaveOneRowAndNeitherFails()
+    {
+        var connectionString = RequireDatabase();
+        var objectId = Guid.NewGuid();
+        using var entra = new LocalEntra { Roles = ["Requester"], ObjectId = objectId.ToString() };
+        await using var factory = new WebHostFactory(localEntra: entra, sqlConnectionString: connectionString);
+        using var first = factory.CreateHttpsClient();
+        using var second = factory.CreateHttpsClient();
+
+        var callbacks = await Task.WhenAll(
+            EntraSignIn.PostCallbackAsync(first, TestContext.CancellationToken),
+            EntraSignIn.PostCallbackAsync(second, TestContext.CancellationToken));
+
+        foreach (var callback in callbacks)
+        {
+            using (callback)
+            {
+                Assert.AreEqual(HttpStatusCode.Redirect, callback.StatusCode, await callback.Content.ReadAsStringAsync(TestContext.CancellationToken));
+                Assert.AreEqual("/inventory", callback.Headers.Location!.OriginalString);
+            }
+        }
+
+        var row = Assert.ContainsSingle(await RowsAsync(objectId));
+        foreach (var client in new[] { first, second })
+        {
+            var sessionUser = await EntraSignIn.ReadSessionUserAsync(client, TestContext.CancellationToken);
+            Assert.AreEqual(row.Id.ToString(CultureInfo.InvariantCulture), sessionUser.FindFirst("platform_user_id")?.Value);
+        }
+    }
+
+    [TestMethod]
+    public async Task RegistrationsRacingInSeparateScopesStoreOneRowAndAllGetItsId()
+    {
+        RequireDatabase();
+        var objectId = Guid.NewGuid();
+
+        var ids = await Task.WhenAll(Enumerable.Range(0, 8).Select(async _ =>
+        {
+            await using var scope = s_services!.CreateAsyncScope();
+            return await scope.ServiceProvider.GetRequiredService<UserRegistration>().RegisterAsync(objectId, TestContext.CancellationToken);
+        }));
+
+        var row = Assert.ContainsSingle(await RowsAsync(objectId));
+        Assert.IsTrue(ids.All(id => id == row.Id), $"Ids returned: {string.Join(", ", ids)}; row: {row.Id}.");
+    }
+
+    [TestMethod]
+    public async Task ACircuitOperationReceivesTheRowsUserIdItsObjectIdAndTheViewerRole()
+    {
+        var connectionString = RequireDatabase();
+        var objectId = Guid.NewGuid();
+        using var entra = new LocalEntra { Roles = ["Viewer"], ObjectId = objectId.ToString() };
+        await using var factory = new WebHostFactory(localEntra: entra, sqlConnectionString: connectionString);
+        using var client = factory.CreateHttpsClient();
+        await EntraSignIn.SignInThroughTheCallbackAsync(client, TestContext.CancellationToken);
+        await using var circuit = TestCircuit.Open(factory.Services, await EntraSignIn.ReadSessionUserAsync(client, TestContext.CancellationToken));
+
+        var seen = await circuit.RunReadingTheCurrentUserAsync(TestContext.CancellationToken);
+
+        var row = Assert.ContainsSingle(await RowsAsync(objectId));
+        Assert.AreEqual(row.Id, seen.UserId);
+        Assert.AreEqual(objectId, seen.ObjectId);
+        Assert.AreEqual("Viewer", Assert.ContainsSingle(seen.Roles));
+    }
+
+    private async Task<IReadOnlyList<(int Id, Guid ObjectId)>> RowsAsync(Guid objectId)
+    {
+        await using var scope = s_services!.CreateAsyncScope();
+        var rows = await scope.ServiceProvider.GetRequiredService<PlatformDbContext>().Set<User>()
+            .Where(u => u.ObjectId == objectId)
+            .Select(u => new { u.Id, u.ObjectId })
+            .ToListAsync(TestContext.CancellationToken);
+        return [.. rows.Select(r => (r.Id, r.ObjectId))];
+    }
+
+    private static string RequireDatabase()
+    {
+        if (s_connectionString is null)
+        {
+            Assert.Inconclusive("SQL integration tests are off. Set DEVOPSAPP_SQL_TESTS=1 to run them locally.");
+        }
+
+        return s_connectionString;
+    }
+
+    /// <summary>Registration runs before anyone is signed in: nothing on that path may read the user.</summary>
+    private sealed class NoUser : ICurrentUser
+    {
+        public int UserId => throw new InvalidOperationException("User registration must not need a signed-in user.");
+
+        public Guid ObjectId => throw new InvalidOperationException("User registration must not need a signed-in user.");
+
+        public IReadOnlyList<string> Roles => throw new InvalidOperationException("User registration must not need a signed-in user.");
+    }
+}
