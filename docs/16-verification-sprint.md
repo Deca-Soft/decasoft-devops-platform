@@ -50,3 +50,27 @@ Recommendation: **keep it for the sprint (2–3 weeks), hardened, and run the S1
 - Tags `owner` and `expires=<date>`; optional free Activity log alert on role assignment writes in the group.
 
 Cleanup order (deleting the group is not enough): role assignments → custom role definition → the three app registrations and service principals (they live in Entra) → resource group → purge the vault if soft-deleted. The Event Grid registration can stay.
+
+## Results, 2026-12-05 (sprint week 1, built as Infrastructure.Azure)
+
+Run by Claude with Sebs's a standing authorization (create what is needed, free first, delete what costs). Every check is a test in `tests/Decasoft.DevOpsPlatform.AzureTests` (LocalOnly, skipped in CI; needs `DEVOPSAPP_AZURE_TESTS=1` and the variables in `LiveAzure.cs`).
+
+| # | Result | Evidence |
+| --- | --- | --- |
+| V2 inventory | **Pass.** Resource Graph through the .NET SDK, one page of up to 1000 rows per call, skip token loop, `order by id`. Works with the developer session and with a test identity holding only `*/read` on the group. A group with no access or no resources returns an empty page, not an error. | `InventoryLiveTests` |
+| V4 change feed | **Pass.** Event Grid system topic on the group → Storage queue `resource-changes` → `ChangeFeedIngestion`. Messages arrive Base64-encoded in the Event Grid schema; write and **action** events both arrive (`ResourceActionSuccess` includes `list*` actions, so "alert on unexpected callers of `config/list`" is feasible). 18 real events drained, each recorded once, none poisoned. Delay: under a minute. **Finding:** most events were `Microsoft.Storage/storageAccounts/listAccountSas/action`, very likely Event Grid's own delivery fetching a SAS for the queue; filter them (advanced filter or by caller) or deliver with a managed identity. | `ChangeFeedLiveTests`, `ChangeRecordPersistenceTests` |
+| V5 preview | **Pass. Smallest role: `*/read` + `Microsoft.Resources/deployments/whatIf/action`** with validation level `ProviderNoRbac` (no write permission). Result format `ResourceIdOnly` for now; checking what `FullResourcePayloads` exposes (values?) is still open. The first run right after the role assignment failed once (assignment not propagated yet); reruns pass. | `PreviewLiveTests` |
+
+Created in Azure / Entra for these tests (all free or cents, kept for the sprint, listed for cleanup):
+
+| Item | Where | Cost |
+| --- | --- | --- |
+| Queues `resource-changes`, `resource-changes-poison` | storage `stasta1b2c3` | cents (queue transactions) |
+| Event Grid system topic `egst-rg-changes` + subscription `to-queue` (write, delete, action events) | test group | free tier (first 100,000 operations a month) |
+| Role "Storage Queue Data Contributor" for Sebs's user | storage `stasta1b2c3` | free |
+| Custom role "DevOpsApp Preview (test)" (`*/read` + what-if), assignable only to the test group | subscription | free |
+| App registration + service principal `devopsapp-preview-test`, certificate sign-in, assigned the preview role on the test group | Entra | free |
+| Test certificate `CN=devopsapp-preview-test` (private key not exportable, valid to 2026-12-19) | Sebs's `CurrentUser\My` store | free |
+| Tag `changefeedprobe` on the storage account (used to trigger events) | test group | free |
+
+Cleanup additions (before the group is deleted): delete `devopsapp-preview-test` (app registration removes the service principal), its role assignment and the custom role "DevOpsApp Preview (test)"; the Storage Queue Data Contributor assignment; remove the certificate from `CurrentUser\My`. The Event Grid topic and queues go with the group.
