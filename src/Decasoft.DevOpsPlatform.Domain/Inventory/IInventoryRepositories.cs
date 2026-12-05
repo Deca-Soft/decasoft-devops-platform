@@ -44,6 +44,6 @@ public interface IInventoryScanRepository
 
     Task<TResult?> GetLatestAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken);
 
-    /// <summary>The newest scan of each resource group, by group, at most <see cref="InventoryScan.LatestPerGroupMaxCount"/>.</summary>
+    /// <summary>At most <see cref="InventoryScan.LatestPerGroupMaxCount"/> groups.</summary>
     Task<IReadOnlyList<TResult>> ListLatestPerGroupAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken);
 }
