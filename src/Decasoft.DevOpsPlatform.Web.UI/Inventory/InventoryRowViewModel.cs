@@ -14,6 +14,8 @@ public sealed record InventoryRowViewModel(
 
 public static class InventoryViewModelMapper
 {
+    private const int RemovedGroupsNamedMax = 5;
+
     public static InventoryRowViewModel ToViewModel(this InventoryItemDto dto)
     {
         ArgumentNullException.ThrowIfNull(dto);
@@ -60,6 +62,32 @@ public static class InventoryViewModelMapper
         return [.. latestPerGroup
             .Where(s => s.Status == InventoryScanStatus.Failed && s != latest)
             .Select(s => DescribeScan(s, isConfigured))];
+    }
+
+    public static string? DescribeLatestRemoval(IReadOnlyList<InventoryScanDto> latestPerGroup, bool isConfigured)
+    {
+        ArgumentNullException.ThrowIfNull(latestPerGroup);
+        if (!isConfigured)
+        {
+            return null;
+        }
+
+        var removals = latestPerGroup.Where(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0).ToList();
+        if (removals.Count == 0)
+        {
+            return null;
+        }
+
+        // One run records every group it removes with the same time.
+        var at = removals.Max(s => s.StartedAtUtc);
+        var run = removals.Where(s => s.StartedAtUtc == at).OrderBy(s => s.ResourceGroup, StringComparer.Ordinal).ToList();
+        var names = string.Join(", ", run.Take(RemovedGroupsNamedMax).Select(s => s.ResourceGroup));
+        if (run.Count > RemovedGroupsNamedMax)
+        {
+            names += $" and {run.Count - RemovedGroupsNamedMax} more";
+        }
+
+        return $"Removed {run.Sum(s => s.ItemsRemoved)} resources of {names} at {FormatUtc(at)} (no longer configured in Inventory:ResourceGroups).";
     }
 
     // The server doesn't know the viewer's time zone yet, so times are shown in UTC and say so.

@@ -10,6 +10,7 @@ namespace Decasoft.DevOpsPlatform.WebTests;
 internal sealed class InMemoryInventory : IInventoryItemRepository, IInventoryScanRepository
 {
     private readonly List<InventoryItem> _items = [];
+    private readonly List<InventoryScan> _scans = [];
 
     public int Reads { get; private set; }
 
@@ -59,16 +60,24 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
         return _items.Count;
     }
 
+    public InMemoryInventory WithScan(InventoryScan scan)
+    {
+        _scans.Add(scan);
+        return this;
+    }
+
+    // As the SQL repository answers, with the list's order standing in for the IDENTITY order.
     public Task<TResult?> GetLatestAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
     {
         Reads++;
-        return Task.FromResult<TResult?>(default);
+        return Task.FromResult(_scans.Where(s => s.Kind == InventoryScanKind.Scan).AsQueryable().Select(selector).LastOrDefault());
     }
 
     public Task<IReadOnlyList<TResult>> ListLatestPerGroupAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
     {
         Reads++;
-        return Task.FromResult<IReadOnlyList<TResult>>([]);
+        return Task.FromResult<IReadOnlyList<TResult>>([.. _scans.GroupBy(s => (s.SubscriptionId, s.ResourceGroup)).Select(g => g.Last())
+            .OrderBy(s => s.ResourceGroup, StringComparer.Ordinal).AsQueryable().Select(selector)]);
     }
 
     public Task<IReadOnlyList<InventoryItem>> GetForUpdateByHashesAsync(IReadOnlyCollection<byte[]> resourceIdHashes, CancellationToken cancellationToken) =>
@@ -80,6 +89,12 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
         throw new NotSupportedException();
 
     public Task<int> DeleteNotSeenAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<IReadOnlyList<InventoryGroupCount>> CountPerGroupAsync(CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<int> DeleteGroupAsync(Guid subscriptionId, string resourceGroup, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
     public void Add(InventoryScan scan) => throw new NotSupportedException();

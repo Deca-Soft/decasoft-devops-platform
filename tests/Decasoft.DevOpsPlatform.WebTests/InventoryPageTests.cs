@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Application.Users;
+using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Hosts.Web.Components;
 using Decasoft.DevOpsPlatform.Web.UI;
 using Decasoft.DevOpsPlatform.Web.UI.Pages;
@@ -130,6 +131,45 @@ public sealed class InventoryPageTests
     }
 
     [TestMethod]
+    public async Task TheHeaderSkipsARemovalRecordAndALineSaysWhatTheRemovalDeleted()
+    {
+        var subscription = Guid.Parse("00000000-0000-0000-0000-0000000000a1");
+        var failed = InventoryScan.Start(subscription, "rg-a", DateTimeOffset.Parse("2026-12-05T10:00:00Z", CultureInfo.InvariantCulture));
+        failed.Fail(0, InventoryScan.ScanErrorCode, DateTimeOffset.Parse("2026-12-05T10:01:00Z", CultureInfo.InvariantCulture));
+        var removal = InventoryScan.RecordRemoval(subscription, "rg-b", 3, DateTimeOffset.Parse("2026-12-05T10:02:00Z", CultureInfo.InvariantCulture));
+        var inventory = new InMemoryInventory().WithResource(Resource).WithScan(failed).WithScan(removal);
+        using var entra = new LocalEntra { Roles = ["Viewer"] };
+        await using var factory = CreateFactory(entra, settings: Configured("rg-a"), inventory: inventory);
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+
+        await using var page = await RenderedPage.RenderAsync<Inventory>(circuit, "/inventory");
+        var html = WebUtility.HtmlDecode(await page.HtmlAsync());
+
+        Assert.Contains("The last scan of rg-a failed at Dec 5, 10:01 UTC", html);
+        Assert.DoesNotContain("Read from Azure Resource Graph", html);
+        Assert.Contains($"data-testid=\"{TestIds.InventoryRemovalLine}\"", html);
+        Assert.Contains(">Removed 3 resources of rg-b at Dec 5, 10:02 UTC (no longer configured in Inventory:ResourceGroups).</p>", html);
+    }
+
+    [TestMethod]
+    public async Task TheRemovalLineNamesEveryGroupRemovedInTheSameRun()
+    {
+        var subscription = Guid.Parse("00000000-0000-0000-0000-0000000000a1");
+        var at = DateTimeOffset.Parse("2026-12-05T10:02:00Z", CultureInfo.InvariantCulture);
+        var inventory = new InMemoryInventory().WithResource(Resource)
+            .WithScan(InventoryScan.RecordRemoval(subscription, "rg-b", 3, at))
+            .WithScan(InventoryScan.RecordRemoval(subscription, "rg-c", 9, at));
+        using var entra = new LocalEntra { Roles = ["Viewer"] };
+        await using var factory = CreateFactory(entra, settings: Configured("rg-a"), inventory: inventory);
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+
+        await using var page = await RenderedPage.RenderAsync<Inventory>(circuit, "/inventory");
+        var html = WebUtility.HtmlDecode(await page.HtmlAsync());
+
+        Assert.Contains(">Removed 12 resources of rg-b, rg-c at Dec 5, 10:02 UTC (no longer configured in Inventory:ResourceGroups).</p>", html);
+    }
+
+    [TestMethod]
     public async Task TheRouterShowsThePermissionMessageWhenACircuitHasNoAppRole()
     {
         using var entra = new LocalEntra { Roles = ["Viewer"] };
@@ -144,6 +184,12 @@ public sealed class InventoryPageTests
         Assert.DoesNotContain($"data-testid=\"{TestIds.InventoryTitle}\"", html);
         Assert.DoesNotContain(Resource, html);
     }
+
+    private static Dictionary<string, string> Configured(string resourceGroup) => new()
+    {
+        ["Inventory:ResourceGroups:0:SubscriptionId"] = "00000000-0000-0000-0000-0000000000a1",
+        ["Inventory:ResourceGroups:0:ResourceGroup"] = resourceGroup,
+    };
 
     private static WebHostFactory CreateFactory(LocalEntra entra, TimeProvider? time = null, IReadOnlyDictionary<string, string>? settings = null, InMemoryInventory? inventory = null)
     {
