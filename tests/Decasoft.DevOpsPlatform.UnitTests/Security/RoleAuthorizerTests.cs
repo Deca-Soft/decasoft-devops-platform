@@ -56,6 +56,18 @@ public sealed class RoleAuthorizerTests
         Assert.IsFalse(new RoleAuthorizer(admin).IsAllowed(default));
     }
 
+    // Deny by default makes a forgotten row fail closed; this makes it fail here instead of in front of a user.
+    [TestMethod]
+    public void EveryActionHasARowThatNamesAtLeastOneAppRole()
+    {
+        foreach (var action in Enum.GetValues<AppAction>())
+        {
+            Assert.IsTrue(AuthorizationTable.Rows.TryGetValue(action, out var roles), $"{action} has no row.");
+            Assert.IsNotEmpty(roles, $"{action} has an empty row.");
+            Assert.IsTrue(roles.All(AppRoles.All.Contains), $"{action} names a role that is not an app role.");
+        }
+    }
+
     [TestMethod]
     public void ADeniedDemandThrowsForbiddenWithAStableCode()
     {

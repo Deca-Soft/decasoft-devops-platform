@@ -44,10 +44,19 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
             .Skip(page.EffectiveStartIndex).Take(page.EffectiveCount).AsQueryable().Select(selector)]);
     }
 
-    public Task<int> CountAsync(InventoryItemFilter filter, CancellationToken cancellationToken)
+    /// <summary>Runs inside the first count, after that operation's session check: the next operation sees its effect.</summary>
+    public Func<Task>? DuringFirstCount { get; set; }
+
+    public async Task<int> CountAsync(InventoryItemFilter filter, CancellationToken cancellationToken)
     {
         Reads++;
-        return Task.FromResult(_items.Count);
+        if (DuringFirstCount is { } action)
+        {
+            DuringFirstCount = null;
+            await action();
+        }
+
+        return _items.Count;
     }
 
     public Task<TResult?> GetLatestAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)

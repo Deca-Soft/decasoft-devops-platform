@@ -137,7 +137,7 @@ else
         }
         catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
         {
-            LogLoadFailed(Logger, exception.GetType().Name);
+            LogRefused(Logger, exception.Code);
             if (!ct.IsCancellationRequested)
             {
                 Block(message);
@@ -232,14 +232,14 @@ else
         }
         catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
         {
-            LogLoadFailed(Logger, exception.GetType().Name);
+            LogRefused(Logger, exception.Code);
             Block(message);
         }
 #pragma warning disable CA1031 // An exception escaping an event handler would end the user's circuit.
         catch (Exception exception)
 #pragma warning restore CA1031
         {
-            LogLoadFailed(Logger, exception.GetType().Name);
+            LogScanRequestFailed(Logger, exception.GetType().Name);
             error = "The scan couldn't be requested. Try again in a moment.";
         }
     }
@@ -266,7 +266,7 @@ else
         }
         catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
         {
-            LogLoadFailed(Logger, exception.GetType().Name);
+            LogRefused(Logger, exception.Code);
             Block(message);
         }
 #pragma warning disable CA1031 // Same reason as the grid provider: never end the circuit over a status line.
@@ -278,10 +278,4 @@ else
             failedScanLines = [];
         }
     }
-
-    // Only the exception type: messages from SQL or Azure can carry names and connection details.
-    private static readonly Action<ILogger, string, Exception?> LogLoadFailedMessage =
-        LoggerMessage.Define<string>(LogLevel.Warning, new EventId(1, "InventoryLoadFailed"), "Inventory page load failed with {ErrorType}.");
-
-    private static void LogLoadFailed(ILogger logger, string errorType) => LogLoadFailedMessage(logger, errorType, null);
 }

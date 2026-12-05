@@ -1,7 +1,11 @@
+using System.Globalization;
 using System.Net;
+using Decasoft.DevOpsPlatform.Application.Operations;
+using Decasoft.DevOpsPlatform.Application.Users;
 using Decasoft.DevOpsPlatform.Hosts.Web.Components;
 using Decasoft.DevOpsPlatform.Web.UI;
 using Decasoft.DevOpsPlatform.Web.UI.Pages;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 
 namespace Decasoft.DevOpsPlatform.WebTests;
@@ -104,9 +108,46 @@ public sealed class InventoryPageTests
         Assert.DoesNotContain(Resource, html);
     }
 
-    private static WebHostFactory CreateFactory(LocalEntra entra, TimeProvider? time = null, IReadOnlyDictionary<string, string>? settings = null)
+    [TestMethod]
+    public async Task ASessionThatEndsAfterTheStatusLineLoadedReplacesTheGridWithTheSignInMessage()
     {
+        using var entra = new LocalEntra { Roles = ["Viewer"] };
         var inventory = new InMemoryInventory().WithResource(Resource);
+        await using var factory = CreateFactory(entra, inventory: inventory);
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+        var userId = int.Parse((await circuit.Authentication.GetAuthenticationStateAsync()).User.FindFirst("platform_user_id")!.Value, CultureInfo.InvariantCulture);
+        // The user signs out elsewhere while the grid counts: the grid's next operation is refused.
+        inventory.DuringFirstCount = () => factory.Services.GetRequiredService<IBackgroundOperationRunner>()
+            .RunAsync<UserSessions>((sessions, ct) => sessions.RevokeAllAsync(userId, ct), TestContext.CancellationToken);
+
+        await using var page = await RenderedPage.RenderAsync<Inventory>(circuit, "/inventory");
+        var html = WebUtility.HtmlDecode(await page.HtmlAsync());
+
+        Assert.Contains("Your session ended. Sign in again.", html);
+        Assert.DoesNotContain($"data-testid=\"{TestIds.InventoryGrid}\"", html);
+        Assert.DoesNotContain(Resource, html);
+        Assert.IsNull(inventory.DuringFirstCount, "The grid never counted, so the status line was not what refused.");
+    }
+
+    [TestMethod]
+    public async Task TheRouterShowsThePermissionMessageWhenACircuitHasNoAppRole()
+    {
+        using var entra = new LocalEntra { Roles = ["Viewer"] };
+        await using var factory = CreateFactory(entra);
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken, withoutRoles: true);
+
+        await using var page = await RenderedPage.RenderAsync<Routes>(circuit, "/inventory");
+        var html = WebUtility.HtmlDecode(await page.HtmlAsync());
+
+        Assert.Contains("You don't have permission to do this.", html);
+        Assert.DoesNotContain("Sign in again</a>", html);
+        Assert.DoesNotContain($"data-testid=\"{TestIds.InventoryTitle}\"", html);
+        Assert.DoesNotContain(Resource, html);
+    }
+
+    private static WebHostFactory CreateFactory(LocalEntra entra, TimeProvider? time = null, IReadOnlyDictionary<string, string>? settings = null, InMemoryInventory? inventory = null)
+    {
+        inventory ??= new InMemoryInventory().WithResource(Resource);
         return new WebHostFactory(localEntra: entra, timeProvider: time, settings: settings, configureServices: inventory.ReplaceRepositories);
     }
 }

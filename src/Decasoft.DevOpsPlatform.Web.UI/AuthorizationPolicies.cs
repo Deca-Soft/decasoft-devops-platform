@@ -2,6 +2,9 @@ namespace Decasoft.DevOpsPlatform.Web.UI;
 
 public static class AuthorizationPolicies
 {
-    // The host's fallback policy by name: a bare [Authorize] would swap it for the default one, which accepts any signed-in user.
     public const string AnyAppRole = "AnyAppRole";
+
+    // Any signed-in account, roleless included: only the layout's name and sign-out form, so a roleless user can sign
+    // out from the access-denied page. Nothing else may use it (architecture test).
+    public const string SignedIn = "SignedIn";
 }

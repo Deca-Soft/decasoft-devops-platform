@@ -2,6 +2,7 @@ using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -12,6 +13,38 @@ namespace Decasoft.DevOpsPlatform.WebTests;
 public sealed class RoleAuthorizationTests
 {
     public TestContext TestContext { get; set; } = null!;
+
+    // What a bare [Authorize] on a page or endpoint, or an <AuthorizeView> without a policy, evaluates.
+    [TestMethod]
+    public async Task ABareAuthorizeRefusesTheSessionOfAnAccountWithoutAnAppRole()
+    {
+        using var entra = new LocalEntra { Roles = [] };
+        await using var factory = new WebHostFactory(localEntra: entra);
+        using var client = factory.CreateHttpsClient();
+        using var callback = await EntraSignIn.PostCallbackAsync(client, TestContext.CancellationToken);
+
+        var roleless = await EntraSignIn.ReadSessionUserAsync(client, TestContext.CancellationToken);
+        var bareAuthorize = await AuthorizationPolicy.CombineAsync(factory.Services.GetRequiredService<IAuthorizationPolicyProvider>(), [new AuthorizeAttribute()]);
+        var result = await factory.Services.GetRequiredService<IAuthorizationService>().AuthorizeAsync(roleless, bareAuthorize!);
+
+        Assert.IsTrue(roleless.Identity?.IsAuthenticated, "The roleless account holds a session cookie.");
+        Assert.IsFalse(result.Succeeded);
+    }
+
+    [TestMethod]
+    public async Task ABareAuthorizeLetsInTheSessionOfAnAccountWithAnAppRole()
+    {
+        using var entra = new LocalEntra { Roles = [AppRoles.Viewer] };
+        await using var factory = new WebHostFactory(localEntra: entra);
+        using var client = factory.CreateHttpsClient();
+        await EntraSignIn.SignInThroughTheCallbackAsync(client, TestContext.CancellationToken);
+
+        var viewer = await EntraSignIn.ReadSessionUserAsync(client, TestContext.CancellationToken);
+        var bareAuthorize = await AuthorizationPolicy.CombineAsync(factory.Services.GetRequiredService<IAuthorizationPolicyProvider>(), [new AuthorizeAttribute()]);
+        var result = await factory.Services.GetRequiredService<IAuthorizationService>().AuthorizeAsync(viewer, bareAuthorize!);
+
+        Assert.IsTrue(result.Succeeded);
+    }
 
     [TestMethod]
     public async Task AnInventoryReadFromACircuitWithoutAnAppRoleIsForbiddenAndReadsNothing()

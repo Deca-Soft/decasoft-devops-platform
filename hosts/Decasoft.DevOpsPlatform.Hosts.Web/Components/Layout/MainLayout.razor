@@ -4,7 +4,7 @@
     <span class="brand">Decasoft DevOps Platform</span>
     <NavLink href="" Match="NavLinkMatch.All">Home</NavLink>
     <NavLink href="inventory">Inventory</NavLink>
-    <AuthorizeView>
+    <AuthorizeView Policy="@Decasoft.DevOpsPlatform.Web.UI.AuthorizationPolicies.SignedIn">
         <Authorized>
             <span class="user">@context.User.Identity?.Name</span>
             <form class="sign-out" method="post" action="@SignOutEndpoint.Path">
