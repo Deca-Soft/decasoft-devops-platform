@@ -29,11 +29,13 @@ public sealed class SignInTests : BrowserTest
         }
 
         var scanNow = page.GetByTestId(TestIds.InventoryScanNow);
-        Assert.AreEqual(seesScanNow ? 1 : 0, await scanNow.CountAsync(), "Scan now comes with the scan line, drawn before the rows.");
-        if (!seesScanNow)
+        if (seesScanNow)
         {
-            // An absence is true at any instant, so it is watched for a while: a button drawn after the rows still fails.
-            await AssertNotDrawnWithinAsync(scanNow, TimeSpan.FromSeconds(1));
+            await Expect(scanNow).ToHaveCountAsync(1);
+        }
+        else
+        {
+            await AssertStaysAbsentAsync(scanNow, TimeSpan.FromSeconds(1));
         }
     }
 
@@ -55,20 +57,6 @@ public sealed class SignInTests : BrowserTest
 
         await WaitForPathAsync(page, "/signed-out");
         await Expect(page.GetByTestId(TestIds.SignedOutTitle)).ToBeVisibleAsync();
-        await Expect(page.GetByTestId(TestIds.LayoutUserName)).ToHaveCountAsync(0);
-    }
-
-    private static async Task AssertNotDrawnWithinAsync(ILocator locator, TimeSpan period)
-    {
-        try
-        {
-            await locator.WaitForAsync(new() { State = WaitForSelectorState.Attached, Timeout = (float)period.TotalMilliseconds });
-        }
-        catch (TimeoutException)
-        {
-            return;
-        }
-
-        Assert.Fail($"{locator} was drawn within {period.TotalSeconds} s after the rows.");
+        await AssertStaysAbsentAsync(page.GetByTestId(TestIds.LayoutUserName), TimeSpan.FromSeconds(1));
     }
 }

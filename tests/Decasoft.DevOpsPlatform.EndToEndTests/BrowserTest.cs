@@ -84,19 +84,25 @@ public abstract class BrowserTest : IAsyncDisposable
             var page = _pages[i];
             if (!page.IsClosed)
             {
-                try
-                {
-                    await AttachAsync($"failure-tab{i + 1}.png", path => page.ScreenshotAsync(new() { Path = path, FullPage = true }));
-                }
-                catch (PlaywrightException exception)
-                {
-                    TestContext.WriteLine($"No screenshot of tab {i + 1}: {exception.Message}");
-                }
+                await TryAttachAsync($"failure-tab{i + 1}.png", path => page.ScreenshotAsync(new() { Path = path, FullPage = true }));
             }
         }
 
-        await AttachAsync("trace.zip", path => _context.Tracing.StopAsync(new() { Path = path }));
+        await TryAttachAsync("trace.zip", path => _context.Tracing.StopAsync(new() { Path = path }));
         Assert.AreEqual(string.Empty, leaks, "The web host tried to leave this machine.");
+    }
+
+    // Evidence is best effort: a hung page times out its screenshot, and that must not cost the trace or the leak check.
+    private async Task TryAttachAsync(string fileName, Func<string, Task> write)
+    {
+        try
+        {
+            await AttachAsync(fileName, write);
+        }
+        catch (Exception exception) when (exception is PlaywrightException or TimeoutException or IOException)
+        {
+            TestContext.WriteLine($"No {fileName}: {exception.Message}");
+        }
     }
 
     public async ValueTask DisposeAsync()
@@ -172,6 +178,22 @@ public abstract class BrowserTest : IAsyncDisposable
     /// <summary>Any query string allowed: the cookie handler adds a ReturnUrl to the access-denied redirect.</summary>
     internal Task WaitForPathAsync(IPage page, string path) =>
         page.WaitForURLAsync(url => url.StartsWith(Host.Root.AbsoluteUri, StringComparison.Ordinal) && new Uri(url).AbsolutePath == path);
+
+    // An absence is true at any instant, so once gone it is watched for a while: something drawn a moment later still fails.
+    internal static async Task AssertStaysAbsentAsync(ILocator locator, TimeSpan period)
+    {
+        await Assertions.Expect(locator).ToHaveCountAsync(0);
+        try
+        {
+            await locator.WaitForAsync(new() { State = WaitForSelectorState.Attached, Timeout = (float)period.TotalMilliseconds });
+        }
+        catch (TimeoutException)
+        {
+            return;
+        }
+
+        Assert.Fail($"{locator} was drawn within {period.TotalSeconds} s of being absent.");
+    }
 
     internal static async Task WaitForInventoryRowsAsync(IPage page)
     {
