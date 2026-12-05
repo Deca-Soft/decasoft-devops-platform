@@ -62,6 +62,10 @@ per layer, the host's `Program.cs`), the tests that pin its behaviour, the archi
 
 The untouched half is in scope.
 
+**Previous findings.** Look for `.claude/reviews/<target>.md`, where the target is the branch name
+(the current branch when there is no argument) with `/` turned into `-`. If it exists, keep it for
+step 3. Do **not** hand it to the reader.
+
 ## 2. Run the cold reader
 
 Launch **one** `general-purpose` subagent with the prompt below, placeholders filled in. Do not
@@ -130,19 +134,32 @@ other place that breaks it, and report the family as ONE finding listing every l
 - No praise, no summary of what the change does. Do not edit files or change git state.
 ```
 
-## 3. Verify before reporting
+## 3. Verify the previous run and this one, before reporting
 
-For every finding the reader returns, open the file and confirm the scenario is real: the line exists,
-the input can come from where the reader says, the failure unfolds that way, and the sibling list is
-complete. Drop what does not survive; keep the wording of what does. Add anything you notice while
-verifying.
+Two jobs, in this order, both done by you rather than the reader:
+
+1. **Previous findings** (if `.claude/reviews/<target>.md` exists): for each, open the current code and
+   decide `fixed`, `still open` or `fix is wrong`, by reading the code that resulted, not the change
+   that was asked for. A fix is not exempt from question 8: a reader who knows something is a fix
+   tends to confirm it.
+2. **This run's findings**: for every finding the reader returns, open the file and confirm the
+   scenario is real: the line exists, the input can come from where the reader says, the failure
+   unfolds that way, and the sibling list is complete. Drop what does not survive; keep the wording of
+   what does. Add anything you notice while verifying.
 
 Report as a markdown table, most severe first: number, title, locations, scenario, severity,
-`CONFIRMED` (reproduced by reading) or `PLAUSIBLE` (could not rule out), smallest fix. Then, in prose:
-the scope and revision read, and the coverage list. If nothing survives, say so plainly: that is what
-lets `/review-change` end at round 1.
+`CONFIRMED` (reproduced by reading) or `PLAUSIBLE` (could not rule out), smallest fix. Previous
+findings still open or wrongly fixed are in the table; fixed ones are not. Then, in prose: the scope
+and revision read, the coverage list, and one line per previous finding with its disposition. If
+nothing survives, say so plainly: that is what lets `/review-change` end at round 1.
+
+Finally write `.claude/reviews/<target>.md`: the date, the scope, the revision reviewed, and every
+finding, open and fixed, with its disposition. The next run on the same target verifies against it.
+The folder is local working state, ignored by git.
 
 ## 4. What this is not
 
-It does not fix anything, commit, or post anything: the findings go to the implementer. It does not replace the build and test
-commands in `CLAUDE.md`, and it does not check fixes: later rounds do (`fix-checker` or a new `code-reviewer`).
+It does not fix anything, commit, or post anything: the findings go to the implementer, and the only
+file it writes is its own `.claude/reviews/<target>.md`. It does not replace the build and test
+commands in `CLAUDE.md`. Its check of previous findings does not replace the later rounds of the
+working process (`fix-checker` or a new `code-reviewer`).

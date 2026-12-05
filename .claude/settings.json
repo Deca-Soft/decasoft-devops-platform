@@ -91,12 +91,12 @@
       "PowerShell(git checkout -- *)",
       "Bash(git restore *)",
       "PowerShell(git restore *)",
-      "Bash(az *login*)",
-      "PowerShell(az *login*)",
-      "Bash(az *logout*)",
-      "PowerShell(az *logout*)",
-      "Bash(az *config*)",
-      "PowerShell(az *config*)"
+      "Bash(az login*)",
+      "PowerShell(az login*)",
+      "Bash(az logout*)",
+      "PowerShell(az logout*)",
+      "Bash(az config*)",
+      "PowerShell(az config*)"
     ],
     "deny": [
       "Bash(git push --force*)",
