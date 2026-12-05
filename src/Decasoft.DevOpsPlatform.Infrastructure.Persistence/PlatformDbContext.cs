@@ -17,7 +17,10 @@ internal sealed class PlatformDbContext(
 {
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        ArgumentNullException.ThrowIfNull(modelBuilder);
+
         // One IEntityTypeConfiguration per entity, applied explicitly as entities are added.
+        modelBuilder.ApplyConfiguration(new Changes.ResourceChangeRecordConfiguration());
         base.OnModelCreating(modelBuilder);
     }
 

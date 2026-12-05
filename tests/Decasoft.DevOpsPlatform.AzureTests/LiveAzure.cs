@@ -1,5 +1,7 @@
 using Decasoft.DevOpsPlatform.Application;
 using Decasoft.DevOpsPlatform.Application.Azure;
+using Decasoft.DevOpsPlatform.Domain.Abstractions;
+using Decasoft.DevOpsPlatform.Domain.Changes;
 using Decasoft.DevOpsPlatform.Infrastructure.Azure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -45,8 +47,14 @@ internal static class LiveAzure
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var services = new ServiceCollection();
         services.AddSingleton<IConfiguration>(configuration);
+        services.AddLogging();
         services.AddApplication();
         services.AddAzureAdapters();
+
+        // These tests check the Azure side only; the database side has its own integration tests.
+        services.AddScoped<InMemoryChangeStore>();
+        services.AddScoped<IResourceChangeRecordRepository>(sp => sp.GetRequiredService<InMemoryChangeStore>());
+        services.AddScoped<IUnitOfWork>(sp => sp.GetRequiredService<InMemoryChangeStore>());
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
     }
 

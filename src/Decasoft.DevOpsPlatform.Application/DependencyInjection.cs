@@ -13,6 +13,7 @@ public static class DependencyInjection
         services.AddSingleton(TimeProvider.System);
 
         services.AddScoped<Azure.Inventory.InventoryScanner>();
+        services.AddScoped<Azure.Changes.ChangeFeedIngestion>();
 
         return services;
     }

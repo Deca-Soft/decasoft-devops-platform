@@ -1,4 +1,6 @@
+using Decasoft.DevOpsPlatform.Application.Azure.Changes;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
+using Decasoft.DevOpsPlatform.Infrastructure.Azure.Changes;
 using Decasoft.DevOpsPlatform.Infrastructure.Azure.Inventory;
 using global::Azure.Core;
 using global::Azure.ResourceManager;
@@ -31,6 +33,9 @@ public static class DependencyInjection
         // Singleton: stateless apart from the cached tenant; wraps the Singleton ArmClient.
         services.AddSingleton<IResourceGraphClient, ArmResourceGraphClient>();
         services.AddScoped<IInventoryReader, ResourceGraphInventoryReader>();
+
+        // Singleton: holds thread-safe queue clients, created on first use.
+        services.AddSingleton<IChangeFeed, StorageQueueChangeFeed>();
 
         return services;
     }
