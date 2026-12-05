@@ -33,4 +33,22 @@ public sealed class AccessibilityTests : BrowserTest
 
         Assert.IsTrue(problems.Any(problem => problem.StartsWith("label ", StringComparison.Ordinal)), string.Join(Environment.NewLine, problems));
     }
+
+    [TestMethod]
+    public async Task TheAccessibilityCheckFailsOnAContrastAxeCannotDecide()
+    {
+        var page = await OpenScreenAsync(Screen.InventoryViewer, DesktopWidth);
+        await page.EvaluateAsync("""
+            () => {
+                const text = document.createElement('p');
+                text.textContent = 'Text over a gradient';
+                text.style.cssText = 'color: #777; background-image: linear-gradient(#fff, #000);';
+                document.querySelector('main').append(text);
+            }
+            """);
+
+        var problems = await ScreenChecks.AccessibilityProblemsAsync(page);
+
+        Assert.IsTrue(problems.Any(problem => problem.StartsWith("color-contrast ", StringComparison.Ordinal)), string.Join(Environment.NewLine, problems));
+    }
 }

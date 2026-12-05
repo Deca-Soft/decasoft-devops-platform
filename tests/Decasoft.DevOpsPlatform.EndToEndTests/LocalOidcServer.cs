@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Logging;
@@ -10,14 +11,16 @@ internal sealed class LocalOidcServer : WebApplicationFactory<Tools.LocalOidc.Pr
     public LocalOidcServer()
     {
         Port = EndToEnd.FreeLoopbackPort();
-        UseKestrel(kestrel => kestrel.ListenLocalhost(Port, listen => listen.UseHttps()));
+        // 127.0.0.1 while the web host is on localhost: two sites, so the form_post back to /signin-oidc is cross-site
+        // as it is from Entra, and the correlation and nonce cookies must survive SameSite rules.
+        UseKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, Port, listen => listen.UseHttps()));
     }
 
     public int Port { get; }
 
-    public Uri Root => new($"https://localhost:{Port}/");
+    public Uri Root => new($"https://127.0.0.1:{Port}/");
 
-    public string TenantRoot => $"https://localhost:{Port}/{PlatformHost.TenantId}";
+    public string TenantRoot => $"https://127.0.0.1:{Port}/{PlatformHost.TenantId}";
 
     public string Authority => TenantRoot + "/v2.0";
 

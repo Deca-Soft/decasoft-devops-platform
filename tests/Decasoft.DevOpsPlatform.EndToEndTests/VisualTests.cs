@@ -18,11 +18,19 @@ public sealed class VisualTests : BrowserTest
     [DataRow(Screen.SignedOut, PhoneWidth)]
     public async Task EachScreenMatchesItsApprovedImage(Screen screen, int width)
     {
+        var name = ScreenName(screen, width);
+        if (EndToEnd.ApproveFrom is { } candidates)
+        {
+            // An approval run compares nothing, so it never counts as a pass.
+            var (candidate, approved) = ScreenChecks.Approve(name, candidates);
+            Assert.Inconclusive($"Approved {candidate} as {approved}. Check the change in git before committing, then run again without {EndToEnd.ApproveFromVariable} to compare.");
+        }
+
         var page = await OpenScreenAsync(screen, width);
 
-        var problems = await ScreenChecks.VisualProblemsAsync(page, ScreenName(screen, width), ArtifactsDirectory);
+        var problems = await ScreenChecks.VisualProblemsAsync(page, name, ScreensDirectory);
 
-        AttachScreenshot(ScreenName(screen, width));
+        AttachScreenshots(name);
         Assert.IsEmpty(problems, string.Join(Environment.NewLine, problems));
     }
 
@@ -34,15 +42,15 @@ public sealed class VisualTests : BrowserTest
         var page = await OpenScreenAsync(Screen.InventoryViewer, DesktopWidth);
         await page.AddStyleTagAsync(new() { Content = $"[data-testid=\"{TestIds.SignOut}\"] {{ margin-left: 48px; }}" });
 
-        var problems = await ScreenChecks.VisualProblemsAsync(page, name, ArtifactsDirectory, mayApprove: false);
+        var problems = await ScreenChecks.VisualProblemsAsync(page, name, ArtifactsDirectory);
 
         Assert.HasCount(1, problems);
         Assert.Contains("differs from the approved image", problems[0]);
     }
 
-    private void AttachScreenshot(string name)
+    private void AttachScreenshots(string name)
     {
-        foreach (var file in Directory.EnumerateFiles(ArtifactsDirectory, name + "*.png"))
+        foreach (var file in Directory.EnumerateFiles(ScreensDirectory, name + ".*png"))
         {
             TestContext.AddResultFile(file);
         }

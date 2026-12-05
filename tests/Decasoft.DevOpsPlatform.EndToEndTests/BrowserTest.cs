@@ -43,7 +43,18 @@ public abstract class BrowserTest : IAsyncDisposable
         get
         {
             var name = string.Concat((TestContext.TestDisplayName ?? TestContext.TestName ?? "test").Select(c => char.IsLetterOrDigit(c) ? c : '_'));
-            var directory = Path.Combine(TestContext.TestRunResultsDirectory ?? AppContext.BaseDirectory, "e2e", name);
+            var directory = Path.Combine(EndToEnd.RunDirectory, name);
+            Directory.CreateDirectory(directory);
+            return directory;
+        }
+    }
+
+    /// <summary>One folder per run for the visual tests' screenshots, so a checked run can be approved as a whole.</summary>
+    internal static string ScreensDirectory
+    {
+        get
+        {
+            var directory = Path.Combine(EndToEnd.RunDirectory, "screens");
             Directory.CreateDirectory(directory);
             return directory;
         }
@@ -60,7 +71,9 @@ public abstract class BrowserTest : IAsyncDisposable
             return;
         }
 
-        if (TestContext.CurrentTestOutcome is UnitTestOutcome.Passed or UnitTestOutcome.Inconclusive)
+        // Checked after every test, not only after sign-in: a screen can reach out at any point.
+        var leaks = _host?.Leaks() ?? string.Empty;
+        if (leaks.Length == 0 && TestContext.CurrentTestOutcome is UnitTestOutcome.Passed or UnitTestOutcome.Inconclusive)
         {
             await _context.Tracing.StopAsync();
             return;
@@ -76,6 +89,7 @@ public abstract class BrowserTest : IAsyncDisposable
         }
 
         await AttachAsync("trace.zip", path => _context.Tracing.StopAsync(new() { Path = path }));
+        Assert.AreEqual(string.Empty, leaks, "The web host tried to leave this machine.");
     }
 
     public async ValueTask DisposeAsync()
@@ -111,6 +125,7 @@ public abstract class BrowserTest : IAsyncDisposable
         // Starts at the real time: the browser judges cookie expiry by its own clock.
         _host = new PlatformHost(_provider, inventory, new FakeTimeProvider(DateTimeOffset.UtcNow));
         _host.StartServer();
+        Assert.AreEqual(string.Empty, _host.UnsafeSettings());
 
         var browser = await Browser.GetAsync();
         _context = await browser.NewContextAsync(new()
@@ -141,7 +156,6 @@ public abstract class BrowserTest : IAsyncDisposable
         // The provider's picker is not a platform page, so it has no test IDs; its buttons are named by the user key.
         await page.Locator($"button[name='user'][value='{user}']").ClickAsync();
         await page.WaitForURLAsync(url => url.StartsWith(Host.Root.AbsoluteUri, StringComparison.Ordinal) && !url.Contains("/signin-oidc", StringComparison.Ordinal));
-        Assert.IsEmpty(Host.RefusedCalls, "The web host called a host other than the local provider: " + string.Join(", ", Host.RefusedCalls));
     }
 
     /// <summary>Any query string allowed: the cookie handler adds a ReturnUrl to the access-denied redirect.</summary>

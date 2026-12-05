@@ -109,11 +109,29 @@ internal static class ScreenChecks
         {
             RunOnly = new RunOnlyOptions { Type = "tag", Values = [.. AccessibilityTags] },
         });
-        return [.. result.Violations.Select(violation =>
-            $"{violation.Id} ({violation.Impact}): {violation.Help} at {string.Join("; ", violation.Nodes.Select(node => node.Target?.ToString()))}")];
+        // Incomplete means axe could not decide (contrast over an image, for one); unchecked is not passed.
+        return [.. result.Violations.Select(rule => Describe(rule, rule.Impact))
+            .Concat(result.Incomplete.Select(rule => Describe(rule, "undecided, needs a person")))];
     }
 
-    public static async Task<IReadOnlyList<string>> VisualProblemsAsync(IPage page, string name, string artifactsDirectory, bool mayApprove = true)
+    private static string Describe(AxeResultItem rule, string? verdict) =>
+        $"{rule.Id} ({verdict}): {rule.Help} at {string.Join("; ", rule.Nodes.Select(node => node.Target?.ToString()))}";
+
+    public static (string Candidate, string Approved) Approve(string name, string candidateDirectory)
+    {
+        var candidate = Path.Combine(candidateDirectory, name + ".png");
+        if (!File.Exists(candidate))
+        {
+            Assert.Fail($"No candidate {candidate} to approve; {EndToEnd.ApproveFromVariable} must name the screens folder of a run whose images were checked.");
+        }
+
+        Directory.CreateDirectory(EndToEnd.BaselineDirectory);
+        var approved = Path.Combine(EndToEnd.BaselineDirectory, name + ".png");
+        File.Copy(candidate, approved, overwrite: true);
+        return (candidate, approved);
+    }
+
+    public static async Task<IReadOnlyList<string>> VisualProblemsAsync(IPage page, string name, string artifactsDirectory)
     {
         await page.EvaluateAsync("() => document.fonts.ready");
         var shot = await page.ScreenshotAsync(new()
@@ -127,16 +145,10 @@ internal static class ScreenChecks
         await File.WriteAllBytesAsync(actualPath, shot);
 
         var approvedPath = Path.Combine(EndToEnd.BaselineDirectory, name + ".png");
-        if (mayApprove && EndToEnd.UpdatesBaselines)
-        {
-            Directory.CreateDirectory(EndToEnd.BaselineDirectory);
-            await File.WriteAllBytesAsync(approvedPath, shot);
-            return [];
-        }
 
         if (!File.Exists(approvedPath))
         {
-            return [$"No approved image at {approvedPath}. The candidate is {actualPath}: check it, then run with {EndToEnd.UpdateBaselinesVariable}=1 to approve it."];
+            return [$"No approved image at {approvedPath}. The candidate is {actualPath}: check it, then approve it with {EndToEnd.ApproveFromVariable}={artifactsDirectory}."];
         }
 
         var approved = Png.Decode(await File.ReadAllBytesAsync(approvedPath));

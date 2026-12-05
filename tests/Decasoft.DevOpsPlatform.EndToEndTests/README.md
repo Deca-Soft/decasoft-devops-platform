@@ -8,14 +8,18 @@ Playwright for .NET drives headless Chromium through the platform's real sign-in
 
 Each test starts two servers on Kestrel over loopback https and opens its own browser context:
 
-- `tools/LocalOidc` (`LocalOidcServer`), in Development, on a free port;
-- the web host (`PlatformHost`), in Development, with the settings `tools/LocalOidc/README.md` gives for signing
-  in against the provider. Its own sign-in code runs unchanged, including `OpenIdConnectOptionsValidator`,
-  `SignInHosts` and `EntraSignInOptionsValidator`.
+- `tools/LocalOidc` (`LocalOidcServer`), in Development, on `https://127.0.0.1:<free port>`;
+- the web host (`PlatformHost`), in Development, on `https://localhost:<free port>`, with the settings
+  `tools/LocalOidc/README.md` gives for signing in against the provider. Its own sign-in code runs unchanged,
+  including `OpenIdConnectOptionsValidator`, `SignInHosts` and `EntraSignInOptionsValidator` (all three accept
+  `127.0.0.1` in Development).
 
 The browser goes through the whole path: the host's challenge, the provider's user picker, the code by
 `form_post` to `/signin-oidc`, MSAL's code redemption at the provider's `/token`, the session cookie, and on
-sign-out the provider's logout and `/signed-out`.
+sign-out the provider's logout and `/signed-out`. `127.0.0.1` and `localhost` are different sites, so the
+`form_post` back to the host is a cross-site POST, as it is from Entra: the correlation and nonce cookies must
+survive SameSite rules. A host that forced `SameSite=Lax` on every cookie fails every sign-in test (proven in
+DOP-36 round 1).
 
 `WebApplicationFactory.UseKestrel()` (ASP.NET Core 10) works for both apps. With Kestrel the factory has no
 in-memory `TestServer`, so the backchannel (discovery, keys, the issuer check and MSAL's `/token` call) cannot
@@ -24,11 +28,23 @@ backchannel clients refuse any host but the provider, as in `WebTests.LocalOidcF
 
 Data is in memory: `InMemoryInventory` seeded with five resources and `InMemoryUserRepository`, both linked from
 WebTests. The inventory scan job is removed. Time comes from a `FakeTimeProvider` that starts at the real time,
-because the browser checks the expiry of the cookies with its own clock. Nothing reaches SQL, Azure or Claude.
+because the browser checks the expiry of the cookies with its own clock.
+
+Nothing leaves the machine, and each test checks it:
+
+- the Azure ports (`IInventoryReader`, `IChangeFeed`, `IPreviewService`) are `RefusedAzure`, which records and
+  fails every call;
+- `Azure:Credential` is pinned to `None` (no credential can be built) and `OTEL_EXPORTER_OTLP_ENDPOINT` to empty,
+  whatever the machine's environment says; each test fails at start if either is not in effect;
+- the database connection string points at `127.0.0.1` port 1, so a stray database call is refused locally;
+- after every test, any refused backchannel call or Azure port call fails the test.
 
 ## One-time setup per machine
 
-- Trust the development certificate: `dotnet dev-certs https --trust` (also needed by `tools/LocalOidc`).
+- Trust the development certificate: `dotnet dev-certs https --trust` (also needed by `tools/LocalOidc`). The
+  certificate Kestrel picks must list `127.0.0.1` among its names, as the newest one on the machine where these
+  tests were written does (two older ones there list only DNS names); with such an older one the browser refuses
+  the provider. `dotnet dev-certs https --check --trust` lists them.
 - Install Chromium for the Playwright version in `Directory.Packages.props`, after a build (command in
   `CLAUDE.md`). It goes to `%LOCALAPPDATA%\ms-playwright` (`~/.cache/ms-playwright` on Linux), for the current
   user only.
@@ -38,7 +54,7 @@ because the browser checks the expiry of the cookies with its own clock. Nothing
 | Check | Pass when | Proven able to fail by |
 | --- | --- | --- |
 | Layout (`LayoutTests`) | No horizontal page scroll; key elements present, visible, inside the page width and not overlapping; user name and Sign out inside the first screen and not covered | `TheLayoutCheckFindsAHiddenSignOutAndACoveredUserName` |
-| Accessibility (`AccessibilityTests`) | axe-core finds no violation of the `wcag2a`, `wcag2aa`, `wcag21a` and `wcag21aa` rules; no rule is disabled | `TheAccessibilityCheckFindsAFieldWithoutALabel` |
+| Accessibility (`AccessibilityTests`) | axe-core reports no violation and nothing undecided ("incomplete", such as contrast over a gradient or image) for the `wcag2a`, `wcag2aa`, `wcag21a` and `wcag21aa` rules; no rule is disabled. Automated rules cover part of WCAG 2.1 AA, not all of it. | `TheAccessibilityCheckFindsAFieldWithoutALabel`, `TheAccessibilityCheckFailsOnAContrastAxeCannotDecide` |
 | Visual (`VisualTests`) | The full-page screenshot matches the approved image for the screen, width and operating system | `TheVisualCheckFindsAMovedButton` |
 
 Screens: inventory as Admin and as Viewer, access denied, signed out; each at 1280 and 390 CSS pixels wide
@@ -52,15 +68,22 @@ Screens: inventory as Admin and as Viewer, access denied, signed out; each at 12
 - A pixel counts as changed when a colour channel moves by more than 32 of 255. A screen passes with at most
   0.01 % of its pixels changed. Three repeated runs on one machine changed 0 pixels; moving the Sign out button by
   48 px changed 0.033 %.
-- A missing image fails the test and leaves the candidate in the test's results folder.
-- Images change only when someone runs the visual tests with `DEVOPSAPP_E2E_UPDATE_BASELINES=1`, after looking at
-  the candidates. The new images are then part of the change and reviewed with it.
+- A missing image fails the test and names the candidate screenshot.
+- To approve, look at the screenshots of a run, then run the visual tests with `DEVOPSAPP_E2E_APPROVE_FROM` set to
+  the absolute path of that run's `screens` folder (command in `CLAUDE.md`). That run copies those exact files over
+  the approved images and takes no new screenshot; each test ends inconclusive, never passed, so a variable left set
+  can't turn the suite green. The copied images are part of the change and reviewed with it.
 - The comparison is our own (`Png.cs`, `ScreenChecks.VisualProblemsAsync`): an 8-bit PNG reader and writer on
   `System.IO.Compression`, so no imaging package or native library is needed on any system.
 
 ## Results
 
-Every visual test writes its screenshot, and a `.diff.png` with changed pixels in red when it fails, to
-`e2e/<test>` under the run's results folder (`TestContext.TestRunResultsDirectory`, by default under
-`bin/Debug/net10.0/TestResults/`). A failing test also leaves a full-page screenshot of each tab and a Playwright
-trace (`trace.zip`, open with `playwright.ps1 show-trace`). The runner lists these files at the end of the run.
+Each run writes to `bin/Debug/net10.0/e2e-results/<UTC start time>/`, a folder of our own: MSTest deletes its
+`TestRunResultsDirectory` after a green run.
+
+- `screens/`: every visual test's screenshot, and a `<screen>-<width>.diff.png` with changed pixels in red when a
+  pixel comparison fails (a size mismatch writes no diff: the message gives both sizes).
+- `<test>/`: for a failing test, a full-page screenshot of each tab and a Playwright trace (`trace.zip`, open with
+  `playwright.ps1 show-trace`).
+
+The runner lists these files at the end of the run. The folders are not cleaned up; delete old ones by hand.

@@ -1,10 +1,14 @@
 using System.Collections.Concurrent;
+using Decasoft.DevOpsPlatform.Application.Azure.Changes;
+using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
+using Decasoft.DevOpsPlatform.Application.Azure.Previews;
 using Decasoft.DevOpsPlatform.Domain.Users;
 using Decasoft.DevOpsPlatform.WebTests;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -40,13 +44,40 @@ internal sealed class PlatformHost : WebApplicationFactory<Program>
     /// <summary>Calls the web host tried to make to any host but the provider; they fail instead of leaving the machine.</summary>
     public ConcurrentQueue<Uri?> RefusedCalls { get; } = new();
 
+    public RefusedAzure Azure { get; } = new();
+
+    /// <summary>Empty when the host stayed on this machine: no call outside the provider and none to an Azure port.</summary>
+    public string Leaks() =>
+        string.Join(Environment.NewLine, RefusedCalls.Select(uri => "HTTP call refused: " + uri).Concat(Azure.Calls.Select(port => "Azure port called: " + port)));
+
+    /// <summary>Settings that would let the host reach Azure or a telemetry collector, whatever the machine's environment says.</summary>
+    public string UnsafeSettings()
+    {
+        var configuration = Services.GetRequiredService<IConfiguration>();
+        var unsafeSettings = new List<string>();
+        if (configuration["Azure:Credential"] != "None")
+        {
+            unsafeSettings.Add("Azure:Credential is '" + configuration["Azure:Credential"] + "', not None");
+        }
+
+        if (!string.IsNullOrEmpty(configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]))
+        {
+            unsafeSettings.Add("OTEL_EXPORTER_OTLP_ENDPOINT is set");
+        }
+
+        return string.Join(Environment.NewLine, unsafeSettings);
+    }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Development");
         builder.UseStaticWebAssets();
         // As in WebTests.WebHostFactory: IdentityModel's static logger keeps the loggers of the last host it saw.
         builder.ConfigureLogging(logging => logging.ClearProviders());
-        builder.UseSetting("ConnectionStrings:platformdb", "Server=unused.invalid;Database=unused;Integrated Security=true");
+        // Port 1 on loopback refuses at once: a stray database call fails here instead of looking up a name on the network.
+        builder.UseSetting("ConnectionStrings:platformdb", "Server=tcp:127.0.0.1,1;Database=unused;Integrated Security=true;Connect Timeout=1");
+        builder.UseSetting("Azure:Credential", "None");
+        builder.UseSetting("OTEL_EXPORTER_OTLP_ENDPOINT", string.Empty);
         builder.UseSetting("Session:RevalidationInterval", "00:00:01");
 
         // The settings tools/LocalOidc/README.md gives for running the web app against the provider.
@@ -65,6 +96,12 @@ internal sealed class PlatformHost : WebApplicationFactory<Program>
             services.AddSingleton<IUserRepository>(new InMemoryUserRepository());
             services.RemoveAll<TimeProvider>();
             services.AddSingleton(_time);
+            services.RemoveAll<IInventoryReader>();
+            services.RemoveAll<IChangeFeed>();
+            services.RemoveAll<IPreviewService>();
+            services.AddSingleton<IInventoryReader>(Azure);
+            services.AddSingleton<IChangeFeed>(Azure);
+            services.AddSingleton<IPreviewService>(Azure);
 
             services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, options =>
                 options.BackchannelHttpHandler = CreateProviderHandler());
