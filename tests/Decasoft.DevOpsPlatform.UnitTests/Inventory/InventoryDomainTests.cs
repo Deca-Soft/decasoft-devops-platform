@@ -53,11 +53,16 @@ public sealed class InventoryDomainTests
         var refreshed = Item("app", scanId: 6);
         var marked = Item("app", scanId: 6);
 
-        refreshed.Refresh("app", "Microsoft.Web/sites", "westeurope", "{}", scanId: 5, Now.AddMinutes(1));
+        refreshed.Refresh("app-old-name", "Microsoft.Web/sites", "northeurope", """{"env":"old"}""", scanId: 5, Now.AddMinutes(1));
         marked.MarkSeen(scanId: 5, Now.AddMinutes(1));
 
         Assert.AreEqual(6, refreshed.LastScanId);
+        Assert.AreEqual("app", refreshed.Name, "The newer scan's name wins.");
+        Assert.AreEqual("westeurope", refreshed.Location, "The newer scan's location wins.");
+        Assert.AreEqual("{}", refreshed.TagsJson, "The newer scan's tags win.");
+        Assert.AreEqual(Now, refreshed.LastSeenAtUtc, "The older scan doesn't move the sighting.");
         Assert.AreEqual(6, marked.LastScanId);
+        Assert.AreEqual(Now, marked.LastSeenAtUtc, "The older scan doesn't move the sighting.");
     }
 
     [TestMethod]

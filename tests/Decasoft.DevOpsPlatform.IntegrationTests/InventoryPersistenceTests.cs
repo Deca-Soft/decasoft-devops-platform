@@ -95,12 +95,16 @@ public sealed class InventoryPersistenceTests
         var older = await StartAsync(services, scope);
         var newer = await StartAsync(services, scope);
         await InScopeAsync<InventorySync>(services, s => s.ApplyBatchAsync(newer, scope, [Resource("api", scope: scope)], ct));
-        await InScopeAsync<InventorySync>(services, s => s.ApplyBatchAsync(older, scope, [Resource("api", scope: scope)], ct));
+        var afterNewer = Assert.ContainsSingle(await ListAsync(services, new InventoryItemFilter(scope.ResourceGroupName), InventoryItemSort.Name));
+        var stale = Resource("api", scope: scope) with { Name = "api-old-name", Location = "northeurope" };
+        await InScopeAsync<InventorySync>(services, s => s.ApplyBatchAsync(older, scope, [stale], ct));
 
         Assert.AreEqual(0, await InScopeAsync<InventorySync, int>(services, s => s.CompleteAsync(older, scope, 1, ct)), "The older scan's completion keeps the row.");
         Assert.AreEqual(0, await InScopeAsync<InventorySync, int>(services, s => s.CompleteAsync(newer, scope, 1, ct)), "The older scan did not take the row back.");
-        var rows = await ListAsync(services, new InventoryItemFilter(scope.ResourceGroupName), InventoryItemSort.Name);
-        Assert.HasCount(1, rows);
+        var row = Assert.ContainsSingle(await ListAsync(services, new InventoryItemFilter(scope.ResourceGroupName), InventoryItemSort.Name));
+        Assert.AreEqual("api", row.Name, "The newer scan's name wins.");
+        Assert.AreEqual("westeurope", row.Location, "The newer scan's location wins.");
+        Assert.AreEqual(afterNewer.LastSeenAtUtc, row.LastSeenAtUtc, "The older scan doesn't move the sighting.");
     }
 
     [TestMethod]
