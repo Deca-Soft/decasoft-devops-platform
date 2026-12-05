@@ -15,6 +15,8 @@ public enum InventoryItemSort
 /// <summary>No user or visibility fields: the Application service sets those, never the UI.</summary>
 public sealed record InventoryItemFilter(string? ResourceGroup = null, string? Type = null, string? NameContains = null);
 
+public sealed record InventoryGroupCount(Guid SubscriptionId, string ResourceGroup, int Rows);
+
 public interface IInventoryItemRepository
 {
     /// <summary>One page of rows, ordered by the sort plus Id so pages never skip or repeat rows.</summary>
@@ -34,6 +36,12 @@ public interface IInventoryItemRepository
 
     /// <summary>Deletes at once, not on save: call it inside <c>IUnitOfWork.ExecuteInTransactionAsync</c>.</summary>
     Task<int> DeleteNotSeenAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken);
+
+    /// <summary>Every group that has rows, at most <see cref="InventoryItem.GroupsMaxCount"/>.</summary>
+    Task<IReadOnlyList<InventoryGroupCount>> CountPerGroupAsync(CancellationToken cancellationToken);
+
+    /// <summary>Deletes at once, not on save: call it inside <c>IUnitOfWork.ExecuteInTransactionAsync</c>.</summary>
+    Task<int> DeleteGroupAsync(Guid subscriptionId, string resourceGroup, CancellationToken cancellationToken);
 }
 
 public interface IInventoryScanRepository

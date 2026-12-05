@@ -22,6 +22,8 @@ public sealed class InventoryScan
 
     public const string ScanErrorCode = "inventory.scan_error";
 
+    public const string UnconfiguredRemovalRefusedCode = "inventory.unconfigured_removal_refused";
+
     private InventoryScan()
     {
     }
@@ -79,6 +81,23 @@ public sealed class InventoryScan
                 RemovalImplausibleCode,
                 DomainErrorKind.Rule,
                 $"The scan would delete {notSeen} of {total} rows; that looks like missing read access, so nothing was deleted.");
+        }
+    }
+
+    /// <summary>
+    /// The same thresholds over the whole inventory, for groups taken out of the configuration: a configuration that
+    /// keeps no rows (every group mistyped) or drops most of a large inventory is more likely a mistake than a decision.
+    /// </summary>
+    public static void EnsurePlausibleUnconfiguredRemoval(int total, int removing)
+    {
+        var keepsNothing = removing > 0 && removing >= total;
+        var tooMany = total >= MinRowsForShareCheck && removing > total * MaxRemovedShare;
+        if (keepsNothing || tooMany)
+        {
+            throw new DomainException(
+                UnconfiguredRemovalRefusedCode,
+                DomainErrorKind.Rule,
+                $"Removing the resource groups no longer configured would delete {removing} of {total} rows; that looks like a configuration mistake, so nothing was deleted.");
         }
     }
 

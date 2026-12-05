@@ -71,6 +71,17 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
         return Task.FromResult(removed);
     }
 
+    // Grouped case-insensitively, like the database collation.
+    public Task<IReadOnlyList<InventoryGroupCount>> CountPerGroupAsync(CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<InventoryGroupCount>>([.. Items
+            .GroupBy(i => (i.SubscriptionId, ResourceGroup: i.ResourceGroup.ToUpperInvariant()))
+            .Select(g => new InventoryGroupCount(g.Key.SubscriptionId, g.First().ResourceGroup, g.Count()))
+            .OrderBy(g => g.ResourceGroup, StringComparer.OrdinalIgnoreCase).ThenBy(g => g.SubscriptionId)
+            .Take(InventoryItem.GroupsMaxCount)]);
+
+    public Task<int> DeleteGroupAsync(Guid subscriptionId, string resourceGroup, CancellationToken cancellationToken) =>
+        Task.FromResult(Items.RemoveAll(i => i.SubscriptionId == subscriptionId && string.Equals(i.ResourceGroup, resourceGroup, StringComparison.OrdinalIgnoreCase)));
+
     public void Add(InventoryScan scan) => _pendingScans.Add(scan);
 
     public Task<InventoryScan?> GetForUpdateAsync(int inventoryScanId, CancellationToken cancellationToken) =>
@@ -117,6 +128,30 @@ internal sealed class FakeInventoryReader(IReadOnlyList<IReadOnlyList<InventoryR
 
         var next = index + 1 < pages.Count ? (index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) : null;
         return Task.FromResult(new InventoryPage(pages[index], next, pages.Sum(p => p.Count)));
+    }
+}
+
+// One page of ResourceCounts[group] sites per resource group, named after the group; a group nobody listed reads as
+// empty, as Resource Graph answers for a group that doesn't exist.
+internal sealed record FakeGroupsInventoryReader(IReadOnlyDictionary<string, int> ResourceCounts) : IInventoryReader
+{
+    public IReadOnlySet<string> Failing { get; init; } = new HashSet<string>();
+
+    public Task<InventoryPage> ReadPageAsync(ResourceGroupScope scope, string? continuationToken, CancellationToken cancellationToken)
+    {
+        if (Failing.Contains(scope.ResourceGroupName))
+        {
+            throw new InvalidOperationException("Resource Graph throttled the request.");
+        }
+
+        var count = ResourceCounts.TryGetValue(scope.ResourceGroupName, out var found) ? found : 0;
+        IReadOnlyList<InventoryResource> resources = [.. Enumerable.Range(0, count).Select(n => new InventoryResource(
+            $"/subscriptions/{scope.SubscriptionId}/resourceGroups/{scope.ResourceGroupName}/providers/Microsoft.Web/sites/site-{n}",
+            $"{scope.ResourceGroupName.ToLowerInvariant()}-{n}",
+            "Microsoft.Web/sites",
+            "westeurope",
+            new Dictionary<string, string>()))];
+        return Task.FromResult(new InventoryPage(resources, null, resources.Count));
     }
 }
 

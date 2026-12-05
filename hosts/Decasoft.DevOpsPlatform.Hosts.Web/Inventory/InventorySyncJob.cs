@@ -79,7 +79,7 @@ internal sealed partial class InventorySyncJob(
     {
         try
         {
-            var outcomes = await coordinator.SyncAsync(scopes, stoppingToken).ConfigureAwait(false);
+            var outcomes = await coordinator.RunAsync(scopes, stoppingToken).ConfigureAwait(false);
             var succeeded = outcomes.Count(o => o.Succeeded);
             LogScanFinished(logger, succeeded, outcomes.Count);
         }
