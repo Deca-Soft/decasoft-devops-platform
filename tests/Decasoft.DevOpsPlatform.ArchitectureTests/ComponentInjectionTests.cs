@@ -1,5 +1,8 @@
-using System.Text.RegularExpressions;
+using System.Reflection;
 using Decasoft.DevOpsPlatform.Application.Operations;
+using Decasoft.DevOpsPlatform.ArchitectureTests.Probes;
+using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.Logging;
 
 namespace Decasoft.DevOpsPlatform.ArchitectureTests;
 
@@ -8,95 +11,84 @@ namespace Decasoft.DevOpsPlatform.ArchitectureTests;
 /// OperationAuthorizationTests never sees it; components reach services only through IOperationRunner.
 /// </summary>
 [TestClass]
-public sealed partial class ComponentInjectionTests
+public sealed class ComponentInjectionTests
 {
-    private static readonly string[] AllowedTypes =
+    private static readonly Assembly[] ComponentAssemblies =
     [
-        typeof(IOperationRunner).FullName!,
-        "Microsoft.AspNetCore.Components.NavigationManager",
-        "Microsoft.Extensions.Logging.ILogger",
+        typeof(Web.UI.Pages.Inventory).Assembly,
+        typeof(Hosts.Web.Components.Layout.MainLayout).Assembly,
     ];
 
     [TestMethod]
-    public void ComponentsInjectOnlyTheRunnerAndFrameworkServices()
+    public void ComponentsTakeNoConstructorArgumentsAndInjectOnlyTheRunnerNavigationAndLoggers()
     {
-        var sources = UiSources.Files().Select(File.ReadAllText).ToList();
+        var components = ComponentAssemblies.SelectMany(assembly => assembly.GetTypes()).Where(IsComponent).ToList();
 
-        var offenders = DisallowedInjections(sources);
+        var offenders = Offenders(components);
 
-        Assert.IsTrue(sources.Any(source => RazorInject().IsMatch(source)), "No @inject found: the check no longer matches the components.");
-        Assert.IsEmpty(offenders, $"Components may inject only {string.Join(", ", AllowedTypes)}; found: {string.Join(", ", offenders)}.");
+        Assert.IsTrue(components.Any(component => InjectedProperties(component).Any(property => property.PropertyType == typeof(IOperationRunner))),
+            "No component injects IOperationRunner: the check no longer sees the components.");
+        Assert.IsEmpty(offenders,
+            $"Components may take no constructor arguments and may inject only IOperationRunner, NavigationManager and ILogger<T>; found: {string.Join(", ", offenders)}.");
     }
 
     [TestMethod]
-    public void TheCheckFindsApplicationServicesByShortOrQualifiedNameAndThroughTheInjectAttribute()
+    public void TheCheckFindsConstructorsAttributeListsBaseClassesAliasesAndLookalikeTypes()
     {
-        string[] sources =
+        Type[] probes =
         [
-            "@inject InventoryQueries Queries",
-            "@inject Decasoft.DevOpsPlatform.Application.Users.UserSessions Sessions",
-            "@inject global::Decasoft.DevOpsPlatform.Application.Inventory.InventorySync Sync",
-            "@inject Decasoft.DevOpsPlatform.Application.Fake.NavigationManager Lookalike",
-            "[Inject] private InventoryScanRequests Requests { get; set; } = default!;",
-            "[Microsoft.AspNetCore.Components.InjectAttribute]\n    public required IServiceProvider Services { get; init; }",
-            "@inject IOperationRunner Runner",
-            "@inject Decasoft.DevOpsPlatform.Application.Operations.IOperationRunner QualifiedRunner",
-            "@inject ILogger<Inventory> Logger",
-            "@inject ILogger<Dictionary<string, int>> NestedLogger",
-            "@inject NavigationManager Navigation",
-            "@inject Microsoft.AspNetCore.Components.NavigationManager QualifiedNavigation",
+            typeof(ConstructorInjectionProbe),
+            typeof(AttributeListProbe),
+            typeof(InheritedInjectionProbe),
+            typeof(OwningComponentProbe),
+            typeof(AliasProbe),
+            typeof(LookalikeRunnerProbe),
+            typeof(AllowedInjectionProbe),
         ];
-
         string[] expected =
         [
-            "InventoryQueries",
-            "Decasoft.DevOpsPlatform.Application.Users.UserSessions",
-            "Decasoft.DevOpsPlatform.Application.Inventory.InventorySync",
-            "Decasoft.DevOpsPlatform.Application.Fake.NavigationManager",
-            "InventoryScanRequests",
-            "IServiceProvider",
+            "ConstructorInjectionProbe: constructor(InventoryQueries)",
+            "AttributeListProbe.Queries: InventoryQueries",
+            "AttributeListProbe.Sessions: UserSessions",
+            "InheritedInjectionProbe.Services: IServiceProvider",
+            "OwningComponentProbe.ScopeFactory: IServiceScopeFactory",
+            "AliasProbe.Navigation: InventoryQueries",
+            "LookalikeRunnerProbe.Runner: IOperationRunner`1",
         ];
 
-        var offenders = DisallowedInjections(sources);
+        var offenders = Offenders(probes);
 
         CollectionAssert.AreEquivalent(expected, offenders.ToArray());
     }
 
-    private static IReadOnlyList<string> DisallowedInjections(IEnumerable<string> sources) =>
-        [.. sources
-            .SelectMany(InjectedTypes)
-            .Select(type => type.Replace("global::", string.Empty, StringComparison.Ordinal))
-            .Where(type => !IsAllowed(type))
-            .Distinct(StringComparer.Ordinal)];
+    private static bool IsComponent(Type type) =>
+        type is { IsClass: true, IsAbstract: false } && typeof(IComponent).IsAssignableFrom(type);
 
-    private static IEnumerable<string> InjectedTypes(string source)
+    private static IReadOnlyList<string> Offenders(IEnumerable<Type> components) =>
+        [.. components.SelectMany(component => component
+            .GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+            .Where(constructor => constructor.GetParameters().Length > 0)
+            .Select(constructor => $"{component.Name}: constructor({string.Join(", ", constructor.GetParameters().Select(parameter => parameter.ParameterType.Name))})")
+            .Concat(InjectedProperties(component)
+                .Where(property => !IsAllowed(property.PropertyType))
+                .Select(property => $"{component.Name}.{property.Name}: {property.PropertyType.Name}")))];
+
+    private static IEnumerable<PropertyInfo> InjectedProperties(Type component)
     {
-        foreach (Match match in RazorInject().Matches(source))
+        for (var type = component; type is not null; type = type.BaseType)
         {
-            var declaration = match.Groups["declaration"].Value.Trim();
-            var lastSpace = declaration.LastIndexOf(' ');
-            yield return lastSpace > 0 ? declaration[..lastSpace].Trim() : declaration;
-        }
-
-        foreach (Match match in InjectAttribute().Matches(source))
-        {
-            yield return match.Groups["type"].Value.Trim();
+            foreach (var property in type.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+            {
+                if (property.IsDefined(typeof(InjectAttribute), inherit: true))
+                {
+                    yield return property;
+                }
+            }
         }
     }
 
-    private static bool IsAllowed(string type)
-    {
-        var withoutTypeArguments = type.Split('<')[0].Trim();
-        return withoutTypeArguments.Contains('.', StringComparison.Ordinal)
-            ? AllowedTypes.Contains(withoutTypeArguments, StringComparer.Ordinal)
-            : AllowedTypes.Any(allowed => allowed.EndsWith($".{withoutTypeArguments}", StringComparison.Ordinal));
-    }
-
-    [GeneratedRegex(@"@inject\s+(?<declaration>[^\r\n]+)")]
-    private static partial Regex RazorInject();
-
-    [GeneratedRegex(
-        @"\[\s*(?:[\w.:]+\.)?Inject(?:Attribute)?\b[^\]]*\]\s*(?:(?:public|private|protected|internal|required|static|virtual|override|new)\s+)*(?<type>[^{;=]+?)\s+\w+\s*\{",
-        RegexOptions.Singleline)]
-    private static partial Regex InjectAttribute();
+    private static bool IsAllowed(Type type) =>
+        type == typeof(IOperationRunner)
+        || type == typeof(NavigationManager)
+        || (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ILogger<>));
 }

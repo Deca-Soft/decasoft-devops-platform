@@ -3,7 +3,7 @@
 | Project under `tests/` | Holds | Runs in CI |
 | --- | --- | --- |
 | `Decasoft.DevOpsPlatform.UnitTests` | Domain rules and state transitions, Application services with hand-written fakes, mappers, validators, parsers, the authorizer; no I/O | Yes |
-| `Decasoft.DevOpsPlatform.ArchitectureTests` | The rules in `docs/17-code-architecture.md` "Enforced by architecture tests": project references, no DTO in Persistence, no `Include` outside `GetForUpdate*`, lifetimes; reads `.csproj` files and sources, no third-party library | Yes |
+| `Decasoft.DevOpsPlatform.ArchitectureTests` | The rules in `docs/17-code-architecture.md` "Enforced by architecture tests": project references, no DTO in Persistence, no `Include` outside `GetForUpdate*`, lifetimes, what components may inject; reads `.csproj` files and sources, and reflects over the Application, Web.UI and Hosts.Web assemblies; no third-party library | Yes |
 | `Decasoft.DevOpsPlatform.IntegrationTests` | Repositories, projections, migrations, unique indexes and concurrency against real SQL Server | Today `LocalOnly` (local `.\LOCALHOST`); planned on Testcontainers in CI |
 | `Decasoft.DevOpsPlatform.AzureTests` | Adapters against the Azure test environment; one non-live check that the live-test container builds | Live tests `LocalOnly`; the container check runs in CI |
 | `Decasoft.DevOpsPlatform.EndToEndTests` | Playwright in headless Chromium: sign-in through `tools/LocalOidc`, roles, sign-out across tabs, and per screen at 1280 and 390 px the layout, axe (WCAG 2.1 AA) and approved-image checks; in-memory data, no SQL, Azure or Claude | `LocalOnly`, gated by `DEVOPSAPP_E2E_TESTS=1`; a nightly pipeline is DOP-50 |

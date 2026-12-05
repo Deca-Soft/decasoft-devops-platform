@@ -35,7 +35,7 @@ public sealed partial class PolicyUseTests
     }
 
     [TestMethod]
-    public void TheCheckFindsThePolicyByNameValueOrStaticImportOutsideTheAllowedPaths()
+    public void TheCheckFindsThePolicyByNameValueStaticImportOrAliasOutsideTheAllowedPaths()
     {
         (string, string)[] sources =
         [
@@ -46,6 +46,10 @@ public sealed partial class PolicyUseTests
             ("src/Decasoft.DevOpsPlatform.Web.UI/Pages/NameOf.cs", "[Authorize(Policy = nameof(AuthorizationPolicies.SignedIn))]"),
             ("src/Decasoft.DevOpsPlatform.Web.UI/_Imports.razor", "@using static Decasoft.DevOpsPlatform.Web.UI.AuthorizationPolicies"),
             ("hosts/Decasoft.DevOpsPlatform.Hosts.Web/GlobalUsings.cs", "global using static Decasoft.DevOpsPlatform.Web.UI.AuthorizationPolicies;"),
+            ("src/Decasoft.DevOpsPlatform.Web.UI/Pages/Alias.cs", "using Policies = Decasoft.DevOpsPlatform.Web.UI.AuthorizationPolicies;"),
+            ("src/Decasoft.DevOpsPlatform.Web.UI/Pages/Alias.razor", "@using Policies = Decasoft.DevOpsPlatform.Web.UI.AuthorizationPolicies"),
+            ("src/Decasoft.DevOpsPlatform.Web.UI/Pages/SingleQuoted.razor", "<AuthorizeView Policy='SignedIn'>"),
+            ("src/Decasoft.DevOpsPlatform.Web.UI/Pages/Spaced.cs", "[Authorize(Policy = AuthorizationPolicies . SignedIn)]"),
             ("hosts/Decasoft.DevOpsPlatform.Hosts.Web/Components/Layout/MainLayout.razor", """<AuthorizeView Policy="@AuthorizationPolicies.SignedIn">"""),
             ("hosts/Decasoft.DevOpsPlatform.Hosts.Web/SignedInUser.cs", "internal sealed class SignedInUser : ICurrentUser"),
         ];
@@ -59,6 +63,10 @@ public sealed partial class PolicyUseTests
             "src/Decasoft.DevOpsPlatform.Web.UI/Pages/NameOf.cs",
             "src/Decasoft.DevOpsPlatform.Web.UI/_Imports.razor",
             "hosts/Decasoft.DevOpsPlatform.Hosts.Web/GlobalUsings.cs",
+            "src/Decasoft.DevOpsPlatform.Web.UI/Pages/Alias.cs",
+            "src/Decasoft.DevOpsPlatform.Web.UI/Pages/Alias.razor",
+            "src/Decasoft.DevOpsPlatform.Web.UI/Pages/SingleQuoted.razor",
+            "src/Decasoft.DevOpsPlatform.Web.UI/Pages/Spaced.cs",
         ];
 
         var offenders = FilesUsingThePolicy(sources);
@@ -73,17 +81,20 @@ public sealed partial class PolicyUseTests
             .Select(source => source.Path)];
 
     private static bool UsesThePolicy(string source) =>
-        source.Contains("AuthorizationPolicies.SignedIn", StringComparison.Ordinal)
+        MemberReference().IsMatch(source)
         || PolicyValue().IsMatch(source)
         || UnquotedPolicyValue().IsMatch(source)
-        || StaticImport().IsMatch(source);
+        || StaticImportOrAlias().IsMatch(source);
 
-    [GeneratedRegex("\"SignedIn\"", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\bAuthorizationPolicies\s*\.\s*SignedIn\b")]
+    private static partial Regex MemberReference();
+
+    [GeneratedRegex("[\"']SignedIn[\"']", RegexOptions.IgnoreCase)]
     private static partial Regex PolicyValue();
 
     [GeneratedRegex(@"\bPolicy\s*=\s*SignedIn\b", RegexOptions.IgnoreCase)]
     private static partial Regex UnquotedPolicyValue();
 
-    [GeneratedRegex(@"\busing\s+static\s+[\w.:]*\bAuthorizationPolicies\b")]
-    private static partial Regex StaticImport();
+    [GeneratedRegex(@"\busing\s+(?:static\s+|\w+\s*=\s*)[\w.:]*\bAuthorizationPolicies\b")]
+    private static partial Regex StaticImportOrAlias();
 }
