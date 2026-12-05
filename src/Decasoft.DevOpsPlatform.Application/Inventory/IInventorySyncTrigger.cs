@@ -1,8 +1,8 @@
 namespace Decasoft.DevOpsPlatform.Application.Inventory;
 
 /// <summary>
-/// Asks the host's background job for an inventory scan now. Requests made while a scan is queued or
-/// running are merged into it, so pressing the button twice never runs two scans.
+/// Asks the host's background job for an inventory scan now. However often it is pressed, at most one
+/// scan is queued behind the one running, so presses never pile up into many scans.
 /// </summary>
 public interface IInventorySyncTrigger
 {

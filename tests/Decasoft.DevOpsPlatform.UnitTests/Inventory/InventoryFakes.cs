@@ -33,7 +33,7 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
     public Task<(int Total, int NotSeen)> CountForScanAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken)
     {
         var group = Items.Where(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup).ToList();
-        return Task.FromResult((group.Count, group.Count(i => i.LastScanId != scanId)));
+        return Task.FromResult((group.Count, group.Count(i => i.LastScanId < scanId)));
     }
 
     /// <summary>Plays the transaction: if the operation or the save throws, the rows deleted inside it come back.</summary>
@@ -67,7 +67,7 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
     public Task<int> DeleteNotSeenAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken)
     {
         DeletedForScans.Add(scanId);
-        var removed = Items.RemoveAll(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup && i.LastScanId != scanId);
+        var removed = Items.RemoveAll(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup && i.LastScanId < scanId);
         return Task.FromResult(removed);
     }
 

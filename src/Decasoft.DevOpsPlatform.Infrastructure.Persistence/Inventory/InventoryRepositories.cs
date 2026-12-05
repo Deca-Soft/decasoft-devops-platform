@@ -50,7 +50,7 @@ internal sealed class InventoryItemRepository(PlatformDbContext db) : IInventory
         var counts = await db.Set<InventoryItem>()
             .Where(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup)
             .GroupBy(_ => 1)
-            .Select(g => new { Total = g.Count(), NotSeen = g.Count(i => i.LastScanId != scanId) })
+            .Select(g => new { Total = g.Count(), NotSeen = g.Count(i => i.LastScanId < scanId) })
             .SingleOrDefaultAsync(cancellationToken)
             .ConfigureAwait(false);
         return counts is null ? (0, 0) : (counts.Total, counts.NotSeen);
@@ -58,7 +58,7 @@ internal sealed class InventoryItemRepository(PlatformDbContext db) : IInventory
 
     public Task<int> DeleteNotSeenAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken) =>
         db.Set<InventoryItem>()
-            .Where(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup && i.LastScanId != scanId)
+            .Where(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup && i.LastScanId < scanId)
             .ExecuteDeleteAsync(cancellationToken);
 
     private IQueryable<InventoryItem> Filter(InventoryItemFilter filter)

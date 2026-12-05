@@ -5,8 +5,8 @@ using Microsoft.Extensions.Options;
 namespace Decasoft.DevOpsPlatform.Hosts.Web.Inventory;
 
 /// <summary>
-/// Runs the inventory sync on a timer and when someone presses "Scan now". One scan at a time: requests that
-/// arrive while one is queued or running are merged (a channel of capacity 1 that drops extra requests).
+/// Runs the inventory sync on a timer and when someone presses "Scan now". One scan at a time, and at most
+/// one more queued behind it (a channel of capacity 1 that drops extra requests).
 /// Runs in this host for now; with more than one Web instance it moves to its own job host with a lease
 /// (docs/17, "Background jobs restarting or overlapping").
 /// </summary>

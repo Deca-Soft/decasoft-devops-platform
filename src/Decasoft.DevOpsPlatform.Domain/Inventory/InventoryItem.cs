@@ -85,6 +85,13 @@ public sealed class InventoryItem
         var validType = Required(type, TypeMaxLength, nameof(type));
         var validLocation = Optional(location, LocationMaxLength, nameof(location));
 
+        // An older scan that overlaps a newer one never takes the row back: the newer data wins, and the
+        // newer scan's completion must not see the row as unseen.
+        if (scanId < LastScanId)
+        {
+            return;
+        }
+
         Name = validName;
         Type = validType;
         Location = validLocation;
@@ -102,6 +109,11 @@ public sealed class InventoryItem
         if (scanId <= 0)
         {
             throw new DomainException("inventory.scan_required", DomainErrorKind.Validation, "An inventory item is always written by a scan.");
+        }
+
+        if (scanId < LastScanId)
+        {
+            return;
         }
 
         LastScanId = scanId;

@@ -47,6 +47,20 @@ public sealed class InventoryDomainTests
     }
 
     [TestMethod]
+    public void AnOlderOverlappingScanNeverMovesTheLastScanBack()
+    {
+        // Scan 6 already saw the row; scan 5, still running, must not take it back, or 6's completion deletes it.
+        var refreshed = Item("app", scanId: 6);
+        var marked = Item("app", scanId: 6);
+
+        refreshed.Refresh("app", "Microsoft.Web/sites", "westeurope", "{}", scanId: 5, Now.AddMinutes(1));
+        marked.MarkSeen(scanId: 5, Now.AddMinutes(1));
+
+        Assert.AreEqual(6, refreshed.LastScanId);
+        Assert.AreEqual(6, marked.LastScanId);
+    }
+
+    [TestMethod]
     public void AnItemIsAlwaysWrittenByAScan()
     {
         var error = Assert.ThrowsExactly<DomainException>(() => Item("app", scanId: 0));

@@ -91,6 +91,24 @@ public sealed class InventoryPersistenceTests
     }
 
     [TestMethod]
+    public async Task OverlappingScansNeverDeleteARowTheNewerScanSaw()
+    {
+        var services = RequireDatabase();
+        var ct = TestContext.CancellationToken;
+        var scope = ResourceGroupScope.Create(Scope.SubscriptionId, "rg-inventory-overlap");
+
+        var older = await StartAsync(services, scope);
+        var newer = await StartAsync(services, scope);
+        await InScopeAsync<InventorySync>(services, s => s.ApplyBatchAsync(newer, scope, [Resource("api", scope: scope)], ct));
+        await InScopeAsync<InventorySync>(services, s => s.ApplyBatchAsync(older, scope, [Resource("api", scope: scope)], ct));
+
+        Assert.AreEqual(0, await InScopeAsync<InventorySync, int>(services, s => s.CompleteAsync(older, scope, 1, ct)), "The older scan's completion keeps the row.");
+        Assert.AreEqual(0, await InScopeAsync<InventorySync, int>(services, s => s.CompleteAsync(newer, scope, 1, ct)), "The older scan did not take the row back.");
+        var rows = await ListAsync(services, new InventoryItemFilter(scope.ResourceGroupName), InventoryItemSort.Name);
+        Assert.HasCount(1, rows);
+    }
+
+    [TestMethod]
     public async Task PagesAreStableSortedAndFiltered()
     {
         var services = RequireDatabase();
@@ -152,8 +170,8 @@ public sealed class InventoryPersistenceTests
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => scans.GetLatestAsync(s => new { Scan = s }, TestContext.CancellationToken));
     }
 
-    private async Task<int> StartAsync(ServiceProvider services) =>
-        await InScopeAsync<InventorySync, int>(services, s => s.StartAsync(Scope, TestContext.CancellationToken));
+    private async Task<int> StartAsync(ServiceProvider services, ResourceGroupScope? scope = null) =>
+        await InScopeAsync<InventorySync, int>(services, s => s.StartAsync(scope ?? Scope, TestContext.CancellationToken));
 
     private async Task<IReadOnlyList<InventoryItemDto>> ListAsync(ServiceProvider services, InventoryItemFilter filter, InventoryItemSort sort, bool descending = false, int startIndex = 0, int count = 50) =>
         await InScopeAsync<InventoryQueries, IReadOnlyList<InventoryItemDto>>(services,
