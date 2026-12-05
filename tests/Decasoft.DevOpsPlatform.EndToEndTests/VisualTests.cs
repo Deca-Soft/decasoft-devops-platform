@@ -21,9 +21,9 @@ public sealed class VisualTests : BrowserTest
         var name = ScreenName(screen, width);
         if (EndToEnd.ApproveFrom is { } candidates)
         {
-            // An approval run compares nothing, so it never counts as a pass.
+            // An approval run compares nothing; failing, not skipping, keeps a variable left set from ending in a green exit code.
             var (candidate, approved) = ScreenChecks.Approve(name, candidates);
-            Assert.Inconclusive($"Approved {candidate} as {approved}. Check the change in git before committing, then run again without {EndToEnd.ApproveFromVariable} to compare.");
+            Assert.Fail($"Approved {candidate} as {approved}; nothing was compared. Check the change in git, unset {EndToEnd.ApproveFromVariable} and run again to compare.");
         }
 
         var page = await OpenScreenAsync(screen, width);

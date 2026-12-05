@@ -71,8 +71,8 @@ Screens: inventory as Admin and as Viewer, access denied, signed out; each at 12
 - A missing image fails the test and names the candidate screenshot.
 - To approve, look at the screenshots of a run, then run the visual tests with `DEVOPSAPP_E2E_APPROVE_FROM` set to
   the absolute path of that run's `screens` folder (command in `CLAUDE.md`). That run copies those exact files over
-  the approved images and takes no new screenshot; each test ends inconclusive, never passed, so a variable left set
-  can't turn the suite green. The copied images are part of the change and reviewed with it.
+  the approved images and takes no new screenshot; each visual test then fails on purpose, so the run exits non-zero and a variable left
+  set can't pass for a green run. The copied images are part of the change and reviewed with it.
 - The comparison is our own (`Png.cs`, `ScreenChecks.VisualProblemsAsync`): an 8-bit PNG reader and writer on
   `System.IO.Compression`, so no imaging package or native library is needed on any system.
 
