@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <ItemGroup>
+    <ProjectReference Include="..\Decasoft.DevOpsPlatform.ServiceDefaults\Decasoft.DevOpsPlatform.ServiceDefaults.csproj" />
+    <ProjectReference Include="..\..\src\Decasoft.DevOpsPlatform.Application\Decasoft.DevOpsPlatform.Application.csproj" />
+    <ProjectReference Include="..\..\src\Decasoft.DevOpsPlatform.Infrastructure.Persistence\Decasoft.DevOpsPlatform.Infrastructure.Persistence.csproj" />
+    <ProjectReference Include="..\..\src\Decasoft.DevOpsPlatform.Infrastructure.Azure\Decasoft.DevOpsPlatform.Infrastructure.Azure.csproj" />
+    <ProjectReference Include="..\..\src\Decasoft.DevOpsPlatform.Web.UI\Decasoft.DevOpsPlatform.Web.UI.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
+  </PropertyGroup>
+
+</Project>

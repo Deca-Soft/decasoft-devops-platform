@@ -1,0 +1,89 @@
+using System.Xml.Linq;
+
+namespace Decasoft.DevOpsPlatform.ArchitectureTests;
+
+/// <summary>
+/// Enforces the project references of docs/17: each layer may reference only the layers listed.
+/// Reads the .csproj files, so a forbidden reference fails even before any code uses it.
+/// </summary>
+[TestClass]
+public sealed class LayerReferenceTests
+{
+    private const string Prefix = "Decasoft.DevOpsPlatform.";
+
+    [TestMethod]
+    public void DomainReferencesNoOtherProject() =>
+        AssertReferences("src", "Domain");
+
+    [TestMethod]
+    public void ApplicationReferencesOnlyDomain() =>
+        AssertReferences("src", "Application", "Domain");
+
+    [TestMethod]
+    public void PersistenceReferencesOnlyDomain() =>
+        AssertReferences("src", "Infrastructure.Persistence", "Domain");
+
+    [TestMethod]
+    public void AzureAdaptersReferenceOnlyApplication() =>
+        AssertReferences("src", "Infrastructure.Azure", "Application");
+
+    [TestMethod]
+    public void WebUiReferencesOnlyApplication() =>
+        AssertReferences("src", "Web.UI", "Application");
+
+    [TestMethod]
+    public void NoProjectUsesLazyLoadingProxies()
+    {
+        foreach (var project in Directory.EnumerateFiles(RepositoryRoot(), "*.csproj", SearchOption.AllDirectories))
+        {
+            var packages = XDocument.Load(project).Descendants("PackageReference")
+                .Select(element => (string?)element.Attribute("Include"));
+            Assert.IsFalse(
+                packages.Contains("Microsoft.EntityFrameworkCore.Proxies"),
+                $"{Path.GetFileName(project)} references EF Core Proxies: lazy loading is not allowed (docs/17).");
+        }
+    }
+
+    [TestMethod]
+    public void PersistenceDeclaresNoDtoOrViewModelTypes()
+    {
+        var folder = Path.Combine(RepositoryRoot(), "src", Prefix + "Infrastructure.Persistence");
+        foreach (var file in Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories))
+        {
+            if (file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var text = File.ReadAllText(file);
+            Assert.DoesNotContain("Dto ", text, $"{Path.GetFileName(file)} mentions a DTO: repositories never know DTOs (docs/17).");
+            Assert.DoesNotContain("ViewModel", text, $"{Path.GetFileName(file)} mentions a ViewModel (docs/17).");
+        }
+    }
+
+    private static void AssertReferences(string folder, string project, params string[] allowed)
+    {
+        var path = Path.Combine(RepositoryRoot(), folder, Prefix + project, Prefix + project + ".csproj");
+        var actual = XDocument.Load(path).Descendants("ProjectReference")
+            .Select(element => Path.GetFileNameWithoutExtension((string?)element.Attribute("Include") ?? string.Empty))
+            .Select(name => name.StartsWith(Prefix, StringComparison.Ordinal) ? name[Prefix.Length..] : name)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+
+        CollectionAssert.AreEqual(
+            allowed.Order(StringComparer.Ordinal).ToArray(),
+            actual,
+            $"{project} may reference only [{string.Join(", ", allowed)}] but references [{string.Join(", ", actual)}].");
+    }
+
+    private static string RepositoryRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Decasoft.DevOpsPlatform.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        return directory?.FullName ?? throw new InvalidOperationException("Repository root (the .slnx file) not found.");
+    }
+}

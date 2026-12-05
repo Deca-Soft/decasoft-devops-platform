@@ -1,0 +1,33 @@
+# CI for Decasoft Agentic DevOps Platform: build with warnings as errors and run tests.
+# Local-only tests (TestCategory=LocalOnly) never run here (docs/18).
+trigger:
+  branches:
+    include:
+      - main
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  configuration: Release
+
+steps:
+  - task: UseDotNet@2
+    displayName: Install the .NET SDK pinned in global.json
+    inputs:
+      useGlobalJson: true
+
+  - script: dotnet restore Decasoft.DevOpsPlatform.slnx --locked-mode
+    displayName: Restore (locked)
+
+  - script: dotnet build Decasoft.DevOpsPlatform.slnx -c $(configuration) --no-restore
+    displayName: Build (warnings as errors)
+
+  - script: dotnet test --solution Decasoft.DevOpsPlatform.slnx -c $(configuration) --no-build --filter "TestCategory!=LocalOnly"
+    displayName: Unit and architecture tests
+
+  - script: |
+      dotnet list Decasoft.DevOpsPlatform.slnx package --vulnerable --include-transitive > vulnerable.txt
+      cat vulnerable.txt
+      if grep -q "has the following vulnerable packages" vulnerable.txt; then exit 1; fi
+    displayName: Fail on vulnerable packages

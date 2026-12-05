@@ -1,0 +1,57 @@
+using Decasoft.DevOpsPlatform.Domain.Abstractions;
+using Decasoft.DevOpsPlatform.Domain.Common;
+using Microsoft.EntityFrameworkCore;
+
+namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence;
+
+/// <summary>
+/// The platform's database context. Internal: only repositories and the unit of work in this
+/// assembly touch it, and this assembly references Domain only (docs/17).
+/// Audit stamps are set by overriding SaveChanges, which Learn names as the simpler option
+/// to an interceptor (learn.microsoft.com/ef/core/logging-events-diagnostics/interceptors).
+/// </summary>
+internal sealed class PlatformDbContext(
+    DbContextOptions<PlatformDbContext> options,
+    ICurrentUser currentUser,
+    TimeProvider timeProvider) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        // One IEntityTypeConfiguration per entity, applied explicitly as entities are added.
+        base.OnModelCreating(modelBuilder);
+    }
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess) =>
+        throw new NotSupportedException("Use SaveChangesAsync: all database I/O is asynchronous.");
+
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        StampAuditColumns();
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    private void StampAuditColumns()
+    {
+        var pending = ChangeTracker.Entries<AuditableEntity>()
+            .Where(entry => entry.State is EntityState.Added or EntityState.Modified)
+            .ToList();
+        if (pending.Count == 0)
+        {
+            return;
+        }
+
+        var userId = currentUser.UserId;
+        var now = timeProvider.GetUtcNow();
+        foreach (var entry in pending)
+        {
+            if (entry.State == EntityState.Added)
+            {
+                AuditStamper.MarkCreated(entry.Entity, userId, now);
+            }
+            else
+            {
+                AuditStamper.MarkModified(entry.Entity, userId, now);
+            }
+        }
+    }
+}

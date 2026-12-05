@@ -1,0 +1,24 @@
+using Decasoft.DevOpsPlatform.Domain.Abstractions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence;
+
+/// <summary>Registration of the persistence layer (docs/17, docs/20).</summary>
+public static class DependencyInjection
+{
+    public static IServiceCollection AddPersistence(this IServiceCollection services, string connectionString)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+
+        // Scoped (default): one context per operation; never shared across threads. No pooling,
+        // because the context receives the scoped ICurrentUser.
+        services.AddDbContext<PlatformDbContext>(options => options
+            .UseAzureSql(connectionString, sql => sql.EnableRetryOnFailure())
+            .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking));
+
+        services.AddScoped<IUnitOfWork, EfUnitOfWork>();
+        return services;
+    }
+}

@@ -1,0 +1,17 @@
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Decasoft.DevOpsPlatform.Application;
+
+/// <summary>Registration of the application layer. Every host calls it in the same order (docs/17).</summary>
+public static class DependencyInjection
+{
+    public static IServiceCollection AddApplication(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        // Singleton: TimeProvider.System is stateless and thread-safe; tests replace it with FakeTimeProvider.
+        services.AddSingleton(TimeProvider.System);
+
+        return services;
+    }
+}
