@@ -14,25 +14,25 @@ public sealed class UserSessionsTests
     private static readonly DateTimeOffset Now = new(2026, 12, 5, 8, 0, 0, TimeSpan.Zero);
 
     [TestMethod]
-    public async Task ASignOutRacingAnotherReadsAgainAndStoresItsOwnMoment()
+    public async Task ASignOutRacingFourOthersReadsAgainEachTimeAndStoresItsOwnMoment()
     {
-        var store = new FakeUserStore { ConflictsBeforeSaving = 1, CommittedRevokedAtUtc = Now.AddSeconds(-1) };
+        var store = new FakeUserStore { ConflictsBeforeSaving = 4, CommittedRevokedAtUtc = Now.AddSeconds(-1) };
 
         await Sessions(store).RevokeAllAsync(UserId, CancellationToken.None);
 
-        Assert.AreEqual(2, store.Loads);
+        Assert.AreEqual(5, store.Loads);
         Assert.AreEqual(Now, store.CommittedRevokedAtUtc);
     }
 
     [TestMethod]
-    public async Task ASignOutThatConflictsTwiceFailsWithTheConflict()
+    public async Task ASignOutThatConflictsOnEveryAttemptFailsWithTheConflict()
     {
-        var store = new FakeUserStore { ConflictsBeforeSaving = 2 };
+        var store = new FakeUserStore { ConflictsBeforeSaving = 5 };
 
         var error = await Assert.ThrowsExactlyAsync<DomainException>(() => Sessions(store).RevokeAllAsync(UserId, CancellationToken.None));
 
         Assert.AreEqual(PersistenceErrorCodes.ConcurrencyConflict, error.Code);
-        Assert.AreEqual(2, store.Loads);
+        Assert.AreEqual(5, store.Loads);
         Assert.IsNull(store.CommittedRevokedAtUtc);
     }
 

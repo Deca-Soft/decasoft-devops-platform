@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.StaticAssets;
 
 namespace Decasoft.DevOpsPlatform.Hosts.Web;
 
@@ -58,16 +59,27 @@ internal static class PlatformSignIn
             return PlatformSession.Read(principal, now) is not null;
         }
 
-        // Anonymous endpoints show nothing a session protects, so they skip the read; a request with no endpoint keeps it
-        // (docs/17 "Stale user in a circuit").
+        // Only anonymous static assets skip the read: every page renders the layout's signed-in user and sign-out form.
         return SignedInUser.FromPrincipal(principal, now) is { } user
-            && (httpContext.GetEndpoint()?.Metadata.GetMetadata<IAllowAnonymous>() is not null
+            && (IsAnonymousStaticAsset(httpContext.GetEndpoint())
                 || await httpContext.RequestServices.GetRequiredService<UserSessions>()
                     .IsOpenAsync(user.UserId, user.SessionIssuedAtUtc, httpContext.RequestAborted).ConfigureAwait(false));
     }
 
+    private static bool IsAnonymousStaticAsset(Endpoint? endpoint) =>
+        endpoint?.Metadata.GetMetadata<StaticAssetDescriptor>() is not null
+            && endpoint.Metadata.GetMetadata<IAllowAnonymous>() is not null;
+
     private static async Task AddPlatformSessionAsync(TokenValidatedContext context, SignInSessionOptions session, TimeProvider time)
     {
+        // The token's identity matches claim types exactly and the cookie's ignores case, so such a token would carry one
+        // set of roles or object IDs at sign-in and another in the session.
+        if (context.Principal is { } token && PlatformClaims.HasTypesDifferingOnlyInCase(token))
+        {
+            context.Fail("The token carries claim types that differ only in case.");
+            return;
+        }
+
         // The same Single rule the session applies: registering under one of two object IDs would add a row no session can use.
         if (context.Principal?.Identity is not ClaimsIdentity identity
             || !Guid.TryParse(PlatformClaims.Single(context.Principal, PlatformClaims.ObjectId), out var objectId)

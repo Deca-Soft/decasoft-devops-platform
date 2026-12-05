@@ -199,22 +199,25 @@ public sealed class UserSignInTests
     }
 
     [TestMethod]
-    public async Task TwoSimultaneousSignOutsBothRedirectToEntraAndClearTheCookie()
+    [DataRow(2)]
+    [DataRow(3)]
+    [DataRow(5)]
+    public async Task SimultaneousSignOutsAllRevokeRedirectToEntraAndClearTheCookie(int browsers)
     {
         var connectionString = RequireDatabase();
-        using var entra = new LocalEntra { Roles = ["Requester"], ObjectId = Guid.NewGuid().ToString() };
-        var bothLoaded = new SignOutsLoadTogether(2);
-        await using var factory = new WebHostFactory(localEntra: entra, sqlConnectionString: connectionString, configureServices: bothLoaded.Replace);
-        using var first = factory.CreateHttpsClient();
-        using var second = factory.CreateHttpsClient();
-        await EntraSignIn.SignInThroughTheCallbackAsync(first, TestContext.CancellationToken);
-        await EntraSignIn.SignInThroughTheCallbackAsync(second, TestContext.CancellationToken);
-        using var firstForm = await EntraSignIn.SignOutFormAsync(first, TestContext.CancellationToken);
-        using var secondForm = await EntraSignIn.SignOutFormAsync(second, TestContext.CancellationToken);
+        var objectId = Guid.NewGuid();
+        using var entra = new LocalEntra { Roles = ["Requester"], ObjectId = objectId.ToString() };
+        var allLoaded = new SignOutsLoadTogether(browsers);
+        await using var factory = new WebHostFactory(localEntra: entra, sqlConnectionString: connectionString, configureServices: allLoaded.Replace);
+        var clients = Enumerable.Range(0, browsers).Select(_ => factory.CreateHttpsClient()).ToList();
+        var forms = new List<FormUrlEncodedContent>();
+        foreach (var client in clients)
+        {
+            await EntraSignIn.SignInThroughTheCallbackAsync(client, TestContext.CancellationToken);
+            forms.Add(await EntraSignIn.SignOutFormAsync(client, TestContext.CancellationToken));
+        }
 
-        var signOuts = await Task.WhenAll(
-            EntraSignIn.PostSignOutAsync(first, firstForm, TestContext.CancellationToken),
-            EntraSignIn.PostSignOutAsync(second, secondForm, TestContext.CancellationToken));
+        var signOuts = await Task.WhenAll(clients.Select((client, i) => EntraSignIn.PostSignOutAsync(client, forms[i], TestContext.CancellationToken)));
 
         foreach (var signOut in signOuts)
         {
@@ -225,6 +228,10 @@ public sealed class UserSignInTests
                 Assert.IsTrue(EntraSignIn.ClearsTheSessionCookie(signOut), "Sign-out did not clear the session cookie.");
             }
         }
+
+        Assert.AreEqual(browsers, await VersionAsync(objectId), "Every sign-out's revoke must have been saved, not only answered.");
+        clients.ForEach(client => client.Dispose());
+        forms.ForEach(form => form.Dispose());
     }
 
     [TestMethod]
@@ -277,6 +284,15 @@ public sealed class UserSignInTests
             .Select(u => new { u.Id, u.ObjectId })
             .ToListAsync(TestContext.CancellationToken);
         return [.. rows.Select(r => (r.Id, r.ObjectId))];
+    }
+
+    private async Task<int> VersionAsync(Guid objectId)
+    {
+        await using var scope = s_services!.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<PlatformDbContext>().Set<User>()
+            .Where(u => u.ObjectId == objectId)
+            .Select(u => u.Version)
+            .SingleAsync(TestContext.CancellationToken);
     }
 
     private static string RequireDatabase()

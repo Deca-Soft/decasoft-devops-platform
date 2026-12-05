@@ -19,14 +19,27 @@ internal static class PlatformClaims
     public static IReadOnlyList<string> SessionTypes { get; } = [UserId, SessionIssued, SessionExpires];
 
     public static bool HasAppRole(ClaimsPrincipal principal) =>
-        principal.FindAll(Roles).Any(role => AppRoles.All.Contains(role.Value));
+        All(principal, Roles).Any(role => AppRoles.All.Contains(role.Value));
 
     // Ignoring case on purpose: the cookie's ClaimsIdentity matches types that way, but the token's CaseSensitiveClaimsIdentity
-    // does not, so FindAll would count differently at sign-in. Anything but exactly one claim makes the value ambiguous.
+    // does not, so FindAll would answer differently at sign-in than in the session.
+    public static IEnumerable<Claim> All(ClaimsPrincipal principal, string type) =>
+        principal.Claims.Where(claim => string.Equals(claim.Type, type, StringComparison.OrdinalIgnoreCase));
+
+    /// <returns>Null unless exactly one claim has the type: two make the value ambiguous.</returns>
     public static string? Single(ClaimsPrincipal principal, string type)
     {
-        var claims = principal.Claims.Where(claim => string.Equals(claim.Type, type, StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
+        var claims = All(principal, type).Take(2).ToList();
         return claims.Count == 1 ? claims[0].Value : null;
+    }
+
+    /// <summary>Two types equal ignoring case, or <c>oid</c> or <c>roles</c> spelled in another case.</summary>
+    public static bool HasTypesDifferingOnlyInCase(ClaimsPrincipal principal)
+    {
+        var types = principal.Claims.Select(claim => claim.Type).Distinct(StringComparer.Ordinal).ToList();
+        return types.Count != types.Distinct(StringComparer.OrdinalIgnoreCase).Count()
+            || types.Any(type => type is not ObjectId and not Roles
+                && (string.Equals(type, ObjectId, StringComparison.OrdinalIgnoreCase) || string.Equals(type, Roles, StringComparison.OrdinalIgnoreCase)));
     }
 }
 
@@ -54,7 +67,7 @@ internal sealed record PlatformSession(int? UserId, DateTimeOffset IssuedAtUtc)
             return null;
         }
 
-        var userIds = principal.FindAll(PlatformClaims.UserId).Take(2).ToList();
+        var userIds = PlatformClaims.All(principal, PlatformClaims.UserId).Take(2).ToList();
         if (userIds.Count == 0)
         {
             return new PlatformSession(null, issuedAtUtc);
@@ -104,6 +117,6 @@ internal sealed class SignedInUser : ICurrentUser
             return null;
         }
 
-        return new SignedInUser(userId, objectId, [.. principal.FindAll(PlatformClaims.Roles).Select(claim => claim.Value)], session.IssuedAtUtc);
+        return new SignedInUser(userId, objectId, [.. PlatformClaims.All(principal, PlatformClaims.Roles).Select(claim => claim.Value)], session.IssuedAtUtc);
     }
 }

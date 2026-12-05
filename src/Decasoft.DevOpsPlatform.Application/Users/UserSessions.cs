@@ -6,10 +6,13 @@ namespace Decasoft.DevOpsPlatform.Application.Users;
 
 /// <summary>
 /// Server-side end of a user's sessions: a cookie stays readable until it expires, so signing out records a stamp
-/// that every session begun before it fails against. Runs where there is no current user: nothing here reads it.
+/// that every session begun at or before it fails against. Runs where there is no current user: nothing here reads it.
 /// </summary>
 public sealed class UserSessions(IUserRepository users, IUnitOfWork unitOfWork, TimeProvider time)
 {
+    // Each conflict means another sign-out of the same user committed; five covers five tabs signing out at once.
+    private const int MaxRevokeAttempts = 5;
+
     public async Task<bool> IsOpenAsync(int userId, DateTimeOffset sessionIssuedAtUtc, CancellationToken cancellationToken)
     {
         var stamp = await users.FindByIdAsync(userId, u => new SessionStamp(u.SessionsRevokedAtUtc), cancellationToken).ConfigureAwait(false);
@@ -18,14 +21,17 @@ public sealed class UserSessions(IUserRepository users, IUnitOfWork unitOfWork, 
 
     public async Task RevokeAllAsync(int userId, CancellationToken cancellationToken)
     {
-        try
+        for (var attempt = 1; ; attempt++)
         {
-            await RevokeOnceAsync(userId, cancellationToken).ConfigureAwait(false);
-        }
-        catch (DomainException error) when (error.Code == PersistenceErrorCodes.ConcurrencyConflict)
-        {
-            // Another sign-out of this user saved first, possibly with an earlier stamp: read it again and add ours.
-            await RevokeOnceAsync(userId, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await RevokeOnceAsync(userId, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            catch (DomainException error) when (error.Code == PersistenceErrorCodes.ConcurrencyConflict && attempt < MaxRevokeAttempts)
+            {
+                // Another sign-out of this user saved first, possibly with an earlier stamp: read it again and add ours.
+            }
         }
     }
 
