@@ -3,7 +3,6 @@ using System.Net;
 
 namespace Decasoft.DevOpsPlatform.Hosts.Web;
 
-// Where sign-in may go: Entra ID, and in Development also a provider on this machine (tools/LocalOidc).
 internal static class SignInHosts
 {
     public const string MicrosoftInstance = "https://login.microsoftonline.com/";
