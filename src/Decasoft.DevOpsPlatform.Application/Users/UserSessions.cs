@@ -1,4 +1,5 @@
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
+using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Users;
 
 namespace Decasoft.DevOpsPlatform.Application.Users;
@@ -16,6 +17,19 @@ public sealed class UserSessions(IUserRepository users, IUnitOfWork unitOfWork, 
     }
 
     public async Task RevokeAllAsync(int userId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await RevokeOnceAsync(userId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (DomainException error) when (error.Code == PersistenceErrorCodes.ConcurrencyConflict)
+        {
+            // Another sign-out of this user saved first, possibly with an earlier stamp: read it again and add ours.
+            await RevokeOnceAsync(userId, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task RevokeOnceAsync(int userId, CancellationToken cancellationToken)
     {
         var user = await users.GetForUpdateAsync(userId, cancellationToken).ConfigureAwait(false);
         if (user is null)

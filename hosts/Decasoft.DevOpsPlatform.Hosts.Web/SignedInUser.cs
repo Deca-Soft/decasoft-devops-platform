@@ -21,10 +21,11 @@ internal static class PlatformClaims
     public static bool HasAppRole(ClaimsPrincipal principal) =>
         principal.FindAll(Roles).Any(role => AppRoles.All.Contains(role.Value));
 
-    // FindAll matches claim types ignoring case: anything but exactly one claim makes the value ambiguous.
+    // Ignoring case on purpose: the cookie's ClaimsIdentity matches types that way, but the token's CaseSensitiveClaimsIdentity
+    // does not, so FindAll would count differently at sign-in. Anything but exactly one claim makes the value ambiguous.
     public static string? Single(ClaimsPrincipal principal, string type)
     {
-        var claims = principal.FindAll(type).Take(2).ToList();
+        var claims = principal.Claims.Where(claim => string.Equals(claim.Type, type, StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
         return claims.Count == 1 ? claims[0].Value : null;
     }
 }
@@ -32,13 +33,21 @@ internal static class PlatformClaims
 /// <summary>The session facts the sign-in added. A roleless account's session has no platform user.</summary>
 internal sealed record PlatformSession(int? UserId, DateTimeOffset IssuedAtUtc)
 {
+    private static readonly decimal MaxIssuedMilliseconds =
+        (DateTimeOffset.MaxValue.UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks) / TimeSpan.TicksPerMillisecond;
+
+    // Milliseconds since the Unix epoch down to the tick, as precise as Users.SessionsRevokedAtUtc: a sign-in in the same
+    // millisecond after a sign-out must still compare as later. Whole milliseconds, as older cookies carry, still parse.
+    public static string FormatIssued(DateTimeOffset issuedAtUtc) =>
+        ((decimal)(issuedAtUtc.UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks) / TimeSpan.TicksPerMillisecond).ToString(CultureInfo.InvariantCulture);
+
     /// <returns>Null when the principal is not a session the sign-in issued, or it has expired at <paramref name="utcNow"/>.</returns>
     public static PlatformSession? Read(ClaimsPrincipal principal, DateTimeOffset utcNow)
     {
         ArgumentNullException.ThrowIfNull(principal);
 
         if (principal.Identity?.IsAuthenticated != true
-            || !long.TryParse(PlatformClaims.Single(principal, PlatformClaims.SessionIssued), NumberStyles.None, CultureInfo.InvariantCulture, out var issuedAt)
+            || ParseIssued(PlatformClaims.Single(principal, PlatformClaims.SessionIssued)) is not { } issuedAtUtc
             || !long.TryParse(PlatformClaims.Single(principal, PlatformClaims.SessionExpires), NumberStyles.None, CultureInfo.InvariantCulture, out var expiresAt)
             || utcNow.ToUnixTimeSeconds() >= expiresAt)
         {
@@ -48,15 +57,20 @@ internal sealed record PlatformSession(int? UserId, DateTimeOffset IssuedAtUtc)
         var userIds = principal.FindAll(PlatformClaims.UserId).Take(2).ToList();
         if (userIds.Count == 0)
         {
-            return new PlatformSession(null, DateTimeOffset.FromUnixTimeMilliseconds(issuedAt));
+            return new PlatformSession(null, issuedAtUtc);
         }
 
         return userIds.Count == 1
             && int.TryParse(userIds[0].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var userId)
             && userId > 0
-                ? new PlatformSession(userId, DateTimeOffset.FromUnixTimeMilliseconds(issuedAt))
+                ? new PlatformSession(userId, issuedAtUtc)
                 : null;
     }
+
+    private static DateTimeOffset? ParseIssued(string? value) =>
+        decimal.TryParse(value, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var milliseconds) && milliseconds <= MaxIssuedMilliseconds
+            ? DateTimeOffset.UnixEpoch.AddTicks((long)(milliseconds * TimeSpan.TicksPerMillisecond))
+            : null;
 }
 
 internal sealed class SignedInUser : ICurrentUser

@@ -43,19 +43,33 @@ internal static partial class EntraSignIn
     /// <summary>Signs out with the form the layout renders, as the browser does.</summary>
     public static async Task SignOutAsync(HttpClient client, CancellationToken cancellationToken)
     {
-        var html = await client.GetStringAsync(new Uri("/not-found", UriKind.Relative), cancellationToken);
-        var token = AntiforgeryField().Match(html);
-        Assert.IsTrue(token.Success, "The layout rendered no sign-out form with an antiforgery token.");
-
-        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
-        {
-            ["__RequestVerificationToken"] = WebUtility.HtmlDecode(token.Groups["token"].Value),
-        });
-        using var signOut = await client.PostAsync(new Uri("/authentication/sign-out", UriKind.Relative), form, cancellationToken);
+        using var form = await SignOutFormAsync(client, cancellationToken);
+        using var signOut = await PostSignOutAsync(client, form, cancellationToken);
 
         Assert.AreEqual(HttpStatusCode.Redirect, signOut.StatusCode);
         Assert.StartsWith(WebHostFactory.LoginHost + WebHostFactory.TenantId + "/oauth2/v2.0/logout?", signOut.Headers.Location!.AbsoluteUri);
     }
+
+    /// <summary>The sign-out form the layout renders, with its antiforgery token.</summary>
+    public static async Task<FormUrlEncodedContent> SignOutFormAsync(HttpClient client, CancellationToken cancellationToken)
+    {
+        var html = await client.GetStringAsync(new Uri("/not-found", UriKind.Relative), cancellationToken);
+        var token = AntiforgeryField().Match(html);
+        Assert.IsTrue(token.Success, "The layout rendered no sign-out form with an antiforgery token.");
+
+        return new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = WebUtility.HtmlDecode(token.Groups["token"].Value),
+        });
+    }
+
+    /// <summary>Posts a sign-out form; the caller judges the answer.</summary>
+    public static Task<HttpResponseMessage> PostSignOutAsync(HttpClient client, FormUrlEncodedContent form, CancellationToken cancellationToken) =>
+        client.PostAsync(new Uri("/authentication/sign-out", UriKind.Relative), form, cancellationToken);
+
+    public static bool ClearsTheSessionCookie(HttpResponseMessage response) =>
+        response.Headers.TryGetValues("Set-Cookie", out var cookies)
+            && cookies.Any(cookie => cookie.StartsWith(".AspNetCore.Cookies=;", StringComparison.Ordinal) && cookie.Contains("expires=Thu, 01 Jan 1970", StringComparison.Ordinal));
 
     [GeneratedRegex("name=\"__RequestVerificationToken\"[^>]*value=\"(?<token>[^\"]+)\"")]
     private static partial Regex AntiforgeryField();

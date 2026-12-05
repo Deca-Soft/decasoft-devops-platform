@@ -4,6 +4,7 @@ using Decasoft.DevOpsPlatform.Application.Users;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.Authorization;
 
 namespace Decasoft.DevOpsPlatform.Hosts.Web;
 
@@ -28,8 +29,9 @@ internal static class PlatformSignIn
     }
 
     /// <summary>
-    /// Every request with the cookie is checked like an operation, so a session that expired, was signed out, or comes
-    /// from before platform users is challenged again instead of opening a circuit that can run nothing.
+    /// Every request with the cookie to an endpoint that needs a session is checked like an operation, so a session that
+    /// expired, was signed out, or comes from before platform users is challenged again instead of opening a circuit that
+    /// can run nothing.
     /// </summary>
     public static void RejectEndedSessionsOnValidatePrincipal(CookieAuthenticationOptions options, TimeProvider time)
     {
@@ -56,18 +58,22 @@ internal static class PlatformSignIn
             return PlatformSession.Read(principal, now) is not null;
         }
 
+        // Anonymous endpoints show nothing a session protects, so they skip the read; a request with no endpoint keeps it
+        // (docs/17 "Stale user in a circuit").
         return SignedInUser.FromPrincipal(principal, now) is { } user
-            && await httpContext.RequestServices.GetRequiredService<UserSessions>()
-                .IsOpenAsync(user.UserId, user.SessionIssuedAtUtc, httpContext.RequestAborted).ConfigureAwait(false);
+            && (httpContext.GetEndpoint()?.Metadata.GetMetadata<IAllowAnonymous>() is not null
+                || await httpContext.RequestServices.GetRequiredService<UserSessions>()
+                    .IsOpenAsync(user.UserId, user.SessionIssuedAtUtc, httpContext.RequestAborted).ConfigureAwait(false));
     }
 
     private static async Task AddPlatformSessionAsync(TokenValidatedContext context, SignInSessionOptions session, TimeProvider time)
     {
+        // The same Single rule the session applies: registering under one of two object IDs would add a row no session can use.
         if (context.Principal?.Identity is not ClaimsIdentity identity
-            || !Guid.TryParse(identity.FindFirst(PlatformClaims.ObjectId)?.Value, out var objectId)
+            || !Guid.TryParse(PlatformClaims.Single(context.Principal, PlatformClaims.ObjectId), out var objectId)
             || objectId == Guid.Empty)
         {
-            context.Fail("The token has no object ID.");
+            context.Fail("The token has no single object ID.");
             return;
         }
 
@@ -89,7 +95,7 @@ internal static class PlatformSignIn
         // The user ID comes from the database; the session times from TimeProvider and Session:Lifetime.
         var now = time.GetUtcNow();
         var expires = now + session.Lifetime;
-        identity.AddClaim(new Claim(PlatformClaims.SessionIssued, now.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture), ClaimValueTypes.Integer64));
+        identity.AddClaim(new Claim(PlatformClaims.SessionIssued, PlatformSession.FormatIssued(now), ClaimValueTypes.Double));
         identity.AddClaim(new Claim(PlatformClaims.SessionExpires, expires.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture), ClaimValueTypes.Integer64));
 
         // The cookie ends when the claim does; AllowRefresh off so the cookie handler never slides it past.
