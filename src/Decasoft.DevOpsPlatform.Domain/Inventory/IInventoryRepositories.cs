@@ -53,6 +53,15 @@ public interface IInventoryScanRepository
     /// <summary>The newest read of Azure: removal records are skipped.</summary>
     Task<TResult?> GetLatestAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken);
 
-    /// <summary>At most <see cref="InventoryScan.LatestPerGroupMaxCount"/> groups.</summary>
-    Task<IReadOnlyList<TResult>> ListLatestPerGroupAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken);
+    /// <summary>The groups whose newest record is a failed scan, at most <see cref="InventoryScan.LatestPerGroupMaxCount"/>.</summary>
+    Task<IReadOnlyList<TResult>> ListLatestFailedPerGroupAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken);
+
+    /// <summary>The groups whose newest record is a failed or running scan, at most <see cref="InventoryScan.LatestPerGroupMaxCount"/>.</summary>
+    Task<IReadOnlyList<TResult>> ListLatestNotCompletedPerGroupAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The removal records, still the newest of their group, that deleted rows at the latest time any such record was
+    /// written; at most <see cref="InventoryScan.LatestPerGroupMaxCount"/>.
+    /// </summary>
+    Task<IReadOnlyList<TResult>> ListLatestRemovalRunAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken);
 }

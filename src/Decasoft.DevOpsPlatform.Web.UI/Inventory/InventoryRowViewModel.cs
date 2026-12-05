@@ -51,28 +51,34 @@ public static class InventoryViewModelMapper
         };
     }
 
-    public static IReadOnlyList<string> DescribeOtherFailedGroups(InventoryScanDto? latest, IReadOnlyList<InventoryScanDto> latestPerGroup, bool isConfigured)
+    public static IReadOnlyList<string> DescribeOtherFailedGroups(InventoryScanDto? latest, IReadOnlyList<InventoryScanDto> failedPerGroup, bool isConfigured)
     {
-        ArgumentNullException.ThrowIfNull(latestPerGroup);
+        ArgumentNullException.ThrowIfNull(failedPerGroup);
         if (!isConfigured)
         {
             return [];
         }
 
-        return [.. latestPerGroup
+        List<string> lines = [.. failedPerGroup
             .Where(s => s.Status == InventoryScanStatus.Failed && s != latest)
             .Select(s => DescribeScan(s, isConfigured))];
+        if (failedPerGroup.Count >= InventoryScan.LatestPerGroupMaxCount)
+        {
+            lines.Add($"Only the first {InventoryScan.LatestPerGroupMaxCount} failed resource groups are listed; more may have failed.");
+        }
+
+        return lines;
     }
 
-    public static string? DescribeLatestRemoval(IReadOnlyList<InventoryScanDto> latestPerGroup, bool isConfigured)
+    public static string? DescribeLatestRemoval(IReadOnlyList<InventoryScanDto> latestRemovalRun, bool isConfigured)
     {
-        ArgumentNullException.ThrowIfNull(latestPerGroup);
+        ArgumentNullException.ThrowIfNull(latestRemovalRun);
         if (!isConfigured)
         {
             return null;
         }
 
-        var removals = latestPerGroup.Where(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0).ToList();
+        var removals = latestRemovalRun.Where(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0).ToList();
         if (removals.Count == 0)
         {
             return null;
@@ -81,13 +87,15 @@ public static class InventoryViewModelMapper
         // One run records every group it removes with the same time.
         var at = removals.Max(s => s.StartedAtUtc);
         var run = removals.Where(s => s.StartedAtUtc == at).OrderBy(s => s.ResourceGroup, StringComparer.Ordinal).ToList();
+        var truncated = latestRemovalRun.Count >= InventoryScan.LatestPerGroupMaxCount;
+        var atLeast = truncated ? "at least " : string.Empty;
         var names = string.Join(", ", run.Take(RemovedGroupsNamedMax).Select(s => s.ResourceGroup));
         if (run.Count > RemovedGroupsNamedMax)
         {
-            names += $" and {run.Count - RemovedGroupsNamedMax} more";
+            names += $" and {atLeast}{run.Count - RemovedGroupsNamedMax} more";
         }
 
-        return $"Removed {run.Sum(s => s.ItemsRemoved)} resources of {names} at {FormatUtc(at)} (no longer configured in Inventory:ResourceGroups).";
+        return $"Removed {atLeast}{run.Sum(s => s.ItemsRemoved)} resources of {names} at {FormatUtc(at)} (no longer configured in Inventory:ResourceGroups).";
     }
 
     // The server doesn't know the viewer's time zone yet, so times are shown in UTC and say so.

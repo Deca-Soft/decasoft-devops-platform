@@ -140,7 +140,7 @@ public sealed class InventorySync(
                     throw new DomainException(InventoryScan.UnconfiguredRemovalRefusedCode, DomainErrorKind.Rule, "Too many resource groups to judge a removal, so nothing was deleted.");
                 }
 
-                var latestScans = await scans.ListLatestPerGroupAsync(s => new { s.SubscriptionId, s.ResourceGroup, s.Status }, ct).ConfigureAwait(false);
+                var notCompleted = await scans.ListLatestNotCompletedPerGroupAsync(s => new { s.SubscriptionId, s.ResourceGroup }, ct).ConfigureAwait(false);
 
                 var withRows = groups.Where(g => !IsConfigured(configured, g.SubscriptionId, g.ResourceGroup)).ToList();
                 InventoryScan.EnsurePlausibleUnconfiguredRemoval(groups.Sum(g => g.Rows), withRows.Sum(g => g.Rows));
@@ -152,8 +152,7 @@ public sealed class InventorySync(
                     Record(group.SubscriptionId, group.ResourceGroup, removed, now);
                 }
 
-                foreach (var scan in latestScans.Where(s => s.Status != InventoryScanStatus.Completed
-                    && !IsConfigured(configured, s.SubscriptionId, s.ResourceGroup)
+                foreach (var scan in notCompleted.Where(s => !IsConfigured(configured, s.SubscriptionId, s.ResourceGroup)
                     && !withRows.Any(g => SameGroup(g.SubscriptionId, g.ResourceGroup, s.SubscriptionId, s.ResourceGroup))))
                 {
                     Record(scan.SubscriptionId, scan.ResourceGroup, 0, now);

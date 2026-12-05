@@ -134,16 +134,33 @@ internal sealed class InventoryScanRepository(PlatformDbContext db) : IInventory
             .FirstOrDefaultAsync(cancellationToken);
     }
 
-    public async Task<IReadOnlyList<TResult>> ListLatestPerGroupAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<TResult>> ListLatestFailedPerGroupAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken) =>
+        ListAsync(LatestPerGroup().Where(s => s.Status == InventoryScanStatus.Failed), selector, cancellationToken);
+
+    public Task<IReadOnlyList<TResult>> ListLatestNotCompletedPerGroupAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken) =>
+        ListAsync(LatestPerGroup().Where(s => s.Status != InventoryScanStatus.Completed), selector, cancellationToken);
+
+    public Task<IReadOnlyList<TResult>> ListLatestRemovalRunAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
+    {
+        var removals = LatestPerGroup().Where(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0);
+        return ListAsync(removals.Where(s => s.StartedAtUtc == removals.Max(r => r.StartedAtUtc)), selector, cancellationToken);
+    }
+
+    // Callers filter before the cap: removal records are never purged, so a cap over every group would hide later ones.
+    private static async Task<IReadOnlyList<TResult>> ListAsync<TResult>(IQueryable<InventoryScan> query, Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
     {
         ReadSelectorGuard.EnsureNoEntity<TResult>();
-        var scans = db.Set<InventoryScan>();
-        return await scans
-            .Where(s => !scans.Any(newer => newer.SubscriptionId == s.SubscriptionId && newer.ResourceGroup == s.ResourceGroup && newer.Id > s.Id))
+        return await query
             .OrderBy(s => s.ResourceGroup).ThenBy(s => s.SubscriptionId).ThenBy(s => s.Id)
             .Take(InventoryScan.LatestPerGroupMaxCount)
             .Select(selector)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private IQueryable<InventoryScan> LatestPerGroup()
+    {
+        var scans = db.Set<InventoryScan>();
+        return scans.Where(s => !scans.Any(newer => newer.SubscriptionId == s.SubscriptionId && newer.ResourceGroup == s.ResourceGroup && newer.Id > s.Id));
     }
 }

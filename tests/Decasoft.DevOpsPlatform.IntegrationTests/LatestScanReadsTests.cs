@@ -1,0 +1,175 @@
+using Decasoft.DevOpsPlatform.Application;
+using Decasoft.DevOpsPlatform.Application.Azure;
+using Decasoft.DevOpsPlatform.Application.Inventory;
+using Decasoft.DevOpsPlatform.Application.Security;
+using Decasoft.DevOpsPlatform.Domain.Abstractions;
+using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
+using Decasoft.DevOpsPlatform.Web.UI.Inventory;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Decasoft.DevOpsPlatform.IntegrationTests;
+
+// A database per test: each one fills the cap with groups of its own.
+[TestClass]
+[TestCategory("LocalOnly")]
+[CICondition(ConditionMode.Exclude)]
+public sealed class LatestScanReadsTests
+{
+    private static readonly Guid Subscription = Guid.Parse("44444444-4444-4444-4444-444444444444");
+    private static readonly DateTimeOffset Start = new(2026, 12, 5, 8, 0, 0, TimeSpan.Zero);
+
+    private ServiceProvider? _services;
+
+    public TestContext TestContext { get; set; } = null!;
+
+    [TestInitialize]
+    public async Task CreateDatabaseAsync()
+    {
+        if (Environment.GetEnvironmentVariable("DEVOPSAPP_SQL_TESTS") != "1")
+        {
+            Assert.Inconclusive("SQL integration tests are off. Set DEVOPSAPP_SQL_TESTS=1 to run them locally.");
+        }
+
+        var server = Environment.GetEnvironmentVariable("DEVOPSAPP_TEST_SQL")
+            ?? @"Server=.\LOCALHOST;Trusted_Connection=True;TrustServerCertificate=True;Encrypt=True";
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddApplication();
+        services.AddPersistence($"{server};Database=DevopsAppTest_{Guid.NewGuid():N}");
+        services.AddScoped<ScopeUser>();
+        services.AddScoped<ICurrentUser>(sp => sp.GetRequiredService<ScopeUser>());
+        _services = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+
+        // A test database only: production migrations run from a script or bundle, never from code (docs/18).
+        await using var scope = _services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<PlatformDbContext>().Database.MigrateAsync(TestContext.CancellationToken);
+    }
+
+    [TestCleanup]
+    public async Task DropDatabaseAsync()
+    {
+        if (_services is null)
+        {
+            return;
+        }
+
+        await using (var scope = _services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<PlatformDbContext>().Database.EnsureDeletedAsync();
+        }
+
+        await _services.DisposeAsync();
+    }
+
+    [TestMethod]
+    public async Task AFailedGroupSortingAfterTheCapStillShowsItsLine()
+    {
+        await SeedAsync([.. CompletedGroups(), Failed("rg-zz-failed")]);
+
+        var lines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest: null, await ReadAsync(q => q.ListLatestFailedScanPerGroupAsync(TestContext.CancellationToken)), isConfigured: true);
+
+        Assert.StartsWith("The last scan of rg-zz-failed failed at", Assert.ContainsSingle(lines));
+    }
+
+    [TestMethod]
+    public async Task MoreFailedGroupsThanTheCapSayThatTheListIsCut()
+    {
+        await SeedAsync([.. Enumerable.Range(0, InventoryScan.LatestPerGroupMaxCount + 1).Select(n => Failed($"rg-{n:D4}"))]);
+
+        var failed = await ReadAsync(q => q.ListLatestFailedScanPerGroupAsync(TestContext.CancellationToken));
+        var lines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest: null, failed, isConfigured: true);
+
+        Assert.HasCount(InventoryScan.LatestPerGroupMaxCount, failed);
+        Assert.AreEqual("rg-0099", failed[^1].ResourceGroup);
+        Assert.AreEqual("Only the first 100 failed resource groups are listed; more may have failed.", lines[^1]);
+    }
+
+    [TestMethod]
+    public async Task ARemovalOfAGroupSortingAfterTheCapStillShowsTheRemovalLine()
+    {
+        var removedThenScannedAgain = InventoryScan.Start(Subscription, "rg-zz-back", Start.AddHours(2));
+        removedThenScannedAgain.Complete(1, 0, Start.AddHours(2));
+        await SeedAsync(
+        [
+            .. CompletedGroups(),
+            InventoryScan.RecordRemoval(Subscription, "rg-zz-earlier", 9, Start),
+            InventoryScan.RecordRemoval(Subscription, "rg-zz-back", 4, Start.AddHours(1)),
+            InventoryScan.RecordRemoval(Subscription, "rg-zz-empty", 0, Start.AddHours(1)),
+            InventoryScan.RecordRemoval(Subscription, "rg-zz-removed", 3, Start.AddHours(1)),
+        ]);
+        await SeedAsync([removedThenScannedAgain]);
+
+        var run = await ReadAsync(q => q.ListLatestRemovalRunAsync(TestContext.CancellationToken));
+        var line = InventoryViewModelMapper.DescribeLatestRemoval(run, isConfigured: true);
+
+        Assert.AreEqual("rg-zz-removed", Assert.ContainsSingle(run).ResourceGroup, "Not the earlier run, nor an empty removal, nor a group scanned again since.");
+        Assert.AreEqual("Removed 3 resources of rg-zz-removed at Dec 5, 09:00 UTC (no longer configured in Inventory:ResourceGroups).", line);
+    }
+
+    [TestMethod]
+    public async Task AnUnconfiguredFailedGroupSortingAfterTheCapGetsItsRemovalRecord()
+    {
+        await SeedAsync([.. CompletedGroups(), Failed("rg-zz-failed")]);
+
+        var removals = await InScopeAsync<InventorySync, IReadOnlyList<UnconfiguredGroupRemoval>>(
+            s => s.RemoveUnconfiguredGroupsAsync([ResourceGroupScope.Create(Subscription, "rg-0000")], TestContext.CancellationToken));
+
+        Assert.AreEqual("rg-zz-failed:0", string.Join(';', removals.Select(r => $"{r.ResourceGroup}:{r.ItemsRemoved}")));
+    }
+
+    // Exactly the cap of groups whose latest scan completed, all sorting before "rg-zz".
+    private static IEnumerable<InventoryScan> CompletedGroups() => Enumerable.Range(0, InventoryScan.LatestPerGroupMaxCount).Select(n =>
+    {
+        var scan = InventoryScan.Start(Subscription, $"rg-{n:D4}", Start);
+        scan.Complete(0, 0, Start);
+        return scan;
+    });
+
+    private static InventoryScan Failed(string group)
+    {
+        var scan = InventoryScan.Start(Subscription, group, Start);
+        scan.Fail(0, InventoryScan.ScanErrorCode, Start);
+        return scan;
+    }
+
+    private async Task SeedAsync(IReadOnlyList<InventoryScan> scans)
+    {
+        await using var scope = _services!.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
+        db.Set<InventoryScan>().AddRange(scans);
+        await db.SaveChangesAsync(TestContext.CancellationToken);
+    }
+
+    private async Task<TResult> ReadAsync<TResult>(Func<InventoryQueries, Task<TResult>> read)
+    {
+        await using var scope = _services!.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<ScopeUser>().SignInAsViewer();
+        return await read(scope.ServiceProvider.GetRequiredService<InventoryQueries>());
+    }
+
+    private async Task<TResult> InScopeAsync<TService, TResult>(Func<TService, Task<TResult>> operation)
+        where TService : notnull
+    {
+        await using var scope = _services!.CreateAsyncScope();
+        return await operation(scope.ServiceProvider.GetRequiredService<TService>());
+    }
+
+    // The removal is the job's, with no user; the reads are a page's, so they run as a Viewer.
+    private sealed class ScopeUser : ICurrentUser
+    {
+        private string[]? _roles;
+
+        public int UserId => throw NoUser();
+
+        public Guid ObjectId => throw NoUser();
+
+        public IReadOnlyList<string> Roles => _roles ?? throw NoUser();
+
+        public void SignInAsViewer() => _roles = [AppRoles.Viewer];
+
+        private static InvalidOperationException NoUser() => new("The inventory sync must not need a signed-in user.");
+    }
+}

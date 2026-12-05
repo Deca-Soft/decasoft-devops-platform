@@ -73,10 +73,24 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
         return Task.FromResult(_scans.Where(s => s.Kind == InventoryScanKind.Scan).AsQueryable().Select(selector).LastOrDefault());
     }
 
-    public Task<IReadOnlyList<TResult>> ListLatestPerGroupAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<TResult>> ListLatestFailedPerGroupAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken) =>
+        LatestPerGroup(s => s.Status == InventoryScanStatus.Failed, selector);
+
+    public Task<IReadOnlyList<TResult>> ListLatestNotCompletedPerGroupAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken) =>
+        LatestPerGroup(s => s.Status != InventoryScanStatus.Completed, selector);
+
+    public Task<IReadOnlyList<TResult>> ListLatestRemovalRunAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
+    {
+        var removals = Latest().Where(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0).ToList();
+        return LatestPerGroup(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0 && s.StartedAtUtc == removals.Max(r => r.StartedAtUtc), selector);
+    }
+
+    private IEnumerable<InventoryScan> Latest() => _scans.GroupBy(s => (s.SubscriptionId, s.ResourceGroup)).Select(g => g.Last());
+
+    private Task<IReadOnlyList<TResult>> LatestPerGroup<TResult>(Func<InventoryScan, bool> filter, Expression<Func<InventoryScan, TResult>> selector)
     {
         Reads++;
-        return Task.FromResult<IReadOnlyList<TResult>>([.. _scans.GroupBy(s => (s.SubscriptionId, s.ResourceGroup)).Select(g => g.Last())
+        return Task.FromResult<IReadOnlyList<TResult>>([.. Latest().Where(filter)
             .OrderBy(s => s.ResourceGroup, StringComparer.Ordinal).AsQueryable().Select(selector)]);
     }
 

@@ -32,10 +32,16 @@ public sealed class InventoryQueries(IInventoryItemRepository items, IInventoryS
         return scans.GetLatestAsync(InventoryProjections.Scan, cancellationToken);
     }
 
-    public Task<IReadOnlyList<InventoryScanDto>> ListLatestScanPerGroupAsync(CancellationToken cancellationToken)
+    public Task<IReadOnlyList<InventoryScanDto>> ListLatestFailedScanPerGroupAsync(CancellationToken cancellationToken)
     {
         authorizer.Demand(AppAction.ReadInventory);
-        return scans.ListLatestPerGroupAsync(InventoryProjections.Scan, cancellationToken);
+        return scans.ListLatestFailedPerGroupAsync(InventoryProjections.Scan, cancellationToken);
+    }
+
+    public Task<IReadOnlyList<InventoryScanDto>> ListLatestRemovalRunAsync(CancellationToken cancellationToken)
+    {
+        authorizer.Demand(AppAction.ReadInventory);
+        return scans.ListLatestRemovalRunAsync(InventoryProjections.Scan, cancellationToken);
     }
 
     // Trimmed so equal filters compare equal.
