@@ -19,6 +19,9 @@
     <Project Path="tests/Decasoft.DevOpsPlatform.UnitTests/Decasoft.DevOpsPlatform.UnitTests.csproj" />
     <Project Path="tests/Decasoft.DevOpsPlatform.WebTests/Decasoft.DevOpsPlatform.WebTests.csproj" />
   </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/LocalOidc/Decasoft.DevOpsPlatform.Tools.LocalOidc.csproj" />
+  </Folder>
   <Folder Name="/Solution Items/">
     <File Path="global.json" />
     <File Path="Directory.Build.props" />

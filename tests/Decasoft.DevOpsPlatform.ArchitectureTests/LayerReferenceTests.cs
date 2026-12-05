@@ -66,6 +66,30 @@ public sealed class LayerReferenceTests
     }
 
     [TestMethod]
+    public void NoProductionProjectReferencesAToolOrTestProject()
+    {
+        var root = RepositoryRoot();
+        var productionRoots = ProductionFolders.Select(folder => Path.Combine(root, folder) + Path.DirectorySeparatorChar).ToArray();
+        var productionProjects = ProductionFolders
+            .SelectMany(folder => Directory.EnumerateFiles(Path.Combine(root, folder), "*.csproj", SearchOption.AllDirectories))
+            .ToArray();
+        Assert.IsNotEmpty(productionProjects);
+
+        foreach (var project in productionProjects)
+        {
+            var referenced = XDocument.Load(project).Descendants("ProjectReference")
+                .Select(element => ((string?)element.Attribute("Include") ?? string.Empty).Replace('\\', Path.DirectorySeparatorChar))
+                .Select(include => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(project)!, include)));
+            foreach (var reference in referenced)
+            {
+                Assert.IsTrue(
+                    productionRoots.Any(productionRoot => reference.StartsWith(productionRoot, StringComparison.OrdinalIgnoreCase)),
+                    $"{Path.GetFileName(project)} references {Path.GetFileName(reference)} outside src/ and hosts/: tools and tests never ship with the app.");
+            }
+        }
+    }
+
+    [TestMethod]
     public void PersistenceDeclaresNoDtoOrViewModelTypes()
     {
         var folder = Path.Combine(RepositoryRoot(), "src", Prefix + "Infrastructure.Persistence");
