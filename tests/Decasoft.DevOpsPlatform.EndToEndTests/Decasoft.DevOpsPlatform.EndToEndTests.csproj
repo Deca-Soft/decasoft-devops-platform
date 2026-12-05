@@ -1,7 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Real-browser tests, local only (README.md in this folder). The provider and the web host run on Kestrel over
-       loopback https with the ASP.NET Core development certificate; data is in memory. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <!-- Every test here is LocalOnly, so CI's filter leaves zero tests: exit code 8 is expected for this project only

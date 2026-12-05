@@ -134,7 +134,6 @@ public abstract class BrowserTest : IAsyncDisposable
         return page;
     }
 
-    /// <summary>What a person does: open a page, get sent to the provider, pick a user, come back through the real callback.</summary>
     internal async Task SignInAsync(IPage page, string user)
     {
         await page.GotoAsync(new Uri(Host.Root, "inventory").AbsoluteUri);

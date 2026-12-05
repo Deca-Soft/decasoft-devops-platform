@@ -14,10 +14,6 @@ using Microsoft.Identity.Web;
 
 namespace Decasoft.DevOpsPlatform.EndToEndTests;
 
-/// <summary>
-/// The real web host in Development on Kestrel, signing in through <see cref="LocalOidcServer"/> with its own sign-in code;
-/// only the stores are in memory and the clock is fake.
-/// </summary>
 internal sealed class PlatformHost : WebApplicationFactory<Program>
 {
     public const string TenantId = "11111111-2222-3333-4444-555555555555";

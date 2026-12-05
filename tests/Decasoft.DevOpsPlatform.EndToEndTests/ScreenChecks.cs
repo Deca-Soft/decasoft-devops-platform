@@ -50,10 +50,6 @@ internal static class ScreenChecks
         _ => throw new ArgumentOutOfRangeException(nameof(screen), screen, null),
     };
 
-    /// <summary>
-    /// No horizontal page scroll; every key element present, visible, inside the page's width and clear of the others;
-    /// the user name and Sign out, where shown, inside the first screen and not covered.
-    /// </summary>
     public static async Task<IReadOnlyList<string>> LayoutProblemsAsync(IPage page, IReadOnlyList<string> keyElements)
     {
         var json = await page.EvaluateAsync<string>(MeasureScript, keyElements);
@@ -117,10 +113,6 @@ internal static class ScreenChecks
             $"{violation.Id} ({violation.Impact}): {violation.Help} at {string.Join("; ", violation.Nodes.Select(node => node.Target?.ToString()))}")];
     }
 
-    /// <summary>
-    /// Compares a full-page screenshot with the approved image for this screen, width and operating system. The screenshot is
-    /// always written to the test's folder; an approved image is written only with DEVOPSAPP_E2E_UPDATE_BASELINES=1.
-    /// </summary>
     public static async Task<IReadOnlyList<string>> VisualProblemsAsync(IPage page, string name, string artifactsDirectory, bool mayApprove = true)
     {
         await page.EvaluateAsync("() => document.fonts.ready");

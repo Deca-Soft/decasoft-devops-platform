@@ -2,7 +2,6 @@ using Microsoft.Playwright;
 
 namespace Decasoft.DevOpsPlatform.EndToEndTests;
 
-/// <summary>One Chromium for the whole run, launched by the first test that needs it; each test gets its own context.</summary>
 [TestClass]
 public sealed class Browser
 {

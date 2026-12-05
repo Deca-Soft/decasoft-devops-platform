@@ -6,7 +6,8 @@
 - Narrowing a run with an extra `--filter` while working is fine; the result that counts is the
   registered command.
 - `LocalOnly` SQL tests run through their own command in `CLAUDE.md` when a change touches persistence.
-  The Azure and Claude ones run only when Sebs asks; Claude never sets their variables on its own.
+  The end-to-end browser tests run through theirs when a change touches Web.UI, the host's components,
+  sign-in or sessions, and before a batch closes. The Azure and Claude ones run only when Sebs asks; Claude never sets their variables on its own.
 - Read the exit code and the output, not the summary line alone. Compare with the baseline in
   `CLAUDE.md`. A local-only test whose variable is unset ends inconclusive or returns early without
   testing anything, so a report always says whether `LocalOnly` tests actually ran.
