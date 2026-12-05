@@ -23,7 +23,8 @@ background: false
 Target: $ARGUMENTS
 
 You run in a fresh context: you have not seen the conversation that asked for this, nor any earlier
-review. Everything you need is below and in the repository.
+review except the previous-findings file that step 3 reads, after the cold reader has returned; the
+cold reader never sees it. Everything you need is below and in the repository.
 
 The author of a change reviews it as "does this do what I meant". A reviewer worth having reads it as
 "what does this trust, and who controls that". This skill forces the second reading by handing the diff
@@ -61,10 +62,6 @@ per layer, the host's `Program.cs`), the tests that pin its behaviour, the archi
 - a comment or doc and the code beneath it.
 
 The untouched half is in scope.
-
-**Previous findings.** Look for `.claude/reviews/<target>.md`, where the target is the branch name
-(the current branch when there is no argument) with `/` turned into `-`. If it exists, keep it for
-step 3. Do **not** hand it to the reader.
 
 ## 2. Run the cold reader
 
@@ -136,9 +133,15 @@ other place that breaks it, and report the family as ONE finding listing every l
 
 ## 3. Verify the previous run and this one, before reporting
 
+Only now, after the cold reader has returned, look for the previous findings. They live in the main
+checkout, so removing a worktree does not lose them: the folder is `.claude/reviews/` beside the
+directory that `git rev-parse --path-format=absolute --git-common-dir` prints (its parent). The file
+is `<target>.md`, where the target is the branch name (the current branch when there is no argument)
+with `/` turned into `-`, or the short SHA (`git rev-parse --short HEAD`) on a detached HEAD.
+
 Two jobs, in this order, both done by you rather than the reader:
 
-1. **Previous findings** (if `.claude/reviews/<target>.md` exists): for each, open the current code and
+1. **Previous findings** (if that file exists): for each, open the current code and
    decide `fixed`, `still open` or `fix is wrong`, by reading the code that resulted, not the change
    that was asked for. A fix is not exempt from question 8: a reader who knows something is a fix
    tends to confirm it.
@@ -153,13 +156,13 @@ findings still open or wrongly fixed are in the table; fixed ones are not. Then,
 and revision read, the coverage list, and one line per previous finding with its disposition. If
 nothing survives, say so plainly: that is what lets `/review-change` end at round 1.
 
-Finally write `.claude/reviews/<target>.md`: the date, the scope, the revision reviewed, and every
-finding, open and fixed, with its disposition. The next run on the same target verifies against it.
-The folder is local working state, ignored by git.
+Finally write `<target>.md` in that folder, creating it if needed: the date, the scope, the revision
+reviewed, and every finding, open and fixed, with its disposition. The next run on the same target
+verifies against it. The folder is local working state, ignored by git.
 
 ## 4. What this is not
 
 It does not fix anything, commit, or post anything: the findings go to the implementer, and the only
-file it writes is its own `.claude/reviews/<target>.md`. It does not replace the build and test
+file it writes is its own `<target>.md` under the main checkout's `.claude/reviews/`. It does not replace the build and test
 commands in `CLAUDE.md`. Its check of previous findings does not replace the later rounds of the
 working process (`fix-checker` or a new `code-reviewer`).

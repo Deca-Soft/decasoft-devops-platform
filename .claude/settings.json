@@ -96,7 +96,11 @@
       "Bash(az logout*)",
       "PowerShell(az logout*)",
       "Bash(az config*)",
-      "PowerShell(az config*)"
+      "PowerShell(az config*)",
+      "Bash(az -* login*)",
+      "PowerShell(az -* login*)",
+      "Bash(az -* logout*)",
+      "PowerShell(az -* logout*)"
     ],
     "deny": [
       "Bash(git push --force*)",
@@ -150,7 +154,25 @@
       "Read(**/*.pem)",
       "Read(**/*.key)",
       "Read(**/*.clixml)",
-      "Read(**/.env*)"
+      "Read(**/.env*)",
+      "Bash(az * config appsettings*)",
+      "PowerShell(az * config appsettings*)",
+      "Bash(az * config connection-string*)",
+      "PowerShell(az * config connection-string*)",
+      "Bash(az *connection-string show*)",
+      "PowerShell(az *connection-string show*)",
+      "Bash(az * keys list*)",
+      "PowerShell(az * keys list*)",
+      "Bash(az keyvault secret show*)",
+      "PowerShell(az keyvault secret show*)",
+      "Bash(az keyvault secret download*)",
+      "PowerShell(az keyvault secret download*)",
+      "Bash(az * list-keys*)",
+      "PowerShell(az * list-keys*)",
+      "Bash(az * list-connection-strings*)",
+      "PowerShell(az * list-connection-strings*)",
+      "Bash(az * show-connection-string*)",
+      "PowerShell(az * show-connection-string*)"
     ]
   }
 }

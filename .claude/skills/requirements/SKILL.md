@@ -48,8 +48,8 @@ the estimate. Say so and re-scope rather than absorbing it quietly.
 
 An unanswered question is part of the requirement. Record it as a question with Sebs named as the one
 who decides, rather than resolving it by assumption: an assumption written as a requirement looks like
-a decision, and nobody will know to revisit it. When Sebs answers in a ticket comment, that comment is
-the decision.
+a decision, and nobody will know to revisit it. When Sebs answers in a ticket comment, `CLAUDE.md`
+("Working process", step 1) says what that answer is; read the comments before asking again.
 
 ### When not to use this skill
 

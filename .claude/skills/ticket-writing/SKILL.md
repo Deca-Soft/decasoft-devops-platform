@@ -24,11 +24,13 @@ Search Jira project DOP, open and closed, with the Atlassian MCP (`searchJiraIss
 three phrasings. Say in the ticket what turned up, by key. If the search could not run, write "could
 not check", never "none".
 
-Sebs's comments on a ticket are the decision. Read them (`listJiraIssueComments`) before asking him
-anything, and never brief "the stricter reading" over them.
+What Sebs's comments on a ticket mean is in `CLAUDE.md` ("Working process", step 1). The craft: read
+them (`listJiraIssueComments`) before asking him anything, and never brief "the stricter reading" over
+them.
 
-DOP tickets are written for Sebs, in Spanish (DOP-29 shows the shape: Problema, Alcance, Fuera de
-alcance, Terminado cuando). Identifiers, paths and commands stay as they are.
+DOP tickets are written for Sebs, in Spanish; identifiers, paths and commands stay as they are. The
+five parts below are headed Problema, No es el arreglo, Alcance, Fuera de alcance and Terminado cuando
+(DOP-29 shows the shape). The parts and the example here are shown in English.
 
 ### Size before shape
 
@@ -100,8 +102,10 @@ Done when. The same test gets the same rows in the same order on two reads.
 
 ### The reviewer step
 
-Before anyone implements it, a fresh read-only agent that did not write the ticket (the
-`investigator` fits) reads it against the code, not as prose:
+`CLAUDE.md` ("Working process", step 1) has a fresh reviewer read the ticket before work starts. The
+reviewer is a read-only agent that did not write the ticket. The `investigator` cannot read Jira, so
+paste the ticket text and its comments into its prompt, or use a general-purpose reader that can read
+Jira. It reads the ticket against the code, not as prose:
 
 - whether what it says is true today still is;
 - whether every item carries a check;
