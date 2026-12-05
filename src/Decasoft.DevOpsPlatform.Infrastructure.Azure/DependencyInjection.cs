@@ -1,16 +1,37 @@
+using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
+using Decasoft.DevOpsPlatform.Infrastructure.Azure.Inventory;
+using global::Azure.Core;
+using global::Azure.ResourceManager;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Decasoft.DevOpsPlatform.Infrastructure.Azure;
 
 /// <summary>
-/// Registration of the Azure adapters (inventory, previews, change feed, redacting settings reader).
-/// Empty until the verification sprint turns the probes into adapters (docs/16).
+/// Registration of the Azure adapters (inventory, previews, change feed).
+/// Azure SDK clients are Singletons and never go through IHttpClientFactory (docs/17, "HTTP clients").
 /// </summary>
 public static class DependencyInjection
 {
     public static IServiceCollection AddAzureAdapters(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
+
+        services.AddOptions<AzureAdapterOptions>()
+            .BindConfiguration(AzureAdapterOptions.SectionName)
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<AzureAdapterOptions>, AzureAdapterOptionsValidator>();
+
+        // Singleton: one credential per host; it caches tokens internally.
+        services.AddSingleton<TokenCredential>(sp => AzureCredentialFactory.Create(sp.GetRequiredService<IOptions<AzureAdapterOptions>>().Value));
+
+        // Singleton: ArmClient is thread-safe and reuses its HTTP pipeline (Azure SDK client lifetime guidance).
+        services.AddSingleton(sp => new ArmClient(sp.GetRequiredService<TokenCredential>()));
+
+        // Singleton: stateless apart from the cached tenant; wraps the Singleton ArmClient.
+        services.AddSingleton<IResourceGraphClient, ArmResourceGraphClient>();
+        services.AddScoped<IInventoryReader, ResourceGraphInventoryReader>();
+
         return services;
     }
 }

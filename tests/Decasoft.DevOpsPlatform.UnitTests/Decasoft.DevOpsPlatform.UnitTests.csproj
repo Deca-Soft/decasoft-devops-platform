@@ -18,6 +18,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Decasoft.DevOpsPlatform.Domain\Decasoft.DevOpsPlatform.Domain.csproj" />
     <ProjectReference Include="..\..\src\Decasoft.DevOpsPlatform.Application\Decasoft.DevOpsPlatform.Application.csproj" />
+    <ProjectReference Include="..\..\src\Decasoft.DevOpsPlatform.Infrastructure.Azure\Decasoft.DevOpsPlatform.Infrastructure.Azure.csproj" />
   </ItemGroup>
 
 </Project>
