@@ -1,15 +1,16 @@
 using System.Buffers.Text;
+using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Decasoft.DevOpsPlatform.WebTests;
 
-// Signs in through tools/LocalOidc and the real Microsoft.Identity.Web path: challenge, user picker, form_post,
-// MSAL code redemption, id_token validation and session cookie. No test authentication handler, no static metadata.
+// No test authentication handler and no static metadata: only the network between the host and the provider is replaced.
 [TestClass]
 public sealed partial class LocalOidcSignInTests
 {
@@ -84,6 +85,70 @@ public sealed partial class LocalOidcSignInTests
     }
 
     [TestMethod]
+    [DataRow(299, HttpStatusCode.OK)]
+    [DataRow(300, HttpStatusCode.BadRequest)]
+    public async Task TheLocalProviderRedeemsACodeOnlyWithinFiveMinutes(int secondsLater, HttpStatusCode expected)
+    {
+        var time = new FakeTimeProvider(DateTimeOffset.Parse("2026-12-05T10:00:00Z", CultureInfo.InvariantCulture));
+        await using var provider = new LocalOidcFactory(timeProvider: time);
+        using var client = provider.CreateProviderClient();
+        var (verifier, challenge) = NewPkcePair();
+        var code = await AuthorizeAsync(client, "viewer", challenge);
+        time.Advance(TimeSpan.FromSeconds(secondsLater));
+
+        using var response = await RedeemAsync(client, code, verifier);
+
+        Assert.AreEqual(expected, response.StatusCode, await response.Content.ReadAsStringAsync(TestContext.CancellationToken));
+    }
+
+    [TestMethod]
+    [DataRow("client_id", "00000000-0000-0000-0000-00000000c1d0")]
+    [DataRow("client_id", null)]
+    [DataRow("client_secret", null)]
+    [DataRow("client_secret", "")]
+    public async Task TheLocalProviderRefusesAnotherClientOrOneWithoutACredential(string field, string? value)
+    {
+        await using var provider = new LocalOidcFactory();
+        using var client = provider.CreateProviderClient();
+        var (verifier, challenge) = NewPkcePair();
+        var code = await AuthorizeAsync(client, "viewer", challenge);
+
+        using var response = await RedeemAsync(client, code, verifier, new Dictionary<string, string?> { [field] = value });
+
+        Assert.AreEqual(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.AreEqual("invalid_client", await ReadErrorAsync(response));
+    }
+
+    [TestMethod]
+    public async Task TheLocalProviderRefusesARedirectUriOtherThanTheAuthorizedOne()
+    {
+        await using var provider = new LocalOidcFactory();
+        using var client = provider.CreateProviderClient();
+        var (verifier, challenge) = NewPkcePair();
+        var code = await AuthorizeAsync(client, "viewer", challenge);
+
+        using var response = await RedeemAsync(client, code, verifier, new Dictionary<string, string?> { ["redirect_uri"] = "https://localhost/other" });
+
+        Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.AreEqual("invalid_grant", await ReadErrorAsync(response));
+    }
+
+    [TestMethod]
+    public async Task ThePickerPageEncodesTheValuesOfTheRequest()
+    {
+        const string hostileState = "\"><script>alert(1)</script><input name=\"user\" value=\"admin";
+        await using var provider = new LocalOidcFactory();
+        using var client = provider.CreateProviderClient();
+
+        var page = await client.GetStringAsync(AuthorizeUri(RedirectUri, challenge: null, state: hostileState), TestContext.CancellationToken);
+        var (_, fields) = ReadForm(page);
+
+        Assert.DoesNotContain("<script>", page);
+        Assert.AreEqual(hostileState, fields["state"]);
+        Assert.IsFalse(fields.ContainsKey("user"), "The state value added a field to the picker form.");
+    }
+
+    [TestMethod]
     [DataRow("https://sign-in.example.invalid/signin-oidc")]
     [DataRow("https://10.0.0.5/signin-oidc")]
     [DataRow("/signin-oidc")]
@@ -117,7 +182,7 @@ public sealed partial class LocalOidcSignInTests
 
         using var challenge = await client.GetAsync(new Uri("/inventory", UriKind.Relative), cancellationToken);
         Assert.AreEqual(HttpStatusCode.Redirect, challenge.StatusCode);
-        Assert.StartsWith(LocalOidcFactory.TenantRoot + "/oauth2/v2.0/authorize?", challenge.Headers.Location!.AbsoluteUri);
+        Assert.StartsWith(provider.TenantRoot + "/oauth2/v2.0/authorize?", challenge.Headers.Location!.AbsoluteUri);
 
         var picker = await providerClient.GetStringAsync(challenge.Headers.Location, cancellationToken);
         var (pickerAction, pickerFields) = ReadForm(picker);
@@ -146,9 +211,9 @@ public sealed partial class LocalOidcSignInTests
         return callbackFields["code"];
     }
 
-    private async Task<HttpResponseMessage> RedeemAsync(HttpClient client, string code, string verifier)
+    private async Task<HttpResponseMessage> RedeemAsync(HttpClient client, string code, string verifier, IReadOnlyDictionary<string, string?>? changes = null)
     {
-        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        var fields = new Dictionary<string, string>
         {
             ["grant_type"] = "authorization_code",
             ["client_id"] = WebHostFactory.ClientId,
@@ -156,8 +221,21 @@ public sealed partial class LocalOidcSignInTests
             ["code"] = code,
             ["redirect_uri"] = RedirectUri,
             ["code_verifier"] = verifier,
-        });
-        return await client.PostAsync(new Uri(LocalOidcFactory.TenantRoot + "/oauth2/v2.0/token"), form, TestContext.CancellationToken);
+        };
+        foreach (var (name, value) in changes ?? new Dictionary<string, string?>())
+        {
+            if (value is null)
+            {
+                fields.Remove(name);
+            }
+            else
+            {
+                fields[name] = value;
+            }
+        }
+
+        using var form = new FormUrlEncodedContent(fields);
+        return await client.PostAsync(new Uri(LocalOidcFactory.TenantPath + "/oauth2/v2.0/token", UriKind.Relative), form, TestContext.CancellationToken);
     }
 
     private async Task<string?> ReadErrorAsync(HttpResponseMessage response)
@@ -166,7 +244,7 @@ public sealed partial class LocalOidcSignInTests
         return json.RootElement.GetProperty("error").GetString();
     }
 
-    private static Uri AuthorizeUri(string redirectUri, string? challenge)
+    private static Uri AuthorizeUri(string redirectUri, string? challenge, string state = "state-1")
     {
         var parameters = new Dictionary<string, string?>
         {
@@ -175,7 +253,7 @@ public sealed partial class LocalOidcSignInTests
             ["response_mode"] = "form_post",
             ["redirect_uri"] = redirectUri,
             ["scope"] = "openid profile",
-            ["state"] = "state-1",
+            ["state"] = state,
             ["nonce"] = "nonce-1",
         };
         if (challenge is not null)
@@ -184,7 +262,7 @@ public sealed partial class LocalOidcSignInTests
             parameters["code_challenge_method"] = "S256";
         }
 
-        return new Uri(QueryHelpers.AddQueryString(LocalOidcFactory.TenantRoot + "/oauth2/v2.0/authorize", parameters));
+        return new Uri(QueryHelpers.AddQueryString(LocalOidcFactory.TenantPath + "/oauth2/v2.0/authorize", parameters), UriKind.Relative);
     }
 
     private static (string Verifier, string Challenge) NewPkcePair()

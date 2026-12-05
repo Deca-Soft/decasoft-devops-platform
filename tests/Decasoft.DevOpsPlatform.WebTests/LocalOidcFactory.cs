@@ -2,22 +2,28 @@ using System.Collections.Concurrent;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Identity.Client;
 using Microsoft.Identity.Web;
 
 namespace Decasoft.DevOpsPlatform.WebTests;
 
-// The real tools/LocalOidc provider, in memory. A web host given it as its sign-in authority reaches it through
-// the handler below in place of the network.
-internal sealed class LocalOidcFactory(string environment = "Development")
+internal sealed class LocalOidcFactory(string environment = "Development", TimeProvider? timeProvider = null)
     : WebApplicationFactory<Tools.LocalOidc.Program>, ISignInAuthority
 {
-    public const string Root = "https://localhost:7190/";
-    public const string TenantRoot = Root + WebHostFactory.TenantId;
-    public const string Authority = TenantRoot + "/v2.0";
-
+    public const string TenantPath = "/" + WebHostFactory.TenantId;
     private const string HttpClientName = "local-oidc";
+
+    private static int s_nextPort = 7190;
+
+    // A port of its own per provider: IdentityModel caches each authority's issuer validator, with its HTTP client, process-wide.
+    public string Root { get; } = $"https://localhost:{Interlocked.Increment(ref s_nextPort)}/";
+
+    public string TenantRoot => Root.TrimEnd('/') + TenantPath;
+
+    public string Authority => TenantRoot + "/v2.0";
 
     /// <summary>Calls the web host tried to make to any host but the provider; they fail instead of leaving the machine.</summary>
     public ConcurrentQueue<Uri?> RefusedCalls { get; } = new();
@@ -53,15 +59,23 @@ internal sealed class LocalOidcFactory(string environment = "Development")
         builder.UseEnvironment(environment);
         builder.UseSetting("LocalOidc:TenantId", WebHostFactory.TenantId);
         builder.UseSetting("LocalOidc:ClientId", WebHostFactory.ClientId);
+        if (timeProvider is not null)
+        {
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<TimeProvider>();
+                services.AddSingleton(timeProvider);
+            });
+        }
     }
 
-    private ProviderOnlyHandler CreateHandler() => new(RefusedCalls) { InnerHandler = Server.CreateHandler() };
+    private ProviderOnlyHandler CreateHandler() => new(new Uri(Root), RefusedCalls) { InnerHandler = Server.CreateHandler() };
 
-    private sealed class ProviderOnlyHandler(ConcurrentQueue<Uri?> refusedCalls) : DelegatingHandler
+    private sealed class ProviderOnlyHandler(Uri root, ConcurrentQueue<Uri?> refusedCalls) : DelegatingHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            if (request.RequestUri?.Authority == new Uri(Root).Authority)
+            if (request.RequestUri?.Authority == root.Authority)
             {
                 return base.SendAsync(request, cancellationToken);
             }

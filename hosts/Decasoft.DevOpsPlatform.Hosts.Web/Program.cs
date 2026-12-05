@@ -66,6 +66,8 @@ builder.Services.AddAuthentication(OpenIdConnectDefaults.AuthenticationScheme)
     // flow, redeemed by MSAL with the configured client credential. No downstream API is called.
     .EnableTokenAcquisitionToCallDownstreamApi()
     .AddInMemoryTokenCaches();
+// Singleton: stateless, like the validators the options system registers itself.
+builder.Services.AddSingleton<IValidateOptions<OpenIdConnectOptions>, OpenIdConnectOptionsValidator>();
 // Mapping would rename the token's "roles" claim to the ClaimTypes.Role URI, which RoleClaimType "roles" never matches.
 // Microsoft.Identity.Web builds its own token handler from these options, not from OpenIdConnectOptions.
 builder.Services.Configure<MicrosoftIdentityOptions>(OpenIdConnectDefaults.AuthenticationScheme, options =>
@@ -102,6 +104,10 @@ builder.Services.AddScoped<AuthenticationStateProvider, SessionAuthenticationSta
 var app = builder.Build();
 
 await TestAuthenticationGuard.ThrowIfTestSchemeOutsideTestingAsync(app.Services, app.Environment);
+// Entra settings first, here rather than ValidateOnStart: with them invalid, building the handler options throws inside
+// Microsoft.Identity.Web, and that exception would hide the validator's message.
+_ = app.Services.GetRequiredService<IOptions<EntraSignInOptions>>().Value;
+_ = app.Services.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>().Get(OpenIdConnectDefaults.AuthenticationScheme);
 
 app.MapDefaultEndpoints();
 

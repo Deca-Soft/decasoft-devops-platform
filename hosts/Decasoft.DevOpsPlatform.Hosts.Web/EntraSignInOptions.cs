@@ -1,4 +1,4 @@
-using System.Net;
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.Options;
 
 namespace Decasoft.DevOpsPlatform.Hosts.Web;
@@ -25,8 +25,6 @@ internal sealed class EntraClientCredentialOptions
 
 internal sealed class EntraSignInOptionsValidator(IHostEnvironment environment) : IValidateOptions<EntraSignInOptions>
 {
-    private const string MicrosoftInstance = "https://login.microsoftonline.com/";
-
     public ValidateOptionsResult Validate(string? name, EntraSignInOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -37,14 +35,23 @@ internal sealed class EntraSignInOptionsValidator(IHostEnvironment environment) 
         {
             ValidateInstanceAndTenant(options, failures);
         }
+        else if (!environment.IsDevelopment())
+        {
+            // Only Instance and TenantId have been proven against Entra ID; Authority exists for tools/LocalOidc.
+            failures.Add("AzureAd:Authority is only for a local development provider; outside Development set AzureAd:Instance and AzureAd:TenantId.");
+        }
         else if (!string.IsNullOrEmpty(options.Instance) || !string.IsNullOrEmpty(options.TenantId))
         {
             // Microsoft.Identity.Web would send the sign-in to Authority and redeem the code at Instance and TenantId.
             failures.Add("AzureAd:Authority replaces AzureAd:Instance and AzureAd:TenantId: set Authority alone, or Instance and TenantId.");
         }
-        else
+        else if (!TryReadAuthority(options.Authority, out var authority))
         {
-            ValidateAuthority(options.Authority, failures);
+            failures.Add("AzureAd:Authority must be exactly https://<host>/<tenant GUID>/v2.0; 'common', 'organizations' and 'consumers' would admit other tenants.");
+        }
+        else if (!SignInHosts.IsAllowed(authority, environment))
+        {
+            failures.Add($"AzureAd:Authority must be on {SignInHosts.MicrosoftInstance}, https://localhost or https://127.0.0.1.");
         }
 
         if (!IsNonEmptyGuid(options.ClientId))
@@ -66,9 +73,9 @@ internal sealed class EntraSignInOptionsValidator(IHostEnvironment environment) 
         {
             failures.Add("AzureAd:Instance must be an absolute https URL.");
         }
-        else if (!string.Equals(instance.AbsoluteUri, MicrosoftInstance, StringComparison.OrdinalIgnoreCase))
+        else if (!string.Equals(options.Instance.TrimEnd('/') + "/", SignInHosts.MicrosoftInstance, StringComparison.OrdinalIgnoreCase))
         {
-            failures.Add($"AzureAd:Instance must be {MicrosoftInstance}; a local development provider goes in AzureAd:Authority.");
+            failures.Add($"AzureAd:Instance must be {SignInHosts.MicrosoftInstance}; a local development provider goes in AzureAd:Authority.");
         }
 
         if (!IsNonEmptyGuid(options.TenantId))
@@ -77,27 +84,31 @@ internal sealed class EntraSignInOptionsValidator(IHostEnvironment environment) 
         }
     }
 
-    private void ValidateAuthority(string authority, List<string> failures)
+    // The raw text must already be the canonical form: Microsoft.Identity.Web uses the string, not the parsed URI.
+    private static bool TryReadAuthority(string text, [NotNullWhen(true)] out Uri? authority)
     {
-        var segments = Uri.TryCreate(authority, UriKind.Absolute, out var uri) ? uri.AbsolutePath.Trim('/').Split('/') : [];
-        if (uri is null || uri.Scheme != Uri.UriSchemeHttps || uri.Query.Length > 0 || uri.Fragment.Length > 0
-            || segments.Length != 2 || !IsNonEmptyGuid(segments[0]) || segments[1] != "v2.0")
+        authority = null;
+        if (!Uri.TryCreate(text, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
         {
-            failures.Add("AzureAd:Authority must be https://<host>/<tenant GUID>/v2.0; 'common', 'organizations' and 'consumers' would admit other tenants.");
+            return false;
         }
-        else if (!IsMicrosoft(uri) && !(environment.IsDevelopment() && IsLoopback(uri)))
+
+        var segments = uri.AbsolutePath.Split('/');
+        if (segments.Length < 3 || !Guid.TryParseExact(segments[1], "D", out var tenant) || tenant == Guid.Empty)
         {
-            failures.Add(environment.IsDevelopment()
-                ? $"AzureAd:Authority must be on {MicrosoftInstance}, or in Development on https://localhost or https://127.0.0.1."
-                : $"AzureAd:Authority must be on {MicrosoftInstance} outside Development.");
+            return false;
         }
+
+        var canonical = $"{uri.GetLeftPart(UriPartial.Authority)}/{segments[1]}/v2.0";
+        if (!string.Equals(text, canonical, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(text, canonical + "/", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        authority = uri;
+        return true;
     }
-
-    private static bool IsMicrosoft(Uri uri) =>
-        string.Equals(uri.GetLeftPart(UriPartial.Authority) + "/", MicrosoftInstance, StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsLoopback(Uri uri) =>
-        uri.Host == "localhost" || (IPAddress.TryParse(uri.Host, out var address) && address.Equals(IPAddress.Loopback));
 
     private static bool IsNonEmptyGuid(string? value) =>
         Guid.TryParse(value, out var guid) && guid != Guid.Empty;

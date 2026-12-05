@@ -15,9 +15,10 @@ public sealed class Program
         }
 
         var settings = LocalOidcSettings.Read(builder.Configuration);
+        // Singletons: settings and clock are stateless; the signing key and the issued codes must outlive each request,
+        // so a code issued by /authorize can be redeemed at /token. A restart forgets both.
         builder.Services.AddSingleton(settings);
         builder.Services.AddSingleton(TimeProvider.System);
-        // Singletons: the key and the issued codes live as long as the provider; a restart forgets both.
         builder.Services.AddSingleton<TokenSigner>();
         builder.Services.AddSingleton<AuthorizationCodes>();
 

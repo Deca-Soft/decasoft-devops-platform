@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
 namespace Decasoft.DevOpsPlatform.ArchitectureTests;
@@ -85,6 +86,32 @@ public sealed class LayerReferenceTests
                 Assert.IsTrue(
                     productionRoots.Any(productionRoot => reference.StartsWith(productionRoot, StringComparison.OrdinalIgnoreCase)),
                     $"{Path.GetFileName(project)} references {Path.GetFileName(reference)} outside src/ and hosts/: tools and tests never ship with the app.");
+            }
+
+            var elements = XDocument.Load(project).Descendants()
+                .Where(element => element.Name.LocalName is "ProjectReference" or "PackageReference" or "Reference")
+                .ToArray();
+            var names = elements
+                .Select(element => ((string?)element.Attribute("Include") ?? string.Empty).Split(',')[0].Replace('\\', '/').Trim())
+                .Select(include => include[(include.LastIndexOf('/') + 1)..])
+                .Select(name => Regex.Replace(name, @"\.(csproj|dll)$", string.Empty, RegexOptions.IgnoreCase));
+            var hintPaths = elements
+                .SelectMany(element => element.Elements().Where(child => child.Name.LocalName == "HintPath"))
+                .Select(hint => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(project)!, hint.Value.Replace('\\', Path.DirectorySeparatorChar))));
+            foreach (var name in names)
+            {
+                Assert.IsFalse(
+                    name.StartsWith(Prefix + "Tools.", StringComparison.OrdinalIgnoreCase)
+                        || name.Contains("Tests", StringComparison.OrdinalIgnoreCase)
+                        || name.EndsWith(".TestAuth", StringComparison.OrdinalIgnoreCase),
+                    $"{Path.GetFileName(project)} references {name}: tools and tests never ship with the app.");
+            }
+
+            foreach (var hintPath in hintPaths)
+            {
+                Assert.IsTrue(
+                    productionRoots.Any(productionRoot => hintPath.StartsWith(productionRoot, StringComparison.OrdinalIgnoreCase)),
+                    $"{Path.GetFileName(project)} references {hintPath} outside src/ and hosts/: tools and tests never ship with the app.");
             }
         }
     }

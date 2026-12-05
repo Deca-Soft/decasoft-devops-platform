@@ -7,8 +7,13 @@ code redemption, the session cookie and the platform's user registration), witho
 It signs anyone in as anyone, so it is fenced in on both sides:
 
 - the provider refuses to start outside the `Development` environment;
-- the web host accepts a sign-in authority other than `https://login.microsoftonline.com/` only in
-  `Development`, and only on `https://localhost` or `https://127.0.0.1` (`EntraSignInOptionsValidator`);
+- the web host takes `AzureAd:Authority` only in `Development`; everywhere else it requires `Instance` =
+  `https://login.microsoftonline.com/` and a tenant GUID (`EntraSignInOptionsValidator`);
+- at start, the web host also checks the OpenID Connect handler's final options, whatever set them: the
+  authority on `login.microsoftonline.com` (or, in Development, `https://localhost` or `https://127.0.0.1`),
+  metadata only from that authority's own discovery document, over https, any `Configuration` endpoint on an
+  allowed host, signed tokens, issuer, audience, lifetime, nonce and state checks
+  on, and the auth code flow (`OpenIdConnectOptionsValidator`);
 - no production project references this one (architecture test), and it is never published (`IsPublishable`).
 
 ## Test users
@@ -67,7 +72,7 @@ come back signed in. To switch user, sign out in the app and sign in again.
 
 ## Why `Authority`, and why alone
 
-The web host takes either `Instance` and `TenantId` (the committed settings, Microsoft only) or
+In Development the web host takes either `Instance` and `TenantId` (the committed settings, Microsoft only) or
 `Authority` alone, and refuses both together (`EntraSignInOptionsValidator`). Read from
 Microsoft.Identity.Web 4.18:
 
@@ -81,10 +86,11 @@ Microsoft.Identity.Web 4.18:
   uses it while MSAL uses `Instance` and `TenantId`: the sign-in and the code redemption could go to two
   different places.
 
-`Authority` must be `https://<host>/<tenant GUID>/v2.0`; outside Development the host must be
-`login.microsoftonline.com`, and in Development it may also be `localhost` or `127.0.0.1`. Microsoft.Identity.Web
-still logs one warning at the first sign-in ("Authority ... is being ignored because Instance ... is
-already configured"): it fills `Instance` from `Authority` itself, and the warning has no effect.
+`Authority` must be exactly `https://<host>/<tenant GUID>/v2.0` (one trailing slash allowed), on
+`localhost` or `127.0.0.1` (or `login.microsoftonline.com`), and only in Development: outside it, only
+`Instance` and `TenantId` have been proven against Entra ID. Microsoft.Identity.Web still logs one warning
+at the first sign-in ("Authority ... is being ignored because Instance ... is already configured"): it fills
+`Instance` from `Authority` itself, and the warning has no effect.
 
 The issuer check stays Microsoft.Identity.Web's own (`AadIssuerValidator`): it reads the issuer from the
 provider's v2 metadata and requires the token's `tid` in it.
