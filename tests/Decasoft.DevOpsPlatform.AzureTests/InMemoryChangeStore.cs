@@ -15,6 +15,13 @@ internal sealed class InMemoryChangeStore : IResourceChangeRecordRepository, IUn
 
     public void Add(ResourceChangeRecord record) => _pending.Add(record);
 
+    public async Task ExecuteInTransactionAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        await operation(cancellationToken);
+        await SaveAsync(cancellationToken);
+    }
+
     public Task SaveAsync(CancellationToken cancellationToken)
     {
         Saved.AddRange(_pending);

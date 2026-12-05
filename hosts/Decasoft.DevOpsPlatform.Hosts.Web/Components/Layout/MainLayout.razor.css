@@ -1,3 +1,33 @@
+.top-nav {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 16px;
+    padding: 10px 16px;
+    border-bottom: 1px solid #e3e6ec;
+    font-family: system-ui, sans-serif;
+}
+
+.top-nav .brand {
+    font-weight: 600;
+    margin-right: 8px;
+}
+
+.top-nav ::deep a {
+    color: #1f5fbf;
+    text-decoration: none;
+}
+
+.top-nav ::deep a.active {
+    font-weight: 600;
+    text-decoration: underline;
+}
+
+.page {
+    padding: 16px;
+    font-family: system-ui, sans-serif;
+}
+
 #blazor-error-ui {
     color-scheme: light only;
     background: lightyellow;

@@ -7,4 +7,10 @@ namespace Decasoft.DevOpsPlatform.Domain.Abstractions;
 public interface IUnitOfWork
 {
     Task SaveAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// After a transient failure the whole operation runs again from an empty change tracker: it must load what it
+    /// changes inside the operation and be safe to repeat.
+    /// </summary>
+    Task ExecuteInTransactionAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken);
 }

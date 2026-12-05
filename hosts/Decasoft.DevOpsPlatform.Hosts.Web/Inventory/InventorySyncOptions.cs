@@ -1,0 +1,52 @@
+using Decasoft.DevOpsPlatform.Application.Azure;
+using Decasoft.DevOpsPlatform.Domain.Common;
+using Microsoft.Extensions.Options;
+
+namespace Decasoft.DevOpsPlatform.Hosts.Web.Inventory;
+
+internal sealed class InventorySyncOptions
+{
+    public const string SectionName = "Inventory";
+
+    // Empty means the job stays idle and the page says so.
+    public IList<InventoryScopeOptions> ResourceGroups { get; } = [];
+
+    // Each scan costs Resource Graph quota, hence the 15-minute minimum.
+    public TimeSpan Interval { get; set; } = TimeSpan.FromHours(6);
+
+    public bool ScanOnStart { get; set; } = true;
+
+    public IReadOnlyList<ResourceGroupScope> ToScopes() =>
+        [.. ResourceGroups.Select(r => ResourceGroupScope.Create(r.SubscriptionId, r.ResourceGroup ?? string.Empty))];
+}
+
+internal sealed class InventoryScopeOptions
+{
+    public Guid SubscriptionId { get; set; }
+
+    public string? ResourceGroup { get; set; }
+}
+
+internal sealed class InventorySyncOptionsValidator : IValidateOptions<InventorySyncOptions>
+{
+    public ValidateOptionsResult Validate(string? name, InventorySyncOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        if (options.Interval < TimeSpan.FromMinutes(15))
+        {
+            return ValidateOptionsResult.Fail("Inventory:Interval must be at least 15 minutes.");
+        }
+
+        try
+        {
+            _ = options.ToScopes();
+        }
+        catch (DomainException)
+        {
+            return ValidateOptionsResult.Fail("Inventory:ResourceGroups has an entry without a valid subscription ID or resource group name.");
+        }
+
+        return ValidateOptionsResult.Success;
+    }
+}

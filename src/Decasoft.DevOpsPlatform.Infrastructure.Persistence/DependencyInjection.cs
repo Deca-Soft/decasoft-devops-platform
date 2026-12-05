@@ -1,5 +1,6 @@
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Changes;
+using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -21,6 +22,8 @@ public static class DependencyInjection
 
         services.AddScoped<IUnitOfWork, EfUnitOfWork>();
         services.AddScoped<IResourceChangeRecordRepository, Changes.ResourceChangeRecordRepository>();
+        services.AddScoped<IInventoryItemRepository, Inventory.InventoryItemRepository>();
+        services.AddScoped<IInventoryScanRepository, Inventory.InventoryScanRepository>();
         return services;
     }
 }
