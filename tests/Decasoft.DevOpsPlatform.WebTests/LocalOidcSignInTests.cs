@@ -53,6 +53,36 @@ public sealed partial class LocalOidcSignInTests
         Assert.AreEqual("Local Roleless", session.Identity!.Name);
     }
 
+    // Longer than the standard resilience handler's 10 s attempt timeout: a retry there would redeem the code a second time.
+    [TestMethod]
+    public async Task ASlowTokenResponseIsWaitedForAndTheCodeIsRedeemedOnce()
+    {
+        await using var provider = new LocalOidcFactory { TokenResponseDelay = TimeSpan.FromSeconds(12) };
+        await using var factory = new WebHostFactory("Development", signInAuthority: provider);
+        using var client = factory.CreateHttpsClient();
+
+        using var callback = await PostSignInCallbackAsync(client, provider, "viewer");
+
+        Assert.HasCount(1, provider.TokenRequests);
+        Assert.AreEqual(HttpStatusCode.Redirect, callback.StatusCode, await callback.Content.ReadAsStringAsync(TestContext.CancellationToken));
+        Assert.AreEqual("/inventory", callback.Headers.Location!.OriginalString);
+    }
+
+    [TestMethod]
+    public async Task AnUnavailableTokenEndpointIsCalledAtMostTwiceBySignIn()
+    {
+        await using var provider = new LocalOidcFactory { TokenEndpointUnavailable = true };
+        await using var factory = new WebHostFactory("Development", signInAuthority: provider);
+        using var client = factory.CreateHttpsClient();
+
+        using var callback = await PostSignInCallbackAsync(client, provider, "viewer");
+
+        Assert.AreNotEqual(HttpStatusCode.Redirect, callback.StatusCode);
+        Assert.Contains(HttpMethod.Post, provider.TokenRequests, "The code redemption never reached the token endpoint, so the count below proves nothing.");
+        Assert.IsLessThanOrEqualTo(2, provider.TokenRequests.Count, "MSAL retries a 5xx once; any further request is another layer retrying.");
+        Assert.IsEmpty(provider.RefusedCalls, "The sign-in called a host other than the local provider: " + string.Join(", ", provider.RefusedCalls));
+    }
+
     [TestMethod]
     public async Task TheLocalProviderRedeemsACodeOnlyOnce()
     {
@@ -177,6 +207,15 @@ public sealed partial class LocalOidcSignInTests
     /// <summary>What a browser does: follow the challenge, pick the user, post the form_post page back to the app.</summary>
     private async Task SignInAsync(HttpClient client, LocalOidcFactory provider, string user)
     {
+        using var callback = await PostSignInCallbackAsync(client, provider, user);
+
+        Assert.AreEqual(HttpStatusCode.Redirect, callback.StatusCode, await callback.Content.ReadAsStringAsync(TestContext.CancellationToken));
+        Assert.AreEqual("/inventory", callback.Headers.Location!.OriginalString);
+        Assert.IsEmpty(provider.RefusedCalls, "The sign-in called a host other than the local provider: " + string.Join(", ", provider.RefusedCalls));
+    }
+
+    private async Task<HttpResponseMessage> PostSignInCallbackAsync(HttpClient client, LocalOidcFactory provider, string user)
+    {
         var cancellationToken = TestContext.CancellationToken;
         using var providerClient = provider.CreateProviderClient();
 
@@ -194,10 +233,7 @@ public sealed partial class LocalOidcSignInTests
 
         var (callbackAction, callbackFields) = ReadForm(formPost);
         using var callbackForm = new FormUrlEncodedContent(callbackFields);
-        using var callback = await client.PostAsync(new Uri(callbackAction), callbackForm, cancellationToken);
-        Assert.AreEqual(HttpStatusCode.Redirect, callback.StatusCode, await callback.Content.ReadAsStringAsync(cancellationToken));
-        Assert.AreEqual("/inventory", callback.Headers.Location!.OriginalString);
-        Assert.IsEmpty(provider.RefusedCalls, "The sign-in called a host other than the local provider: " + string.Join(", ", provider.RefusedCalls));
+        return await client.PostAsync(new Uri(callbackAction), callbackForm, cancellationToken);
     }
 
     private async Task<string> AuthorizeAsync(HttpClient client, string user, string challenge)

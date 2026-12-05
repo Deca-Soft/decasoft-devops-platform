@@ -1,11 +1,11 @@
 using System.Collections.Concurrent;
+using System.Net;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Identity.Client;
 using Microsoft.Identity.Web;
 
 namespace Decasoft.DevOpsPlatform.WebTests;
@@ -44,14 +44,22 @@ internal sealed class LocalOidcFactory(string environment = "Development", TimeP
         azureAd["AzureAd:ClientCredentials:0:ClientSecret"] = "local-oidc";
     }
 
-    // The three clients that reach the authority in a sign-in: metadata and keys, the issuer check, MSAL's code redemption.
+    public ConcurrentQueue<HttpMethod> TokenRequests { get; } = new();
+
+    /// <summary>Held after the provider answered the token request, so the code is already redeemed when the answer arrives.</summary>
+    public TimeSpan TokenResponseDelay { get; init; }
+
+    public bool TokenEndpointUnavailable { get; init; }
+
+    // Only the network under the factory clients is replaced: MSAL keeps the IMsalHttpClientFactory the web host registers,
+    // with whatever handlers the host puts on top of it.
     public void ConfigureServices(IServiceCollection services)
     {
         services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, options =>
             options.BackchannelHttpHandler = CreateHandler());
+        // Without a name the issuer check uses IdentityModel's own HttpClient instead of the factory.
         services.Configure<AadIssuerValidatorOptions>(options => options.HttpClientName = HttpClientName);
-        services.AddHttpClient(HttpClientName).ConfigurePrimaryHttpMessageHandler(CreateHandler);
-        services.AddSingleton<IMsalHttpClientFactory>(new MsalHttpClientFactory(new HttpClient(CreateHandler())));
+        services.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(CreateHandler));
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -69,24 +77,41 @@ internal sealed class LocalOidcFactory(string environment = "Development", TimeP
         }
     }
 
-    private ProviderOnlyHandler CreateHandler() => new(new Uri(Root), RefusedCalls) { InnerHandler = Server.CreateHandler() };
+    private ProviderOnlyHandler CreateHandler() => new(this) { InnerHandler = Server.CreateHandler() };
 
-    private sealed class ProviderOnlyHandler(Uri root, ConcurrentQueue<Uri?> refusedCalls) : DelegatingHandler
+    private sealed class ProviderOnlyHandler(LocalOidcFactory provider) : DelegatingHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            if (request.RequestUri?.Authority == root.Authority)
+            if (request.RequestUri?.Authority != new Uri(provider.Root).Authority)
             {
-                return base.SendAsync(request, cancellationToken);
+                provider.RefusedCalls.Enqueue(request.RequestUri);
+                throw new HttpRequestException($"The web host called {request.RequestUri} instead of the local provider.");
             }
 
-            refusedCalls.Enqueue(request.RequestUri);
-            throw new HttpRequestException($"The web host called {request.RequestUri} instead of the local provider.");
-        }
-    }
+            if (request.RequestUri.AbsolutePath != TenantPath + "/oauth2/v2.0/token")
+            {
+                return await base.SendAsync(request, cancellationToken);
+            }
 
-    private sealed class MsalHttpClientFactory(HttpClient client) : IMsalHttpClientFactory
-    {
-        public HttpClient GetHttpClient() => client;
+            provider.TokenRequests.Enqueue(request.Method);
+            if (provider.TokenEndpointUnavailable)
+            {
+                return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { RequestMessage = request };
+            }
+
+            var response = await base.SendAsync(request, cancellationToken);
+            try
+            {
+                await Task.Delay(provider.TokenResponseDelay, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                response.Dispose();
+                throw;
+            }
+
+            return response;
+        }
     }
 }
