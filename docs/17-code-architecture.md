@@ -146,7 +146,7 @@ public sealed class ChangeRequestService(IChangeRequestRepository requests, IUni
 | --- | --- | --- |
 | Unit | Domain rules, services with fakes, mappers, authorizer | **MSTest** on Microsoft.Testing.Platform, its own assertions, hand-written fakes (no mocking library) |
 | Integration | Repositories and projections against real SQL, EF translation, migrations | real SQL in a container |
-| Architecture | The rules in "Enforced by architecture tests" | MSTest reading the .csproj files and sources (no third-party library) |
+| Architecture | The rules in "Enforced by architecture tests" | MSTest reading the .csproj files and sources, and reflecting over the built assemblies (no third-party library) |
 | End-to-end | Full flows in the browser | **Playwright** |
 | Agent-driven browser tests | Part of the testing set from the start, **local only** (skipped in CI): browser checks driven by Claude through the **Claude in Chrome** extension (not the Chrome DevTools MCP) | Claude in Chrome |
 | Azure | Probes and adapters against the test environment, only when an environment variable is set | [16](16-verification-sprint.md) |
@@ -291,4 +291,4 @@ Clean Architecture with SOLID; repositories never know DTOs or ViewModels; `AsNo
 
 ## Enforced by architecture tests
 
-Project references as in the table; no `*Dto` or ViewModel type in Persistence; no reference to `Microsoft.EntityFrameworkCore.Proxies`; no `Include` outside `GetForUpdate*` methods; the agent host has no write ports; no Singleton depends on a Scoped service; every non-Scoped registration carries its reason; only the two operation runners use `IServiceScopeFactory`; pages and components never use `IBackgroundOperationRunner`.
+Project references as in the table; components take no constructor parameters and inject only the operation runner, `NavigationManager` and `ILogger<T>`; the `SignedIn` policy is used only by the layout; no `*Dto` or ViewModel type in Persistence; no reference to `Microsoft.EntityFrameworkCore.Proxies`; no `Include` outside `GetForUpdate*` methods; the agent host has no write ports; no Singleton depends on a Scoped service; every non-Scoped registration carries its reason; only the two operation runners use `IServiceScopeFactory`; pages and components never use `IBackgroundOperationRunner`.

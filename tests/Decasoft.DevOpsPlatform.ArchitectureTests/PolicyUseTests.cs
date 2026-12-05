@@ -50,6 +50,10 @@ public sealed partial class PolicyUseTests
             ("src/Decasoft.DevOpsPlatform.Web.UI/Pages/Alias.razor", "@using Policies = Decasoft.DevOpsPlatform.Web.UI.AuthorizationPolicies"),
             ("src/Decasoft.DevOpsPlatform.Web.UI/Pages/SingleQuoted.razor", "<AuthorizeView Policy='SignedIn'>"),
             ("src/Decasoft.DevOpsPlatform.Web.UI/Pages/Spaced.cs", "[Authorize(Policy = AuthorizationPolicies . SignedIn)]"),
+            ("src/Decasoft.DevOpsPlatform.Web.UI/Pages/SpacedAlias.cs", "using P = Decasoft.DevOpsPlatform.Web.UI . AuthorizationPolicies;"),
+            ("src/Decasoft.DevOpsPlatform.Web.UI/Pages/SpacedStatic.cs", "using static global :: Decasoft . DevOpsPlatform.Web.UI . AuthorizationPolicies;"),
+            ("hosts/Decasoft.DevOpsPlatform.Hosts.Web/Program.cs", "global using P = Decasoft.DevOpsPlatform.Web.UI.AuthorizationPolicies;"),
+            ("src/Decasoft.DevOpsPlatform.Web.UI/AuthorizationPolicies.cs", "global using static Decasoft.DevOpsPlatform.Web.UI.AuthorizationPolicies;"),
             ("hosts/Decasoft.DevOpsPlatform.Hosts.Web/Components/Layout/MainLayout.razor", """<AuthorizeView Policy="@AuthorizationPolicies.SignedIn">"""),
             ("hosts/Decasoft.DevOpsPlatform.Hosts.Web/SignedInUser.cs", "internal sealed class SignedInUser : ICurrentUser"),
         ];
@@ -67,6 +71,10 @@ public sealed partial class PolicyUseTests
             "src/Decasoft.DevOpsPlatform.Web.UI/Pages/Alias.razor",
             "src/Decasoft.DevOpsPlatform.Web.UI/Pages/SingleQuoted.razor",
             "src/Decasoft.DevOpsPlatform.Web.UI/Pages/Spaced.cs",
+            "src/Decasoft.DevOpsPlatform.Web.UI/Pages/SpacedAlias.cs",
+            "src/Decasoft.DevOpsPlatform.Web.UI/Pages/SpacedStatic.cs",
+            "hosts/Decasoft.DevOpsPlatform.Hosts.Web/Program.cs",
+            "src/Decasoft.DevOpsPlatform.Web.UI/AuthorizationPolicies.cs",
         ];
 
         var offenders = FilesUsingThePolicy(sources);
@@ -77,7 +85,8 @@ public sealed partial class PolicyUseTests
     private static IReadOnlyList<string> FilesUsingThePolicy(IEnumerable<(string RelativePath, string Source)> sources) =>
         [.. sources
             .Select(source => (Path: source.RelativePath.Replace('\\', '/'), source.Source))
-            .Where(source => UsesThePolicy(source.Source) && !AllowedFiles.Contains(source.Path, StringComparer.Ordinal))
+            .Where(source => GlobalImport().IsMatch(source.Source)
+                || (UsesThePolicy(source.Source) && !AllowedFiles.Contains(source.Path, StringComparer.Ordinal)))
             .Select(source => source.Path)];
 
     private static bool UsesThePolicy(string source) =>
@@ -95,6 +104,9 @@ public sealed partial class PolicyUseTests
     [GeneratedRegex(@"\bPolicy\s*=\s*SignedIn\b", RegexOptions.IgnoreCase)]
     private static partial Regex UnquotedPolicyValue();
 
-    [GeneratedRegex(@"\busing\s+(?:static\s+|\w+\s*=\s*)[\w.:]*\bAuthorizationPolicies\b")]
+    [GeneratedRegex(@"\busing\s+(?:static\s+|\w+\s*=\s*)(?:\w+\s*(?:\.|::)\s*)*AuthorizationPolicies\b")]
     private static partial Regex StaticImportOrAlias();
+
+    [GeneratedRegex(@"\bglobal\s+using\s+(?:static\s+|\w+\s*=\s*)(?:\w+\s*(?:\.|::)\s*)*AuthorizationPolicies\b")]
+    private static partial Regex GlobalImport();
 }
