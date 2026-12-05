@@ -18,6 +18,7 @@ docs/demo/*.mp4
 
 # Secrets and certificates never live in the repo
 *.pfx
+*.cer
 *.pem
 *.key
 *.clixml

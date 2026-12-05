@@ -10,6 +10,7 @@ namespace Decasoft.DevOpsPlatform.ArchitectureTests;
 public sealed class LayerReferenceTests
 {
     private const string Prefix = "Decasoft.DevOpsPlatform.";
+    private static readonly string[] ProductionFolders = ["src", "hosts"];
 
     [TestMethod]
     public void DomainReferencesNoOtherProject() =>
@@ -41,6 +42,26 @@ public sealed class LayerReferenceTests
             Assert.IsFalse(
                 packages.Contains("Microsoft.EntityFrameworkCore.Proxies"),
                 $"{Path.GetFileName(project)} references EF Core Proxies: lazy loading is not allowed (docs/17).");
+        }
+    }
+
+    [TestMethod]
+    public void NoProductionProjectReferencesATestAuthAssembly()
+    {
+        var productionProjects = ProductionFolders
+            .SelectMany(folder => Directory.EnumerateFiles(Path.Combine(RepositoryRoot(), folder), "*.csproj", SearchOption.AllDirectories))
+            .ToArray();
+        Assert.IsNotEmpty(productionProjects);
+
+        foreach (var project in productionProjects)
+        {
+            var references = XDocument.Load(project).Descendants()
+                .Where(element => element.Name.LocalName is "ProjectReference" or "PackageReference" or "Reference")
+                .Select(element => ((string?)element.Attribute("Include") ?? string.Empty).Split(',')[0].Replace('\\', '/').Trim())
+                .Select(include => include.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) ? include[..^".csproj".Length] : include);
+            Assert.IsFalse(
+                references.Any(name => name.EndsWith(".TestAuth", StringComparison.OrdinalIgnoreCase)),
+                $"{Path.GetFileName(project)} references a *.TestAuth assembly: the test sign-in handler stays in tests.");
         }
     }
 
