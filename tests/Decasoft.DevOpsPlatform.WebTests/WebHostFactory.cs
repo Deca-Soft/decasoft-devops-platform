@@ -13,7 +13,9 @@ namespace Decasoft.DevOpsPlatform.WebTests;
 internal sealed class WebHostFactory(
     string environment = WebHostFactory.TestingEnvironment,
     bool useTestAuthentication = false,
-    bool useCookieSignIn = false) : WebApplicationFactory<Program>
+    bool useCookieSignIn = false,
+    IReadOnlyList<string>? testRoles = null,
+    Action<IDictionary<string, string>>? editAzureAd = null) : WebApplicationFactory<Program>
 {
     public const string TestingEnvironment = "Testing";
     public const string TenantId = "11111111-2222-3333-4444-555555555555";
@@ -31,11 +33,23 @@ internal sealed class WebHostFactory(
         builder.UseEnvironment(environment);
         builder.UseStaticWebAssets();
         builder.UseSetting("ConnectionStrings:platformdb", "Server=unused.invalid;Database=unused;Integrated Security=true");
-        builder.UseSetting("AzureAd:Instance", LoginHost);
-        builder.UseSetting("AzureAd:TenantId", TenantId);
-        builder.UseSetting("AzureAd:ClientId", ClientId);
-        builder.UseSetting("AzureAd:CallbackPath", "/signin-oidc");
-        builder.UseSetting("AzureAd:SignedOutCallbackPath", "/signout-callback-oidc");
+
+        var azureAd = new Dictionary<string, string>
+        {
+            ["AzureAd:Instance"] = LoginHost,
+            ["AzureAd:TenantId"] = TenantId,
+            ["AzureAd:ClientId"] = ClientId,
+            ["AzureAd:CallbackPath"] = "/signin-oidc",
+            ["AzureAd:SignedOutCallbackPath"] = "/signout-callback-oidc",
+            ["AzureAd:ClientCredentials:0:SourceType"] = "StoreWithDistinguishedName",
+            ["AzureAd:ClientCredentials:0:CertificateStorePath"] = "CurrentUser/My",
+            ["AzureAd:ClientCredentials:0:CertificateDistinguishedName"] = "CN=DevopsApp-local-dev",
+        };
+        editAzureAd?.Invoke(azureAd);
+        foreach (var (key, value) in azureAd)
+        {
+            builder.UseSetting(key, value);
+        }
 
         builder.ConfigureTestServices(services =>
         {
@@ -44,7 +58,7 @@ internal sealed class WebHostFactory(
 
             if (useTestAuthentication)
             {
-                services.AddTestAuthentication();
+                services.AddTestAuthentication(testRoles);
             }
 
             if (useCookieSignIn)

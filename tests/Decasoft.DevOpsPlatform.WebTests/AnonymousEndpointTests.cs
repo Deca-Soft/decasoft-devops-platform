@@ -9,7 +9,7 @@ namespace Decasoft.DevOpsPlatform.WebTests;
 [TestClass]
 public sealed class AnonymousEndpointTests
 {
-    private static readonly string[] AnonymousPages = ["/Error", "/not-found", "/signed-out"];
+    private static readonly string[] AnonymousPages = ["/Error", "/access-denied", "/not-found", "/signed-out"];
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -36,6 +36,7 @@ public sealed class AnonymousEndpointTests
 
     [TestMethod]
     [DataRow("/Error")]
+    [DataRow("/access-denied")]
     [DataRow("/not-found")]
     [DataRow("/signed-out")]
     [DataRow("/app.css")]
@@ -54,7 +55,6 @@ public sealed class AnonymousEndpointTests
     [DataRow("GET", "/")]
     [DataRow("GET", "/inventory")]
     [DataRow("GET", "/does-not-exist")]
-    [DataRow("GET", "/health")]
     [DataRow("POST", "/_blazor/negotiate?negotiateVersion=1")]
     [DataRow("POST", "/authentication/sign-out")]
     public async Task AnyOtherEndpointRedirectsToSignInWithoutASession(string method, string path)
@@ -65,6 +65,25 @@ public sealed class AnonymousEndpointTests
 
         using var response = await client.SendAsync(request, TestContext.CancellationToken);
 
+        Assert.AreEqual(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.StartsWith(
+            WebHostFactory.LoginHost + WebHostFactory.TenantId + "/oauth2/v2.0/authorize?",
+            response.Headers.Location!.AbsoluteUri);
+    }
+
+    [TestMethod]
+    [DataRow("/health")]
+    [DataRow("/alive")]
+    public async Task HealthEndpointsMappedInDevelopmentRedirectToSignInWithoutASession(string path)
+    {
+        await using var factory = new WebHostFactory("Development");
+        using var client = factory.CreateHttpsClient();
+        var mapped = factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
+            .Any(endpoint => endpoint.RoutePattern.RawText == path);
+
+        using var response = await client.GetAsync(new Uri(path, UriKind.Relative), TestContext.CancellationToken);
+
+        Assert.IsTrue(mapped, $"{path} is not mapped in Development, so this test would prove nothing.");
         Assert.AreEqual(HttpStatusCode.Redirect, response.StatusCode);
         Assert.StartsWith(
             WebHostFactory.LoginHost + WebHostFactory.TenantId + "/oauth2/v2.0/authorize?",

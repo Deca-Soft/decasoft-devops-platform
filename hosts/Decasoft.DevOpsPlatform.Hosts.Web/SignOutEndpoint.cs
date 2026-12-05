@@ -13,7 +13,7 @@ internal static class SignOutEndpoint
     public static IEndpointConventionBuilder MapSignOut(this IEndpointRouteBuilder endpoints) =>
         endpoints.MapPost(Path, SignOutAsync);
 
-    // Validated here: the antiforgery middleware only records the result for endpoints that bind no form.
+    // Checked here: the antiforgery middleware validates only endpoints that bind a form, and this one binds none.
     private static async Task<IResult> SignOutAsync(HttpContext context, IAntiforgery antiforgery)
     {
         if (!await antiforgery.IsRequestValidAsync(context))

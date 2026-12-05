@@ -3,8 +3,8 @@ using Decasoft.DevOpsPlatform.Domain.Inventory;
 
 namespace Decasoft.DevOpsPlatform.Application.Inventory;
 
-// Until Entra sign-in exists every reader sees the whole inventory. Then the visible scopes are added to the
-// filter here, from ICurrentUser, never from the UI (docs/12 options A–D).
+// Every reader sees the whole inventory until the visible scopes come from ICurrentUser; they are then added
+// to the filter here, never from the UI (docs/12 options A–D).
 public sealed class InventoryQueries(IInventoryItemRepository items, IInventoryScanRepository scans)
 {
     public Task<IReadOnlyList<InventoryItemDto>> ListPageAsync(

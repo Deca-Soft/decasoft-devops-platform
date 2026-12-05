@@ -7,6 +7,7 @@ using Decasoft.DevOpsPlatform.Hosts.Web.Components;
 using Decasoft.DevOpsPlatform.Hosts.Web.Inventory;
 using Decasoft.DevOpsPlatform.Infrastructure.Azure;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Options;
@@ -46,8 +47,14 @@ builder.Services.AddSingleton<InventorySyncJob>();
 builder.Services.AddSingleton<IInventorySyncTrigger>(sp => sp.GetRequiredService<InventorySyncJob>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<InventorySyncJob>());
 
+builder.Services.AddOptions<EntraSignInOptions>()
+    .BindConfiguration(EntraSignInOptions.SectionName)
+    .ValidateOnStart();
+// Singleton: stateless, like the validators the options system registers itself.
+builder.Services.AddSingleton<IValidateOptions<EntraSignInOptions>, EntraSignInOptionsValidator>();
+
 builder.Services.AddAuthentication(OpenIdConnectDefaults.AuthenticationScheme)
-    .AddMicrosoftIdentityWebApp(builder.Configuration.GetSection("AzureAd"))
+    .AddMicrosoftIdentityWebApp(builder.Configuration.GetSection(EntraSignInOptions.SectionName))
     // Without this Microsoft.Identity.Web signs in with an implicit id_token; this switches to the auth code
     // flow, redeemed by MSAL with the configured client credential. No downstream API is called.
     .EnableTokenAcquisitionToCallDownstreamApi()
@@ -57,8 +64,11 @@ builder.Services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.Authentic
     options.TokenValidationParameters.RoleClaimType = "roles";
     options.TokenValidationParameters.NameClaimType = "name";
 });
+builder.Services.Configure<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme, options =>
+    options.AccessDeniedPath = "/access-denied");
+// Deny by default: a signed-in account without one of the app roles gets nothing, whatever Entra's assignment setting.
 builder.Services.AddAuthorization(options =>
-    options.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
+    options.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().RequireRole(AppRoles.All).Build());
 builder.Services.AddCascadingAuthenticationState();
 
 builder.Services.AddRazorComponents()

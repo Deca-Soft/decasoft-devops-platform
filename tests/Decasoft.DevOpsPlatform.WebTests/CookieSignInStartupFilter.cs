@@ -21,7 +21,7 @@ internal sealed class CookieSignInStartupFilter : IStartupFilter
             // Map moves the path into PathBase, which would scope the cookie to this path only.
             context.Request.PathBase = PathString.Empty;
             var identity = new ClaimsIdentity(
-                [new Claim("name", UserName), new Claim("oid", "00000000-0000-0000-0000-000000000002")],
+                [new Claim("name", UserName), new Claim("oid", "00000000-0000-0000-0000-000000000002"), new Claim("roles", "Requester")],
                 CookieAuthenticationDefaults.AuthenticationScheme,
                 nameType: "name",
                 roleType: "roles");
