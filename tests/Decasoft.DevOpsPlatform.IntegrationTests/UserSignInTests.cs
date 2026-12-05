@@ -1,13 +1,17 @@
 using System.Globalization;
+using System.Linq.Expressions;
 using System.Net;
 using Decasoft.DevOpsPlatform.Application;
 using Decasoft.DevOpsPlatform.Application.Users;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
+using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Users;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
+using Decasoft.DevOpsPlatform.Infrastructure.Persistence.Users;
 using Decasoft.DevOpsPlatform.WebTests;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Decasoft.DevOpsPlatform.IntegrationTests;
 
@@ -195,6 +199,70 @@ public sealed class UserSignInTests
     }
 
     [TestMethod]
+    [DataRow(2)]
+    [DataRow(3)]
+    [DataRow(5)]
+    public async Task SimultaneousSignOutsAllRevokeRedirectToEntraAndClearTheCookie(int browsers)
+    {
+        var connectionString = RequireDatabase();
+        var objectId = Guid.NewGuid();
+        using var entra = new LocalEntra { Roles = ["Requester"], ObjectId = objectId.ToString() };
+        var allLoaded = new SignOutsLoadTogether(browsers);
+        await using var factory = new WebHostFactory(localEntra: entra, sqlConnectionString: connectionString, configureServices: allLoaded.Replace);
+        var clients = Enumerable.Range(0, browsers).Select(_ => factory.CreateHttpsClient()).ToList();
+        var forms = new List<FormUrlEncodedContent>();
+        foreach (var client in clients)
+        {
+            await EntraSignIn.SignInThroughTheCallbackAsync(client, TestContext.CancellationToken);
+            forms.Add(await EntraSignIn.SignOutFormAsync(client, TestContext.CancellationToken));
+        }
+
+        var signOuts = await Task.WhenAll(clients.Select((client, i) => EntraSignIn.PostSignOutAsync(client, forms[i], TestContext.CancellationToken)));
+
+        foreach (var signOut in signOuts)
+        {
+            using (signOut)
+            {
+                Assert.AreEqual(HttpStatusCode.Redirect, signOut.StatusCode, await signOut.Content.ReadAsStringAsync(TestContext.CancellationToken));
+                Assert.StartsWith(WebHostFactory.LoginHost + WebHostFactory.TenantId + "/oauth2/v2.0/logout?", signOut.Headers.Location!.AbsoluteUri);
+                Assert.IsTrue(EntraSignIn.ClearsTheSessionCookie(signOut), "Sign-out did not clear the session cookie.");
+            }
+        }
+
+        Assert.AreEqual(browsers, await VersionAsync(objectId), "Every sign-out's revoke must have been saved, not only answered.");
+        clients.ForEach(client => client.Dispose());
+        forms.ForEach(form => form.Dispose());
+    }
+
+    [TestMethod]
+    public async Task SavingAUserChangedSinceItWasLoadedIsAConcurrencyConflictAndTheUnitOfWorkRecovers()
+    {
+        RequireDatabase();
+        var services = s_services!;
+        int userId;
+        await using (var registering = services.CreateAsyncScope())
+        {
+            userId = await registering.ServiceProvider.GetRequiredService<UserRegistration>().RegisterAsync(Guid.NewGuid(), TestContext.CancellationToken);
+        }
+
+        await using var stale = services.CreateAsyncScope();
+        var staleUser = await stale.ServiceProvider.GetRequiredService<IUserRepository>().GetForUpdateAsync(userId, TestContext.CancellationToken);
+        await using (var other = services.CreateAsyncScope())
+        {
+            await other.ServiceProvider.GetRequiredService<UserSessions>().RevokeAllAsync(userId, TestContext.CancellationToken);
+        }
+
+        staleUser!.RevokeSessions(DateTimeOffset.UtcNow);
+        var unitOfWork = stale.ServiceProvider.GetRequiredService<IUnitOfWork>();
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => unitOfWork.SaveAsync(TestContext.CancellationToken));
+
+        Assert.AreEqual(PersistenceErrorCodes.ConcurrencyConflict, error.Code);
+        Assert.AreEqual(DomainErrorKind.Conflict, error.Kind);
+        await unitOfWork.SaveAsync(TestContext.CancellationToken);
+    }
+
+    [TestMethod]
     public async Task ASignInWithoutAnAppRoleStoresNoRow()
     {
         var connectionString = RequireDatabase();
@@ -218,6 +286,15 @@ public sealed class UserSignInTests
         return [.. rows.Select(r => (r.Id, r.ObjectId))];
     }
 
+    private async Task<int> VersionAsync(Guid objectId)
+    {
+        await using var scope = s_services!.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<PlatformDbContext>().Set<User>()
+            .Where(u => u.ObjectId == objectId)
+            .Select(u => u.Version)
+            .SingleAsync(TestContext.CancellationToken);
+    }
+
     private static string RequireDatabase()
     {
         if (s_connectionString is null)
@@ -226,6 +303,51 @@ public sealed class UserSignInTests
         }
 
         return s_connectionString;
+    }
+
+    /// <summary>Holds each of the first <paramref name="count"/> loads for update until all of them have read the row.</summary>
+    private sealed class SignOutsLoadTogether(int count)
+    {
+        private readonly TaskCompletionSource _allLoaded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _loads;
+
+        public void Replace(IServiceCollection services)
+        {
+            services.RemoveAll<IUserRepository>();
+            services.AddScoped<UserRepository>();
+            services.AddScoped<IUserRepository>(sp => new Repository(sp.GetRequiredService<UserRepository>(), this));
+        }
+
+        private async Task<User?> ArriveAsync(User? user, CancellationToken cancellationToken)
+        {
+            var arrived = Interlocked.Increment(ref _loads);
+            if (arrived > count)
+            {
+                return user;
+            }
+
+            if (arrived == count)
+            {
+                _allLoaded.TrySetResult();
+            }
+
+            await _allLoaded.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+            return user;
+        }
+
+        private sealed class Repository(IUserRepository inner, SignOutsLoadTogether barrier) : IUserRepository
+        {
+            public Task<TResult?> FindByObjectIdAsync<TResult>(Guid objectId, Expression<Func<User, TResult>> selector, CancellationToken cancellationToken) =>
+                inner.FindByObjectIdAsync(objectId, selector, cancellationToken);
+
+            public Task<TResult?> FindByIdAsync<TResult>(int userId, Expression<Func<User, TResult>> selector, CancellationToken cancellationToken) =>
+                inner.FindByIdAsync(userId, selector, cancellationToken);
+
+            public async Task<User?> GetForUpdateAsync(int userId, CancellationToken cancellationToken) =>
+                await barrier.ArriveAsync(await inner.GetForUpdateAsync(userId, cancellationToken), cancellationToken);
+
+            public void Add(User user) => inner.Add(user);
+        }
     }
 
     /// <summary>Registration runs before anyone is signed in: nothing on that path may read the user.</summary>

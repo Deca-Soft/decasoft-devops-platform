@@ -38,9 +38,15 @@ public sealed class User
         };
     }
 
+    /// <summary>Never moves the stamp back: an earlier stamp would reopen sessions a later sign-out ended.</summary>
     public void RevokeSessions(DateTimeOffset revokedAtUtc)
     {
-        SessionsRevokedAtUtc = revokedAtUtc.ToUniversalTime();
+        var stamp = revokedAtUtc.ToUniversalTime();
+        if (SessionsRevokedAtUtc is not { } current || stamp > current)
+        {
+            SessionsRevokedAtUtc = stamp;
+        }
+
         Version++;
     }
 }
