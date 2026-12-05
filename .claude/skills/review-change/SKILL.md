@@ -6,10 +6,9 @@ description: >-
   implementer, and re-read in up to two more rounds by a new reviewer. Works on the working tree plus the
   branch against main, or on a named branch.
 when_to_use: >-
-  Before committing or merging a change: Sebs types /review-change, or the main session runs it as part
-  of the working process.
+  Before committing or merging a change: the main session runs it as part of the working process (Sebs
+  may also type /review-change).
 argument-hint: "[branch name, or nothing for the working tree and current branch]"
-disable-model-invocation: true
 ---
 
 Review this change: $ARGUMENTS

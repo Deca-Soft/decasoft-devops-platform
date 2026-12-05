@@ -52,6 +52,9 @@ internal sealed class InventoryScanConfiguration : IEntityTypeConfiguration<Inve
         // Stored as text so the table reads without the enum's source (docs/20).
         builder.Property(s => s.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
 
+        builder.Property(s => s.FailureCode).HasMaxLength(InventoryScan.FailureCodeMaxLength);
+
         builder.HasIndex(s => new { s.StartedAtUtc, s.Id }).HasDatabaseName("IX_InventoryScans_StartedAtUtc_Id");
+        builder.HasIndex(s => new { s.SubscriptionId, s.ResourceGroup, s.Id }).HasDatabaseName("IX_InventoryScans_SubscriptionId_ResourceGroup_Id");
     }
 }

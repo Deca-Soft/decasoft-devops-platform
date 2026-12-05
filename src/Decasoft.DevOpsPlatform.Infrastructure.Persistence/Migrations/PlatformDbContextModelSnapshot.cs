@@ -175,6 +175,10 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("FailureCode")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
                     b.Property<DateTimeOffset?>("FinishedAtUtc")
                         .HasColumnType("datetimeoffset");
 
@@ -204,6 +208,9 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("StartedAtUtc", "Id")
                         .HasDatabaseName("IX_InventoryScans_StartedAtUtc_Id");
+
+                    b.HasIndex("SubscriptionId", "ResourceGroup", "Id")
+                        .HasDatabaseName("IX_InventoryScans_SubscriptionId_ResourceGroup_Id");
 
                     b.ToTable("InventoryScans", (string)null);
                 });
