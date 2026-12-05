@@ -165,9 +165,7 @@ public sealed class InventorySync(
 
         void Record(Guid subscriptionId, string resourceGroup, int removed, DateTimeOffset now)
         {
-            var record = InventoryScan.Start(subscriptionId, resourceGroup, now);
-            record.Complete(0, removed, now);
-            scans.Add(record);
+            scans.Add(InventoryScan.RecordRemoval(subscriptionId, resourceGroup, removed, now));
             removals.Add(new UnconfiguredGroupRemoval(subscriptionId, resourceGroup, removed));
         }
     }

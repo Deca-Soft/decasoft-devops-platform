@@ -62,6 +62,22 @@ public static class InventoryViewModelMapper
             .Select(s => DescribeScan(s, isConfigured))];
     }
 
+    public static string? DescribeLatestRemoval(IReadOnlyList<InventoryScanDto> latestPerGroup, bool isConfigured)
+    {
+        ArgumentNullException.ThrowIfNull(latestPerGroup);
+        if (!isConfigured)
+        {
+            return null;
+        }
+
+        var removal = latestPerGroup
+            .Where(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0)
+            .MaxBy(s => s.StartedAtUtc);
+        return removal is null
+            ? null
+            : $"Removed {removal.ItemsRemoved} resources of {removal.ResourceGroup} at {FormatUtc(removal.StartedAtUtc)} (no longer configured in Inventory:ResourceGroups).";
+    }
+
     // The server doesn't know the viewer's time zone yet, so times are shown in UTC and say so.
     private static string FormatUtc(DateTimeOffset value) =>
         value.UtcDateTime.ToString("MMM d, HH:mm 'UTC'", CultureInfo.InvariantCulture);

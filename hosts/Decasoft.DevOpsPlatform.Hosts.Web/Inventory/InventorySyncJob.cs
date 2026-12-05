@@ -5,7 +5,8 @@ using Microsoft.Extensions.Options;
 namespace Decasoft.DevOpsPlatform.Hosts.Web.Inventory;
 
 // Assumes a single Web instance: with more, this job moves to its own host with a lease
-// (docs/17, "Background jobs restarting or overlapping").
+// (docs/17, "Background jobs restarting or overlapping"). Removing unconfigured groups needs it too: two instances, or a
+// slot, with different Inventory:ResourceGroups on one database would delete each other's groups.
 internal sealed partial class InventorySyncJob(
     InventorySyncCoordinator coordinator,
     IOptions<InventorySyncOptions> options,

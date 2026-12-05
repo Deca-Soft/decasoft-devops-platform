@@ -35,6 +35,7 @@ public sealed class UnconfiguredGroupRemovalTests
         Assert.AreEqual(rowsOfA, RowsOf(store, "rg-a"), "rg-a keeps its rows.");
         Assert.IsEmpty(await FailedLinesAsync(store), "rg-b's failed scan no longer shows.");
         var record = store.Scans.Where(s => s.ResourceGroup == "rg-b").MaxBy(s => s.Id)!;
+        Assert.AreEqual(InventoryScanKind.Removal, record.Kind);
         Assert.AreEqual(InventoryScanStatus.Completed, record.Status);
         Assert.AreEqual(2, record.ItemsRemoved, "The removal is recorded with what it deleted.");
         var entry = Assert.ContainsSingle(logger.Entries);
@@ -70,6 +71,41 @@ public sealed class UnconfiguredGroupRemovalTests
 
         Assert.IsEmpty(await FailedLinesAsync(store));
         Assert.AreEqual(0, store.Scans.Where(s => s.ResourceGroup == "rg-b").MaxBy(s => s.Id)!.ItemsRemoved);
+    }
+
+    [TestMethod]
+    public async Task AnUnconfiguredGroupWhoseLastScanIsStillRunningIsSuperseded()
+    {
+        // A scan cut off by a shutdown stays Running for good.
+        var store = new FakeInventoryStore();
+        await new InventorySync(store, store, store, new FixedTime(Now)).StartAsync(GroupB, CancellationToken.None);
+
+        await RunAsync(store, Azure(("rg-a", 2)), [GroupA]);
+
+        var latestOfB = store.Scans.Where(s => s.ResourceGroup == "rg-b").MaxBy(s => s.Id)!;
+        Assert.AreEqual(InventoryScanKind.Removal, latestOfB.Kind);
+        Assert.AreEqual(InventoryScanStatus.Completed, latestOfB.Status);
+    }
+
+    [TestMethod]
+    public async Task AsManyGroupsAsTheCapAreRefusedBecauseTheCountsMayBeIncomplete()
+    {
+        // rg-a holds most rows, so only the cap can refuse: 999 of 1999 rows is under half.
+        var store = new FakeInventoryStore();
+        for (var n = 1; n < InventoryItem.GroupsMaxCount; n++)
+        {
+            var group = $"rg-other-{n:D4}";
+            store.Items.Add(InventoryItem.Create(
+                $"/subscriptions/{Subscription}/resourceGroups/{group}/providers/Microsoft.Web/sites/site", Subscription, group,
+                "site", "Microsoft.Web/sites", "westeurope", "{}", scanId: 1, Now));
+        }
+
+        var logger = new RecordingLogger<InventorySyncCoordinator>();
+
+        await RunAsync(store, Azure(("rg-a", InventoryItem.GroupsMaxCount)), [GroupA], logger);
+
+        Assert.HasCount((2 * InventoryItem.GroupsMaxCount) - 1, store.Items, "Nothing is deleted.");
+        Assert.AreEqual(InventoryScan.UnconfiguredRemovalRefusedCode, Value(Assert.ContainsSingle(logger.Entries), "ErrorCode"));
     }
 
     [TestMethod]

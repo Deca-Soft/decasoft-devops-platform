@@ -85,12 +85,26 @@ public sealed class UnconfiguredGroupRemovalTests
         var latestOfB = await LatestOfAsync("rg-b");
         Assert.AreEqual(InventoryScanStatus.Completed, latestOfB.Status, "rg-b no longer has a failed scan to show.");
         Assert.AreEqual(2, latestOfB.ItemsRemoved);
+        Assert.AreEqual(InventoryScanKind.Removal, latestOfB.Kind);
 
         var again = await InScopeAsync<InventorySync, IReadOnlyList<UnconfiguredGroupRemoval>>(s => s.RemoveUnconfiguredGroupsAsync([GroupA], ct));
 
         Assert.IsEmpty(again, "Repeating it removes and records nothing.");
         Assert.AreEqual(rowsOfA, await RowsAsync("rg-a"));
         Assert.AreEqual(2, (await LatestOfAsync("rg-b")).ItemsRemoved, "A second record would be newer and show 0.");
+    }
+
+    [TestMethod]
+    public async Task TheLatestScanIsTheLastReadOfAzureNotARemovalRecord()
+    {
+        var ct = TestContext.CancellationToken;
+        await ScanAsync(GroupB, ["web-b"]);
+        await ScanAsync(GroupA, ["web-a", "db-a"]);
+
+        await InScopeAsync<InventorySync, IReadOnlyList<UnconfiguredGroupRemoval>>(s => s.RemoveUnconfiguredGroupsAsync([GroupA], ct));
+
+        var latest = await ReadAsync(q => q.GetLatestScanAsync(ct));
+        Assert.AreEqual("rg-a|Scan|2", $"{latest?.ResourceGroup}|{latest?.Kind}|{latest?.ItemsSeen}");
     }
 
     [TestMethod]

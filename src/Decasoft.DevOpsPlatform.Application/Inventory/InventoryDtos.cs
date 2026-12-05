@@ -20,7 +20,8 @@ public sealed record InventoryScanDto(
     DateTimeOffset? FinishedAtUtc,
     int ItemsSeen,
     int ItemsRemoved,
-    string? FailureCode);
+    string? FailureCode,
+    InventoryScanKind Kind);
 
 // Property access and constructors only: the repositories translate these to SQL.
 internal static class InventoryProjections
@@ -29,5 +30,5 @@ internal static class InventoryProjections
         new InventoryItemDto(i.Id, i.Name, i.Type, i.ResourceGroup, i.Location, i.ResourceId, i.LastSeenAtUtc);
 
     public static readonly Expression<Func<InventoryScan, InventoryScanDto>> Scan = s =>
-        new InventoryScanDto(s.ResourceGroup, s.Status, s.StartedAtUtc, s.FinishedAtUtc, s.ItemsSeen, s.ItemsRemoved, s.FailureCode);
+        new InventoryScanDto(s.ResourceGroup, s.Status, s.StartedAtUtc, s.FinishedAtUtc, s.ItemsSeen, s.ItemsRemoved, s.FailureCode, s.Kind);
 }

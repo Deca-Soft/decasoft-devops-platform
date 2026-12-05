@@ -13,8 +13,7 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
     public const int BatchSize = 500;
 
     /// <summary>
-    /// The job's run: scans every configured group, then removes groups no longer configured. Removal comes after the
-    /// scans so a group that replaced another already has its rows when the guard counts what stays.
+    /// Removal comes after the scans so a group that replaced another already has its rows when the guard counts what stays.
     /// </summary>
     public async Task<IReadOnlyList<InventoryScanOutcome>> RunAsync(IReadOnlyList<ResourceGroupScope> scopes, CancellationToken cancellationToken)
     {

@@ -9,6 +9,14 @@ public enum InventoryScanStatus
     Failed = 3,
 }
 
+public enum InventoryScanKind
+{
+    Scan = 1,
+
+    /// <summary>Not a read of Azure: records that a group left the configuration and its rows were deleted.</summary>
+    Removal = 2,
+}
+
 /// <summary>Written only by the sync job, so it has no user audit columns.</summary>
 public sealed class InventoryScan
 {
@@ -34,6 +42,8 @@ public sealed class InventoryScan
 
     public string ResourceGroup { get; private set; } = string.Empty;
 
+    public InventoryScanKind Kind { get; private set; }
+
     public InventoryScanStatus Status { get; private set; }
 
     public DateTimeOffset StartedAtUtc { get; private set; }
@@ -57,9 +67,19 @@ public sealed class InventoryScan
         {
             SubscriptionId = subscriptionId,
             ResourceGroup = resourceGroup,
+            Kind = InventoryScanKind.Scan,
             Status = InventoryScanStatus.Running,
             StartedAtUtc = startedAtUtc.ToUniversalTime(),
         };
+    }
+
+    /// <summary>Completed at once, so it supersedes the group's last failed or running scan.</summary>
+    public static InventoryScan RecordRemoval(Guid subscriptionId, string resourceGroup, int itemsRemoved, DateTimeOffset removedAtUtc)
+    {
+        var record = Start(subscriptionId, resourceGroup, removedAtUtc);
+        record.Kind = InventoryScanKind.Removal;
+        record.Complete(0, itemsRemoved, removedAtUtc);
+        return record;
     }
 
     /// <summary>

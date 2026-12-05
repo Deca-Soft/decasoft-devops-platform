@@ -39,5 +39,5 @@ public sealed class InventoryScanDescriptionTests
     }
 
     private static InventoryScanDto Failed(string? failureCode) =>
-        new("rg-test", InventoryScanStatus.Failed, Started, Started.AddMinutes(1), ItemsSeen: 0, ItemsRemoved: 0, failureCode);
+        new("rg-test", InventoryScanStatus.Failed, Started, Started.AddMinutes(1), ItemsSeen: 0, ItemsRemoved: 0, failureCode, InventoryScanKind.Scan);
 }

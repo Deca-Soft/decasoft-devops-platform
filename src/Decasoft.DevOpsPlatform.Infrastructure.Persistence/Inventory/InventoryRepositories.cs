@@ -128,6 +128,7 @@ internal sealed class InventoryScanRepository(PlatformDbContext db) : IInventory
     {
         ReadSelectorGuard.EnsureNoEntity<TResult>();
         return db.Set<InventoryScan>()
+            .Where(s => s.Kind == InventoryScanKind.Scan)
             .OrderByDescending(s => s.StartedAtUtc).ThenByDescending(s => s.Id)
             .Select(selector)
             .FirstOrDefaultAsync(cancellationToken);

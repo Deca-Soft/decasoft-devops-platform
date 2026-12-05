@@ -50,6 +50,7 @@ public interface IInventoryScanRepository
 
     Task<InventoryScan?> GetForUpdateAsync(int inventoryScanId, CancellationToken cancellationToken);
 
+    /// <summary>The newest read of Azure: removal records are skipped.</summary>
     Task<TResult?> GetLatestAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken);
 
     /// <summary>At most <see cref="InventoryScan.LatestPerGroupMaxCount"/> groups.</summary>
