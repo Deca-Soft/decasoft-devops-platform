@@ -94,7 +94,6 @@ builder.Services.AddOptions<CookieAuthenticationOptions>(CookieAuthenticationDef
 builder.Services.AddOptions<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme)
     .PostConfigure<TimeProvider>((options, time) => PlatformSignIn.RejectEndedSessionsOnValidatePrincipal(options, time));
 // Deny by default: a signed-in account without one of the app roles gets nothing, whatever Entra's assignment setting.
-// Fallback (no [Authorize]) and default (a bare [Authorize] or <AuthorizeView>) are the same policy.
 builder.Services.AddAuthorization(options =>
 {
     var anyAppRole = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().RequireRole(AppRoles.All).Build();

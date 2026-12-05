@@ -1,6 +1,5 @@
 namespace Decasoft.DevOpsPlatform.ArchitectureTests;
 
-/// <summary>The C# and Razor sources of everything a circuit renders: the Web.UI pages and the host's own components.</summary>
 internal static class UiSources
 {
     public static readonly string[] Folders =
