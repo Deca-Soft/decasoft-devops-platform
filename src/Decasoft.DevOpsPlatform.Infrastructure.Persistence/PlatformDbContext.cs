@@ -21,6 +21,8 @@ internal sealed class PlatformDbContext(
 
         // One IEntityTypeConfiguration per entity, applied explicitly as entities are added.
         modelBuilder.ApplyConfiguration(new Changes.ResourceChangeRecordConfiguration());
+        modelBuilder.ApplyConfiguration(new Inventory.InventoryItemConfiguration());
+        modelBuilder.ApplyConfiguration(new Inventory.InventoryScanConfiguration());
         base.OnModelCreating(modelBuilder);
     }
 

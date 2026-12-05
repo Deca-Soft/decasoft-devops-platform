@@ -4,4 +4,9 @@ namespace Decasoft.DevOpsPlatform.Web.UI;
 public static class TestIds
 {
     public const string HomeTitle = "home-title";
+    public const string InventoryTitle = "inventory-title";
+    public const string InventoryScanLine = "inventory-scan-line";
+    public const string InventoryGrid = "inventory-grid";
+    public const string InventoryScanNow = "inventory-scan-now";
+    public const string InventoryError = "inventory-error";
 }

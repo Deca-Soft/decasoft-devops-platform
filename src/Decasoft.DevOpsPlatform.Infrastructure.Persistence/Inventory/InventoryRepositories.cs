@@ -1,0 +1,119 @@
+using System.Linq.Expressions;
+using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Microsoft.EntityFrameworkCore;
+
+namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Inventory;
+
+internal sealed class InventoryItemRepository(PlatformDbContext db) : IInventoryItemRepository
+{
+    public async Task<IReadOnlyList<TResult>> ListPageAsync<TResult>(
+        InventoryItemFilter filter,
+        PageRequest<InventoryItemSort> page,
+        Expression<Func<InventoryItem, TResult>> selector,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(page);
+        ReadSelectorGuard.EnsureNoEntity<TResult>();
+
+        return await Order(Filter(filter), page.Sort, page.Descending)
+            .Skip(page.EffectiveStartIndex)
+            .Take(page.EffectiveCount)
+            .Select(selector)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public Task<int> CountAsync(InventoryItemFilter filter, CancellationToken cancellationToken) =>
+        Filter(filter).CountAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<InventoryItem>> GetForUpdateByHashesAsync(IReadOnlyCollection<byte[]> resourceIdHashes, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(resourceIdHashes);
+        if (resourceIdHashes.Count == 0)
+        {
+            return [];
+        }
+
+        // Callers send at most one batch (500): one IN list, well under SQL Server's parameter limit.
+        return await db.Set<InventoryItem>().AsTracking()
+            .Where(i => resourceIdHashes.Contains(i.ResourceIdHash))
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public void Add(InventoryItem item) => db.Set<InventoryItem>().Add(item);
+
+    public async Task<(int Total, int NotSeen)> CountForScanAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken)
+    {
+        // One query: GROUP BY a constant gives both counts in a single row (none when the group has no rows).
+        var counts = await db.Set<InventoryItem>()
+            .Where(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup)
+            .GroupBy(_ => 1)
+            .Select(g => new { Total = g.Count(), NotSeen = g.Count(i => i.LastScanId != scanId) })
+            .SingleOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+        return counts is null ? (0, 0) : (counts.Total, counts.NotSeen);
+    }
+
+    public Task<int> DeleteNotSeenAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken) =>
+        db.Set<InventoryItem>()
+            .Where(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup && i.LastScanId != scanId)
+            .ExecuteDeleteAsync(cancellationToken);
+
+    private IQueryable<InventoryItem> Filter(InventoryItemFilter filter)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+
+        var query = db.Set<InventoryItem>().AsQueryable();
+        if (filter.ResourceGroup is { } resourceGroup)
+        {
+            query = query.Where(i => i.ResourceGroup == resourceGroup);
+        }
+
+        if (filter.Type is { } type)
+        {
+            query = query.Where(i => i.Type == type);
+        }
+
+        if (filter.NameContains is { } text)
+        {
+            // Translates to LIKE with the wildcards in the user's text escaped. A scan of the name index:
+            // fine for an inventory of thousands of rows; full-text search if it grows much larger.
+            query = query.Where(i => i.Name.Contains(text));
+        }
+
+        return query;
+    }
+
+    // Always the sort column plus Id, so the order is unique and pages never skip or repeat rows.
+    private static IQueryable<InventoryItem> Order(IQueryable<InventoryItem> query, InventoryItemSort sort, bool descending) =>
+        (sort, descending) switch
+        {
+            (InventoryItemSort.ResourceGroup, false) => query.OrderBy(i => i.ResourceGroup).ThenBy(i => i.Id),
+            (InventoryItemSort.ResourceGroup, true) => query.OrderByDescending(i => i.ResourceGroup).ThenByDescending(i => i.Id),
+            (InventoryItemSort.Type, false) => query.OrderBy(i => i.Type).ThenBy(i => i.Id),
+            (InventoryItemSort.Type, true) => query.OrderByDescending(i => i.Type).ThenByDescending(i => i.Id),
+            (InventoryItemSort.LastSeen, false) => query.OrderBy(i => i.LastSeenAtUtc).ThenBy(i => i.Id),
+            (InventoryItemSort.LastSeen, true) => query.OrderByDescending(i => i.LastSeenAtUtc).ThenByDescending(i => i.Id),
+            (_, true) => query.OrderByDescending(i => i.Name).ThenByDescending(i => i.Id),
+            _ => query.OrderBy(i => i.Name).ThenBy(i => i.Id),
+        };
+}
+
+internal sealed class InventoryScanRepository(PlatformDbContext db) : IInventoryScanRepository
+{
+    public void Add(InventoryScan scan) => db.Set<InventoryScan>().Add(scan);
+
+    public Task<InventoryScan?> GetForUpdateAsync(int inventoryScanId, CancellationToken cancellationToken) =>
+        db.Set<InventoryScan>().AsTracking().FirstOrDefaultAsync(s => s.Id == inventoryScanId, cancellationToken);
+
+    public Task<TResult?> GetLatestAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ReadSelectorGuard.EnsureNoEntity<TResult>();
+        return db.Set<InventoryScan>()
+            .OrderByDescending(s => s.StartedAtUtc).ThenByDescending(s => s.Id)
+            .Select(selector)
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+}

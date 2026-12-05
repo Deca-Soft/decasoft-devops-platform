@@ -2,6 +2,15 @@
   "version": 2,
   "dependencies": {
     "net10.0": {
+      "Microsoft.AspNetCore.Components.QuickGrid": {
+        "type": "Direct",
+        "requested": "[10.0.15, )",
+        "resolved": "10.0.15",
+        "contentHash": "r9OnfQgRr7FM8n9LJXtTBPYWzjoSeiSqqzFlWcp/Ai25rStt4tro8cNhmaDXBMSdap2w8RJsvO4/Yzu9GobbJg==",
+        "dependencies": {
+          "Microsoft.AspNetCore.Components.Web": "10.0.15"
+        }
+      },
       "Microsoft.AspNetCore.Components.Web": {
         "type": "Direct",
         "requested": "[10.0.15, )",

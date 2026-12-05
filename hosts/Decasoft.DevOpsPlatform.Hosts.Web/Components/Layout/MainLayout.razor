@@ -1,6 +1,14 @@
 ﻿@inherits LayoutComponentBase
 
-@Body
+<nav class="top-nav" aria-label="Main">
+    <span class="brand">Decasoft DevOps Platform</span>
+    <NavLink href="" Match="NavLinkMatch.All">Home</NavLink>
+    <NavLink href="inventory">Inventory</NavLink>
+</nav>
+
+<main class="page">
+    @Body
+</main>
 
 <div id="blazor-error-ui" data-nosnippet>
     An unhandled error has occurred.

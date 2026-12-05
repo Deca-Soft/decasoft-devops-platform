@@ -1,0 +1,132 @@
+using System.Linq.Expressions;
+using Decasoft.DevOpsPlatform.Application.Azure;
+using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
+using Decasoft.DevOpsPlatform.Application.Operations;
+using Decasoft.DevOpsPlatform.Domain.Abstractions;
+using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Inventory;
+
+namespace Decasoft.DevOpsPlatform.UnitTests.Inventory;
+
+/// <summary>In-memory inventory tables with the same contract as the SQL repositories.</summary>
+internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryScanRepository, IUnitOfWork
+{
+    private readonly List<InventoryItem> _pendingItems = [];
+    private readonly List<InventoryScan> _pendingScans = [];
+    private int _nextScanId = 1;
+
+    public List<InventoryItem> Items { get; } = [];
+
+    public List<InventoryScan> Scans { get; } = [];
+
+    public int Saves { get; private set; }
+
+    public List<int> DeletedForScans { get; } = [];
+
+    // Filter and name order as the SQL repository applies them (case-insensitive, like the database collation).
+    public Task<IReadOnlyList<TResult>> ListPageAsync<TResult>(InventoryItemFilter filter, PageRequest<InventoryItemSort> page, Expression<Func<InventoryItem, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>([.. Filter(filter).OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase).ThenBy(i => i.Id)
+            .Skip(page.EffectiveStartIndex).Take(page.EffectiveCount).AsQueryable().Select(selector)]);
+
+    public Task<int> CountAsync(InventoryItemFilter filter, CancellationToken cancellationToken) => Task.FromResult(Filter(filter).Count());
+
+    public Task<(int Total, int NotSeen)> CountForScanAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken)
+    {
+        var group = Items.Where(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup).ToList();
+        return Task.FromResult((group.Count, group.Count(i => i.LastScanId != scanId)));
+    }
+
+    /// <summary>Plays the transaction: if the operation or the save throws, the rows deleted inside it come back.</summary>
+    public async Task ExecuteInTransactionAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken)
+    {
+        var before = Items.ToList();
+        try
+        {
+            await operation(cancellationToken);
+            await SaveAsync(cancellationToken);
+        }
+        catch
+        {
+            Items.Clear();
+            Items.AddRange(before);
+            _pendingItems.Clear();
+            throw;
+        }
+    }
+
+    private IEnumerable<InventoryItem> Filter(InventoryItemFilter filter) => Items.Where(i =>
+        (filter.ResourceGroup is null || string.Equals(i.ResourceGroup, filter.ResourceGroup, StringComparison.OrdinalIgnoreCase))
+        && (filter.Type is null || string.Equals(i.Type, filter.Type, StringComparison.OrdinalIgnoreCase))
+        && (filter.NameContains is null || i.Name.Contains(filter.NameContains, StringComparison.OrdinalIgnoreCase)));
+
+    public Task<IReadOnlyList<InventoryItem>> GetForUpdateByHashesAsync(IReadOnlyCollection<byte[]> resourceIdHashes, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<InventoryItem>>([.. Items.Where(i => resourceIdHashes.Any(h => h.AsSpan().SequenceEqual(i.ResourceIdHash)))]);
+
+    public void Add(InventoryItem item) => _pendingItems.Add(item);
+
+    public Task<int> DeleteNotSeenAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken)
+    {
+        DeletedForScans.Add(scanId);
+        var removed = Items.RemoveAll(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup && i.LastScanId != scanId);
+        return Task.FromResult(removed);
+    }
+
+    public void Add(InventoryScan scan) => _pendingScans.Add(scan);
+
+    public Task<InventoryScan?> GetForUpdateAsync(int inventoryScanId, CancellationToken cancellationToken) =>
+        Task.FromResult(Scans.FirstOrDefault(s => s.Id == inventoryScanId));
+
+    public Task<TResult?> GetLatestAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult(Scans.AsQueryable().OrderByDescending(s => s.Id).Select(selector).FirstOrDefault());
+
+    public Task SaveAsync(CancellationToken cancellationToken)
+    {
+        Saves++;
+        foreach (var scan in _pendingScans)
+        {
+            // Plays the IDENTITY column: the key exists only after the save.
+            typeof(InventoryScan).GetProperty(nameof(InventoryScan.Id))!.SetValue(scan, _nextScanId++);
+            Scans.Add(scan);
+        }
+
+        Items.AddRange(_pendingItems);
+        _pendingScans.Clear();
+        _pendingItems.Clear();
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>Pages of resources, as Resource Graph would return them. Can fail on a chosen page.</summary>
+internal sealed class FakeInventoryReader(IReadOnlyList<IReadOnlyList<InventoryResource>> pages) : IInventoryReader
+{
+    public int? FailOnPage { get; init; }
+
+    public Exception Failure { get; init; } = new InvalidOperationException("Resource Graph throttled the request.");
+
+    public Task<InventoryPage> ReadPageAsync(ResourceGroupScope scope, string? continuationToken, CancellationToken cancellationToken)
+    {
+        var index = continuationToken is null ? 0 : int.Parse(continuationToken, System.Globalization.CultureInfo.InvariantCulture);
+        if (FailOnPage == index)
+        {
+            throw Failure;
+        }
+
+        var next = index + 1 < pages.Count ? (index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) : null;
+        return Task.FromResult(new InventoryPage(pages[index], next, pages.Sum(p => p.Count)));
+    }
+}
+
+/// <summary>Resolves services from a fixed set instead of opening real DI scopes.</summary>
+internal sealed class FakeOperationRunner(params object[] services) : IOperationRunner
+{
+    public Task<TResult> RunAsync<TService, TResult>(Func<TService, CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken)
+        where TService : notnull => operation(services.OfType<TService>().Single(), cancellationToken);
+
+    public Task RunAsync<TService>(Func<TService, CancellationToken, Task> operation, CancellationToken cancellationToken)
+        where TService : notnull => operation(services.OfType<TService>().Single(), cancellationToken);
+}
+
+internal sealed class FixedTime(DateTimeOffset now) : TimeProvider
+{
+    public override DateTimeOffset GetUtcNow() => now;
+}

@@ -1,0 +1,199 @@
+using Decasoft.DevOpsPlatform.Application;
+using Decasoft.DevOpsPlatform.Application.Azure;
+using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
+using Decasoft.DevOpsPlatform.Application.Inventory;
+using Decasoft.DevOpsPlatform.Domain.Abstractions;
+using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Decasoft.DevOpsPlatform.IntegrationTests;
+
+/// <summary>
+/// The inventory tables on a real SQL Server: the migration applies, every projection translates, the hash
+/// lookup and the unique key make the sync an upsert, paging and sorting are stable, and only rows the
+/// completed scan did not see are deleted. Throwaway database (DEVOPSAPP_SQL_TESTS=1, DEVOPSAPP_TEST_SQL).
+/// </summary>
+[TestClass]
+[TestCategory("LocalOnly")]
+[CICondition(ConditionMode.Exclude)]
+public sealed class InventoryPersistenceTests
+{
+    private static readonly ResourceGroupScope Scope = ResourceGroupScope.Create(Guid.Parse("22222222-2222-2222-2222-222222222222"), "rg-inventory");
+    private static ServiceProvider? s_services;
+
+    public TestContext TestContext { get; set; } = null!;
+
+    [ClassInitialize]
+    public static async Task CreateDatabaseAsync(TestContext context)
+    {
+        if (Environment.GetEnvironmentVariable("DEVOPSAPP_SQL_TESTS") != "1")
+        {
+            return;
+        }
+
+        var server = Environment.GetEnvironmentVariable("DEVOPSAPP_TEST_SQL")
+            ?? @"Server=.\LOCALHOST;Trusted_Connection=True;TrustServerCertificate=True;Encrypt=True";
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddApplication();
+        services.AddPersistence($"{server};Database=DevopsAppTest_{Guid.NewGuid():N}");
+        services.AddScoped<ICurrentUser, NoUser>();
+        s_services = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+
+        // A test database only: production migrations run from a script or bundle, never from code (docs/18).
+        await using var scope = s_services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<PlatformDbContext>().Database.MigrateAsync(context.CancellationToken);
+    }
+
+    [ClassCleanup]
+    public static async Task DropDatabaseAsync()
+    {
+        if (s_services is null)
+        {
+            return;
+        }
+
+        await using (var scope = s_services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<PlatformDbContext>().Database.EnsureDeletedAsync();
+        }
+
+        await s_services.DisposeAsync();
+    }
+
+    [TestMethod]
+    public async Task TwoScansUpsertByResourceIdAndDeleteOnlyWhatTheSecondDidNotSee()
+    {
+        var services = RequireDatabase();
+        var ct = TestContext.CancellationToken;
+
+        var first = await StartAsync(services);
+        await InScopeAsync<InventorySync>(services, s => s.ApplyBatchAsync(first, Scope, [Resource("web-a"), Resource("web-b"), Resource("Web-A")], ct));
+        Assert.AreEqual(0, await InScopeAsync<InventorySync, int>(services, s => s.CompleteAsync(first, Scope, 2, ct)));
+
+        var second = await StartAsync(services);
+        var batch = await InScopeAsync<InventorySync, InventoryBatchResult>(services, s => s.ApplyBatchAsync(second, Scope, [Resource("WEB-A", location: "northeurope")], ct));
+        var removed = await InScopeAsync<InventorySync, int>(services, s => s.CompleteAsync(second, Scope, 1, ct));
+
+        Assert.AreEqual(new InventoryBatchResult(0, 1, 0), batch, "Found by hash although the case differs.");
+        Assert.AreEqual(1, removed);
+        // Filtered to this test's group: the tests share one database and may run in any order.
+        var rows = await ListAsync(services, new InventoryItemFilter(Scope.ResourceGroupName), InventoryItemSort.Name);
+        Assert.AreEqual("WEB-A|northeurope", string.Join(';', rows.Select(r => $"{r.Name}|{r.Location}")), "One row; the latest name and location win.");
+
+        var latest = await InScopeAsync<InventoryQueries, InventoryScanDto?>(services, q => q.GetLatestScanAsync(ct));
+        Assert.AreEqual(InventoryScanStatus.Completed, latest?.Status);
+        Assert.AreEqual(1, latest?.ItemsRemoved);
+    }
+
+    [TestMethod]
+    public async Task PagesAreStableSortedAndFiltered()
+    {
+        var services = RequireDatabase();
+        var ct = TestContext.CancellationToken;
+        var scope = ResourceGroupScope.Create(Scope.SubscriptionId, "rg-paging");
+
+        var scan = await InScopeAsync<InventorySync, int>(services, s => s.StartAsync(scope, ct));
+        await InScopeAsync<InventorySync>(services, s => s.ApplyBatchAsync(scan, scope,
+            [Resource("b-db", "Microsoft.Sql/servers", scope), Resource("a-app", "Microsoft.Web/sites", scope),
+             Resource("c-100%", "Microsoft.Web/sites", scope), Resource("d-vault", "Microsoft.KeyVault/vaults", scope)], ct));
+
+        var byTypeDescending = await ListAsync(services, new InventoryItemFilter("rg-paging"), InventoryItemSort.Type, descending: true);
+        Assert.AreEqual("Microsoft.Web/sites,Microsoft.Web/sites,Microsoft.Sql/servers,Microsoft.KeyVault/vaults", string.Join(',', byTypeDescending.Select(r => r.Type)));
+
+        var secondPage = await ListAsync(services, new InventoryItemFilter("rg-paging"), InventoryItemSort.Name, startIndex: 2, count: 2);
+        Assert.AreEqual("c-100%,d-vault", string.Join(',', secondPage.Select(r => r.Name)));
+
+        // A % in the user's text is a literal, not a wildcard.
+        var percent = await ListAsync(services, new InventoryItemFilter(NameContains: "100%"), InventoryItemSort.Name);
+        Assert.AreEqual("c-100%", string.Join(',', percent.Select(r => r.Name)));
+
+        var sites = await InScopeAsync<InventoryQueries, int>(services, q => q.CountAsync(new InventoryItemFilter("rg-paging", "Microsoft.Web/sites"), ct));
+        Assert.AreEqual(2, sites);
+    }
+
+    [TestMethod]
+    public async Task ARefusedCompletionDeletesNothingAndLeavesTheScanRunning()
+    {
+        var services = RequireDatabase();
+        var ct = TestContext.CancellationToken;
+        var scope = ResourceGroupScope.Create(Scope.SubscriptionId, "rg-refused");
+
+        var first = await InScopeAsync<InventorySync, int>(services, s => s.StartAsync(scope, ct));
+        await InScopeAsync<InventorySync>(services, s => s.ApplyBatchAsync(first, scope, [Resource("one", scope: scope), Resource("two", scope: scope)], ct));
+        await InScopeAsync<InventorySync, int>(services, s => s.CompleteAsync(first, scope, 2, ct));
+
+        // A scan that saw nothing would delete both rows: refused, inside the transaction, before any delete.
+        var second = await InScopeAsync<InventorySync, int>(services, s => s.StartAsync(scope, ct));
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => InScopeAsync<InventorySync, int>(services, s => s.CompleteAsync(second, scope, 0, ct)));
+
+        Assert.AreEqual("inventory.removal_implausible", error.Code);
+        Assert.AreEqual(2, await InScopeAsync<InventoryQueries, int>(services, q => q.CountAsync(new InventoryItemFilter("rg-refused"), ct)));
+
+        // Completing again is safe: a finished scan returns what it removed and changes nothing.
+        Assert.AreEqual(0, await InScopeAsync<InventorySync, int>(services, s => s.CompleteAsync(first, scope, 2, ct)));
+    }
+
+    [TestMethod]
+    public async Task AReadSelectorThatReturnsAnEntityIsRejected()
+    {
+        var services = RequireDatabase();
+
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => InScopeAsync<IInventoryItemRepository, IReadOnlyList<InventoryItem>>(services,
+            r => r.ListPageAsync(new InventoryItemFilter(), new PageRequest<InventoryItemSort>(0, 10, InventoryItemSort.Name, false), i => i, TestContext.CancellationToken)));
+
+        // An anonymous wrapper around the entity is caught too (the guard checks the static result type).
+        await using var scope = services.CreateAsyncScope();
+        var scans = scope.ServiceProvider.GetRequiredService<IInventoryScanRepository>();
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => scans.GetLatestAsync(s => new { Scan = s }, TestContext.CancellationToken));
+    }
+
+    private async Task<int> StartAsync(ServiceProvider services) =>
+        await InScopeAsync<InventorySync, int>(services, s => s.StartAsync(Scope, TestContext.CancellationToken));
+
+    private async Task<IReadOnlyList<InventoryItemDto>> ListAsync(ServiceProvider services, InventoryItemFilter filter, InventoryItemSort sort, bool descending = false, int startIndex = 0, int count = 50) =>
+        await InScopeAsync<InventoryQueries, IReadOnlyList<InventoryItemDto>>(services,
+            q => q.ListPageAsync(filter, new PageRequest<InventoryItemSort>(startIndex, count, sort, descending), TestContext.CancellationToken));
+
+    private static async Task<TResult> InScopeAsync<TService, TResult>(ServiceProvider services, Func<TService, Task<TResult>> operation)
+        where TService : notnull
+    {
+        await using var scope = services.CreateAsyncScope();
+        return await operation(scope.ServiceProvider.GetRequiredService<TService>());
+    }
+
+    private static async Task InScopeAsync<TService>(ServiceProvider services, Func<TService, Task> operation)
+        where TService : notnull
+    {
+        await using var scope = services.CreateAsyncScope();
+        await operation(scope.ServiceProvider.GetRequiredService<TService>());
+    }
+
+    private static ServiceProvider RequireDatabase()
+    {
+        if (s_services is null)
+        {
+            Assert.Inconclusive("SQL integration tests are off. Set DEVOPSAPP_SQL_TESTS=1 to run them locally.");
+        }
+
+        return s_services;
+    }
+
+    private static InventoryResource Resource(string name, string type = "Microsoft.Web/sites", ResourceGroupScope? scope = null, string location = "westeurope")
+    {
+        scope ??= Scope;
+        return new InventoryResource(
+            $"/subscriptions/{scope.SubscriptionId}/resourceGroups/{scope.ResourceGroupName}/providers/{type}/{name}",
+            name, type, location, new Dictionary<string, string> { ["owner"] = "test" });
+    }
+
+    /// <summary>The inventory is written by a job, not a person: nothing here may read the user.</summary>
+    private sealed class NoUser : ICurrentUser
+    {
+        public int UserId => throw new InvalidOperationException("The inventory sync must not need a signed-in user.");
+    }
+}

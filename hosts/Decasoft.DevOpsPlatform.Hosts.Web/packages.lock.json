@@ -364,7 +364,8 @@
       "decasoft.devopsplatform.web.ui": {
         "type": "Project",
         "dependencies": {
-          "Decasoft.DevOpsPlatform.Application": "[1.0.0, )"
+          "Decasoft.DevOpsPlatform.Application": "[1.0.0, )",
+          "Microsoft.AspNetCore.Components.QuickGrid": "[10.0.15, )"
         }
       },
       "Azure.Identity": {
@@ -405,6 +406,12 @@
           "Azure.Core": "1.60.0",
           "Azure.Storage.Common": "12.29.1"
         }
+      },
+      "Microsoft.AspNetCore.Components.QuickGrid": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.15, )",
+        "resolved": "10.0.15",
+        "contentHash": "r9OnfQgRr7FM8n9LJXtTBPYWzjoSeiSqqzFlWcp/Ai25rStt4tro8cNhmaDXBMSdap2w8RJsvO4/Yzu9GobbJg=="
       },
       "Microsoft.EntityFrameworkCore.SqlServer": {
         "type": "CentralTransitive",

@@ -1,0 +1,137 @@
+using System.Security.Cryptography;
+using System.Text;
+using Decasoft.DevOpsPlatform.Domain.Common;
+
+namespace Decasoft.DevOpsPlatform.Domain.Inventory;
+
+/// <summary>
+/// One Azure resource as last seen by the inventory sync (Resource Graph → SQL, docs/17 "Large background reads").
+/// Written only by the sync job, never by a person, so it has no user audit columns.
+/// The resource ID is up to 2048 characters, over SQL Server's 1700-byte index key limit, so uniqueness is
+/// enforced on <see cref="ResourceIdHash"/>: SHA-256 of the lower-case ID (Azure resource IDs are case-insensitive).
+/// </summary>
+public sealed class InventoryItem
+{
+    public const int ResourceIdMaxLength = 2048;
+    public const int ResourceIdHashLength = 32;
+    public const int ResourceGroupMaxLength = 90;
+    public const int NameMaxLength = 512;
+    public const int TypeMaxLength = 256;
+    public const int LocationMaxLength = 64;
+
+    private InventoryItem()
+    {
+    }
+
+    public int Id { get; private set; }
+
+    public string ResourceId { get; private set; } = string.Empty;
+
+    public byte[] ResourceIdHash { get; private set; } = [];
+
+    public Guid SubscriptionId { get; private set; }
+
+    public string ResourceGroup { get; private set; } = string.Empty;
+
+    public string Name { get; private set; } = string.Empty;
+
+    public string Type { get; private set; } = string.Empty;
+
+    public string Location { get; private set; } = string.Empty;
+
+    /// <summary>Tags as a JSON object, shown as they are; never used to decide access.</summary>
+    public string TagsJson { get; private set; } = "{}";
+
+    public DateTimeOffset FirstSeenAtUtc { get; private set; }
+
+    public DateTimeOffset LastSeenAtUtc { get; private set; }
+
+    /// <summary>The scan that last saw this resource; rows of a completed scan's scope with an older value were deleted in Azure.</summary>
+    public int LastScanId { get; private set; }
+
+    public static InventoryItem Create(
+        string resourceId,
+        Guid subscriptionId,
+        string resourceGroup,
+        string name,
+        string type,
+        string location,
+        string tagsJson,
+        int scanId,
+        DateTimeOffset seenAtUtc)
+    {
+        var item = new InventoryItem
+        {
+            ResourceId = Required(resourceId, ResourceIdMaxLength, nameof(resourceId)),
+            ResourceIdHash = HashResourceId(resourceId),
+            SubscriptionId = subscriptionId,
+            ResourceGroup = Required(resourceGroup, ResourceGroupMaxLength, nameof(resourceGroup)),
+            FirstSeenAtUtc = seenAtUtc.ToUniversalTime(),
+        };
+        item.Refresh(name, type, location, tagsJson, scanId, seenAtUtc);
+        return item;
+    }
+
+    /// <summary>Records what Azure reports now. Repeating it with the same values is harmless (idempotent).</summary>
+    public void Refresh(string name, string type, string location, string tagsJson, int scanId, DateTimeOffset seenAtUtc)
+    {
+        if (scanId <= 0)
+        {
+            throw new DomainException("inventory.scan_required", DomainErrorKind.Validation, "An inventory item is always written by a scan.");
+        }
+
+        // Validate everything before changing anything: a rejected refresh leaves the row exactly as it was.
+        var validName = Required(name, NameMaxLength, nameof(name));
+        var validType = Required(type, TypeMaxLength, nameof(type));
+        var validLocation = Optional(location, LocationMaxLength, nameof(location));
+
+        Name = validName;
+        Type = validType;
+        Location = validLocation;
+        TagsJson = string.IsNullOrWhiteSpace(tagsJson) ? "{}" : tagsJson;
+        LastScanId = scanId;
+        LastSeenAtUtc = seenAtUtc.ToUniversalTime();
+    }
+
+    /// <summary>
+    /// The resource still exists but Azure now reports something this row can't hold (for example a name
+    /// longer than the column): keep the last good values, only record that the scan saw it, so it isn't deleted.
+    /// </summary>
+    public void MarkSeen(int scanId, DateTimeOffset seenAtUtc)
+    {
+        if (scanId <= 0)
+        {
+            throw new DomainException("inventory.scan_required", DomainErrorKind.Validation, "An inventory item is always written by a scan.");
+        }
+
+        LastScanId = scanId;
+        LastSeenAtUtc = seenAtUtc.ToUniversalTime();
+    }
+
+    /// <summary>SHA-256 of the lower-case resource ID: the unique, indexable key of an inventory row.</summary>
+    public static byte[] HashResourceId(string resourceId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(resourceId);
+        return SHA256.HashData(Encoding.UTF8.GetBytes(resourceId.ToLowerInvariant()));
+    }
+
+    private static string Required(string value, int maxLength, string field)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.Length > maxLength)
+        {
+            throw new DomainException("inventory.field_invalid", DomainErrorKind.Validation, $"The inventory field '{field}' is missing or too long.");
+        }
+
+        return value;
+    }
+
+    private static string Optional(string? value, int maxLength, string field)
+    {
+        if (value is not null && value.Length > maxLength)
+        {
+            throw new DomainException("inventory.field_invalid", DomainErrorKind.Validation, $"The inventory field '{field}' is too long.");
+        }
+
+        return value ?? string.Empty;
+    }
+}

@@ -81,6 +81,132 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                     b.ToTable("ResourceChangeRecords", (string)null);
                 });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Inventory.InventoryItem", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTimeOffset>("FirstSeenAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("LastScanId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset>("LastSeenAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("Location")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("nvarchar(512)");
+
+                    b.Property<string>("ResourceGroup")
+                        .IsRequired()
+                        .HasMaxLength(90)
+                        .HasColumnType("nvarchar(90)");
+
+                    b.Property<string>("ResourceId")
+                        .IsRequired()
+                        .HasMaxLength(2048)
+                        .HasColumnType("nvarchar(2048)");
+
+                    b.Property<byte[]>("ResourceIdHash")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("binary(32)")
+                        .IsFixedLength();
+
+                    b.Property<Guid>("SubscriptionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("TagsJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ResourceIdHash")
+                        .IsUnique()
+                        .HasDatabaseName("UX_InventoryItems_ResourceIdHash");
+
+                    b.HasIndex("LastSeenAtUtc", "Id")
+                        .HasDatabaseName("IX_InventoryItems_LastSeenAtUtc_Id");
+
+                    b.HasIndex("Name", "Id")
+                        .HasDatabaseName("IX_InventoryItems_Name_Id");
+
+                    b.HasIndex("ResourceGroup", "Id")
+                        .HasDatabaseName("IX_InventoryItems_ResourceGroup_Id");
+
+                    b.HasIndex("Type", "Id")
+                        .HasDatabaseName("IX_InventoryItems_Type_Id");
+
+                    b.HasIndex("ResourceGroup", "Name", "Id")
+                        .HasDatabaseName("IX_InventoryItems_ResourceGroup_Name_Id");
+
+                    b.HasIndex("SubscriptionId", "ResourceGroup", "LastScanId")
+                        .HasDatabaseName("IX_InventoryItems_SubscriptionId_ResourceGroup_LastScanId");
+
+                    b.HasIndex("Type", "Name", "Id")
+                        .HasDatabaseName("IX_InventoryItems_Type_Name_Id");
+
+                    b.ToTable("InventoryItems", (string)null);
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Inventory.InventoryScan", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTimeOffset?>("FinishedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("ItemsRemoved")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ItemsSeen")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ResourceGroup")
+                        .IsRequired()
+                        .HasMaxLength(90)
+                        .HasColumnType("nvarchar(90)");
+
+                    b.Property<DateTimeOffset>("StartedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<Guid>("SubscriptionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("StartedAtUtc", "Id")
+                        .HasDatabaseName("IX_InventoryScans_StartedAtUtc_Id");
+
+                    b.ToTable("InventoryScans", (string)null);
+                });
 #pragma warning restore 612, 618
         }
     }

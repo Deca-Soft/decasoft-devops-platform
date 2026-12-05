@@ -15,6 +15,12 @@ public static class DependencyInjection
         services.AddScoped<Azure.Inventory.InventoryScanner>();
         services.AddScoped<Azure.Changes.ChangeFeedIngestion>();
 
+        services.AddScoped<Inventory.InventoryQueries>();
+        services.AddScoped<Inventory.InventorySync>();
+
+        // Singleton: stateless; it opens a scope per step through the IOperationRunner (itself a Singleton).
+        services.AddSingleton<Inventory.InventorySyncCoordinator>();
+
         return services;
     }
 }

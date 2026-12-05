@@ -133,6 +133,12 @@ public sealed class ChangeFeedIngestionTests
 
         public void Add(ResourceChangeRecord record) => _pending.Add(record);
 
+        public async Task ExecuteInTransactionAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken)
+        {
+            await operation(cancellationToken);
+            await SaveAsync(cancellationToken);
+        }
+
         public Task SaveAsync(CancellationToken cancellationToken)
         {
             if (FailNextSaveWithDuplicate)

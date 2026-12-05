@@ -11,6 +11,32 @@ internal sealed class EfUnitOfWork(PlatformDbContext context) : IUnitOfWork
     private const int DuplicateKeyInUniqueIndex = 2601;
     private const int DuplicateKeyInConstraint = 2627;
 
+    public Task ExecuteInTransactionAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+
+        // With EnableRetryOnFailure, a user transaction must run inside the execution strategy so the whole unit
+        // can be retried (learn.microsoft.com/ef/core/miscellaneous/connection-resiliency#execution-strategies-and-transactions).
+        // ExecuteDelete/ExecuteUpdate join the open transaction (learn.microsoft.com/ef/core/saving/execute-insert-update-delete#transactions).
+        var strategy = context.Database.CreateExecutionStrategy();
+        return strategy.ExecuteAsync(
+            (operation, context),
+            async (_, state, ct) =>
+            {
+                state.context.ChangeTracker.Clear();
+                var transaction = await state.context.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
+                await using (transaction.ConfigureAwait(false))
+                {
+                    await state.operation(ct).ConfigureAwait(false);
+                    await SaveAsync(ct).ConfigureAwait(false);
+                    await transaction.CommitAsync(ct).ConfigureAwait(false);
+                    return true;
+                }
+            },
+            verifySucceeded: null,
+            cancellationToken);
+    }
+
     public async Task SaveAsync(CancellationToken cancellationToken)
     {
         try

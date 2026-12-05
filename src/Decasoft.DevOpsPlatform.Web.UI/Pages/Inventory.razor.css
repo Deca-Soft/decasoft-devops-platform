@@ -1,0 +1,89 @@
+.page-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 12px;
+    margin-bottom: 16px;
+}
+
+.page-head h1 {
+    margin: 0;
+}
+
+.sub {
+    margin: 4px 0 0;
+    color: #5b6270;
+}
+
+.actions {
+    display: flex;
+    gap: 8px;
+}
+
+.filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 12px;
+    margin-bottom: 12px;
+}
+
+.filters label {
+    display: flex;
+    flex-direction: column;
+    font-size: 13px;
+    gap: 4px;
+}
+
+.btn {
+    padding: 6px 12px;
+    border: 1px solid #c4c9d4;
+    border-radius: 6px;
+    background: #fff;
+    cursor: pointer;
+}
+
+.btn.primary {
+    background: #1f5fbf;
+    border-color: #1f5fbf;
+    color: #fff;
+}
+
+.btn:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.error {
+    color: #b32121;
+}
+
+.grid {
+    overflow-x: auto;
+}
+
+/* QuickGrid renders its own table; reach it through ::deep. Rows keep one line so the row height stays constant. */
+.grid ::deep table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+/* With a Paginator, QuickGrid fills a short page with empty placeholder rows (no aria-rowindex): hide them. */
+.grid ::deep tbody tr:not([aria-rowindex]) {
+    display: none;
+}
+
+/* Sortable headers are buttons and the others are divs: give both the same font. */
+.grid ::deep .col-title {
+    font: inherit;
+    font-weight: 600;
+}
+
+.grid ::deep th,
+.grid ::deep td {
+    padding: 6px 8px;
+    border-bottom: 1px solid #e3e6ec;
+    text-align: left;
+    white-space: nowrap;
+}
