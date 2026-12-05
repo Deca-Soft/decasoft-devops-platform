@@ -44,7 +44,14 @@ public sealed partial class InventorySyncCoordinator(IOperationRunner runner, IL
             if (error is DomainException { Code.Length: <= InventoryScan.FailureCodeMaxLength } domainError)
             {
                 failureCode = domainError.Code;
-                LogScanRefused(logger, scope.ResourceGroupName, scanId, failureCode);
+                if (domainError.Kind == DomainErrorKind.Rule)
+                {
+                    LogScanRefused(logger, scope.ResourceGroupName, scanId, failureCode);
+                }
+                else
+                {
+                    LogScanFailedWithCode(logger, scope.ResourceGroupName, scanId, failureCode);
+                }
             }
             else
             {
@@ -99,6 +106,9 @@ public sealed partial class InventorySyncCoordinator(IOperationRunner runner, IL
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Inventory scan {ScanId} of resource group {ResourceGroup} was refused with {ErrorCode}; nothing was deleted.")]
     private static partial void LogScanRefused(ILogger logger, string resourceGroup, int scanId, string errorCode);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Inventory scan {ScanId} of resource group {ResourceGroup} failed with {ErrorCode}; nothing was deleted.")]
+    private static partial void LogScanFailedWithCode(ILogger logger, string resourceGroup, int scanId, string errorCode);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Inventory of resource group {ResourceGroup}: {Count} resources had values the table can't hold and were skipped.")]
     private static partial void LogSkipped(ILogger logger, string resourceGroup, int count);

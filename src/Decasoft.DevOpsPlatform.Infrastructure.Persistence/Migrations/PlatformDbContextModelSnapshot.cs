@@ -209,6 +209,9 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.HasIndex("StartedAtUtc", "Id")
                         .HasDatabaseName("IX_InventoryScans_StartedAtUtc_Id");
 
+                    b.HasIndex("SubscriptionId", "ResourceGroup", "Id")
+                        .HasDatabaseName("IX_InventoryScans_SubscriptionId_ResourceGroup_Id");
+
                     b.ToTable("InventoryScans", (string)null);
                 });
 #pragma warning restore 612, 618

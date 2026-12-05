@@ -15,7 +15,7 @@ public sealed class InventoryScanDescriptionTests
         var line = InventoryViewModelMapper.DescribeScan(Failed(InventoryScan.RemovalImplausibleCode), isConfigured: true);
 
         Assert.AreEqual(
-            "The last scan of rg-test stopped: it would have removed most of the inventory, which usually means lost read access. Nothing was deleted.",
+            "The last scan of rg-test stopped at Dec 5, 08:01 UTC: it would have removed most or all of the group's resources, which usually means lost read access. Nothing was deleted.",
             line);
     }
 

@@ -115,4 +115,17 @@ internal sealed class InventoryScanRepository(PlatformDbContext db) : IInventory
             .Select(selector)
             .FirstOrDefaultAsync(cancellationToken);
     }
+
+    public async Task<IReadOnlyList<TResult>> ListLatestPerGroupAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ReadSelectorGuard.EnsureNoEntity<TResult>();
+        var scans = db.Set<InventoryScan>();
+        return await scans
+            .Where(s => !scans.Any(newer => newer.SubscriptionId == s.SubscriptionId && newer.ResourceGroup == s.ResourceGroup && newer.Id > s.Id))
+            .OrderBy(s => s.ResourceGroup).ThenBy(s => s.SubscriptionId).ThenBy(s => s.Id)
+            .Take(InventoryScan.LatestPerGroupMaxCount)
+            .Select(selector)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
 }

@@ -79,6 +79,11 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
     public Task<TResult?> GetLatestAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken) =>
         Task.FromResult(Scans.AsQueryable().OrderByDescending(s => s.Id).Select(selector).FirstOrDefault());
 
+    public Task<IReadOnlyList<TResult>> ListLatestPerGroupAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>([.. Scans.GroupBy(s => (s.SubscriptionId, s.ResourceGroup)).Select(g => g.MaxBy(s => s.Id)!)
+            .OrderBy(s => s.ResourceGroup, StringComparer.OrdinalIgnoreCase).ThenBy(s => s.SubscriptionId).ThenBy(s => s.Id)
+            .Take(InventoryScan.LatestPerGroupMaxCount).AsQueryable().Select(selector)]);
+
     public Task SaveAsync(CancellationToken cancellationToken)
     {
         Saves++;

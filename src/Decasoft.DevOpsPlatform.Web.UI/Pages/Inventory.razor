@@ -15,6 +15,10 @@
 <header class="page-head">
     <div>
         <h1 data-testid="@TestIds.InventoryTitle">Inventory</h1>
+        @foreach (var line in failedScanLines)
+        {
+            <p class="sub" data-testid="@TestIds.InventoryFailedScanLine">@line</p>
+        }
         <p class="sub" data-testid="@TestIds.InventoryScanLine">@scanLine</p>
     </div>
     <div class="actions">
@@ -69,6 +73,7 @@
     private string? resourceGroupText;
     private string? typeText;
     private string scanLine = string.Empty;
+    private IReadOnlyList<string> failedScanLines = [];
     private string? error;
     private bool busy;
     private bool scanRequested;
@@ -194,7 +199,9 @@
         try
         {
             var scan = await Runner.RunAsync<InventoryQueries, InventoryScanDto?>((q, ct) => q.GetLatestScanAsync(ct), CancellationToken.None);
+            var perGroup = await Runner.RunAsync<InventoryQueries, IReadOnlyList<InventoryScanDto>>((q, ct) => q.ListLatestScanPerGroupAsync(ct), CancellationToken.None);
             scanLine = InventoryViewModelMapper.DescribeScan(scan, SyncTrigger.IsConfigured);
+            failedScanLines = InventoryViewModelMapper.DescribeOtherFailedGroups(scan, perGroup, SyncTrigger.IsConfigured);
         }
 #pragma warning disable CA1031 // Same reason as the grid provider: never end the circuit over a status line.
         catch (Exception exception)
@@ -202,6 +209,7 @@
         {
             LogLoadFailed(Logger, exception.GetType().Name);
             scanLine = "The scan status couldn't be loaded.";
+            failedScanLines = [];
         }
     }
 

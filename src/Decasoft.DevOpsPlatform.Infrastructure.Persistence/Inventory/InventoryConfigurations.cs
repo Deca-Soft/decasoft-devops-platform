@@ -55,5 +55,6 @@ internal sealed class InventoryScanConfiguration : IEntityTypeConfiguration<Inve
         builder.Property(s => s.FailureCode).HasMaxLength(InventoryScan.FailureCodeMaxLength);
 
         builder.HasIndex(s => new { s.StartedAtUtc, s.Id }).HasDatabaseName("IX_InventoryScans_StartedAtUtc_Id");
+        builder.HasIndex(s => new { s.SubscriptionId, s.ResourceGroup, s.Id }).HasDatabaseName("IX_InventoryScans_SubscriptionId_ResourceGroup_Id");
     }
 }

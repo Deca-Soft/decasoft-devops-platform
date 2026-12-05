@@ -16,6 +16,8 @@ public sealed class InventoryScan
 
     public const int FailureCodeMaxLength = 64;
 
+    public const int LatestPerGroupMaxCount = 100;
+
     public const string RemovalImplausibleCode = "inventory.removal_implausible";
 
     public const string ScanErrorCode = "inventory.scan_error";

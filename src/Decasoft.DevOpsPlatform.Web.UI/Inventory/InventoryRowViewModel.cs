@@ -44,9 +44,22 @@ public static class InventoryViewModelMapper
             // The latest scan covers one resource group only, so its counts would mislead next to the whole list.
             InventoryScanStatus.Completed => $"Read from Azure Resource Graph · last scan {FormatUtc(scan.FinishedAtUtc ?? scan.StartedAtUtc)}",
             InventoryScanStatus.Failed when scan.FailureCode == InventoryScan.RemovalImplausibleCode =>
-                $"The last scan of {scan.ResourceGroup} stopped: it would have removed most of the inventory, which usually means lost read access. Nothing was deleted.",
+                $"The last scan of {scan.ResourceGroup} stopped at {FormatUtc(scan.FinishedAtUtc ?? scan.StartedAtUtc)}: it would have removed most or all of the group's resources, which usually means lost read access. Nothing was deleted.",
             _ => $"The last scan of {scan.ResourceGroup} failed at {FormatUtc(scan.FinishedAtUtc ?? scan.StartedAtUtc)}; the list shows the previous data.",
         };
+    }
+
+    public static IReadOnlyList<string> DescribeOtherFailedGroups(InventoryScanDto? latest, IReadOnlyList<InventoryScanDto> latestPerGroup, bool isConfigured)
+    {
+        ArgumentNullException.ThrowIfNull(latestPerGroup);
+        if (!isConfigured)
+        {
+            return [];
+        }
+
+        return [.. latestPerGroup
+            .Where(s => s.Status == InventoryScanStatus.Failed && s != latest)
+            .Select(s => DescribeScan(s, isConfigured))];
     }
 
     // The server doesn't know the viewer's time zone yet, so times are shown in UTC and say so.

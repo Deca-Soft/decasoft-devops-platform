@@ -1,7 +1,9 @@
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Inventory;
+using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Web.UI.Inventory;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -165,6 +167,85 @@ public sealed class InventorySyncTests
     }
 
     [TestMethod]
+    public async Task ADomainErrorThatIsNotARuleIsLoggedAsAFailureNotARefusal()
+    {
+        var store = new FakeInventoryStore();
+        var logger = new RecordingLogger<InventorySyncCoordinator>();
+        var duplicate = new DomainException(PersistenceErrorCodes.DuplicateKey, DomainErrorKind.Conflict, "The row already exists.");
+        var reader = new FakeInventoryReader([[Resource("a")]]) { FailOnPage = 0, Failure = duplicate };
+
+        await Coordinator(store, reader, logger).SyncAsync([Scope], CancellationToken.None);
+
+        Assert.AreEqual(PersistenceErrorCodes.DuplicateKey, store.Scans.Single().FailureCode);
+        Assert.AreEqual(PersistenceErrorCodes.DuplicateKey, LoggedValue(logger, "ErrorCode"));
+        Assert.DoesNotContain("refused", (string)LoggedValue(logger, "{OriginalFormat}")!);
+    }
+
+    [TestMethod]
+    public async Task ARefusalIsLoggedAsARefusal()
+    {
+        var store = new FakeInventoryStore();
+        await Coordinator(store, [[Resource("a")]]).SyncAsync([Scope], CancellationToken.None);
+        var logger = new RecordingLogger<InventorySyncCoordinator>();
+
+        await Coordinator(store, new FakeInventoryReader([[]]), logger).SyncAsync([Scope], CancellationToken.None);
+
+        Assert.Contains("refused", (string)LoggedValue(logger, "{OriginalFormat}")!);
+    }
+
+    [TestMethod]
+    public async Task ADomainCodeLongerThanTheColumnStoresTheGenericCodeAndLogsOnlyTheType()
+    {
+        var store = new FakeInventoryStore();
+        var logger = new RecordingLogger<InventorySyncCoordinator>();
+        var longCode = new DomainException(new string('c', InventoryScan.FailureCodeMaxLength + 1), DomainErrorKind.Rule, "Too long.");
+        var reader = new FakeInventoryReader([[Resource("a")]]) { FailOnPage = 0, Failure = longCode };
+
+        await Coordinator(store, reader, logger).SyncAsync([Scope], CancellationToken.None);
+
+        Assert.AreEqual(InventoryScan.ScanErrorCode, store.Scans.Single().FailureCode);
+        Assert.AreEqual(nameof(DomainException), LoggedValue(logger, "ErrorType"));
+        Assert.IsNull(LoggedValue(logger, "ErrorCode"));
+    }
+
+    [TestMethod]
+    public async Task ARefusedGroupIsShownAlthoughAnotherGroupWasScannedAfterIt()
+    {
+        var store = new FakeInventoryStore();
+        var refused = ResourceGroupScope.Create(Scope.SubscriptionId, "rg-a");
+        var healthy = ResourceGroupScope.Create(Scope.SubscriptionId, "rg-b");
+        await Coordinator(store, [[Resource("a1", scope: refused), Resource("a2", scope: refused)]]).SyncAsync([refused], CancellationToken.None);
+        await Coordinator(store, [[]]).SyncAsync([refused], CancellationToken.None);
+        await Coordinator(store, [[Resource("b1", scope: healthy)]]).SyncAsync([healthy], CancellationToken.None);
+
+        var queries = new InventoryQueries(store, store);
+        var latest = await queries.GetLatestScanAsync(CancellationToken.None);
+        var perGroup = await queries.ListLatestScanPerGroupAsync(CancellationToken.None);
+        var failedLines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest, perGroup, isConfigured: true);
+
+        Assert.AreEqual(InventoryScanStatus.Completed, latest?.Status, "rg-b was scanned last.");
+        var line = Assert.ContainsSingle(failedLines);
+        Assert.StartsWith("The last scan of rg-a stopped at", line);
+    }
+
+    [TestMethod]
+    public async Task AGroupWhoseNewestScanSucceededIsNotShownAsFailed()
+    {
+        var store = new FakeInventoryStore();
+        var other = ResourceGroupScope.Create(Scope.SubscriptionId, "rg-b");
+        await Coordinator(store, [[Resource("a")]]).SyncAsync([Scope], CancellationToken.None);
+        await Coordinator(store, new FakeInventoryReader([[Resource("a")]]) { FailOnPage = 0 }).SyncAsync([Scope], CancellationToken.None);
+        await Coordinator(store, [[Resource("a")]]).SyncAsync([Scope], CancellationToken.None);
+        await Coordinator(store, [[Resource("b1", scope: other)]]).SyncAsync([other], CancellationToken.None);
+
+        var queries = new InventoryQueries(store, store);
+        var failedLines = InventoryViewModelMapper.DescribeOtherFailedGroups(
+            await queries.GetLatestScanAsync(CancellationToken.None), await queries.ListLatestScanPerGroupAsync(CancellationToken.None), isConfigured: true);
+
+        Assert.IsEmpty(failedLines);
+    }
+
+    [TestMethod]
     public async Task ACompletedScanHasNoFailureCode()
     {
         var store = new FakeInventoryStore();
@@ -242,10 +323,14 @@ public sealed class InventorySyncTests
     private static object? LoggedValue(RecordingLogger<InventorySyncCoordinator> logger, string key) =>
         logger.Entries.Single().State.SingleOrDefault(p => p.Key == key).Value;
 
-    private static InventoryResource Resource(string name, string location = "westeurope") => new(
-        $"/subscriptions/{Scope.SubscriptionId}/resourceGroups/{Scope.ResourceGroupName}/providers/Microsoft.Web/sites/{name}",
-        name,
-        "Microsoft.Web/sites",
-        location,
-        new Dictionary<string, string>());
+    private static InventoryResource Resource(string name, string location = "westeurope", ResourceGroupScope? scope = null)
+    {
+        scope ??= Scope;
+        return new(
+            $"/subscriptions/{scope.SubscriptionId}/resourceGroups/{scope.ResourceGroupName}/providers/Microsoft.Web/sites/{name}",
+            name,
+            "Microsoft.Web/sites",
+            location,
+            new Dictionary<string, string>());
+    }
 }

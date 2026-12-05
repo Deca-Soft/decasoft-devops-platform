@@ -175,6 +175,34 @@ public sealed class InventoryPersistenceTests
         Assert.AreEqual(InventoryScanStatus.Failed, stored?.Status);
         Assert.AreEqual(InventoryScan.RemovalImplausibleCode, stored?.FailureCode);
         Assert.AreEqual(2, await InScopeAsync<InventoryQueries, int>(services, q => q.CountAsync(new InventoryItemFilter("rg-refused-code"), ct)));
+
+        var perGroup = await InScopeAsync<InventoryQueries, IReadOnlyList<InventoryScanDto>>(services, q => q.ListLatestScanPerGroupAsync(ct));
+        var dto = Assert.ContainsSingle(perGroup.Where(s => s.ResourceGroup == "rg-refused-code"));
+        Assert.AreEqual(InventoryScanStatus.Failed, dto.Status);
+        Assert.AreEqual(InventoryScan.RemovalImplausibleCode, dto.FailureCode);
+    }
+
+    [TestMethod]
+    public async Task TheLatestScanPerGroupIsTheNewestOfEachGroupInGroupOrder()
+    {
+        var services = RequireDatabase();
+        var ct = TestContext.CancellationToken;
+        var groupA = ResourceGroupScope.Create(Scope.SubscriptionId, "rg-latest-a");
+        var groupB = ResourceGroupScope.Create(Scope.SubscriptionId, "rg-latest-b");
+
+        var oldA = await StartAsync(services, groupA);
+        await InScopeAsync<InventorySync>(services, s => s.FailAsync(oldA, 0, InventoryScan.ScanErrorCode, ct));
+        var newA = await StartAsync(services, groupA);
+        await InScopeAsync<InventorySync, int>(services, s => s.CompleteAsync(newA, groupA, 0, ct));
+        var onlyB = await StartAsync(services, groupB);
+        await InScopeAsync<InventorySync>(services, s => s.FailAsync(onlyB, 0, InventoryScan.RemovalImplausibleCode, ct));
+
+        var perGroup = await InScopeAsync<InventoryQueries, IReadOnlyList<InventoryScanDto>>(services, q => q.ListLatestScanPerGroupAsync(ct));
+
+        var mine = perGroup.Where(s => s.ResourceGroup.StartsWith("rg-latest-", StringComparison.Ordinal)).ToList();
+        Assert.AreEqual(
+            "rg-latest-a|Completed|;rg-latest-b|Failed|inventory.removal_implausible",
+            string.Join(';', mine.Select(s => $"{s.ResourceGroup}|{s.Status}|{s.FailureCode}")));
     }
 
     [TestMethod]

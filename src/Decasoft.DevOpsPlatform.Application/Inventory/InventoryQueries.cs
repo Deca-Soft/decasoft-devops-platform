@@ -26,6 +26,9 @@ public sealed class InventoryQueries(IInventoryItemRepository items, IInventoryS
     public Task<InventoryScanDto?> GetLatestScanAsync(CancellationToken cancellationToken) =>
         scans.GetLatestAsync(InventoryProjections.Scan, cancellationToken);
 
+    public Task<IReadOnlyList<InventoryScanDto>> ListLatestScanPerGroupAsync(CancellationToken cancellationToken) =>
+        scans.ListLatestPerGroupAsync(InventoryProjections.Scan, cancellationToken);
+
     // Trimmed so equal filters compare equal.
     internal static InventoryItemFilter Normalize(InventoryItemFilter filter) => new(
         Clean(filter.ResourceGroup),
