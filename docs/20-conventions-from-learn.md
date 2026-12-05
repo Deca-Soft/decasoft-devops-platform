@@ -1,6 +1,6 @@
 # C# and SQL conventions (from Microsoft Learn)
 
-Date: 2026-12-05 · Built by an Opus agent from Microsoft Learn only (Learn MCP), every rule with its link. "Not in Learn" = team choice. **One review only.** Sebs's fixed decisions in [17](17-code-architecture.md) are taken as given; section 6 lists where Learn warns or differs.
+Date: 2026-12-05 · Built by an Opus agent from Microsoft Learn only (Learn MCP), every rule with its link. "Not in Learn" = team choice. **Three reviews** (§7 adversarial; check of fixes in the last section); their corrections are folded into the body. Sebs's fixed decisions in [17](17-code-architecture.md) and [18](18-architecture-gaps.md) are taken as given; section 6 lists where Learn warns or differs.
 
 Links are relative to `https://learn.microsoft.com/`.
 
@@ -18,11 +18,11 @@ Links are relative to `https://learn.microsoft.com/`.
 | Clustered PK = single NOT NULL `int IDENTITY`, never updated | Narrow, unique, ever-increasing, immutable | sql/relational-databases/sql-server-index-design-guide#clustered-index-design-guidelines |
 | `int` keys become IDENTITY by EF convention; don't configure by hand | Automatic value generation | ef/core/modeling/keys#value-generation |
 | Every string has `HasMaxLength`; `(max)` only for genuinely large text | EF default is `nvarchar(max)`; `(max)` can't be an index key | ef/core/modeling/entity-properties#column-data-types · sql/t-sql/data-types/nchar-and-nvarchar-transact-sql#remarks |
-| Keep `nvarchar`; `varchar` only with a `_UTF8` collation on purpose | `varchar` is one code page otherwise | sql/relational-databases/collations/collation-and-unicode-support#utf-8-support |
+| Keep `nvarchar`; `varchar` only for ASCII-only values (next row) or with a `_UTF8` collation on purpose | `varchar` is one code page otherwise | sql/relational-databases/collations/collation-and-unicode-support#utf-8-support |
 | `IsUnicode(false)` + length for ASCII-only values (hashes, ASCII resource IDs) | Half the storage | ef/core/what-is-new/ef-core-6.0/whatsnew#unicodeattribute |
 | `n` in `(n)varchar(n)` counts bytes or byte pairs, not characters | Size multi-byte data | collation page #utf-8-support |
 | Never `datetime`; use `datetime2` or `datetimeoffset` | `datetime` is legacy and less precise | sql/t-sql/data-types/datetime-transact-sql |
-| Store UTC; `datetime2` vs `datetimeoffset` is a team choice (`TimeProvider` returns `DateTimeOffset`) | `datetimeoffset` keeps the offset | dotnet/core/extensions/timeprovider-testing#best-practices · sql/connect/ado-net/sql/date-time-data |
+| `datetimeoffset` columns and `DateTimeOffset` in C#, written as UTC from `TimeProvider.GetUtcNow()` (decided in 17); temporal period columns stay `datetime2` UTC (SQL-generated) | Learn: DateTimeOffset as the default type; work in UTC, convert only for display | dotnet/standard/datetime/choosing-between-datetime#the-datetimeoffset-structure · dotnet/core/extensions/timeprovider-testing#best-practices |
 | `HasPrecision(p,s)` on every `decimal` | Model precision drives parameter rounding | ef/core/modeling/entity-properties#precision-and-scale |
 | `bit` for booleans | Boolean type | sql/t-sql/data-types/data-types-transact-sql#data-type-categories |
 | NOT NULL by default: nullable reference types on, `string?` only where null is valid | EF maps non-nullable to NOT NULL | ef/core/modeling/entity-properties#required-and-optional-properties |
@@ -45,7 +45,7 @@ Links are relative to `https://learn.microsoft.com/`.
 | Ledger: only add **nullable** columns, never change types; no xml, sql_variant, UDT, FILESTREAM, vector | Not supported | ledger-limits#schema-changes-consideration |
 | Ledger: automatic digest storage to immutable storage or Azure Confidential Ledger | Tampering only detectable with safe digests | ledger-overview#how-it-works |
 | Ledger through EF: raw SQL in migrations, inserts covered by integration tests | No EF ledger API in Learn | not in Learn |
-| Temporal tables (`IsTemporal()`) optional for queryable history; can combine with ledger | EF creates, queries, restores | ef/core/providers/sql-server/temporal-tables · ledger-updatable-ledger-tables |
+| Temporal tables (`IsTemporal()`) for queryable history on mutable tables. Only **updatable** ledger tables can also be temporal; create those with raw SQL (no EF ledger API) | EF creates, queries, restores plain temporal tables | ef/core/providers/sql-server/temporal-tables · ledger-updatable-ledger-tables |
 | Choose database and catalog collation at `CREATE DATABASE`; Azure SQL can't change them later | Fixed for good | sql/relational-databases/collations/set-or-change-the-database-collation#limitations |
 | No triggers; if one appears, `UseSqlOutputClause(false)` or `HasTrigger` | EF saves with `OUTPUT` | ef/core/providers/sql-server/misc#savechanges-triggers-and-the-output-clause |
 
@@ -59,7 +59,7 @@ Links are relative to `https://learn.microsoft.com/`.
 | Read only needed columns through `Select` | Less data | ef/core/performance/efficient-querying#project-only-properties-you-need |
 | Avoid N+1: no lazy loading, related data in the same projection | Round trips | efficient-querying#load-related-entities-eagerly-when-possible |
 | Always limit result size (`Take` or paging) | Test data hides unbounded queries | efficient-querying#limit-the-resultset-size |
-| Keyset pagination; OFFSET only for random page jumps | OFFSET scans skipped rows | ef/core/querying/pagination#keyset-pagination |
+| Keyset for forward feeds and every background batch; OFFSET (`Skip/Take`) only for grids that need a start index (page jumps, virtualization), as in 17 | OFFSET scans skipped rows; keyset can't jump | ef/core/querying/pagination#keyset-pagination |
 | Fully unique ordering (e.g. `CreatedAt`, then `Id`) | Pages can skip or repeat rows | ef/core/querying/pagination |
 | Indexes that match the paging order | Efficient paging | pagination#indexes |
 | Rely on Azure SQL's default RCSI; SNAPSHOT only for whole-transaction consistency | Readers don't block writers | azure/azure-sql/database/analyze-prevent-deadlocks#default-isolation-level-in-azure-sql-database |
@@ -67,10 +67,10 @@ Links are relative to `https://learn.microsoft.com/`.
 | One `SaveChanges` is one transaction; keep transactions short | Connection failures roll back long ones | azure/azure-sql/database/develop-overview#client-connections |
 | `EnableRetryOnFailure` for Azure SQL | Transient faults | ef/core/miscellaneous/connection-resiliency |
 | User transactions inside `Database.CreateExecutionStrategy().ExecuteAsync(...)` | Retry strategy throws otherwise | connection-resiliency#execution-strategies-and-transactions |
-| Handle commit failures: `ExecuteInTransaction` with `verifySucceeded`, or a transaction-tracking row | Retry can duplicate inserts with database-generated keys (section 6) | connection-resiliency#transaction-commit-failure-and-the-idempotency-issue |
+| Inserts: `strategy.ExecuteInTransactionAsync(context, (c, ct) => c.SaveChangesAsync(false, ct), verifySucceeded: …)`, then `ChangeTracker.AcceptAllChanges()`. `verifySucceeded` looks up a **client-created** value (`CreationKey uniqueidentifier`, unique index, or a transaction-tracking row), never the IDENTITY `Id`; the verifying context also has an execution strategy | Retry can duplicate inserts with database-generated keys; critical for ledger rows (section 6) | connection-resiliency#transaction-commit-failure-and-the-idempotency-issue |
 | Retries buffer whole result sets: keep them small | Memory | efficient-querying#buffering-and-streaming |
 | Finite command timeout (30 s default) **and** `CancellationToken` | Both cap waiting | sql/connect/ado-net/execute-command#set-a-command-timeout |
-| Default timeout in `UseSqlServer(o => o.CommandTimeout(n))`; long operations `Database.SetCommandTimeout` | One default, explicit overrides | relationaldbcontextoptionsbuilder-2.commandtimeout |
+| Default timeout in `UseAzureSql(cs, o => o.CommandTimeout(n).EnableRetryOnFailure())`; long operations `Database.SetCommandTimeout` | One default, explicit overrides | relationaldbcontextoptionsbuilder-2.commandtimeout |
 | Connect timeout 30 s for Azure SQL | 15 s is short over the internet | azure-sql/database/develop-overview#client-connections |
 | Identical connection strings, dispose fast, never `ClearAllPools` routinely | Pool per string; clearing forces logins | sql/connect/ado-net/sql-server-connection-pooling |
 | Budget pool size across instances and hosts (100 per process default) | Azure SQL caps connections per tier | connection-pooling#use-cloud-hosted-pooling-patterns |
@@ -87,10 +87,10 @@ Links are relative to `https://learn.microsoft.com/`.
 | Contained users `FROM EXTERNAL PROVIDER` | Database-scoped | azure/azure-sql/database/authentication-aad-configure#create-microsoft-entra-principals-in-sql |
 | Runtime identity: read and write only; never `db_owner` or `db_ddladmin` | Least privilege | passwordless-migration#create-a-database-user-for-the-identity-and-assign-roles · secure-database#privileged-access |
 | Separate deployment identity with schema rights | Runtime stays read/write | ef/core/managing-schemas/migrations/applying#choose-a-deployment-strategy |
-| Ledger tables: INSERT and SELECT only for the writer | Append-only intent | secure-database#privileged-access |
+| Ledger tables: INSERT and SELECT only for the writer | Append-only intent; derived from least privilege | not in Learn |
 | Permissions through roles and Entra groups | Easier review | security-best-practice#authentication |
 | Private Link **and** "Deny public network access" | A private endpoint alone doesn't block public access | azure/azure-sql/database/private-endpoint-overview#disable-public-access-to-your-logical-server |
-| Never "Allow Azure services and resources" | Lets in other tenants' resources | azure/security/fundamentals/paas-applications-using-sql#restrict-access-based-on-ip-address |
+| Never "Allow Azure services and resources" (team choice) | Lets in other customers' resources; Learn: "more permissive than what most customers want" | azure/azure-sql/database/network-access-controls-overview#allow-azure-services · azure/azure-sql/database/firewall-configure |
 | TDE on (default); customer-managed key only if compliance needs it | Encryption at rest | azure/azure-sql/database/transparent-data-encryption-tde-overview |
 | Server auditing to Log Analytics or immutable Storage | Records privileged activity | azure/well-architected/service-guides/azure-sql-database#security · azure/azure-sql/database/auditing-setup |
 | Defender for SQL | Misconfiguration and anomalies | well-architected azure-sql-database#security |
@@ -101,27 +101,27 @@ Links are relative to `https://learn.microsoft.com/`.
 
 | Rule | Why | Learn |
 | --- | --- | --- |
-| `UseAzureSql(...)` for Azure SQL | Targets Azure SQL features (native `json`) | ef/core/what-is-new/ef-core-10.0/whatsnew#azure-sql-and-sql-server |
+| `UseAzureSql(...)` for Azure SQL; expect native `json` columns (opt out with `UseCompatibilityLevel(160)`) | Targets Azure SQL features | ef/core/what-is-new/ef-core-10.0/whatsnew#azure-sql-and-sql-server |
 | One `IEntityTypeConfiguration<T>` per entity, applied explicitly | Assembly scanning order is undefined, not trimming-safe | ef/core/modeling/#grouping-configuration |
-| Value objects as **complex types**, not owned types | Value semantics, works with `ExecuteUpdate` | ef/core/modeling/complex-types#complex-types-vs-owned-entity-types |
+| Value objects as **complex types**, not owned types; on EF 10 a value that needs a key or index is a scalar property instead (keys and indexes inside complex types arrive in EF 11) | Value semantics, works with `ExecuteUpdate` | ef/core/modeling/complex-types#complex-types-vs-owned-entity-types · ef/core/modeling/indexes#indexes-on-complex-type-properties |
 | Complex types immutable (`record`, `readonly record struct`) | No shared mutation | complex-types#reference-and-value-types |
 | Optional complex type needs a required property | Null vs all-null | complex-types#limitations |
 | Value converters: set facets on the converted column | Otherwise `nvarchar(max)` | ef/core/modeling/value-conversions#column-facets-and-mapping-hints |
-| Typed-ID `.Value`: fine in final `Select`, throws in `Where` | Project test, not documented | not in Learn |
+| Plain `int` IDs, no typed-ID wrappers (decided in 17); descriptive parameter names (`changeRequestId`) and named arguments | Learn: "Showing this pattern does not mean we recommend it" | ef/core/modeling/value-conversions#value-objects-as-keys |
 | Migrations only in Persistence with a design-time factory | Tools need a host-free context | ef/core/cli/dbcontext-creation#from-a-design-time-factory |
 | Deploy with a **bundle**, or an **idempotent script** when SQL needs review | No SDK needed; reviewable | migrations/applying#choose-a-deployment-strategy |
 | No `MigrateAsync()` at startup in Azure | Elevated rights, no review | migrations/applying#apply-migrations-at-runtime |
-| `dotnet ef migrations has-pending-model-changes` in CI | Catches model changes without a migration | migrations/applying#migration-locking |
+| `dotnet ef migrations has-pending-model-changes` in CI | Catches model changes without a migration | ef/core/managing-schemas/migrations/managing#checking-for-pending-model-changes |
 | Review every migration; keep a tested rollback script | A rename can become a drop | ef/core/managing-schemas/migrations/teams#review-and-gate-migration-scripts |
-| Non-transactional operations in their own migration | No half-applied migrations | ef/core/what-is-new/ef-core-9.0/whatsnew |
+| Non-transactional operations (`suppressTransaction: true`) in their own migration | EF 10 wraps each migration in its own transaction (reverted EF 9's single transaction) | ef/core/managing-schemas/migrations/managing#customize-migration-code |
 | `DbContext` Scoped; never shared across threads; await each call | Not thread-safe | ef/core/dbcontext-configuration/#avoiding-dbcontext-threading-issues |
-| Blazor Server: one context per operation (factory or new scope) | Scoped lives as long as the circuit | aspnet/core/blazor/blazor-ef-core#database-access |
+| Blazor Server: one context per operation through the per-operation scope runner (17; no `IDbContextFactory`, so repositories and unit of work share one context) | Scoped lives as long as the circuit | aspnet/core/blazor/blazor-ef-core#database-access |
 | DbContext pooling only if a benchmark shows a gain | Scoped services injected into the context resolve once | adddbcontextpool API page |
 | `UseQueryTrackingBehavior(NoTracking)` default, `AsTracking()` on update loads | Faster reads | ef/core/querying/tracking#configuring-the-default-tracking-behavior |
 | Entities inside a tracked projection are tracked | Confirms `GetForUpdate` design | tracking#tracking-and-custom-projections |
 | No-tracking results have no identity resolution | Same row, several instances | tracking#identity-resolution |
 | No lazy loading (no Proxies) | N+1 | ef/core/querying/related-data/lazy |
-| `AsSplitQuery()` for two or more sibling collections; set it globally | Cartesian explosion; parts not consistent outside a snapshot transaction | ef/core/querying/single-split-queries |
+| Set the query-splitting mode explicitly (`UseQuerySplittingBehavior`); `SplitQuery` as global default only if measured, otherwise `AsSplitQuery()` per query with two or more sibling collections | EF warns when a multi-collection query has no mode; cartesian explosion; split parts not consistent outside a snapshot transaction | ef/core/querying/single-split-queries#enabling-split-queries-globally |
 | Compiled models only if startup is measurably slow | Must be regenerated on every change | ef/core/performance/advanced-performance-topics#compiled-models |
 | `EnableSensitiveDataLogging`/`EnableDetailedErrors` only in Development | Logs PII and parameters | blazor-ef-core#enable-sensitive-data-logging |
 | No command logging in production | Slow, fills disks | ef/core/performance/performance-diagnosis |
@@ -129,7 +129,7 @@ Links are relative to `https://learn.microsoft.com/`.
 | With `ExecuteUpdate`, put `Version == expected` in the `Where` and check rows affected | No concurrency token applied | execute-insert-update-delete#concurrency-control-and-rows-affected |
 | Don't mix `ExecuteUpdate` and tracked changes on the same rows | `SaveChanges` overwrites | same #change-tracking |
 | `Property(x => x.Version).IsConcurrencyToken()`, incremented in code | EF puts the original in the `WHERE` | ef/core/saving/concurrency#application-managed-concurrency-tokens |
-| `DbUpdateConcurrencyException` → Conflict, no automatic retry | Documented conflict signal | aspnet/core/data/ef-rp/concurrency#conflict-detection-in-ef-core |
+| `DbUpdateConcurrencyException` → Conflict, no automatic retry (team choice: approvals must see fresh data) | Learn allows retry after re-querying for automated updates | ef/core/saving/concurrency#resolving-concurrency-conflicts |
 | Interceptors: one stateless reused instance; singleton interceptors thread-safe | New instances rebuild EF's provider | ef/core/logging-events-diagnostics/interceptors#registering-interceptors |
 | A SaveChanges interceptor is not the audit mechanism | Learn: "not intended to be a robust auditing solution" | interceptors#savechanges-interception |
 | Compiled queries only for proven hot paths | Small gain | advanced-performance-topics#compiled-queries |
@@ -147,7 +147,7 @@ Links are relative to `https://learn.microsoft.com/`.
 | `required` members instead of `= null!` | Compile-time initialization | ef/core/miscellaneous/nullable-reference-types#non-nullable-properties-and-initialization |
 | Never `async void` | Untracked, can crash | aspnet/core/fundamentals/best-practices |
 | Never `.Result`/`.Wait()`, no `await Task.Run` in ASP.NET Core | Thread-pool starvation | best-practices#avoid-blocking-calls |
-| `ConfigureAwait(false)` pointless in app code; not in Razor components before UI work | Renderer context | consuming-the-task-based-asynchronous-pattern · aspnet/core/blazor/components/rendering#statehaschanged |
+| Razor components: never `ConfigureAwait(false)`. Application and Persistence: optional (team choice); Learn recommends it for library code | Renderer context; ASP.NET Core has no request context | dotnet/standard/asynchronous-programming-patterns/executioncontext-synchronizationcontext · aspnet/core/blazor/components/rendering#statehaschanged |
 | `CancellationToken` last and passed down (CA1068, CA2016) | Cancellation reaches SQL and HTTP | quality-rules/ca2016 · ca1068 |
 | Report failures with exceptions | Design guideline | dotnet/standard/design-guidelines/exception-throwing |
 | Not for normal control flow; Tester-Doer/Try for common outcomes | Performance and clarity | exception-throwing · exceptions-and-performance |
@@ -163,15 +163,15 @@ Links are relative to `https://learn.microsoft.com/`.
 | DI factories fast and synchronous | Deadlocks | guidelines#example-anti-patterns |
 | Singletons only for costly or global state; no transient `IDisposable` | Learn: avoid singletons for stateless services; transient disposables leak | guidelines#recommendations |
 | Never dispose container-owned services | Container owns disposal | guidelines#disposal-of-services |
-| `HttpClient` via `IHttpClientFactory` typed clients, never in singletons | Sockets and DNS | dotnet/fundamentals/networking/http/httpclient-guidelines · httpclient-factory |
+| Non-SDK HTTP: `IHttpClientFactory` typed clients, one per external service, injected into Scoped services; a Singleton uses a named client or `SocketsHttpHandler` with `PooledConnectionLifetime`. Azure SDK clients never through the factory: Singletons with their own retry | Sockets and DNS; SDK clients are thread-safe and share one `HttpClient` | dotnet/core/extensions/httpclient-factory#avoid-typed-clients-in-singleton-services · dotnet/azure/sdk/thread-safety#client-lifetime |
 | Inject `TimeProvider`; `FakeTimeProvider` in tests | Testable time | dotnet/standard/datetime/timeprovider-overview |
 | `AnalysisLevel` latest-recommended, or pinned (e.g. `10-recommended`) | Controlled warnings | dotnet/core/project-sdk/msbuild-props#analysislevel |
 | `EnforceCodeStyleInBuild` with severities | Style on build | dotnet/fundamentals/code-analysis/overview#code-style-analysis |
-| `TreatWarningsAsErrors` in CI | Quality gate | code-analysis/overview#treat-warnings-as-errors |
+| `TreatWarningsAsErrors` in every build from day one (18) | Quality gate | code-analysis/overview#treat-warnings-as-errors |
 | Central package management, no `Version` in projects | One place | nuget/consume-packages/central-package-management |
 | One package source or source mapping (NU1507) | Supply chain | same #nu1507 |
-| Lock files plus `global.json` `rollForward: disable` | Reproducible restore | nuget/consume-packages/package-references-in-project-files#locking-dependencies |
-| Blazor Server: per-operation scope (`OwningComponentBase` or new scope) | Circuit-long scoped services | aspnet/core/blazor/fundamentals/dependency-injection |
+| Lock files plus `global.json` pinned (10.0.402) with `rollForward: disable`; `RestoreLockedMode`/`--locked-mode` in CI, which installs the exact SDK from `global.json` | A lock file alone doesn't isolate the graph from SDK changes | dotnet/core/install/upgrade#version-pinning · dotnet/core/tools/global-json |
+| Blazor Server: per-operation scope through the runner (17), not `OwningComponentBase` (its scope lives as long as the component) | Circuit-long scoped services | aspnet/core/blazor/fundamentals/dependency-injection |
 | Blazor Server: no disposable transients | Held for the circuit | same |
 | Blazor Server: no user state in singletons | Leaks across circuits | aspnet/core/blazor/security/interactive-server-side-rendering#shared-state |
 | Blazor Server: loading flag against concurrent operations | Overlapping DbContext use | blazor-ef-core#database-access |
@@ -180,18 +180,20 @@ Links are relative to `https://learn.microsoft.com/`.
 | Blazor Server: `RevalidatingServerAuthenticationStateProvider` with a short interval (default 30 min) | Circuit user fixed until revalidation | aspnet/core/blazor/security/#server-side-blazor-authentication |
 | Blazor Server: `CircuitHandler` copies the circuit user into a scoped service | Documented pattern | blazor/security/additional-scenarios#circuit-handler-to-capture-users-for-custom-services |
 | Blazor Server: don't render sensitive data in the same batch as untrusted data | WebSocket compression leak risk | interactive-server-side-rendering#interactive-server-components-with-websocket-compression-enabled |
+| Tests: MSTest on Microsoft.Testing.Platform (18); local-only tests carry `[TestCategory("LocalOnly")]`, CI runs `--filter "TestCategory!=LocalOnly"` | One mechanism for every test that needs a person or real credentials | dotnet/core/testing/unit-testing-mstest-writing-tests-organizing |
+| Tests: second guard `[CICondition(ConditionMode.Exclude)]` on each local-only class itself (MSTest 3.10+) | Skipped on any CI provider; condition attributes aren't inherited | dotnet/core/testing/unit-testing-mstest-writing-tests-controlling-execution#conditional-execution-attributes |
 
 ## 6. Conflicts and cautions (Learn vs docs 17 and 18)
 
 | Item | What Learn says | Action |
 | --- | --- | --- |
-| **IDENTITY + `EnableRetryOnFailure`** | A dropped connection during commit can make a retry **insert a duplicate row** when keys are database-generated (connection-resiliency#transaction-commit-failure-and-the-idempotency-issue) | Keep IDENTITY (Sebs's decision); inserts use `ExecuteInTransaction` with `verifySucceeded` or a transaction-tracking row |
-| Pagination in the 17 example | Fully unique ordering and limited result size (ef/core/querying/pagination) | Order by `CreatedAt`, then `Id`; always `Take` |
-| Ledger retention "one table per period" (18) | Old ledger data can't be deleted; dropping only renames (ledger-limits) | Rotation frees nothing; retention must be decided knowing data stays |
+| **IDENTITY + `EnableRetryOnFailure`** | A dropped connection during commit can make a retry **insert a duplicate row** when keys are database-generated (connection-resiliency#transaction-commit-failure-and-the-idempotency-issue) | Keep IDENTITY (Sebs's decision); inserts as in §2 (`ExecuteInTransactionAsync`, `verifySucceeded` on a client-created `CreationKey`); applied in 17 |
+| Pagination in the 17 example | Fully unique ordering and limited result size (ef/core/querying/pagination) | Resolved in 17 (`CreatedAt`, then `Id`; `Take`; repository caps page size) |
+| Ledger retention "one table per period" (18) | Old ledger data can't be deleted; dropping only renames (ledger-limits) | Rotation frees nothing; caution recorded in 18; retention still to decide |
 | Ledger schema changes | Only nullable column adds (ledger-limits#schema-changes-consideration) | Design audit tables carefully up front |
-| Singleton for stateless services (17) | Avoid singletons for services without their own state (DI guidelines) | Singleton only for costly or shared state |
-| `IClock` (17) | Inject `TimeProvider` | Replace `IClock` with `TimeProvider` |
-| Blazor + EF | Learn's Blazor page uses `IDbContextFactory`; EF docs allow a scope per operation | Aligned; no change |
+| Singleton for stateless services (17) | Avoid singletons for services without their own state (DI guidelines) | Resolved in 17 (Singleton only for costly or shared state) |
+| `IClock` (17) | Inject `TimeProvider` | Resolved in 17 (`TimeProvider`) |
+| Blazor + EF | Learn's Blazor page uses `IDbContextFactory`; EF docs allow a scope per operation | Aligned; 17 uses the per-operation scope runner |
 | DbContext pooling with scoped `ICurrentUser` | Scoped services injected into a pooled context resolve once | Pooling off |
 | Concurrency token | The Razor Pages tutorial discourages `IsConcurrencyToken`; EF Core docs fully support it | Follow EF Core docs; `Version` stands |
 | Exceptions for errors | Not for normal control flow | Validate before calling the entity, so throwing stays rare |
@@ -201,7 +203,7 @@ Links are relative to `https://learn.microsoft.com/`.
 
 ## 7. Corrections after the second (adversarial) review, 2026-12-05
 
-These override the rows above where they differ. Links relative to `https://learn.microsoft.com/`.
+Kept as history: since the third review every row below is folded into the body. Links relative to `https://learn.microsoft.com/`.
 
 | # | Row | Correction | Learn |
 | --- | --- | --- | --- |
@@ -221,8 +223,26 @@ These override the rows above where they differ. Links relative to `https://lear
 
 Missed guidance added:
 
-- HybridCache in memory: invalidation doesn't reach other servers; short expirations or a single instance; never user input in cache keys (aspnet/core/performance/caching/hybrid).
+- HybridCache in memory: invalidation doesn't reach other servers; short expirations or a single instance; no raw user input in cache keys, only internal IDs and closed-list values such as enums (aspnet/core/performance/caching/hybrid#cache-key-guidance). For 17's cached grid counts the key is the normalized filter (IDs, enum sort key); free-text filters are not cached.
 - Blazor Server on App Service: WebSockets on and ARR affinity on; keep a `frame-ancestors` CSP of `'self'` or `'none'` (aspnet/core/blazor/host-and-deploy/server#azure-app-service).
 - Azure SQL: minimum TLS 1.2, PIM for admins, vulnerability assessment, Azure Policy to enforce Entra-only; ledger digests in immutable storage can't use LRS accounts.
 - Migration bundles: build and run with `ASPNETCORE_ENVIRONMENT=Production`; SQL scripts skip EF migration locking; never embed connection strings in bundles.
 - EF 11 (future): SqlClient 7 needs `Microsoft.Data.SqlClient.Extensions.Azure` for managed identity.
+
+## Third review (check of fixes), 2026-12-05
+
+Spot-checked against Learn (MCP) and docs 17/18. Every §7 fix checks out against Learn, but none had been applied to the body (they were only listed in §7); now folded in.
+
+| # | Item | Finding | Fix applied |
+| --- | --- | --- | --- |
+| 1 | §7 #1, #3–#13 | Correct per Learn, but the body rows still said the opposite or lacked the fix (e.g. §4 "split queries: set it globally", §5 "ConfigureAwait pointless", §1 "can combine with ledger") | Body rows rewritten; §7 marked as history |
+| 2 | §7 #2, §6 `IClock`/Singleton/pagination rows | Still listed as open actions though 17 resolved them | Marked "Resolved in 17" |
+| 3 | §1 dates | "datetime2 vs datetimeoffset is a team choice" contradicted 17 | `datetimeoffset` + UTC from `TimeProvider`; temporal periods stay `datetime2` |
+| 4 | §4 typed-ID `.Value` row | Obsolete: 17 decided plain `int` IDs | Replaced with plain-int rule and Learn link |
+| 5 | §5 `HttpClient` row | Didn't match 17: Azure SDK clients are Singletons outside the factory | Rewritten per 17 with SDK client-lifetime link |
+| 6 | §4/§5 Blazor scope rows | Offered `IDbContextFactory`/`OwningComponentBase`; 17 uses the per-operation runner | Aligned to the runner |
+| 7 | §2 keyset vs offset | "OFFSET only for page jumps" missed virtualization; 17 uses offset for grids | Aligned to 17 |
+| 8 | Missed guidance, HybridCache keys | Learn: avoid raw user input in keys; 17 caches counts "keyed by the filter" | Key = normalized filter (IDs, enums); free text not cached |
+| 9 | §4 `has-pending-model-changes` | Wrong anchor (migration-locking) | Cited managing#checking-for-pending-model-changes |
+| 10 | §5 `TreatWarningsAsErrors` | "in CI" vs 18 "from day one" | Every build |
+| 11 | Testing (18) | No test conventions in 20 | Two rows: `[TestCategory("LocalOnly")]` + CI filter, `[CICondition(ConditionMode.Exclude)]` per class (not inherited, verified) |
