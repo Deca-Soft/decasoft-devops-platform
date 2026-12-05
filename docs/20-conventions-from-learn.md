@@ -198,3 +198,31 @@ Links are relative to `https://learn.microsoft.com/`.
 | Passwordless tutorials grant `db_ddladmin` | Least-privilege warning elsewhere | Runtime identity without `db_ddladmin` |
 | Migrations at startup | "Can be acceptable" since EF 9, separate step preferred | Aligned with "never at start in Azure" |
 | No other conflicts | int IDENTITY, DTO-free repositories, tracked projections, NoTracking, no lazy loading, no triggers, Entra-only, ledger audit | Match Learn or Learn is silent |
+
+## 7. Corrections after the second (adversarial) review, 2026-12-05
+
+These override the rows above where they differ. Links relative to `https://learn.microsoft.com/`.
+
+| # | Row | Correction | Learn |
+| --- | --- | --- | --- |
+| 1 | §6 IDENTITY + retries, §2 commit failures | Inserts run through `strategy.ExecuteInTransactionAsync(context, (c, ct) => c.SaveChangesAsync(false, ct), verifySucceeded: …)` then `ChangeTracker.AcceptAllChanges()`. `verifySucceeded` looks up a **client-created** value (a `CreationKey uniqueidentifier` with a unique index, or a transaction-tracking row), never the IDENTITY `Id`; a unique violation on `CreationKey` during a retry counts as success. The verifying context also has an execution strategy. Critical for ledger rows, which can never be deleted | ef/core/miscellaneous/connection-resiliency#transaction-commit-failure-and-the-idempotency-issue |
+| 2 | §6 `IClock` and Singleton rows | Resolved in 17 (uses `TimeProvider`; Singleton only for costly or shared state) | — |
+| 3 | §4 complex types | On EF 10, a value that needs a key or index is a scalar property (with a converter if needed), not a complex type; keys and indexes inside complex types arrive in EF 11 | ef/core/modeling/complex-types |
+| 4 | §2 timeout with `UseSqlServer` vs §4 `UseAzureSql` | Use `UseAzureSql(cs, o => o.CommandTimeout(n).EnableRetryOnFailure())`; expect native `json` columns (opt out with `UseCompatibilityLevel(160)`) | ef/core/what-is-new/ef-core-10.0/whatsnew#azure-sql-and-sql-server |
+| 5 | §5 ConfigureAwait | Razor components: never `ConfigureAwait(false)`. Application and Persistence: optional (team choice); Learn recommends it for library code | dotnet/standard/asynchronous-programming-patterns/executioncontext-synchronizationcontext |
+| 6 | §4 split queries | Set an explicit global query-splitting mode (EF warns when unset); default to `SplitQuery` only if measured, otherwise `AsSplitQuery()` per query | ef/core/querying/single-split-queries |
+| 7 | §5 lock files + rollForward | Cite dotnet/core/install/upgrade#version-pinning and dotnet/core/tools/global-json; use `RestoreLockedMode`/`--locked-mode` in CI, where the pipeline installs the exact SDK from global.json | — |
+| 8 | §3 "Never Allow Azure services" | Team choice; Learn: "more permissive than what most customers want" | azure/azure-sql/database/network-access-controls-overview#allow-azure-services |
+| 9 | §3 ledger INSERT and SELECT only | Not in Learn (derived from least privilege) | — |
+| 10 | §4 non-transactional migrations | Cite ef/core/managing-schemas/migrations/managing#customize-migration-code (EF 10 reverted the EF 9 single-transaction behaviour) | — |
+| 11 | §4 no automatic concurrency retry | Team choice (approvals must see fresh data); Learn allows retry after re-querying for automated updates | ef/core/saving/concurrency#resolving-concurrency-conflicts |
+| 12 | §1 nvarchar vs `IsUnicode(false)` | `varchar` only for ASCII-only values or with a `_UTF8` collation | collation page #utf-8-support |
+| 13 | §1 temporal + ledger | Only **updatable** ledger tables can also be temporal; create them with raw SQL (EF `IsTemporal()` can't set `LEDGER = ON`) | ledger-updatable-ledger-tables |
+
+Missed guidance added:
+
+- HybridCache in memory: invalidation doesn't reach other servers; short expirations or a single instance; never user input in cache keys (aspnet/core/performance/caching/hybrid).
+- Blazor Server on App Service: WebSockets on and ARR affinity on; keep a `frame-ancestors` CSP of `'self'` or `'none'` (aspnet/core/blazor/host-and-deploy/server#azure-app-service).
+- Azure SQL: minimum TLS 1.2, PIM for admins, vulnerability assessment, Azure Policy to enforce Entra-only; ledger digests in immutable storage can't use LRS accounts.
+- Migration bundles: build and run with `ASPNETCORE_ENVIRONMENT=Production`; SQL scripts skip EF migration locking; never embed connection strings in bundles.
+- EF 11 (future): SqlClient 7 needs `Microsoft.Data.SqlClient.Extensions.Azure` for managed identity.

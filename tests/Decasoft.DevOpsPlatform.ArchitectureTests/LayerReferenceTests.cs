@@ -65,7 +65,9 @@ public sealed class LayerReferenceTests
     {
         var path = Path.Combine(RepositoryRoot(), folder, Prefix + project, Prefix + project + ".csproj");
         var actual = XDocument.Load(path).Descendants("ProjectReference")
-            .Select(element => Path.GetFileNameWithoutExtension((string?)element.Attribute("Include") ?? string.Empty))
+            // .csproj paths use '\' even on Linux; normalize before taking the file name.
+            .Select(element => ((string?)element.Attribute("Include") ?? string.Empty).Replace('\\', '/'))
+            .Select(include => Path.GetFileNameWithoutExtension(include))
             .Select(name => name.StartsWith(Prefix, StringComparison.Ordinal) ? name[Prefix.Length..] : name)
             .Order(StringComparer.Ordinal)
             .ToArray();

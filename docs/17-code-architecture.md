@@ -143,9 +143,9 @@ public sealed class ChangeRequestService(IChangeRequestRepository requests, IUni
 
 | Level | Covers | Tool |
 | --- | --- | --- |
-| Unit | Domain rules, services with fakes, mappers, authorizer | to choose (xUnit or MSTest) |
+| Unit | Domain rules, services with fakes, mappers, authorizer | **MSTest** on Microsoft.Testing.Platform, its own assertions, hand-written fakes (no mocking library) |
 | Integration | Repositories and projections against real SQL, EF translation, migrations | real SQL in a container |
-| Architecture | The rules in "Enforced by architecture tests" | to choose |
+| Architecture | The rules in "Enforced by architecture tests" | MSTest reading the .csproj files and sources (no third-party library) |
 | End-to-end | Full flows in the browser | **Playwright** |
 | Agent-driven browser tests | Part of the testing set from the start, **local only** (skipped in CI): browser checks driven by Claude through the **Claude in Chrome** extension (not the Chrome DevTools MCP) | Claude in Chrome |
 | Azure | Probes and adapters against the test environment, only when an environment variable is set | [16](16-verification-sprint.md) |
