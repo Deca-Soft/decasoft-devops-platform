@@ -1,4 +1,5 @@
 using Decasoft.DevOpsPlatform.Application.Operations;
+using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Application.Users;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Microsoft.AspNetCore.Components.Authorization;
@@ -12,8 +13,6 @@ internal sealed class ScopedOperationRunner(
     AuthenticationStateProvider authentication,
     TimeProvider time) : IOperationRunner
 {
-    public const string SessionEndedCode = "auth.session_ended";
-
     public async Task<TResult> RunAsync<TService, TResult>(Func<TService, CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken)
         where TService : notnull
     {
@@ -64,5 +63,5 @@ internal sealed class ScopedOperationRunner(
     }
 
     private static DomainException SessionEnded() =>
-        new(SessionEndedCode, DomainErrorKind.Forbidden, "The session has ended. Sign in again.");
+        new(AuthErrorCodes.SessionEnded, DomainErrorKind.Forbidden, "The session has ended. Sign in again.");
 }

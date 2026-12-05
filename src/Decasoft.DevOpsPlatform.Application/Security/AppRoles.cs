@@ -1,7 +1,7 @@
-namespace Decasoft.DevOpsPlatform.Hosts.Web;
+namespace Decasoft.DevOpsPlatform.Application.Security;
 
 // The values of the Entra app roles on the app registration; role claims compare case-sensitively.
-internal static class AppRoles
+public static class AppRoles
 {
     public const string Requester = "Requester";
     public const string Approver = "Approver";

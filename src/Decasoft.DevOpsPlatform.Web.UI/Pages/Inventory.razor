@@ -1,58 +1,74 @@
 @page "/inventory"
+@attribute [Authorize(Policy = AuthorizationPolicies.AnyAppRole)]
 @using Decasoft.DevOpsPlatform.Application.Inventory
 @using Decasoft.DevOpsPlatform.Application.Operations
 @using Decasoft.DevOpsPlatform.Domain.Common
 @using Decasoft.DevOpsPlatform.Domain.Inventory
 @using Decasoft.DevOpsPlatform.Web.UI.Inventory
+@using Microsoft.AspNetCore.Authorization
 @using Microsoft.AspNetCore.Components.QuickGrid
 @using Microsoft.Extensions.Logging
 @inject IOperationRunner Runner
-@inject IInventorySyncTrigger SyncTrigger
 @inject ILogger<Inventory> Logger
 
 <PageTitle>Inventory · Decasoft Agentic DevOps Platform</PageTitle>
 
-<header class="page-head">
-    <div>
-        <h1 data-testid="@TestIds.InventoryTitle">Inventory</h1>
-        @foreach (var line in failedScanLines)
-        {
-            <p class="sub" data-testid="@TestIds.InventoryFailedScanLine">@line</p>
-        }
-        <p class="sub" data-testid="@TestIds.InventoryScanLine">@scanLine</p>
-    </div>
-    <div class="actions">
-        <button type="button" class="btn" @onclick="RefreshAsync" disabled="@busy">Refresh</button>
-        <button type="button" class="btn primary" data-testid="@TestIds.InventoryScanNow"
-                @onclick="ScanNow" disabled="@(!SyncTrigger.IsConfigured || scanRequested)">
-            @(scanRequested ? "Scan requested" : "Scan now")
-        </button>
-    </div>
-</header>
-
-<form class="filters" @onsubmit="ApplyFilterAsync" @onsubmit:preventDefault>
-    <label>Name contains <input @bind="nameText" maxlength="100" /></label>
-    <label>Resource group <input @bind="resourceGroupText" maxlength="90" /></label>
-    <label>Type <input @bind="typeText" maxlength="256" placeholder="Microsoft.Web/sites" /></label>
-    <button type="submit" class="btn">Apply</button>
-    <button type="button" class="btn" @onclick="ClearFilterAsync">Clear</button>
-</form>
-
-@if (error is not null)
+@if (blocked is not null)
 {
-    <p class="error" role="alert" data-testid="@TestIds.InventoryError">@error</p>
+    <header class="page-head">
+        <div>
+            <h1 data-testid="@TestIds.InventoryTitle">Inventory</h1>
+        </div>
+    </header>
+    <AccessMessage Message="blocked" />
 }
+else
+{
+    <header class="page-head">
+        <div>
+            <h1 data-testid="@TestIds.InventoryTitle">Inventory</h1>
+            @foreach (var line in failedScanLines)
+            {
+                <p class="sub" data-testid="@TestIds.InventoryFailedScanLine">@line</p>
+            }
+            <p class="sub" data-testid="@TestIds.InventoryScanLine">@scanLine</p>
+        </div>
+        <div class="actions">
+            <button type="button" class="btn" @onclick="RefreshAsync" disabled="@busy">Refresh</button>
+            @if (access.CanRequest)
+            {
+                <button type="button" class="btn primary" data-testid="@TestIds.InventoryScanNow"
+                        @onclick="ScanNowAsync" disabled="@(!access.IsConfigured || scanRequested)">
+                    @(scanRequested ? "Scan requested" : "Scan now")
+                </button>
+            }
+        </div>
+    </header>
 
-<div class="grid" data-testid="@TestIds.InventoryGrid">
-    <QuickGrid @ref="grid" TGridItem="InventoryRowViewModel" ItemsProvider="itemsProvider" Pagination="pagination">
-        <PropertyColumn @ref="nameColumn" Title="Name" Property="r => r.Name" Sortable="true" IsDefaultSortColumn="true" InitialSortDirection="SortDirection.Ascending" />
-        <PropertyColumn @ref="typeColumn" Title="Type" Property="r => r.Type" Sortable="true" />
-        <PropertyColumn @ref="resourceGroupColumn" Title="Resource group" Property="r => r.ResourceGroup" Sortable="true" />
-        <PropertyColumn Title="Location" Property="r => r.Location" Sortable="false" />
-        <PropertyColumn @ref="lastSeenColumn" Title="Last seen" Property="r => r.LastSeen" Sortable="true" />
-    </QuickGrid>
-</div>
-<Paginator State="pagination" />
+    <form class="filters" @onsubmit="ApplyFilterAsync" @onsubmit:preventDefault>
+        <label>Name contains <input @bind="nameText" maxlength="100" /></label>
+        <label>Resource group <input @bind="resourceGroupText" maxlength="90" /></label>
+        <label>Type <input @bind="typeText" maxlength="256" placeholder="Microsoft.Web/sites" /></label>
+        <button type="submit" class="btn">Apply</button>
+        <button type="button" class="btn" @onclick="ClearFilterAsync">Clear</button>
+    </form>
+
+    @if (error is not null)
+    {
+        <p class="error" role="alert" data-testid="@TestIds.InventoryError">@error</p>
+    }
+
+    <div class="grid" data-testid="@TestIds.InventoryGrid">
+        <QuickGrid @ref="grid" TGridItem="InventoryRowViewModel" ItemsProvider="itemsProvider" Pagination="pagination">
+            <PropertyColumn @ref="nameColumn" Title="Name" Property="r => r.Name" Sortable="true" IsDefaultSortColumn="true" InitialSortDirection="SortDirection.Ascending" />
+            <PropertyColumn @ref="typeColumn" Title="Type" Property="r => r.Type" Sortable="true" />
+            <PropertyColumn @ref="resourceGroupColumn" Title="Resource group" Property="r => r.ResourceGroup" Sortable="true" />
+            <PropertyColumn Title="Location" Property="r => r.Location" Sortable="false" />
+            <PropertyColumn @ref="lastSeenColumn" Title="Last seen" Property="r => r.LastSeen" Sortable="true" />
+        </QuickGrid>
+    </div>
+    <Paginator State="pagination" />
+}
 
 @code {
     private QuickGrid<InventoryRowViewModel>? grid;
@@ -74,7 +90,9 @@
     private string? typeText;
     private string scanLine = string.Empty;
     private IReadOnlyList<string> failedScanLines = [];
+    private InventoryScanAccess access = new(IsConfigured: false, CanRequest: false);
     private string? error;
+    private UserMessage? blocked;
     private bool busy;
     private bool scanRequested;
 
@@ -117,6 +135,17 @@
             // QuickGrid cancelled this request itself and handles the exception.
             throw;
         }
+        catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
+        {
+            LogLoadFailed(Logger, exception.GetType().Name);
+            if (!ct.IsCancellationRequested)
+            {
+                Block(message);
+                await InvokeAsync(StateHasChanged);
+            }
+
+            return GridItemsProviderResult.From(Array.Empty<InventoryRowViewModel>(), 0);
+        }
 #pragma warning disable CA1031 // An exception escaping the provider would end the user's circuit.
         catch (Exception exception)
 #pragma warning restore CA1031
@@ -141,6 +170,18 @@
             error = message;
             await InvokeAsync(StateHasChanged);
         }
+    }
+
+    // Nothing read before the refusal stays on screen.
+    private void Block(UserMessage message)
+    {
+        blocked = message;
+        scanLine = string.Empty;
+        failedScanLines = [];
+        access = new InventoryScanAccess(IsConfigured: false, CanRequest: false);
+        countedFilter = null;
+        total = 0;
+        error = null;
     }
 
     private InventoryItemSort MapSort(ColumnBase<InventoryRowViewModel>? column) =>
@@ -170,7 +211,10 @@
             countedFilter = null;
             scanRequested = false;
             await LoadScanLineAsync();
-            await ReloadGridAsync();
+            if (blocked is null)
+            {
+                await ReloadGridAsync();
+            }
         }
         finally
         {
@@ -178,11 +222,26 @@
         }
     }
 
-    private void ScanNow()
+    private async Task ScanNowAsync()
     {
-        SyncTrigger.RequestScan();
-        scanRequested = true;
-        scanLine = "Scan requested. Press Refresh in a minute to see the result.";
+        try
+        {
+            await Runner.RunAsync<InventoryScanRequests>((s, ct) => s.RequestScanAsync(ct), CancellationToken.None);
+            scanRequested = true;
+            scanLine = "Scan requested. Press Refresh in a minute to see the result.";
+        }
+        catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
+        {
+            LogLoadFailed(Logger, exception.GetType().Name);
+            Block(message);
+        }
+#pragma warning disable CA1031 // An exception escaping an event handler would end the user's circuit.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            LogLoadFailed(Logger, exception.GetType().Name);
+            error = "The scan couldn't be requested. Try again in a moment.";
+        }
     }
 
     private async Task ReloadGridAsync()
@@ -198,10 +257,17 @@
     {
         try
         {
+            var scanAccess = await Runner.RunAsync<InventoryScanRequests, InventoryScanAccess>((s, ct) => s.GetAccessAsync(ct), CancellationToken.None);
             var scan = await Runner.RunAsync<InventoryQueries, InventoryScanDto?>((q, ct) => q.GetLatestScanAsync(ct), CancellationToken.None);
             var perGroup = await Runner.RunAsync<InventoryQueries, IReadOnlyList<InventoryScanDto>>((q, ct) => q.ListLatestScanPerGroupAsync(ct), CancellationToken.None);
-            scanLine = InventoryViewModelMapper.DescribeScan(scan, SyncTrigger.IsConfigured);
-            failedScanLines = InventoryViewModelMapper.DescribeOtherFailedGroups(scan, perGroup, SyncTrigger.IsConfigured);
+            access = scanAccess;
+            scanLine = InventoryViewModelMapper.DescribeScan(scan, scanAccess.IsConfigured);
+            failedScanLines = InventoryViewModelMapper.DescribeOtherFailedGroups(scan, perGroup, scanAccess.IsConfigured);
+        }
+        catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
+        {
+            LogLoadFailed(Logger, exception.GetType().Name);
+            Block(message);
         }
 #pragma warning disable CA1031 // Same reason as the grid provider: never end the circuit over a status line.
         catch (Exception exception)

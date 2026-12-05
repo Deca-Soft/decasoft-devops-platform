@@ -1,6 +1,13 @@
-﻿<Router AppAssembly="typeof(Program).Assembly" AdditionalAssemblies="new[] { typeof(Decasoft.DevOpsPlatform.Web.UI.Pages.Home).Assembly }" NotFoundPage="typeof(Pages.NotFound)">
+﻿@using Decasoft.DevOpsPlatform.Web.UI
+
+<Router AppAssembly="typeof(Program).Assembly" AdditionalAssemblies="new[] { typeof(Decasoft.DevOpsPlatform.Web.UI.Pages.Home).Assembly }" NotFoundPage="typeof(Pages.NotFound)">
     <Found Context="routeData">
-        <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)" />
+        <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)">
+            <NotAuthorized>
+                @* In a circuit the user turns anonymous only when revalidation ends the session; the page and its data go. *@
+                <AccessMessage Message="@(context.User.Identity?.IsAuthenticated == true ? DomainErrorTranslator.Forbidden : DomainErrorTranslator.SessionEnded)" />
+            </NotAuthorized>
+        </AuthorizeRouteView>
         <FocusOnNavigate RouteData="routeData" Selector="h1" />
     </Found>
 </Router>

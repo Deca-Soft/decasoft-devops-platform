@@ -1,0 +1,15 @@
+@inject NavigationManager Navigation
+
+<p class="error" role="alert" data-testid="@TestIds.AccessMessage">
+    @Message.Text
+    @if (Message.OffersSignIn)
+    {
+        @* target="_top": Blazor leaves the click to the browser, so the full load reaches the sign-in challenge. *@
+        <a href="@Navigation.Uri" target="_top">Sign in again</a>
+    }
+</p>
+
+@code {
+    [Parameter, EditorRequired]
+    public UserMessage Message { get; set; } = default!;
+}

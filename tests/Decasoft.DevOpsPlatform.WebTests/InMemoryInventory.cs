@@ -1,0 +1,80 @@
+using System.Linq.Expressions;
+using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace Decasoft.DevOpsPlatform.WebTests;
+
+// The page's reads only; the web tests never scan, so the writes are refused.
+internal sealed class InMemoryInventory : IInventoryItemRepository, IInventoryScanRepository
+{
+    private readonly List<InventoryItem> _items = [];
+
+    public int Reads { get; private set; }
+
+    public InMemoryInventory WithResource(string name)
+    {
+        _items.Add(InventoryItem.Create(
+            $"/subscriptions/00000000-0000-0000-0000-0000000000a1/resourceGroups/rg-test/providers/Microsoft.Web/sites/{name}",
+            Guid.Parse("00000000-0000-0000-0000-0000000000a1"),
+            "rg-test",
+            name,
+            "Microsoft.Web/sites",
+            "westeurope",
+            "{}",
+            scanId: 1,
+            DateTimeOffset.Parse("2026-12-05T10:00:00Z", System.Globalization.CultureInfo.InvariantCulture)));
+        return this;
+    }
+
+    public void ReplaceRepositories(IServiceCollection services)
+    {
+        services.RemoveAll<IInventoryItemRepository>();
+        services.RemoveAll<IInventoryScanRepository>();
+        services.AddSingleton<IInventoryItemRepository>(this);
+        services.AddSingleton<IInventoryScanRepository>(this);
+    }
+
+    public Task<IReadOnlyList<TResult>> ListPageAsync<TResult>(InventoryItemFilter filter, PageRequest<InventoryItemSort> page, Expression<Func<InventoryItem, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(page);
+        Reads++;
+        return Task.FromResult<IReadOnlyList<TResult>>([.. _items.OrderBy(i => i.Name, StringComparer.Ordinal)
+            .Skip(page.EffectiveStartIndex).Take(page.EffectiveCount).AsQueryable().Select(selector)]);
+    }
+
+    public Task<int> CountAsync(InventoryItemFilter filter, CancellationToken cancellationToken)
+    {
+        Reads++;
+        return Task.FromResult(_items.Count);
+    }
+
+    public Task<TResult?> GetLatestAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
+    {
+        Reads++;
+        return Task.FromResult<TResult?>(default);
+    }
+
+    public Task<IReadOnlyList<TResult>> ListLatestPerGroupAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
+    {
+        Reads++;
+        return Task.FromResult<IReadOnlyList<TResult>>([]);
+    }
+
+    public Task<IReadOnlyList<InventoryItem>> GetForUpdateByHashesAsync(IReadOnlyCollection<byte[]> resourceIdHashes, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public void Add(InventoryItem item) => throw new NotSupportedException();
+
+    public Task<(int Total, int NotSeen)> CountForScanAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<int> DeleteNotSeenAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public void Add(InventoryScan scan) => throw new NotSupportedException();
+
+    public Task<InventoryScan?> GetForUpdateAsync(int inventoryScanId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+}

@@ -1,12 +1,14 @@
 using Decasoft.DevOpsPlatform.Application;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Operations;
+using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Hosts.Web;
 using Decasoft.DevOpsPlatform.Hosts.Web.Components;
 using Decasoft.DevOpsPlatform.Hosts.Web.Inventory;
 using Decasoft.DevOpsPlatform.Infrastructure.Azure;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
+using Decasoft.DevOpsPlatform.Web.UI;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Authorization;
@@ -92,8 +94,13 @@ builder.Services.AddOptions<CookieAuthenticationOptions>(CookieAuthenticationDef
 builder.Services.AddOptions<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme)
     .PostConfigure<TimeProvider>((options, time) => PlatformSignIn.RejectEndedSessionsOnValidatePrincipal(options, time));
 // Deny by default: a signed-in account without one of the app roles gets nothing, whatever Entra's assignment setting.
+// The fallback covers only endpoints without [Authorize]; a page that needs one names this same policy.
 builder.Services.AddAuthorization(options =>
-    options.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().RequireRole(AppRoles.All).Build());
+{
+    var anyAppRole = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().RequireRole(AppRoles.All).Build();
+    options.FallbackPolicy = anyAppRole;
+    options.AddPolicy(AuthorizationPolicies.AnyAppRole, anyAppRole);
+});
 builder.Services.AddCascadingAuthenticationState();
 
 builder.Services.AddRazorComponents()

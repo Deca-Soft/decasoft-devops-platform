@@ -10,4 +10,5 @@ public static class TestIds
     public const string InventoryGrid = "inventory-grid";
     public const string InventoryScanNow = "inventory-scan-now";
     public const string InventoryError = "inventory-error";
+    public const string AccessMessage = "access-message";
 }
