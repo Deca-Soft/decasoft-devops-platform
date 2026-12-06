@@ -14,7 +14,7 @@ Every analysis, review or decision made by an agent goes through three reviews.
 
 - Review 3 is skipped when review 2 finds nothing (confirmed by Sebs, 2026-12-04).
 - **To confirm:** whether the rule covers only the platform agents or also the work done on this repository.
-- Proposed: if review 3 still finds a serious problem, nothing is sent forward and a person decides.
+- Proposed: if review 3 still finds a serious problem, nothing is sent forward and a person decides. For the submit check, that person is first the requester, who fixes the draft or confirms each finding with a reason before submitting, then the approver, who sees the findings and the answers ([23](23-agent-chat-design.md) §4.4). The rule covers both reviewer jobs: the submit check before submission and the risk explanation for the approver. Each review is a separate call with no tools and a fresh context, given only the earlier reviews' structured findings. A review that was skipped or failed is marked for the approver ([23](23-agent-chat-design.md) §4.4, decided by Sebs, 2026-12-06).
 - Reviews do not replace deterministic checks or human approval.
 
 ## 2. Adversarial tests
@@ -58,7 +58,7 @@ The chat analyzes what the user asks and detects ambiguities and mistakes. Examp
 - On a mismatch, several matches or no match, the assistant says what it found and asks. It never guesses or silently picks one.
 - No proposal is created while a mismatch is open.
 - Deletes **and edits**: the assistant shows the exact resource, project, environment and what uses it, and the user confirms that resource. Dependents are inferred and may be incomplete (see [08-feasibility-validation.md](08-feasibility-validation.md) B4), so an empty list is not proof that nothing uses it.
-- The same checks run again in the reviews and before deployment.
+- The same checks run again in the reviews and before deployment. Before the request is sent for approval, the submit check compares the draft with what the user wrote and flags targets or parameters they never named, values that came from Azure text, and changes larger than asked. The approver sees those findings and the user's answers, never the chat ([23](23-agent-chat-design.md) §4.4).
 
 ### Creating several resources, or a whole project with subprojects
 
