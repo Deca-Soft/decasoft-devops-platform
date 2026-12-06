@@ -226,16 +226,28 @@ public sealed class InventoryScanDescriptionTests
     }
 
     [TestMethod]
-    public void TheLatestScansOwnGroupGetsNoUnscannedLineAndDoesNotCountAsARepeatedName()
+    public void ARunningLatestScanListedAsUnscannedIsShownOnceInTheScanLineAsNeverFinished()
     {
         var latest = new InventoryScanDto(Subscription, "rg-a", InventoryScanStatus.Running, Started, null, 0, 0, null, InventoryScanKind.Scan);
         var unscanned = Unscanned(
             new InventoryUnscannedGroupDto(Subscription, "RG-A", latest),
             new InventoryUnscannedGroupDto(Subscription, "rg-b", LatestScan: null));
 
+        var scanLine = InventoryViewModelMapper.DescribeScan(latest, unscanned, isConfigured: true);
         var lines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest, [], unscanned, isConfigured: true);
 
-        Assert.AreEqual("rg-b hasn't been scanned yet; the list has no data for it.", Assert.ContainsSingle(lines), "The scan line already speaks for rg-a.");
+        Assert.AreEqual("The last scan of rg-a started at Dec 5, 08:00 UTC and never finished; the list shows its data from then or earlier.", scanLine);
+        Assert.AreEqual("rg-b hasn't been scanned yet; the list has no data for it.", Assert.ContainsSingle(lines), "The scan line already names rg-a.");
+    }
+
+    [TestMethod]
+    public void ARunningLatestScanNotListedAsUnscannedIsStillScanning()
+    {
+        var latest = new InventoryScanDto(Subscription, "rg-a", InventoryScanStatus.Running, Started, null, 0, 0, null, InventoryScanKind.Scan);
+
+        var scanLine = InventoryViewModelMapper.DescribeScan(latest, Unscanned(new InventoryUnscannedGroupDto(OtherSubscription, "rg-a", LatestScan: null)), isConfigured: true);
+
+        Assert.AreEqual("Scanning rg-a since Dec 5, 08:00 UTC…", scanLine);
     }
 
     [TestMethod]

@@ -334,7 +334,9 @@ public sealed class LatestScanReadsTests
 
     private static InventoryScan Completed(string group, DateTimeOffset at, int? inventoryRunId = null, Guid? subscriptionId = null)
     {
-        var scan = InventoryScan.Start(subscriptionId ?? Subscription, group, at, inventoryRunId);
+        var scan = inventoryRunId is { } runId
+            ? InventoryScan.Start(subscriptionId ?? Subscription, group, at, runId)
+            : InventoryScan.Start(subscriptionId ?? Subscription, group, at);
         scan.Complete(1, 0, at);
         return scan;
     }

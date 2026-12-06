@@ -18,14 +18,21 @@ public sealed class InventorySync(
     IUnitOfWork unitOfWork,
     TimeProvider time)
 {
-    public Task<int> StartAsync(ResourceGroupScope scope, CancellationToken cancellationToken) =>
-        StartAsync(scope, inventoryRunId: null, cancellationToken);
-
-    public async Task<int> StartAsync(ResourceGroupScope scope, int? inventoryRunId, CancellationToken cancellationToken)
+    public Task<int> StartAsync(ResourceGroupScope scope, int inventoryRunId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(scope);
+        return AddAsync(InventoryScan.Start(scope.SubscriptionId, scope.ResourceGroupName, time.GetUtcNow(), inventoryRunId), cancellationToken);
+    }
 
-        var scan = InventoryScan.Start(scope.SubscriptionId, scope.ResourceGroupName, time.GetUtcNow(), inventoryRunId);
+    /// <summary>A scan outside a run: a test seam, never called by the job.</summary>
+    internal Task<int> StartAsync(ResourceGroupScope scope, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        return AddAsync(InventoryScan.Start(scope.SubscriptionId, scope.ResourceGroupName, time.GetUtcNow()), cancellationToken);
+    }
+
+    private async Task<int> AddAsync(InventoryScan scan, CancellationToken cancellationToken)
+    {
         scans.Add(scan);
         await unitOfWork.SaveAsync(cancellationToken).ConfigureAwait(false);
         return scan.Id;
@@ -139,10 +146,14 @@ public sealed class InventorySync(
     /// Each removed group gets a removal record, so its last failed scan no longer shows.
     /// Repeating it finds nothing left to do.
     /// </summary>
-    public Task<IReadOnlyList<UnconfiguredGroupRemoval>> RemoveUnconfiguredGroupsAsync(IReadOnlyList<ResourceGroupScope> configured, CancellationToken cancellationToken) =>
-        RemoveUnconfiguredGroupsAsync(configured, inventoryRunId: null, cancellationToken);
+    public Task<IReadOnlyList<UnconfiguredGroupRemoval>> RemoveUnconfiguredGroupsAsync(IReadOnlyList<ResourceGroupScope> configured, int inventoryRunId, CancellationToken cancellationToken) =>
+        RemoveUnconfiguredGroupsCoreAsync(configured, inventoryRunId, cancellationToken);
 
-    public async Task<IReadOnlyList<UnconfiguredGroupRemoval>> RemoveUnconfiguredGroupsAsync(IReadOnlyList<ResourceGroupScope> configured, int? inventoryRunId, CancellationToken cancellationToken)
+    /// <summary>Removal records outside a run: a test seam, never called by the job.</summary>
+    internal Task<IReadOnlyList<UnconfiguredGroupRemoval>> RemoveUnconfiguredGroupsAsync(IReadOnlyList<ResourceGroupScope> configured, CancellationToken cancellationToken) =>
+        RemoveUnconfiguredGroupsCoreAsync(configured, inventoryRunId: null, cancellationToken);
+
+    private async Task<IReadOnlyList<UnconfiguredGroupRemoval>> RemoveUnconfiguredGroupsCoreAsync(IReadOnlyList<ResourceGroupScope> configured, int? inventoryRunId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(configured);
         if (configured.Count == 0)
@@ -185,7 +196,9 @@ public sealed class InventorySync(
 
         void Record(Guid subscriptionId, string resourceGroup, int removed, DateTimeOffset now)
         {
-            scans.Add(InventoryScan.RecordRemoval(subscriptionId, resourceGroup, removed, now, inventoryRunId));
+            scans.Add(inventoryRunId is { } runId
+                ? InventoryScan.RecordRemoval(subscriptionId, resourceGroup, removed, now, runId)
+                : InventoryScan.RecordRemoval(subscriptionId, resourceGroup, removed, now));
             removals.Add(new UnconfiguredGroupRemoval(subscriptionId, resourceGroup, removed));
         }
     }

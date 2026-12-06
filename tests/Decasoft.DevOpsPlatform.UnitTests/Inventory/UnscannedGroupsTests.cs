@@ -69,6 +69,21 @@ public sealed class UnscannedGroupsTests
     }
 
     [TestMethod]
+    public async Task TheLastScanOfARunThatCouldNotBeMarkedFailedShowsAsNeverFinishedInTheScanLine()
+    {
+        // In the second run, rg-b, the last group, starts after rg-a's three saves; its read fails and marking it Failed fails.
+        var store = new FakeInventoryStore { FailOnSave = SavesPerRun(2) + 1 + 3 + 1 + 1 };
+        await RunAsync(store, GroupA, GroupB);
+        await RunAsync(store, Healthy with { Failing = new HashSet<string> { "rg-b" } }, GroupA, GroupB);
+
+        var (scanLine, lines) = await DescribeAsync(store, GroupA, GroupB);
+
+        Assert.AreEqual(InventoryScanStatus.Running, store.Scans.Last(s => s.ResourceGroup == "rg-b").Status, "The scan stayed Running.");
+        Assert.AreEqual("The last scan of rg-b started at Dec 5, 14:00 UTC and never finished; the list shows its data from then or earlier.", scanLine);
+        Assert.IsEmpty(lines, "The scan line already names rg-b.");
+    }
+
+    [TestMethod]
     public async Task AGroupScanningInTheCurrentRunShowsAsScanningAndTheGroupsNotReachedYetShowNothing()
     {
         var store = new FakeInventoryStore();
@@ -299,7 +314,7 @@ public sealed class UnscannedGroupsTests
         var latest = await queries.GetLatestScanAsync(CancellationToken.None);
         var failed = await queries.ListLatestFailedScanPerGroupAsync(CancellationToken.None);
         var unscanned = await requests.ListUnscannedGroupsAsync(CancellationToken.None);
-        return (InventoryViewModelMapper.DescribeScan(latest, isConfigured: true),
+        return (InventoryViewModelMapper.DescribeScan(latest, unscanned, isConfigured: true),
             InventoryViewModelMapper.DescribeOtherFailedGroups(latest, failed, unscanned, isConfigured: true));
     }
 

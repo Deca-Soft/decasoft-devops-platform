@@ -28,8 +28,8 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
         return outcomes;
     }
 
-    /// <summary>Scans without a run record and without the removal step, so no run is finished.</summary>
-    public Task<IReadOnlyList<InventoryScanOutcome>> SyncAsync(IReadOnlyList<ResourceGroupScope> scopes, CancellationToken cancellationToken) =>
+    /// <summary>Scans without a run record and without the removal step: a test seam, never called by the job.</summary>
+    internal Task<IReadOnlyList<InventoryScanOutcome>> SyncAsync(IReadOnlyList<ResourceGroupScope> scopes, CancellationToken cancellationToken) =>
         SyncAsync(scopes, inventoryRunId: null, cancellationToken);
 
     private async Task<IReadOnlyList<InventoryScanOutcome>> SyncAsync(IReadOnlyList<ResourceGroupScope> scopes, int? inventoryRunId, CancellationToken cancellationToken)
@@ -64,7 +64,9 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
         int scanId;
         try
         {
-            scanId = await runner.RunAsync<InventorySync, int>((sync, ct) => sync.StartAsync(scope, inventoryRunId, ct), cancellationToken).ConfigureAwait(false);
+            scanId = await runner.RunAsync<InventorySync, int>(
+                (sync, ct) => inventoryRunId is { } runId ? sync.StartAsync(scope, runId, ct) : sync.StartAsync(scope, ct),
+                cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error) when (!cancellationToken.IsCancellationRequested)
         {

@@ -11,6 +11,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Decasoft.DevOpsPlatform.UnitTests" />
+    <InternalsVisibleTo Include="Decasoft.DevOpsPlatform.IntegrationTests" />
+    <InternalsVisibleTo Include="Decasoft.DevOpsPlatform.WebTests" />
   </ItemGroup>
 
   <PropertyGroup>

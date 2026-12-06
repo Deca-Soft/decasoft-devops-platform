@@ -43,6 +43,19 @@ public static class InventoryViewModelMapper
         return Describe(scan, scan.ResourceGroup);
     }
 
+    public static string DescribeScan(InventoryScanDto? scan, InventoryUnscannedGroupsDto unscanned, bool isConfigured)
+    {
+        ArgumentNullException.ThrowIfNull(unscanned);
+
+        // Only a Running scan of a finished run is listed as unscanned, so this one stopped and was never marked Failed.
+        return isConfigured && scan is { Status: InventoryScanStatus.Running } && unscanned.Groups.Any(g => IsGroupOf(g, scan))
+            ? $"The last scan of {scan.ResourceGroup} started at {FormatUtc(scan.StartedAtUtc)} and never finished; the list shows its data from then or earlier."
+            : DescribeScan(scan, isConfigured);
+    }
+
+    private static bool IsGroupOf(InventoryUnscannedGroupDto group, InventoryScanDto scan) =>
+        group.SubscriptionId == scan.SubscriptionId && string.Equals(group.ResourceGroup, scan.ResourceGroup, StringComparison.OrdinalIgnoreCase);
+
     private static string Describe(InventoryScanDto scan, string group) =>
         scan.Status switch
         {
@@ -77,11 +90,9 @@ public static class InventoryViewModelMapper
             .Take(InventoryScan.LatestPerGroupMaxCount)
             .Where(s => s.Status == InventoryScanStatus.Failed && s != latest)
             .ToList();
-        // A running latest scan's own line already speaks for its group.
+        // The scan line already says that a Running latest scan listed here never finished.
         var unscannedShown = unscanned.Groups.Take(InventoryScan.LatestPerGroupMaxCount)
-            .Where(g => latest is not { Status: InventoryScanStatus.Running }
-                || g.SubscriptionId != latest.SubscriptionId
-                || !string.Equals(g.ResourceGroup, latest.ResourceGroup, StringComparison.OrdinalIgnoreCase))
+            .Where(g => latest is not { Status: InventoryScanStatus.Running } || !IsGroupOf(g, latest))
             .ToList();
         // The latest scan's line, shown on the same page, names its group too (unless it completed).
         IEnumerable<InventoryScanDto> named = latest is { Status: not InventoryScanStatus.Completed } ? [.. shown, latest] : shown;

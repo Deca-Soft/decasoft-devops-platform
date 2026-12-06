@@ -29,7 +29,7 @@ public sealed class InventoryScanRequests(
         return Task.CompletedTask;
     }
 
-    /// <summary>Configured groups with no Completed or Running scan in the latest finished run; a run in progress is never judged.</summary>
+    /// <summary>Configured groups with no record, or whose newest is from the latest finished run or before and isn't that run's Completed scan; Failed is left to the failed line.</summary>
     public async Task<InventoryUnscannedGroupsDto> ListUnscannedGroupsAsync(CancellationToken cancellationToken)
     {
         authorizer.Demand(AppAction.ReadInventory);
