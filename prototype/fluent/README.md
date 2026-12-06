@@ -26,7 +26,7 @@ Double-click `index.html`. It works from `file://` in any current browser (no se
 | `new-project.html` | New project (golden path): standard stack in dev only, naming convention, RG and tags, managed identities and role assignments, Key Vault references, Azure SQL Entra-only, App Insights, Azure DevOps service connection and pipelines, cost vs budget, submit |
 | `new-request.html` | Scripted chat with the assistant agent; the proposal builds as you answer: comparison, what-if, parameters (editable), clone plan, script preview, cost vs budget, Bicep viewer, submit or save draft |
 | `my-requests.html` | Requests by status (mine / everyone), detail with versions, "what changed" between versions, approver feedback, timeline; create and resubmit a new version |
-| `approval-inbox.html` | Pending list with age and type filter; request detail with versions, prod banner, what-if (Delete/Replace in red), explained script, clone plan, Azure Policy check, cost card, approvals required, decision panel (Approve / Request changes / Reject / Comment / View Bicep / View or copy script, manual mode, automatic disabled as Phase 3); reviewer traffic light and "Ask the reviewer" |
+| `approval-inbox.html` | Pending list with age and type filter; request detail with versions, prod banner, what-if (Delete/Replace in red), explained script, clone plan, Azure Policy check, cost card, approvals required, decision panel (Approve / Request changes / Reject / Comment / View Bicep / View or copy script, manual mode, "Approve and run" disabled as Phase 3); reviewer traffic light and "Ask the reviewer" |
 | `execution.html` | Runs list; step-by-step simulated run, "Mark as run manually", failure with partial state and recovery options (Retry / Fix as new version / Redeploy last good), verification what-if, run history |
 | `history.html` | Audit table filterable by project, person, type, date and text; related events are linked (break-glass → portal change → drift → adoption) |
 | `inventory.html` | Tree subscription → resource group → resource; resource detail, tags, app settings, connections; drift panel (Adopt into template / Revert, each creates a request); orphaned resources; expiring environments (Extend / Delete) |
@@ -120,7 +120,7 @@ SKUs, storage settings, managed identities, role assignments, Key Vault creation
 - **Requested by the DevOps approver** (Sebastián): in prod, Lucía Gómez and Nicolás Vega; elsewhere, Lucía Gómez.
 - **Access requests:** one approval (same requester rule); active until `durationHours` after approval, then shown as expired.
 - **New version** resets the request to Draft; approvals of earlier versions no longer apply.
-- **Execution:** only manual mode; automatic is shown disabled as Phase 3. Only approver roles can run.
+- **Execution:** only manual mode; "Run" (the platform runs the approved script when the approver presses it) is shown disabled as Phase 3. Only approver roles can run.
 
 ## Component map (for the Blazor port)
 
@@ -166,7 +166,7 @@ Every screen block carries `data-component="Name"`; each HTML file starts with a
 | Timeline | Inbox, My requests | Request events with comments highlighted |
 | PendingList, PendingListItem, TypeFilter | Inbox | Pending items with age, reviewer signal, "Needs you" |
 | RequestHeader, ProductionBanner | Inbox | Request summary; prod locks and approval rule |
-| DecisionPanel, ExecutionModeSelector | Inbox, Execution | Approve / Request changes / Reject / Comment / View Bicep / View or copy script; manual vs Phase 3 automatic |
+| DecisionPanel, ExecutionModeSelector | Inbox, Execution | Approve / Request changes / Reject / Comment / View Bicep / View or copy script; manual vs Phase 3 Run and Approve and run |
 | AccessRequestDetail | Inbox | Access request detail |
 | AskReviewer | Inbox | Scripted Q&A with suggested questions |
 | RequestList, StatusFilter, ScopeToggle, RequestListItem | My requests | List by status, mine/everyone |
