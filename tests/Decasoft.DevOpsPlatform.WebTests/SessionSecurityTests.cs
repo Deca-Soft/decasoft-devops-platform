@@ -29,7 +29,7 @@ public sealed class SessionSecurityTests
         using var callback = await EntraSignIn.PostCallbackAsync(client, TestContext.CancellationToken, tokenNonce: "nonce-of-no-sign-in");
         using var session = await client.GetAsync(new Uri(ClaimsEchoStartupFilter.Path, UriKind.Relative), TestContext.CancellationToken);
 
-        Assert.AreNotEqual("/inventory", callback.Headers.Location?.OriginalString);
+        Assert.AreEqual("/sign-in-failed", callback.Headers.Location?.OriginalString);
         Assert.AreEqual(HttpStatusCode.Unauthorized, session.StatusCode, "No session cookie was issued.");
         Assert.AreEqual(0, ((InMemoryUserRepository)factory.Services.GetRequiredService<IUserRepository>()).Count);
     }
@@ -46,7 +46,7 @@ public sealed class SessionSecurityTests
             client, TestContext.CancellationToken, authorizationIdToken: entra.CreateIdToken("nonce-of-no-sign-in"));
         using var session = await client.GetAsync(new Uri(ClaimsEchoStartupFilter.Path, UriKind.Relative), TestContext.CancellationToken);
 
-        Assert.AreNotEqual("/inventory", callback.Headers.Location?.OriginalString);
+        Assert.AreEqual("/sign-in-failed", callback.Headers.Location?.OriginalString);
         Assert.AreEqual(HttpStatusCode.Unauthorized, session.StatusCode, "No session cookie was issued.");
         Assert.AreEqual(0, ((InMemoryUserRepository)factory.Services.GetRequiredService<IUserRepository>()).Count);
     }

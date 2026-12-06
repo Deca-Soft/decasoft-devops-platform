@@ -20,6 +20,8 @@ internal sealed partial class InventorySyncJob(
 
     public bool IsConfigured => options.Value.ResourceGroups.Count > 0;
 
+    public IReadOnlyList<Application.Azure.ResourceGroupScope> ConfiguredGroups => options.Value.ToScopes();
+
     public void RequestScan()
     {
         if (IsConfigured)

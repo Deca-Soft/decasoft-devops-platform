@@ -93,8 +93,8 @@ internal sealed class OpenIdConnectOptionsValidator(
         }
     }
 
-    // Covers a validator or Events subclass, an EventsType, and a token-validated handler running before or instead of the
-    // check. Handlers of earlier events that end the callback before TokenValidated are not checked here.
+    // Covers a validator subclass and a token-validated handler running before or instead of the check; an Events subclass
+    // or EventsType is TestAuthenticationGuard's. Handlers of earlier events that end the callback are not checked here.
     private static void ValidateNonceCheckIsInPlace(List<string> failures, OpenIdConnectOptions options)
     {
         if (options.ProtocolValidator.GetType() != typeof(OpenIdConnectProtocolValidator))
@@ -102,16 +102,8 @@ internal sealed class OpenIdConnectOptionsValidator(
             failures.Add("OpenIdConnect ProtocolValidator must be OpenIdConnectProtocolValidator itself.");
         }
 
-        if (options.EventsType is not null)
-        {
-            failures.Add("OpenIdConnect EventsType must stay unset.");
-        }
-
-        if (options.Events.GetType() != typeof(OpenIdConnectEvents))
-        {
-            failures.Add("OpenIdConnect Events must be OpenIdConnectEvents itself.");
-        }
-        else if (options.Events.OnTokenValidated.GetInvocationList() is not [{ Target: PlatformSignIn.RedeemedTokenNonceCheck }])
+        if (options.Events.GetType() == typeof(OpenIdConnectEvents)
+            && options.Events.OnTokenValidated.GetInvocationList() is not [{ Target: PlatformSignIn.RedeemedTokenNonceCheck }])
         {
             failures.Add("OpenIdConnect Events.OnTokenValidated must be the host's nonce check, wrapping every other handler.");
         }

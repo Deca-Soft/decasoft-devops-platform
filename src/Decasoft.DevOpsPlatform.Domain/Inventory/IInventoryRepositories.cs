@@ -17,6 +17,8 @@ public sealed record InventoryItemFilter(string? ResourceGroup = null, string? T
 
 public sealed record InventoryGroupCount(Guid SubscriptionId, string ResourceGroup, int Rows);
 
+public sealed record InventoryGroupKey(Guid SubscriptionId, string ResourceGroup);
+
 public interface IInventoryItemRepository
 {
     /// <summary>One page of rows, ordered by the sort plus Id so pages never skip or repeat rows.</summary>
@@ -76,4 +78,21 @@ public interface IInventoryScanRepository
     /// once every group of that run was scanned again. At most one more than <see cref="InventoryScan.LatestPerGroupMaxCount"/>.
     /// </summary>
     Task<IReadOnlyList<TResult>> ListLatestRemovalRunAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken);
+
+    /// <summary>The newest record of each of the groups that has one; at most <see cref="InventoryScan.LatestPerGroupMaxCount"/> groups.</summary>
+    Task<IReadOnlyList<TResult>> ListLatestInGroupsAsync<TResult>(
+        IReadOnlyCollection<InventoryGroupKey> groups,
+        Expression<Func<InventoryScan, TResult>> selector,
+        CancellationToken cancellationToken);
+}
+
+public interface IInventoryRunRepository
+{
+    void Add(InventoryRun run);
+
+    Task<InventoryRun?> GetForUpdateAsync(int inventoryRunId, CancellationToken cancellationToken);
+
+    Task<InventoryRun?> GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken);
+
+    Task<TResult?> GetLatestFinishedAsync<TResult>(Expression<Func<InventoryRun, TResult>> selector, CancellationToken cancellationToken);
 }

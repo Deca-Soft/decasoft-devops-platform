@@ -226,7 +226,7 @@ public sealed class UnconfiguredGroupRemovalTests
     private static async Task RunAsync(FakeInventoryStore store, FakeGroupsInventoryReader reader, IReadOnlyList<ResourceGroupScope> scopes, RecordingLogger<InventorySyncCoordinator>? logger = null)
     {
         var sync = new InventorySync(store, store, store, new FakeTimeProvider(Now));
-        var runner = new FakeOperationRunner(sync, new InventoryScanner(reader));
+        var runner = new FakeOperationRunner(sync, new InventoryScanner(reader), new InventoryRuns(store, store, new FakeTimeProvider(Now)));
         var coordinator = new InventorySyncCoordinator(runner, logger is null ? NullLogger<InventorySyncCoordinator>.Instance : logger);
         await coordinator.RunAsync(scopes, CancellationToken.None);
     }

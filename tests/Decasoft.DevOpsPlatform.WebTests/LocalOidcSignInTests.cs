@@ -92,7 +92,7 @@ public sealed partial class LocalOidcSignInTests
 
         using var callback = await PostSignInCallbackAsync(client, provider, "viewer");
 
-        Assert.AreNotEqual(HttpStatusCode.Redirect, callback.StatusCode);
+        Assert.AreEqual("/sign-in-failed", callback.Headers.Location?.OriginalString, "The failed redemption ends on the sign-in-failed page.");
         Assert.Contains(HttpMethod.Post, provider.TokenRequests, "The code redemption never reached the token endpoint, so the count below proves nothing.");
         Assert.IsLessThanOrEqualTo(2, provider.TokenRequests.Count, "MSAL retries a 5xx once; any further request is another layer retrying.");
         Assert.IsEmpty(provider.RefusedCalls, "The sign-in called a host other than the local provider: " + string.Join(", ", provider.RefusedCalls));
@@ -292,7 +292,7 @@ public sealed partial class LocalOidcSignInTests
         using var inventory = await client.GetAsync(new Uri("/inventory", UriKind.Relative), TestContext.CancellationToken);
 
         Assert.Contains(HttpMethod.Post, provider.TokenRequests, "The code was never redeemed, so the refusal says nothing about the redeemed token.");
-        Assert.AreNotEqual("/inventory", callback.Headers.Location?.OriginalString);
+        Assert.AreEqual("/sign-in-failed", callback.Headers.Location?.OriginalString);
         Assert.AreEqual(HttpStatusCode.Unauthorized, session.StatusCode, "No session cookie was issued.");
         Assert.AreEqual(HttpStatusCode.Redirect, inventory.StatusCode);
         Assert.StartsWith(provider.TenantRoot + "/oauth2/v2.0/authorize?", inventory.Headers.Location!.AbsoluteUri);

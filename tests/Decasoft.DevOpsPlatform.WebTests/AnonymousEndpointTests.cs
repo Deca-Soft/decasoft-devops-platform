@@ -9,7 +9,7 @@ namespace Decasoft.DevOpsPlatform.WebTests;
 [TestClass]
 public sealed class AnonymousEndpointTests
 {
-    private static readonly string[] AnonymousPages = ["/Error", "/access-denied", "/not-found", "/signed-out"];
+    private static readonly string[] AnonymousPages = ["/Error", "/access-denied", "/not-found", "/sign-in-failed", "/signed-out"];
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -38,6 +38,7 @@ public sealed class AnonymousEndpointTests
     [DataRow("/Error")]
     [DataRow("/access-denied")]
     [DataRow("/not-found")]
+    [DataRow("/sign-in-failed")]
     [DataRow("/signed-out")]
     [DataRow("/app.css")]
     [DataRow("/_framework/blazor.web.js")]

@@ -38,13 +38,24 @@ internal sealed class InventorySyncOptionsValidator : IValidateOptions<Inventory
             return ValidateOptionsResult.Fail("Inventory:Interval must be at least 15 minutes.");
         }
 
+        IReadOnlyList<ResourceGroupScope> scopes;
         try
         {
-            _ = options.ToScopes();
+            scopes = options.ToScopes();
         }
         catch (DomainException)
         {
             return ValidateOptionsResult.Fail("Inventory:ResourceGroups has an entry without a valid subscription ID or resource group name.");
+        }
+
+        // Azure resource group names ignore case, so "rg-a" and "RG-A" in one subscription are the same group.
+        var repeated = scopes
+            .GroupBy(s => (s.SubscriptionId, Name: s.ResourceGroupName.ToUpperInvariant()))
+            .FirstOrDefault(g => g.Count() > 1);
+        if (repeated is not null)
+        {
+            return ValidateOptionsResult.Fail(
+                $"Inventory:ResourceGroups lists resource group {repeated.First().ResourceGroupName} of subscription {repeated.Key.SubscriptionId} more than once (names ignore case); list each group once.");
         }
 
         return ValidateOptionsResult.Success;

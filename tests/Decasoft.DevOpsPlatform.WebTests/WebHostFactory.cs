@@ -28,7 +28,8 @@ internal sealed class WebHostFactory(
     TimeProvider? timeProvider = null,
     IReadOnlyDictionary<string, string>? settings = null,
     ISignInAuthority? signInAuthority = null,
-    Action<IServiceCollection>? configureServices = null) : WebApplicationFactory<Program>
+    Action<IServiceCollection>? configureServices = null,
+    IServiceProviderFactory<IServiceCollection>? serviceProviderFactory = null) : WebApplicationFactory<Program>
 {
     public const string TestingEnvironment = "Testing";
     public const string TenantId = "11111111-2222-3333-4444-555555555555";
@@ -111,6 +112,16 @@ internal sealed class WebHostFactory(
 
             configureServices?.Invoke(services);
         });
+    }
+
+    protected override IHost CreateHost(IHostBuilder builder)
+    {
+        if (serviceProviderFactory is not null)
+        {
+            builder.UseServiceProviderFactory(serviceProviderFactory);
+        }
+
+        return base.CreateHost(builder);
     }
 
     private static void RemoveInventorySyncJob(IServiceCollection services)

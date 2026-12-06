@@ -276,8 +276,6 @@ public sealed class EntraConfigurationTests
     [DataRow("RequireState")]
     [DataRow("ProtocolValidator")]
     [DataRow("OnTokenValidated")]
-    [DataRow("Events")]
-    [DataRow("EventsType")]
     [DataRow("RequireHttpsMetadata")]
     [DataRow("Configuration")]
     [DataRow("IssuerValidator")]
@@ -359,12 +357,6 @@ public sealed class EntraConfigurationTests
                     case "OnTokenValidated":
                         var nonceChecked = options.Events.OnTokenValidated;
                         options.Events.OnTokenValidated = context => nonceChecked(context);
-                        break;
-                    case "Events":
-                        options.Events = new TokenValidatedSkippingEvents { OnTokenValidated = options.Events.OnTokenValidated };
-                        break;
-                    case "EventsType":
-                        options.EventsType = typeof(OpenIdConnectEvents);
                         break;
                     case "RequireHttpsMetadata":
                         options.RequireHttpsMetadata = false;
@@ -508,10 +500,5 @@ public sealed class EntraConfigurationTests
         protected override void ValidateNonce(OpenIdConnectProtocolValidationContext validationContext)
         {
         }
-    }
-
-    private sealed class TokenValidatedSkippingEvents : OpenIdConnectEvents
-    {
-        public override Task TokenValidated(TokenValidatedContext context) => Task.CompletedTask;
     }
 }
