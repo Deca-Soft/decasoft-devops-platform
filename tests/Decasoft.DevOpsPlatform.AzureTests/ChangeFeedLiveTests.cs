@@ -20,11 +20,13 @@ public sealed class ChangeFeedLiveTests
     public async Task DrainsTheQueueAndRecordsEachEventOnce()
     {
         LiveAzure.RequireEnabled();
+        var queueUri = LiveAzure.Required("DEVOPSAPP_TEST_CHANGE_QUEUE_URI");
+        var deliveryPrincipal = Environment.GetEnvironmentVariable("DEVOPSAPP_TEST_CHANGE_DELIVERY_PRINCIPAL_ID");
         await using var services = LiveAzure.BuildServices(new Dictionary<string, string?>
         {
-            ["Azure:ChangeQueueUri"] = LiveAzure.Required("DEVOPSAPP_TEST_CHANGE_QUEUE_URI"),
+            ["Azure:ChangeQueueUri"] = queueUri,
             ["Azure:ChangePoisonQueueUri"] = LiveAzure.Required("DEVOPSAPP_TEST_CHANGE_POISON_QUEUE_URI"),
-            ["Azure:ChangeFeedDeliveryPrincipalId"] = Environment.GetEnvironmentVariable("DEVOPSAPP_TEST_CHANGE_DELIVERY_PRINCIPAL_ID"),
+            ["Azure:ChangeFeedDeliveryPrincipalId"] = deliveryPrincipal,
         });
         await using var scope = services.CreateAsyncScope();
         var ingestion = scope.ServiceProvider.GetRequiredService<ChangeFeedIngestion>();
@@ -50,9 +52,17 @@ public sealed class ChangeFeedLiveTests
             TestContext.WriteLine($"  {group.Key}: {group.Count()}");
         }
 
-        ChangeFeedLiveChecks.SomethingWasRecorded(total);
-        ChangeFeedLiveChecks.NoStoredRowIsNoise(services.GetRequiredService<ChangeNoiseRule>(), store.Saved);
         Assert.AreEqual(0, total.Poisoned);
+        ChangeFeedLiveChecks.SomethingWasRecorded(total);
+        if (Guid.TryParse(deliveryPrincipal, out var principal))
+        {
+            ChangeFeedLiveChecks.NoDeliverySasListingWasStored(principal, new Uri(queueUri), total, store.Saved);
+        }
+        else
+        {
+            TestContext.WriteLine("DEVOPSAPP_TEST_CHANGE_DELIVERY_PRINCIPAL_ID unset: the delivery-noise checks were skipped.");
+        }
+
         Assert.AreEqual(store.Saved.Count, store.Saved.Select(r => (r.EventSource, r.EventId)).Distinct().Count());
         Assert.IsTrue(store.Saved.All(r => r.EventSource.EndsWith($"/resourceGroups/{LiveAzure.Scope.ResourceGroupName}", StringComparison.OrdinalIgnoreCase)));
     }

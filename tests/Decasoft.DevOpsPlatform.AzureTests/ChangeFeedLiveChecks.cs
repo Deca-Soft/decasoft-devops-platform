@@ -9,22 +9,41 @@ internal static class ChangeFeedLiveChecks
     public static void SomethingWasRecorded(ChangeIngestionResult total)
     {
         ArgumentNullException.ThrowIfNull(total);
-        var message = total.Recorded == 0 && total.Discarded > 0
+        var message = total.Received > 0 && total.Received == total.Discarded
             ? $"Make a change in the test group first (for example edit a tag): the queue held only discarded noise ({total.Discarded} delivery SAS listings)."
-            : "Make a change in the test group first (for example edit a tag).";
+            : $"Make a change in the test group first (for example edit a tag). Received {total.Received}: "
+                + $"{total.Duplicates} duplicates, {total.Poisoned} poisoned, {total.Discarded} discarded.";
         Assert.IsGreaterThan(0, total.Recorded, message);
     }
 
-    public static void NoStoredRowIsNoise(ChangeNoiseRule rule, IEnumerable<ResourceChangeRecord> saved)
+    /// <summary>
+    /// Deliberately broader than <see cref="ChangeNoiseRule"/> and independent of it: any stored SAS listing by the
+    /// delivery principal on the queue's account fails, whatever its type, status or token oid.
+    /// </summary>
+    public static void NoDeliverySasListingWasStored(
+        Guid deliveryPrincipal, Uri queueUri, ChangeIngestionResult total, IEnumerable<ResourceChangeRecord> saved)
     {
-        ArgumentNullException.ThrowIfNull(rule);
+        ArgumentNullException.ThrowIfNull(queueUri);
+        ArgumentNullException.ThrowIfNull(total);
         ArgumentNullException.ThrowIfNull(saved);
-        var noise = saved.Where(r => rule.IsNoise(AsChange(r))).Select(r => r.EventId).ToList();
-        Assert.IsEmpty(noise, $"Stored rows the noise rule should have discarded: {string.Join(", ", noise)}");
-    }
+        var dot = queueUri.Host.IndexOf('.', StringComparison.Ordinal);
+        if (dot <= 0)
+        {
+            throw new ArgumentException("The queue URI must be on a storage account host ({account}.queue...).", nameof(queueUri));
+        }
 
-    // The token's oid is not stored; null lets the rule judge the row by the fields that are.
-    private static ResourceChange AsChange(ResourceChangeRecord record) => new(
-        record.EventSource, record.EventId, record.EventType, record.OperationName, record.ResourceUri, record.Status,
-        record.OccurredAtUtc, record.CallerPrincipalId, record.CallerPrincipalType, CallerObjectId: null);
+        var accountSuffix = $"/providers/Microsoft.Storage/storageAccounts/{queueUri.Host[..dot]}";
+        var listings = saved
+            .Where(r => string.Equals(r.OperationName, "Microsoft.Storage/storageAccounts/listAccountSas/action", StringComparison.OrdinalIgnoreCase)
+                && r.CallerPrincipalId == deliveryPrincipal
+                && r.ResourceUri.EndsWith(accountSuffix, StringComparison.OrdinalIgnoreCase))
+            .Select(r => $"{r.EventId} (type {r.CallerPrincipalType ?? "none"}, status {r.Status})")
+            .ToList();
+
+        var neverFired = total.Discarded == 0 ? "The queue held delivery SAS listings but nothing was discarded. " : string.Empty;
+        Assert.IsEmpty(
+            listings,
+            $"{neverFired}Stored listAccountSas calls by the delivery principal on the queue's account: {string.Join(", ", listings)}. "
+                + "Each is either noise the rule missed, or a call the rule kept on purpose (other oid / failed / non-ServicePrincipal): look at it.");
+    }
 }
