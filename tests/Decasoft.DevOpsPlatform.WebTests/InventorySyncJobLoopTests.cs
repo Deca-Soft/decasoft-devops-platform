@@ -21,7 +21,9 @@ namespace Decasoft.DevOpsPlatform.WebTests;
 public sealed class InventorySyncJobLoopTests
 {
     private const string Finished = "Inventory sync finished: 1 of 1 resource groups scanned.";
+    private const string HeldAndRetrying = "Inventory sync did not run (LeaseHeldElsewhere); it tries once more at ";
     private static readonly TimeSpan Interval = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan LeaseExpiry = TimeSpan.FromMinutes(5);
     private const int TestTimeout = 60_000;
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
 
@@ -145,6 +147,78 @@ public sealed class InventorySyncJobLoopTests
         Assert.StartsWith("Inventory sync stopped with ", lines[0]);
         Assert.AreEqual(Finished, lines[1]);
         Assert.AreEqual(2, job.Runner.Runs);
+    }
+
+    // The process before a deploy died mid-run and never released its lease.
+    [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
+    public async Task AScanOnStartThatFindsTheLeaseOfADeadProcessRunsWhenItExpiresNotAtTheNextTick()
+    {
+        var ct = TestContext.CancellationToken;
+        await using var job = new JobUnderTest(scanOnStart: true);
+        job.Leases.Hold(InventorySyncCoordinator.LeaseName, Guid.NewGuid(), JobUnderTest.Start + LeaseExpiry);
+        await job.StartAsync(ct);
+        await job.Log.WaitForLinesAsync(1, ct);
+
+        job.Time.Advance(LeaseExpiry);
+        var started = await job.Runner.StartedAsync(1).WaitAsync(Patience, ct);
+        await job.Log.WaitForLinesAsync(2, ct);
+        await job.StopAsync(ct);
+
+        Assert.StartsWith(HeldAndRetrying, job.Log.Lines[0]);
+        Assert.AreEqual(Finished, job.Log.Lines[1]);
+        Assert.AreEqual(JobUnderTest.Start + LeaseExpiry, started);
+    }
+
+    [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
+    public async Task AScanNowWhileAnotherProcessRunsRunsAfterIt()
+    {
+        var ct = TestContext.CancellationToken;
+        await using var job = new JobUnderTest(scanOnStart: false);
+        var otherProcess = Guid.NewGuid();
+        job.Leases.Hold(InventorySyncCoordinator.LeaseName, otherProcess, JobUnderTest.Start + LeaseExpiry);
+        await job.StartAsync(ct);
+
+        job.Trigger.RequestScan();
+        await job.Log.WaitForLinesAsync(1, ct);
+        job.Time.Advance(TimeSpan.FromMinutes(2));
+        job.Leases.Hold(InventorySyncCoordinator.LeaseName, otherProcess, job.Time.GetUtcNow());
+        job.Time.Advance(LeaseExpiry - TimeSpan.FromMinutes(2));
+        var started = await job.Runner.StartedAsync(1).WaitAsync(Patience, ct);
+        await job.Log.WaitForLinesAsync(2, ct);
+        await job.StopAsync(ct);
+
+        Assert.StartsWith(HeldAndRetrying, job.Log.Lines[0]);
+        Assert.AreEqual(Finished, job.Log.Lines[1]);
+        Assert.AreEqual(JobUnderTest.Start + LeaseExpiry, started, "The request ran once the other run's lease ended, not at the next tick.");
+    }
+
+    [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
+    public async Task ARequestRetriesOnceAndThenLeavesTheScanToTheNextTick()
+    {
+        var ct = TestContext.CancellationToken;
+        await using var job = new JobUnderTest(scanOnStart: false);
+        var otherProcess = Guid.NewGuid();
+        job.Leases.Hold(InventorySyncCoordinator.LeaseName, otherProcess, JobUnderTest.Start + LeaseExpiry);
+        await job.StartAsync(ct);
+        job.Trigger.RequestScan();
+        await job.Log.WaitForLinesAsync(1, ct);
+
+        job.Leases.Hold(InventorySyncCoordinator.LeaseName, otherProcess, JobUnderTest.Start + (2 * LeaseExpiry));
+        job.Time.Advance(LeaseExpiry);
+        await job.Log.WaitForLinesAsync(2, ct);
+        job.Time.Advance(Interval - LeaseExpiry);
+        var started = await job.Runner.StartedAsync(1).WaitAsync(Patience, ct);
+        await job.Log.WaitForLinesAsync(3, ct);
+        await job.StopAsync(ct);
+
+        Assert.StartsWith(HeldAndRetrying, job.Log.Lines[0]);
+        Assert.StartsWith("Inventory sync did not run (LeaseHeldElsewhere) on its retry; the next tick runs it.", job.Log.Lines[1]);
+        Assert.AreEqual(Finished, job.Log.Lines[2]);
+        Assert.AreEqual(JobUnderTest.Start + Interval, started, "No third attempt between the retry and the tick.");
+        Assert.AreEqual(1, job.Runner.Runs);
     }
 
     private sealed class JobUnderTest : IAsyncDisposable

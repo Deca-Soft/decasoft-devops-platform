@@ -4,7 +4,6 @@ using Decasoft.DevOpsPlatform.Domain.Jobs;
 
 namespace Decasoft.DevOpsPlatform.Application.Jobs;
 
-/// <summary>How long a job's lease lasts and how often a run renews it.</summary>
 public sealed record JobLeaseTiming
 {
     public static readonly TimeSpan MinimumDuration = TimeSpan.FromMinutes(1);
@@ -29,38 +28,47 @@ public sealed record JobLeaseTiming
     public TimeSpan RenewAfter { get; }
 }
 
+/// <summary><see cref="HeldUntilUtc"/>: when the lease not acquired expires, as last read; null when it was acquired.</summary>
+public sealed record JobLeaseAttempt(bool Acquired, DateTimeOffset? HeldUntilUtc);
+
 /// <summary>
 /// Each call is safe to repeat: taking or extending a lease one already holds changes only its expiry, and a retried
 /// insert that had committed finds its own row.
 /// </summary>
 public sealed class JobLeases(IJobLeaseRepository leases, IUnitOfWork unitOfWork, TimeProvider time)
 {
-    public async Task<bool> TryAcquireAsync(string jobName, Guid ownerId, TimeSpan duration, CancellationToken cancellationToken)
+    public async Task<JobLeaseAttempt> TryAcquireAsync(string jobName, Guid ownerId, TimeSpan duration, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(jobName);
 
         var now = time.GetUtcNow();
-        if (await leases.TryTakeAsync(jobName, ownerId, now, now + duration, cancellationToken).ConfigureAwait(false))
+        if (await TryTakeAsync().ConfigureAwait(false) is { } taken)
         {
-            return true;
+            return taken;
         }
 
-        if (await leases.ExistsAsync(jobName, cancellationToken).ConfigureAwait(false))
+        if (await leases.GetExpiryAsync(jobName, cancellationToken).ConfigureAwait(false) is { } heldUntil)
         {
-            return false;
+            return new JobLeaseAttempt(Acquired: false, heldUntil);
         }
 
         leases.Add(JobLease.Take(jobName, ownerId, now + duration));
         try
         {
             await unitOfWork.SaveAsync(cancellationToken).ConfigureAwait(false);
-            return true;
+            return new JobLeaseAttempt(Acquired: true, HeldUntilUtc: null);
         }
         catch (DomainException error) when (error.Code == PersistenceErrorCodes.DuplicateKey)
         {
             // Another process inserted the job's row first, or a retried commit had already inserted ours.
-            return await leases.TryTakeAsync(jobName, ownerId, now, now + duration, cancellationToken).ConfigureAwait(false);
+            return await TryTakeAsync().ConfigureAwait(false)
+                ?? new JobLeaseAttempt(Acquired: false, await leases.GetExpiryAsync(jobName, cancellationToken).ConfigureAwait(false));
         }
+
+        async Task<JobLeaseAttempt?> TryTakeAsync() =>
+            await leases.TryTakeAsync(jobName, ownerId, now, now + duration, cancellationToken).ConfigureAwait(false)
+                ? new JobLeaseAttempt(Acquired: true, HeldUntilUtc: null)
+                : null;
     }
 
     public Task<bool> RenewAsync(string jobName, Guid ownerId, TimeSpan duration, CancellationToken cancellationToken)

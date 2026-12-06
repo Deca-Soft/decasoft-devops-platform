@@ -2,11 +2,7 @@ using Decasoft.DevOpsPlatform.Domain.Common;
 
 namespace Decasoft.DevOpsPlatform.Domain.Jobs;
 
-/// <summary>
-/// Which process may run a background job until <see cref="ExpiresAtUtc"/>. Taken, renewed and released only through
-/// the conditional updates of <see cref="IJobLeaseRepository"/>, which also increment <see cref="Version"/>: never
-/// loaded and saved, so two processes can't both decide they hold it.
-/// </summary>
+/// <summary>Changed only by the conditional updates of <see cref="IJobLeaseRepository"/>, never loaded and saved: two processes can't both hold it.</summary>
 public sealed class JobLease
 {
     public const int NameMaxLength = 64;
@@ -21,7 +17,6 @@ public sealed class JobLease
 
     public string Name { get; private set; } = string.Empty;
 
-    /// <summary>Created by each run of the job, so a run never mistakes another run's lease for its own.</summary>
     public Guid OwnerId { get; private set; }
 
     public DateTimeOffset ExpiresAtUtc { get; private set; }

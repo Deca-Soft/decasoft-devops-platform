@@ -16,11 +16,12 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
 
     public const string LeaseName = "inventory-sync";
 
+    // Long enough for one UPDATE, short enough not to hold a host's shutdown.
+    private static readonly TimeSpan ReleaseTimeout = TimeSpan.FromSeconds(5);
+
     /// <summary>
-    /// Runs only while this run holds the job lease, so processes sharing the database never run at once; the lease is
-    /// checked, and renewed when due, before every write. Removal comes after the scans so a group that replaced another
-    /// already has its rows when the guard counts what stays. Retention runs last, even if the run wasn't marked finished:
-    /// it keeps all records of runs after the latest finished.
+    /// Writes only while holding the job lease (docs/17 "Job lease"). Removal follows the scans so the guard counts a
+    /// replacing group's rows; retention runs last and keeps every record of runs after the latest finished.
     /// </summary>
     public async Task<InventoryRunResult> RunAsync(IReadOnlyList<ResourceGroupScope> scopes, TimeSpan scanRetention, JobLeaseTiming leaseTiming, CancellationToken cancellationToken)
     {
@@ -30,10 +31,11 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
         ArgumentNullException.ThrowIfNull(leaseTiming);
 
         var lease = new RunLease(runner, time, leaseTiming);
-        if (!await lease.TryAcquireAsync(cancellationToken).ConfigureAwait(false))
+        var attempt = await lease.TryAcquireAsync(cancellationToken).ConfigureAwait(false);
+        if (!attempt.Acquired)
         {
-            LogLeaseHeldElsewhere(logger);
-            return new InventoryRunResult(InventoryRunEnd.LeaseHeldElsewhere, []);
+            LogLeaseHeldElsewhere(logger, attempt.HeldUntilUtc);
+            return new InventoryRunResult(InventoryRunEnd.LeaseHeldElsewhere, [], attempt.HeldUntilUtc);
         }
 
         try
@@ -48,30 +50,31 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
             await FinishRunAsync(run, cancellationToken).ConfigureAwait(false);
             await lease.EnsureHeldAsync(cancellationToken).ConfigureAwait(false);
             await DeleteExpiredAsync(scanRetention, cancellationToken).ConfigureAwait(false);
-            return new InventoryRunResult(InventoryRunEnd.Ran, outcomes);
+            return new InventoryRunResult(InventoryRunEnd.Ran, outcomes, RetryAtUtc: null);
         }
         catch (DomainException error) when (error.Code == JobLease.LostCode)
         {
-            LogLeaseLost(logger, lease.LostCause ?? error.Code);
-            return new InventoryRunResult(InventoryRunEnd.LeaseLost, []);
+            var cause = lease.LostCause ?? error.Code;
+            LogLeaseLost(logger, cause);
+            // Taken over: the new holder is running. Unconfirmed: if the release below fails too, the lease is free once it expires.
+            var retryAt = cause == RunLease.TakenOver ? (DateTimeOffset?)null : time.GetUtcNow() + leaseTiming.Duration;
+            return new InventoryRunResult(InventoryRunEnd.LeaseLost, [], retryAt);
         }
         finally
         {
-            // A stopping host leaves the lease to expire rather than hold its shutdown on the database.
-            if (!cancellationToken.IsCancellationRequested)
-            {
-                await ReleaseAsync(lease, cancellationToken).ConfigureAwait(false);
-            }
+            // Not the run's token: a stopping host still releases, so the next process needn't wait for the lease to expire.
+            using var releaseTimeout = new CancellationTokenSource(ReleaseTimeout, time);
+            await ReleaseAsync(lease, releaseTimeout.Token).ConfigureAwait(false);
         }
     }
 
-    private async Task ReleaseAsync(RunLease lease, CancellationToken cancellationToken)
+    private async Task ReleaseAsync(RunLease lease, CancellationToken releaseToken)
     {
         try
         {
-            await lease.ReleaseAsync(cancellationToken).ConfigureAwait(false);
+            await lease.ReleaseAsync(releaseToken).ConfigureAwait(false);
         }
-        catch (Exception error) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception error) when (error is not OperationCanceledException || releaseToken.IsCancellationRequested)
         {
             LogLeaseNotReleased(logger, error.GetType().Name);
         }
@@ -272,13 +275,15 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
         private readonly Guid _ownerId = Guid.NewGuid();
         private DateTimeOffset _confirmedAt;
 
-        public async Task<bool> TryAcquireAsync(CancellationToken cancellationToken)
+        public const string TakenOver = "TakenOver";
+
+        public async Task<JobLeaseAttempt> TryAcquireAsync(CancellationToken cancellationToken)
         {
             var askedAt = time.GetUtcNow();
-            var acquired = await runner.RunAsync<JobLeases, bool>(
+            var attempt = await runner.RunAsync<JobLeases, JobLeaseAttempt>(
                 (leases, ct) => leases.TryAcquireAsync(LeaseName, _ownerId, timing.Duration, ct), cancellationToken).ConfigureAwait(false);
             _confirmedAt = askedAt;
-            return acquired;
+            return attempt;
         }
 
         /// <summary>
@@ -307,7 +312,7 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
 
             if (!renewed)
             {
-                throw Lost("TakenOver");
+                throw Lost(TakenOver);
             }
 
             _confirmedAt = askedAt;
@@ -369,8 +374,8 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Inventory retention failed with {ErrorType}; what it didn't delete is deleted after the next run.")]
     private static partial void LogExpiredNotDeleted(ILogger logger, string errorType);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Inventory sync skipped: another process holds the job lease and is running it.")]
-    private static partial void LogLeaseHeldElsewhere(ILogger logger);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Inventory sync skipped: another process holds the job lease until {HeldUntilUtc}.")]
+    private static partial void LogLeaseHeldElsewhere(ILogger logger, DateTimeOffset? heldUntilUtc);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Inventory sync stopped before its next write: the job lease is no longer this run's ({Cause}); the run stays unfinished.")]
     private static partial void LogLeaseLost(ILogger logger, string cause);
@@ -388,5 +393,8 @@ public enum InventoryRunEnd
     LeaseLost = 2,
 }
 
-/// <summary><see cref="Outcomes"/> is empty unless the run <see cref="InventoryRunEnd.Ran"/>.</summary>
-public sealed record InventoryRunResult(InventoryRunEnd End, IReadOnlyList<InventoryScanOutcome> Outcomes);
+/// <summary>
+/// <see cref="Outcomes"/> is empty unless the run <see cref="InventoryRunEnd.Ran"/>. <see cref="RetryAtUtc"/>: for a run that
+/// didn't run or stopped, when trying again can get the lease; null when it ran, or when a takeover means another run is under way.
+/// </summary>
+public sealed record InventoryRunResult(InventoryRunEnd End, IReadOnlyList<InventoryScanOutcome> Outcomes, DateTimeOffset? RetryAtUtc);

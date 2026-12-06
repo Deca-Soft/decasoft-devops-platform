@@ -386,6 +386,15 @@ internal sealed class FakeJobLeaseStore : IJobLeaseRepository, IUnitOfWork
         }
     }
 
+    /// <summary>Plays another process holding the lease until <paramref name="expiresAtUtc"/>, or renewing it.</summary>
+    public void Hold(string name, Guid ownerId, DateTimeOffset expiresAtUtc)
+    {
+        lock (_lock)
+        {
+            _rows[name] = (ownerId, expiresAtUtc);
+        }
+    }
+
     public void Add(JobLease lease)
     {
         lock (_lock)
@@ -394,11 +403,11 @@ internal sealed class FakeJobLeaseStore : IJobLeaseRepository, IUnitOfWork
         }
     }
 
-    public Task<bool> ExistsAsync(string name, CancellationToken cancellationToken)
+    public Task<DateTimeOffset?> GetExpiryAsync(string name, CancellationToken cancellationToken)
     {
         lock (_lock)
         {
-            return Task.FromResult(_rows.ContainsKey(name));
+            return Task.FromResult(_rows.TryGetValue(name, out var row) ? row.ExpiresAtUtc : (DateTimeOffset?)null);
         }
     }
 

@@ -4,7 +4,8 @@ public interface IJobLeaseRepository
 {
     void Add(JobLease lease);
 
-    Task<bool> ExistsAsync(string name, CancellationToken cancellationToken);
+    /// <summary>Null when the job has no row yet.</summary>
+    Task<DateTimeOffset?> GetExpiryAsync(string name, CancellationToken cancellationToken);
 
     /// <summary>
     /// At once, not on save: gives the lease to <paramref name="ownerId"/> when it expired at or before

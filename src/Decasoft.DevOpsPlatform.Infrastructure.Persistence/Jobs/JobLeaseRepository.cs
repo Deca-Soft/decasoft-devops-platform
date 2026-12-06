@@ -3,15 +3,14 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Jobs;
 
-// Single UPDATE statements: SQL Server finds the row under an update lock and checks the WHERE again once it has it, also
-// with read committed snapshot, so of two processes racing for an expired lease only one gets a row back
-// (learn.microsoft.com/sql/relational-databases/sql-server-transaction-locking-and-row-versioning-guide).
+// Single UPDATEs: SQL Server checks the WHERE again under the row's update lock, also with read committed snapshot, so of
+// two processes racing for an expired lease only one gets a row back.
 internal sealed class JobLeaseRepository(PlatformDbContext db) : IJobLeaseRepository
 {
     public void Add(JobLease lease) => db.Set<JobLease>().Add(lease);
 
-    public Task<bool> ExistsAsync(string name, CancellationToken cancellationToken) =>
-        db.Set<JobLease>().AnyAsync(l => l.Name == name, cancellationToken);
+    public Task<DateTimeOffset?> GetExpiryAsync(string name, CancellationToken cancellationToken) =>
+        db.Set<JobLease>().Where(l => l.Name == name).Select(l => (DateTimeOffset?)l.ExpiresAtUtc).FirstOrDefaultAsync(cancellationToken);
 
     public async Task<bool> TryTakeAsync(string name, Guid ownerId, DateTimeOffset nowUtc, DateTimeOffset expiresAtUtc, CancellationToken cancellationToken) =>
         await db.Set<JobLease>()

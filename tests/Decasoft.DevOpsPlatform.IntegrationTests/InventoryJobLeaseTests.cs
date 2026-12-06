@@ -103,7 +103,7 @@ public sealed class InventoryJobLeaseTests
         await using (var scope = dead.CreateAsyncScope())
         {
             var acquired = await scope.ServiceProvider.GetRequiredService<JobLeases>().TryAcquireAsync(InventorySyncCoordinator.LeaseName, Guid.NewGuid(), Timing.Duration, ct);
-            Assert.IsTrue(acquired, "Arranged: a process took the lease and died without releasing it.");
+            Assert.IsTrue(acquired.Acquired, "Arranged: a process took the lease and died without releasing it.");
         }
 
         var reader = new GatedReader();
@@ -139,7 +139,7 @@ public sealed class InventoryJobLeaseTests
                 time.Advance(Timing.Duration + TimeSpan.FromSeconds(1));
                 await using var scope = other.CreateAsyncScope();
                 var taken = await scope.ServiceProvider.GetRequiredService<JobLeases>().TryAcquireAsync(InventorySyncCoordinator.LeaseName, Guid.NewGuid(), Timing.Duration, ct);
-                Assert.IsTrue(taken, "Arranged: the expired lease went to the other process.");
+                Assert.IsTrue(taken.Acquired, "Arranged: the expired lease went to the other process.");
             },
         };
         reader.Open();
