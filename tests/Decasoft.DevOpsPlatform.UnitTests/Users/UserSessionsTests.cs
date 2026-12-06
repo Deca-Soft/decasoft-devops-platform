@@ -3,7 +3,7 @@ using Decasoft.DevOpsPlatform.Application.Users;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Users;
-using Decasoft.DevOpsPlatform.UnitTests.Inventory;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Users;
 
@@ -48,7 +48,7 @@ public sealed class UserSessionsTests
         Assert.AreEqual(2, user.Version);
     }
 
-    private static UserSessions Sessions(FakeUserStore store) => new(store, store, new FixedTime(Now));
+    private static UserSessions Sessions(FakeUserStore store) => new(store, store, new FakeTimeProvider(Now));
 
     /// <summary>Each load is a fresh copy of the committed row; a conflicting save stores nothing, as the database would.</summary>
     private sealed class FakeUserStore : IUserRepository, IUnitOfWork

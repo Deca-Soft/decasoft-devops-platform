@@ -1,0 +1,174 @@
+using Decasoft.DevOpsPlatform.Application.Azure;
+using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
+using Decasoft.DevOpsPlatform.Application.Inventory;
+using Decasoft.DevOpsPlatform.Application.Operations;
+using Decasoft.DevOpsPlatform.Application.Security;
+using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.UnitTests.Security;
+using Decasoft.DevOpsPlatform.Web.UI;
+using Decasoft.DevOpsPlatform.Web.UI.Inventory;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
+
+namespace Decasoft.DevOpsPlatform.UnitTests.Inventory;
+
+[TestClass]
+public sealed class InventoryGridSourceTests
+{
+    private static readonly ResourceGroupScope GroupA = ResourceGroupScope.Create(Guid.Parse("11111111-1111-1111-1111-111111111111"), "rg-a");
+    private static readonly InventoryItemFilter AllRows = new();
+
+    [TestMethod]
+    public async Task TheNextPageOfTheSameFilterReusesTheCount()
+    {
+        var (grid, runner, _) = await GridOverAsync(60);
+        await grid.LoadAsync(AllRows, Page(0), CancellationToken.None);
+
+        var second = await grid.LoadAsync(AllRows, Page(50), CancellationToken.None);
+
+        Assert.AreEqual(InventoryGridOutcome.Loaded, second.Outcome);
+        Assert.HasCount(10, second.Rows);
+        Assert.AreEqual(60, second.Total);
+        Assert.AreEqual(1, runner.Counts);
+    }
+
+    [TestMethod]
+    public async Task AnotherFilterIsCountedAgain()
+    {
+        var (grid, runner, _) = await GridOverAsync(60);
+        await grid.LoadAsync(AllRows, Page(0), CancellationToken.None);
+
+        var filtered = await grid.LoadAsync(new InventoryItemFilter(NameContains: "rg-a-1"), Page(0), CancellationToken.None);
+
+        Assert.AreEqual(11, filtered.Total, "rg-a-1 and rg-a-10 to rg-a-19.");
+        Assert.AreEqual(2, runner.Counts);
+    }
+
+    [TestMethod]
+    public async Task AShortPageBeforeTheCountedEndCountsAgain()
+    {
+        var (grid, runner, store) = await GridOverAsync(60);
+        await grid.LoadAsync(AllRows, Page(0), CancellationToken.None);
+        store.Items.RemoveRange(0, 5);
+
+        var second = await grid.LoadAsync(AllRows, Page(50), CancellationToken.None);
+        var third = await grid.LoadAsync(AllRows, Page(0), CancellationToken.None);
+
+        Assert.HasCount(5, second.Rows);
+        Assert.AreEqual(55, second.Total, "A scan removed rows since the first count.");
+        Assert.AreEqual(55, third.Total, "The new count is kept for the next page.");
+        Assert.AreEqual(2, runner.Counts);
+    }
+
+    [TestMethod]
+    public async Task AFailedLoadReportsAnErrorAndTheNextLoadCountsAgain()
+    {
+        var (grid, runner, _) = await GridOverAsync(60);
+        await grid.LoadAsync(AllRows, Page(0), CancellationToken.None);
+        runner.BeforeNextOperation = () => throw new TimeoutException("The database did not answer.");
+
+        var failed = await grid.LoadAsync(AllRows, Page(50), CancellationToken.None);
+        var next = await grid.LoadAsync(AllRows, Page(50), CancellationToken.None);
+
+        Assert.AreEqual(InventoryGridOutcome.Failed, failed.Outcome);
+        Assert.IsEmpty(failed.Rows);
+        Assert.AreEqual(InventoryGridOutcome.Loaded, next.Outcome);
+        Assert.AreEqual(2, runner.Counts);
+    }
+
+    [TestMethod]
+    public async Task AReplacedRequestThatFailsReportsNoErrorAndKeepsTheCount()
+    {
+        var (grid, runner, _) = await GridOverAsync(60);
+        await grid.LoadAsync(AllRows, Page(0), CancellationToken.None);
+        using var replaced = new CancellationTokenSource();
+        runner.BeforeNextOperation = () =>
+        {
+            replaced.Cancel();
+            throw new TimeoutException("The database did not answer.");
+        };
+
+        var failed = await grid.LoadAsync(AllRows, Page(50), replaced.Token);
+        await grid.LoadAsync(AllRows, Page(50), CancellationToken.None);
+
+        Assert.AreEqual(InventoryGridOutcome.Superseded, failed.Outcome);
+        Assert.AreEqual(1, runner.Counts, "Only the current request may forget the count.");
+    }
+
+    [TestMethod]
+    public async Task AReplacedRequestWhoseReadsSucceededIsCancelledAndKeepsNoCount()
+    {
+        var (grid, runner, _) = await GridOverAsync(60);
+        using var replaced = new CancellationTokenSource();
+        runner.BeforeNextOperation = replaced.Cancel;
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => grid.LoadAsync(AllRows, Page(0), replaced.Token));
+        await grid.LoadAsync(AllRows, Page(0), CancellationToken.None);
+
+        Assert.AreEqual(2, runner.Counts, "The replaced request's count was never published.");
+    }
+
+    [TestMethod]
+    public async Task ARefusedLoadCarriesTheMessageToShow()
+    {
+        var (grid, _, _) = await GridOverAsync(60, roles: []);
+
+        var refused = await grid.LoadAsync(AllRows, Page(0), CancellationToken.None);
+
+        Assert.AreEqual(InventoryGridOutcome.Refused, refused.Outcome);
+        Assert.AreEqual(DomainErrorTranslator.Forbidden, refused.Refusal);
+        Assert.IsEmpty(refused.Rows);
+    }
+
+    [TestMethod]
+    public async Task AReplacedRequestThatIsRefusedReportsNothing()
+    {
+        var (grid, runner, _) = await GridOverAsync(60, roles: []);
+        using var replaced = new CancellationTokenSource();
+        runner.BeforeNextOperation = replaced.Cancel;
+
+        var refused = await grid.LoadAsync(AllRows, Page(0), replaced.Token);
+
+        Assert.AreEqual(InventoryGridOutcome.Superseded, refused.Outcome);
+        Assert.IsNull(refused.Refusal);
+    }
+
+    private static PageRequest<InventoryItemSort> Page(int startIndex) => new(startIndex, 50, InventoryItemSort.Name, Descending: false);
+
+    private static async Task<(InventoryGridSource Grid, QueriesRunner Runner, FakeInventoryStore Store)> GridOverAsync(int rows, string[]? roles = null)
+    {
+        var store = new FakeInventoryStore();
+        var sync = new InventorySync(store, store, store, new FakeTimeProvider(new DateTimeOffset(2026, 12, 5, 8, 0, 0, TimeSpan.Zero)));
+        var scanner = new InventoryScanner(new FakeGroupsInventoryReader(new Dictionary<string, int> { [GroupA.ResourceGroupName] = rows }));
+        await new InventorySyncCoordinator(new FakeOperationRunner(sync, scanner), NullLogger<InventorySyncCoordinator>.Instance)
+            .SyncAsync([GroupA], CancellationToken.None);
+        var queries = new InventoryQueries(store, store, new RoleAuthorizer(new FakeCurrentUser(roles ?? [AppRoles.Viewer])));
+        var runner = new QueriesRunner(queries);
+        return (new InventoryGridSource(runner, NullLogger.Instance), runner, store);
+    }
+
+    private sealed class QueriesRunner(InventoryQueries queries) : IOperationRunner
+    {
+        public int Counts { get; private set; }
+
+        public Action? BeforeNextOperation { get; set; }
+
+        public Task<TResult> RunAsync<TService, TResult>(Func<TService, CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken)
+            where TService : notnull
+        {
+            if (typeof(TResult) == typeof(int))
+            {
+                Counts++;
+            }
+
+            var before = BeforeNextOperation;
+            BeforeNextOperation = null;
+            before?.Invoke();
+            return operation((TService)(object)queries, cancellationToken);
+        }
+
+        public Task RunAsync<TService>(Func<TService, CancellationToken, Task> operation, CancellationToken cancellationToken)
+            where TService : notnull => operation((TService)(object)queries, cancellationToken);
+    }
+}
