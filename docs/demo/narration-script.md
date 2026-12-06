@@ -25,7 +25,7 @@ Optional voice-over for `devops-platform-demo-happy-path.mp4`. One block per sce
 | 18 | 2:33 | 9.07 s | Martina sees the feedback. Back as Martina, she reads Sebastián's comment. The assistant can apply it for her. |
 | 19 | 2:42 | 9.80 s | Version 2 is ready. It shows exactly what changed from version 1. Any earlier approval no longer counts, so it must be approved again. |
 | 20 | 2:52 | 6.13 s | Green light. The reviewer is happy with version 2. Sebastián approves it. |
-| 21 | 2:58 | 8.87 s | Approve. For now he runs the changes himself. Later the platform can run them too, when he presses Run. |
+| 21 | 2:58 | 6.2 s | Approve. For now he runs the changes himself. Later the platform can run them too, when he presses Run. |
 | 22 | 3:07 | 6.40 s | Run it. Sebastián runs the approved steps and marks the request as done. |
 | 23 | 3:14 | 9.47 s | Double-checked automatically. The platform compares what exists now with what was approved. No differences: the request is verified. |
 | 24 | 3:23 | 8.30 s | Everything is on record. Who asked, who reviewed, who approved and when. Every step of this request is in the history. |
