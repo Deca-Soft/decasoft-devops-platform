@@ -65,6 +65,56 @@ public sealed class InventoryScanDescriptionTests
     }
 
     [TestMethod]
+    public void ARemovalRunAsLongAsTheCapGivesExactCounts()
+    {
+        IReadOnlyList<InventoryScanDto> run = [.. Enumerable.Range(1, InventoryScan.LatestPerGroupMaxCount).Select(i => Removal($"rg-{i:D3}", 1, Started))];
+
+        var line = InventoryViewModelMapper.DescribeLatestRemoval(run, isConfigured: true);
+
+        Assert.AreEqual("Removed 100 resources of rg-001, rg-002, rg-003, rg-004, rg-005 and 95 more at Dec 5, 08:00 UTC (no longer configured in Inventory:ResourceGroups).", line);
+    }
+
+    [TestMethod]
+    public void ARemovalRunLongerThanTheCapCountsOnlyTheCapAndSaysAtLeast()
+    {
+        IReadOnlyList<InventoryScanDto> run = [.. Enumerable.Range(1, InventoryScan.LatestPerGroupMaxCount + 1).Select(i => Removal($"rg-{i:D3}", 1, Started))];
+
+        var line = InventoryViewModelMapper.DescribeLatestRemoval(run, isConfigured: true);
+
+        Assert.AreEqual("Removed at least 100 resources of rg-001, rg-002, rg-003, rg-004, rg-005 and at least 95 more at Dec 5, 08:00 UTC (no longer configured in Inventory:ResourceGroups).", line);
+    }
+
+    [TestMethod]
+    public void FailedGroupsAsManyAsTheCapGetNoCutLine()
+    {
+        IReadOnlyList<InventoryScanDto> failed = [.. Enumerable.Range(1, InventoryScan.LatestPerGroupMaxCount).Select(_ => Failed(null))];
+
+        var lines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest: null, failed, isConfigured: true);
+
+        Assert.HasCount(InventoryScan.LatestPerGroupMaxCount, lines);
+        Assert.IsFalse(lines.Any(l => l.StartsWith("Only the first", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
+    public void FailedGroupsPastTheCapShowTheCapAndEndWithALineSayingTheListIsCut()
+    {
+        IReadOnlyList<InventoryScanDto> failed = [.. Enumerable.Range(1, InventoryScan.LatestPerGroupMaxCount + 1).Select(_ => Failed(null))];
+
+        var lines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest: null, failed, isConfigured: true);
+
+        Assert.HasCount(InventoryScan.LatestPerGroupMaxCount + 1, lines);
+        Assert.AreEqual("Only the first 100 failed resource groups are listed; more have failed.", lines[^1]);
+    }
+
+    [TestMethod]
+    public void FailedGroupsUnderTheCapGetNoCutLine()
+    {
+        var lines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest: null, [Failed(null)], isConfigured: true);
+
+        Assert.StartsWith("The last scan of rg-test failed at", Assert.ContainsSingle(lines));
+    }
+
+    [TestMethod]
     public void ARemovalThatDeletedNothingShowsNoLine()
     {
         var line = InventoryViewModelMapper.DescribeLatestRemoval([Removal("rg-a", 0, Started)], isConfigured: true);

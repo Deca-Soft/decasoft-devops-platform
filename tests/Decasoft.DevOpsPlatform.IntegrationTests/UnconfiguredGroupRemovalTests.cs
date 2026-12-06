@@ -155,10 +155,15 @@ public sealed class UnconfiguredGroupRemovalTests
 
     private Task<int> CountAsync(string group) => ReadAsync(q => q.CountAsync(new InventoryItemFilter(group), TestContext.CancellationToken));
 
+    // Straight from the table: the page's reads return only failed scans or the latest removal run.
     private async Task<InventoryScanDto> LatestOfAsync(string group)
     {
-        var perGroup = await ReadAsync(q => q.ListLatestScanPerGroupAsync(TestContext.CancellationToken));
-        return Assert.ContainsSingle(perGroup.Where(s => s.ResourceGroup == group));
+        await using var scope = _services!.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<PlatformDbContext>().Set<InventoryScan>()
+            .Where(s => s.ResourceGroup == group)
+            .OrderByDescending(s => s.Id)
+            .Select(s => new InventoryScanDto(s.ResourceGroup, s.Status, s.StartedAtUtc, s.FinishedAtUtc, s.ItemsSeen, s.ItemsRemoved, s.FailureCode, s.Kind))
+            .FirstAsync(TestContext.CancellationToken);
     }
 
     private async Task<TResult> ReadAsync<TResult>(Func<InventoryQueries, Task<TResult>> read)
