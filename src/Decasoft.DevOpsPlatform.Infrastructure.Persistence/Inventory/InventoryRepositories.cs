@@ -56,6 +56,10 @@ internal sealed class InventoryItemRepository(PlatformDbContext db) : IInventory
         return counts is null ? (0, 0) : (counts.Total, counts.NotSeen);
     }
 
+    public Task<bool> AnySeenByScanOrLaterAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken) =>
+        db.Set<InventoryItem>()
+            .AnyAsync(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup && i.LastScanId >= scanId, cancellationToken);
+
     public Task<int> DeleteNotSeenAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken) =>
         db.Set<InventoryItem>()
             .Where(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup && i.LastScanId < scanId)

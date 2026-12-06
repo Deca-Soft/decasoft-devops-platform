@@ -25,6 +25,16 @@ public sealed class InventorySync(
         var scan = InventoryScan.Start(scope.SubscriptionId, scope.ResourceGroupName, time.GetUtcNow());
         scans.Add(scan);
         await unitOfWork.SaveAsync(cancellationToken).ConfigureAwait(false);
+
+        // Only a scans table emptied by truncation or reseeded gives an id its rows already passed (docs/17 "Database"):
+        // the completion would then delete nothing, silently.
+        if (await items.AnySeenByScanOrLaterAsync(scope.SubscriptionId, scope.ResourceGroupName, scan.Id, cancellationToken).ConfigureAwait(false))
+        {
+            scan.Fail(0, InventoryScan.ScanIdNotNewerCode, time.GetUtcNow());
+            await unitOfWork.SaveAsync(cancellationToken).ConfigureAwait(false);
+            throw new DomainException(InventoryScan.ScanIdNotNewerCode, DomainErrorKind.Conflict, "The scan's id is not newer than the rows it would compare with, so it did not run.");
+        }
+
         return scan.Id;
     }
 

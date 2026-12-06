@@ -30,6 +30,8 @@ public sealed class InventoryScan
 
     public const string ScanErrorCode = "inventory.scan_error";
 
+    public const string ScanIdNotNewerCode = "inventory.scan_id_not_newer";
+
     public const string UnconfiguredRemovalRefusedCode = "inventory.unconfigured_removal_refused";
 
     private InventoryScan()

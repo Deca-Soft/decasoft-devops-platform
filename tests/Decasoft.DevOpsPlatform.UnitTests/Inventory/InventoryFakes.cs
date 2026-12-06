@@ -47,6 +47,16 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
         return Task.FromResult((group.Count, group.Count(i => i.LastScanId < scanId)));
     }
 
+    public Task<bool> AnySeenByScanOrLaterAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken) =>
+        Task.FromResult(Items.Any(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup && i.LastScanId >= scanId));
+
+    /// <summary>Plays TRUNCATE TABLE: the scans go and the IDENTITY counter starts again at its seed.</summary>
+    public void TruncateScans()
+    {
+        Scans.Clear();
+        _nextScanId = 1;
+    }
+
     /// <summary>Plays the transaction: if the operation or the save throws, the rows deleted inside it come back.</summary>
     public async Task ExecuteInTransactionAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken)
     {

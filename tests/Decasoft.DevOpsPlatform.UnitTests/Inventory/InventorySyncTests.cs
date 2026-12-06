@@ -160,6 +160,39 @@ public sealed class InventorySyncTests
     }
 
     [TestMethod]
+    public async Task AScanWhoseIdItsGroupsRowsAlreadyPassedIsRefusedAndDeletesNothing()
+    {
+        var store = new FakeInventoryStore();
+        await Coordinator(store, [[Resource("a"), Resource("b")]]).SyncAsync([Scope], CancellationToken.None);
+        await Coordinator(store, [[Resource("a"), Resource("b")]]).SyncAsync([Scope], CancellationToken.None);
+        store.TruncateScans();
+        var logger = new RecordingLogger<InventorySyncCoordinator>();
+
+        var outcome = Assert.ContainsSingle(await Coordinator(store, new FakeInventoryReader([[Resource("a")]]), logger).SyncAsync([Scope], CancellationToken.None));
+
+        Assert.IsFalse(outcome.Succeeded);
+        Assert.AreEqual("a,b", string.Join(',', store.Items.Select(i => i.Name).Order()));
+        var refused = Assert.ContainsSingle(store.Scans);
+        Assert.AreEqual(InventoryScanStatus.Failed, refused.Status, "Never left Running.");
+        Assert.AreEqual(InventoryScan.ScanIdNotNewerCode, refused.FailureCode);
+        Assert.AreEqual(LogLevel.Error, Assert.ContainsSingle(logger.Entries).Level);
+    }
+
+    [TestMethod]
+    public async Task AnotherGroupsNewerRowsDoNotRefuseAScan()
+    {
+        var store = new FakeInventoryStore();
+        var other = ResourceGroupScope.Create(Scope.SubscriptionId, "rg-other");
+        await Coordinator(store, [[Resource("x", scope: other)]]).SyncAsync([other], CancellationToken.None);
+        await Coordinator(store, [[Resource("x", scope: other)]]).SyncAsync([other], CancellationToken.None);
+        store.TruncateScans();
+
+        var outcome = Assert.ContainsSingle(await Coordinator(store, [[Resource("a")]]).SyncAsync([Scope], CancellationToken.None));
+
+        Assert.IsTrue(outcome.Succeeded, "Only rows of the scanned group decide what its scan deletes.");
+    }
+
+    [TestMethod]
     public async Task WhenStartingAScanFailsTheNextGroupStillRuns()
     {
         var store = new FakeInventoryStore { FailOnSave = 1 };
