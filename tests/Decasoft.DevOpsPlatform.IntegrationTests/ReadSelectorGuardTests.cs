@@ -203,7 +203,7 @@ public sealed class ReadSelectorGuardTests
     }
 
     [TestMethod]
-    public void AnEntityHeldThroughAGCHandleInANativeIntegerIsRejected()
+    public void AnAppTypeHoldingAHandleInANativeIntegerIsRejected()
     {
         AssertRejected(s => new Pair<HandleHolder>(new HandleHolder(s), 1).First);
         AssertRejected(s => new Pair<UnsignedHandleHolder>(new UnsignedHandleHolder(s), 1).First);
