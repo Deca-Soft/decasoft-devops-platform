@@ -16,6 +16,7 @@ using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Microsoft.FluentUI.AspNetCore.Components;
 using Microsoft.Identity.Client;
 using Microsoft.Identity.Web;
 using Microsoft.Identity.Web.TokenCacheProviders;
@@ -151,6 +152,9 @@ builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 // After AddRazorComponents, so it replaces the non-revalidating provider registered there.
 builder.Services.AddScoped<AuthenticationStateProvider, SessionAuthenticationStateProvider>();
+builder.Services.AddFluentUIComponents();
+var environmentName = builder.Environment.EnvironmentName;
+builder.Services.AddCascadingValue(_ => new ShellEnvironment(environmentName));
 
 var app = builder.Build();
 

@@ -94,6 +94,8 @@ internal sealed class PlatformHost : WebApplicationFactory<Program>
         {
             RemoveInventorySyncJob(services);
             _inventory.ReplaceRepositories(services);
+            // An Admin's approval runs in a transaction; the in-memory lists need no database for it.
+            InMemoryInventory.ReplaceUnitOfWork(services);
             services.RemoveAll<IUserRepository>();
             services.AddSingleton<IUserRepository>(new InMemoryUserRepository());
             services.RemoveAll<TimeProvider>();

@@ -486,7 +486,7 @@ public sealed class InventorySyncTests
 
     private static InventorySyncCoordinator Coordinator(FakeInventoryStore store, IInventoryReader reader, ILogger<InventorySyncCoordinator>? logger = null)
     {
-        var sync = new InventorySync(store, store, store, new FakeTimeProvider(Now));
+        var sync = new InventorySync(store, store, store, store, store, store, new FakeTimeProvider(Now));
         var runner = new FakeOperationRunner(sync, new InventoryScanner(reader));
         return new InventorySyncCoordinator(runner, new FakeTimeProvider(Now), logger ?? NullLogger<InventorySyncCoordinator>.Instance);
     }

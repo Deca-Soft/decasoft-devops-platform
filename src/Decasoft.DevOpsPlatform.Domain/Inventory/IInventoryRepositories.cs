@@ -38,6 +38,9 @@ public interface IInventoryItemRepository
 
     Task<bool> AnySeenByScanOrLaterAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken);
 
+    /// <summary>The resource ID hashes of the rows <see cref="DeleteNotSeenAsync"/> would delete, in hash order; at most <paramref name="maxCount"/>.</summary>
+    Task<IReadOnlyList<byte[]>> ListNotSeenHashesAsync(Guid subscriptionId, string resourceGroup, int scanId, int maxCount, CancellationToken cancellationToken);
+
     /// <summary>Deletes at once, not on save: call it inside <c>IUnitOfWork.ExecuteInTransactionAsync</c>.</summary>
     Task<int> DeleteNotSeenAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken);
 
@@ -94,6 +97,22 @@ public interface IInventoryScanRepository
     Task<int> DeleteExpiredAsync(DateTimeOffset startedBeforeUtc, int? latestFinishedRunId, int maxCount, CancellationToken cancellationToken);
 }
 
+public interface IInventoryRemovalRefusalRepository
+{
+    void Add(InventoryRemovalRefusal refusal);
+
+    Task<InventoryRemovalRefusal?> GetForUpdateAsync(int inventoryRemovalRefusalId, CancellationToken cancellationToken);
+
+    /// <summary><paramref name="subscriptionId"/> and <paramref name="resourceGroup"/> are null for the unconfigured groups.</summary>
+    Task<InventoryRemovalRefusal?> GetForUpdateByTargetAsync(InventoryRemovalGuard guard, Guid? subscriptionId, string? resourceGroup, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The refusals waiting for an Admin or approved, in guard and group order; at most one more than
+    /// <see cref="InventoryScan.LatestPerGroupMaxCount"/>, so the caller knows when the list is cut.
+    /// </summary>
+    Task<IReadOnlyList<TResult>> ListOpenAsync<TResult>(Expression<Func<InventoryRemovalRefusal, TResult>> selector, CancellationToken cancellationToken);
+}
+
 public interface IInventoryRunRepository
 {
     void Add(InventoryRun run);
@@ -103,6 +122,11 @@ public interface IInventoryRunRepository
     Task<InventoryRun?> GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken);
 
     Task<TResult?> GetLatestFinishedAsync<TResult>(Expression<Func<InventoryRun, TResult>> selector, CancellationToken cancellationToken);
+
+    /// <summary>The highest run id, finished or not; 0 when there is no run.</summary>
+    Task<int> GetLatestIdAsync(CancellationToken cancellationToken);
+
+    Task<bool> AnyBetweenAsync(int afterInventoryRunId, int beforeInventoryRunId, CancellationToken cancellationToken);
 
     /// <summary>
     /// Deletes at once, not on save, the lowest ids up to <paramref name="maxCount"/> among the runs older than

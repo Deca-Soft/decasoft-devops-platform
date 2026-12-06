@@ -60,6 +60,18 @@ internal sealed class InventoryItemRepository(PlatformDbContext db) : IInventory
         db.Set<InventoryItem>()
             .AnyAsync(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup && i.LastScanId >= scanId, cancellationToken);
 
+    public async Task<IReadOnlyList<byte[]>> ListNotSeenHashesAsync(Guid subscriptionId, string resourceGroup, int scanId, int maxCount, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCount);
+        return await db.Set<InventoryItem>()
+            .Where(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup && i.LastScanId < scanId)
+            .OrderBy(i => i.ResourceIdHash)
+            .Take(maxCount)
+            .Select(i => i.ResourceIdHash)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
     public Task<int> DeleteNotSeenAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken) =>
         db.Set<InventoryItem>()
             .Where(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup && i.LastScanId < scanId)
@@ -262,6 +274,12 @@ internal sealed class InventoryRunRepository(PlatformDbContext db) : IInventoryR
             .Select(selector)
             .FirstOrDefaultAsync(cancellationToken);
     }
+
+    public async Task<int> GetLatestIdAsync(CancellationToken cancellationToken) =>
+        await db.Set<InventoryRun>().MaxAsync(r => (int?)r.Id, cancellationToken).ConfigureAwait(false) ?? 0;
+
+    public Task<bool> AnyBetweenAsync(int afterInventoryRunId, int beforeInventoryRunId, CancellationToken cancellationToken) =>
+        db.Set<InventoryRun>().AnyAsync(r => r.Id > afterInventoryRunId && r.Id < beforeInventoryRunId, cancellationToken);
 
     public async Task<int> DeleteExpiredAsync(DateTimeOffset finishedBeforeUtc, int latestFinishedRunId, int maxCount, CancellationToken cancellationToken)
     {

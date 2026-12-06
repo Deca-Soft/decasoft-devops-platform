@@ -113,9 +113,13 @@ Mapping the app's three themes onto the library's attributes (the prototype's si
   applies the library's web tokens and writes the library's stored `mode`, so the app's key must be
   written in the same step. Never `SetThemeAsync(ThemeSettings)` or the colour overload: they store base
   `brand`.
-- Unverified: whether a Blazor enhanced navigation between static SSR pages resets the attributes the
-  scripts set on `<html>` and `<body>` to the server markup, and whether the library's tokens flash before
-  the initializer runs. Check both in the browser when the shell lands.
+- Checked when the shell landed (DOP-64): the library's tokens appear only when its initializer runs, so
+  before that Dark falls back to the dark canvas (`color-scheme: dark` on `<html>`), while Dark DS is right
+  from the first frame (`ThemeTests` records every frame). Still unverified: whether an enhanced navigation
+  between static pages resets the attributes on `<html>` and `<body>`; App.razor re-applies them on
+  `enhancedload`, and no test covers it.
+- The theme script also re-applies on the `storage` event, so a choice made in one tab reaches the others,
+  and keeps the radios in step with the `data-app-theme` the page shows.
 - The app's blocks, plus app tokens such as `--attnIcon` and the diff colours, live in one theme
   stylesheet in the Web host's `wwwroot`, loaded after the library's; the override selector must win
   over the values the library writes at run time (check specificity and order in the browser).
@@ -153,10 +157,11 @@ keeps meaning "something went wrong".
 ```
 
 `FluentBadge` renders its icon through `FluentIcon` with an inline `fill`, so a plain rule loses: this is
-the one place the app needs `!important`, and the comment above says why. Confirm the selector against
-the rendered DOM when the first attention badge is built (the icon must be in the light DOM for the rule
-to reach it), keep it in the theme stylesheet, and cover it with an approved E2E image. Which warning icon
-sizes the icons package has is unchecked.
+the one place the app needs `!important`, and the comment above says why. The selector was confirmed on the
+first attention badge (Inventory's "Not configured", DOP-64): the icon is in the light DOM, and
+`ShellTests.TheNeedsAttentionBadgeKeepsTheWarningColourAndPaintsOnlyItsIconRed` checks its computed fill in
+Dark, Dark DS and Light. Warning message bars for waiting states (a missed scan) carry the same `attn`
+class. `Icons.Regular.Size16.Warning` exists; other warning icon sizes are unchecked.
 
 Colour is never the only signal: every status badge carries a word, and the attention state also carries
 the ⚠ icon (WCAG 1.4.1).

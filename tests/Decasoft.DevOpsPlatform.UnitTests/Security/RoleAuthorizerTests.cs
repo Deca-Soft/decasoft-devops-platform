@@ -35,6 +35,7 @@ public sealed class RoleAuthorizerTests
     [TestMethod]
     [DataRow(AppAction.ReadInventory)]
     [DataRow(AppAction.RequestInventoryScan)]
+    [DataRow(AppAction.ApproveInventoryRemoval)]
     public void AUserWithoutAnAppRoleIsDenied(AppAction action)
     {
         var authorizer = new RoleAuthorizer(new FakeCurrentUser("Guest", "admin", "ADMIN"));

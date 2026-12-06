@@ -4,6 +4,9 @@ using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Application.Users;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.Logging;
+using Microsoft.FluentUI.AspNetCore.Components;
+using Microsoft.FluentUI.AspNetCore.Components.Localization;
+using Microsoft.JSInterop;
 using NavigationManager = Decasoft.DevOpsPlatform.Application.Inventory.InventoryQueries;
 
 namespace Decasoft.DevOpsPlatform.ArchitectureTests.Probes;
@@ -60,4 +63,37 @@ public sealed class AllowedInjectionProbe : ComponentBase
 
     [Inject]
     public ILogger<AllowedInjectionProbe> Logger { get; set; } = default!;
+}
+
+public sealed class FluentServicesProbe : ComponentBase
+{
+    [Inject]
+    public IDialogService Dialogs { get; set; } = default!;
+
+    [Inject]
+    public INotificationService Notifications { get; set; } = default!;
+
+    [Inject]
+    public IThemeService Themes { get; set; } = default!;
+}
+
+public sealed class DialogContentProbe : FluentDialogInstance
+{
+    protected override Task OnActionClickedAsync(bool primary) => Task.CompletedTask;
+}
+
+public sealed class LocalizerOverrideProbe : FluentDialogInstance
+{
+    [Inject]
+    public override required IFluentLocalizer Localizer { get; set; }
+
+    protected override Task OnActionClickedAsync(bool primary) => Task.CompletedTask;
+}
+
+public sealed class FluentBaseProbe(LibraryConfiguration configuration) : FluentComponentBase(configuration);
+
+public sealed class JsRuntimeProbe : ComponentBase
+{
+    [Inject]
+    public IJSRuntime Js { get; set; } = default!;
 }

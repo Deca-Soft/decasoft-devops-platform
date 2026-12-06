@@ -9,6 +9,7 @@ using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Application.Users;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
+using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Users;
@@ -257,17 +258,23 @@ public sealed class ReadSelectorGuardTests
     {
         var items = GuardingRepository.Create<IInventoryItemRepository>(Model);
         var scans = GuardingRepository.Create<IInventoryScanRepository>(Model);
+        var runs = GuardingRepository.Create<IInventoryRunRepository>(Model);
+        var refusals = GuardingRepository.Create<IInventoryRemovalRefusalRepository>(Model);
+        var audit = GuardingRepository.Create<IAuditEntryRepository>(Model);
         var queries = new InventoryQueries(items, scans, new AllowEverything());
-        var sync = new InventorySync(items, scans, new ImmediateUnitOfWork(), new FakeTimeProvider(Now));
+        var sync = new InventorySync(items, scans, runs, refusals, audit, new ImmediateUnitOfWork(), new FakeTimeProvider(Now));
+        var approvals = new InventoryRemovalApprovals(refusals, runs, audit, new ImmediateUnitOfWork(), new AllowEverything(), new ReadsOnlyGuard(), new NoUser(), new FakeTimeProvider(Now));
 
         await queries.ListPageAsync(new InventoryItemFilter(), new PageRequest<InventoryItemSort>(0, 10, InventoryItemSort.Name, false), TestContext.CancellationToken);
         await queries.GetLatestScanAsync(TestContext.CancellationToken);
         await queries.ListLatestFailedScanPerGroupAsync(TestContext.CancellationToken);
         await queries.ListLatestRemovalRunAsync(TestContext.CancellationToken);
         await sync.RemoveUnconfiguredGroupsAsync([ResourceGroupScope.Create(Guid.NewGuid(), "rg-guard")], TestContext.CancellationToken);
+        await approvals.ListOpenAsync(TestContext.CancellationToken);
 
         Assert.AreEqual(1, GuardingRepository.Checked(items));
         Assert.AreEqual(4, GuardingRepository.Checked(scans));
+        Assert.AreEqual(1, GuardingRepository.Checked(refusals));
     }
 
     [TestMethod]
@@ -440,6 +447,11 @@ public sealed class ReadSelectorGuardTests
 
     private sealed record WidgetHolder(Widget Widget);
 
+    private sealed class ReadsOnlyGuard : IActionGuard
+    {
+        public Task DemandAsync(AppAction action, CancellationToken cancellationToken) => throw new NotSupportedException("These tests only read.");
+    }
+
     private sealed class AllowEverything : IAuthorizer
     {
         public bool IsAllowed(AppAction action) => true;
@@ -447,6 +459,15 @@ public sealed class ReadSelectorGuardTests
         public void Demand(AppAction action)
         {
         }
+    }
+
+    private sealed class NoUser : ICurrentUser
+    {
+        public int UserId => throw new InvalidOperationException("A read needs no user.");
+
+        public Guid ObjectId => throw new InvalidOperationException("A read needs no user.");
+
+        public IReadOnlyList<string> Roles => [];
     }
 
     private sealed class ImmediateUnitOfWork : IUnitOfWork

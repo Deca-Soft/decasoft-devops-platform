@@ -12,6 +12,17 @@ public sealed record InventoryRowViewModel(
     string Location,
     string LastSeen);
 
+/// <summary>In the order the page stacks them: failures first, information last.</summary>
+public enum InventoryStatusKind
+{
+    Failed,
+    Missed,
+    NotScannedYet,
+    Information,
+}
+
+public sealed record InventoryStatusLine(string Text, InventoryStatusKind Kind);
+
 public static class InventoryViewModelMapper
 {
     private const int RemovedGroupsNamedMax = 5;
@@ -72,8 +83,15 @@ public static class InventoryViewModelMapper
     public static IReadOnlyList<string> DescribeOtherFailedGroups(InventoryScanDto? latest, IReadOnlyList<InventoryScanDto> failedPerGroup, bool isConfigured) =>
         DescribeOtherFailedGroups(latest, failedPerGroup, InventoryUnscannedGroupsDto.None, isConfigured);
 
-    /// <summary>The unscanned lines judge the latest finished run only, so a scan in progress shows as "Scanning" instead.</summary>
     public static IReadOnlyList<string> DescribeOtherFailedGroups(
+        InventoryScanDto? latest,
+        IReadOnlyList<InventoryScanDto> failedPerGroup,
+        InventoryUnscannedGroupsDto unscanned,
+        bool isConfigured) =>
+        [.. DescribeOtherGroups(latest, failedPerGroup, unscanned, isConfigured).Select(line => line.Text)];
+
+    /// <summary>The unscanned lines judge the latest finished run only, so a scan in progress shows as "Scanning" instead.</summary>
+    public static IReadOnlyList<InventoryStatusLine> DescribeOtherGroups(
         InventoryScanDto? latest,
         IReadOnlyList<InventoryScanDto> failedPerGroup,
         InventoryUnscannedGroupsDto unscanned,
@@ -97,28 +115,31 @@ public static class InventoryViewModelMapper
         // The latest scan's line, shown on the same page, names its group too (unless it completed).
         IEnumerable<InventoryScanDto> named = latest is { Status: not InventoryScanStatus.Completed } ? [.. shown, latest] : shown;
         var repeated = RepeatedNames([.. named.Select(s => s.ResourceGroup), .. unscannedShown.Select(g => g.ResourceGroup)]);
-        List<string> lines = [.. shown.Select(s => Describe(s, Label(s.SubscriptionId, s.ResourceGroup, repeated)))];
+        List<InventoryStatusLine> lines = [.. shown.Select(s => new InventoryStatusLine(Describe(s, Label(s.SubscriptionId, s.ResourceGroup, repeated)), InventoryStatusKind.Failed))];
         if (failedPerGroup.Count > InventoryScan.LatestPerGroupMaxCount)
         {
-            lines.Add($"Only the first {InventoryScan.LatestPerGroupMaxCount} failed resource groups are listed; more have failed.");
+            lines.Add(new($"Only the first {InventoryScan.LatestPerGroupMaxCount} failed resource groups are listed; more have failed.", InventoryStatusKind.Failed));
         }
 
         lines.AddRange(unscannedShown.Select(g => DescribeUnscanned(g, Label(g.SubscriptionId, g.ResourceGroup, repeated))));
         if (unscanned.MoreConfiguredThanChecked)
         {
-            lines.Add($"Only the first {InventoryScan.LatestPerGroupMaxCount} configured resource groups are checked for a scan the latest run missed.");
+            lines.Add(new($"Only the first {InventoryScan.LatestPerGroupMaxCount} configured resource groups are checked for a scan the latest run missed.", InventoryStatusKind.Information));
         }
 
         return lines;
     }
 
-    private static string DescribeUnscanned(InventoryUnscannedGroupDto group, string label) =>
+    private static InventoryStatusLine DescribeUnscanned(InventoryUnscannedGroupDto group, string label) =>
         group.LatestScan switch
         {
-            null => $"{label} hasn't been scanned yet; the list has no data for it.",
-            { Status: InventoryScanStatus.Running } scan =>
+            null => new($"{label} hasn't been scanned yet; the list has no data for it.", InventoryStatusKind.NotScannedYet),
+            { Status: InventoryScanStatus.Running } scan => new(
                 $"{label} couldn't be scanned: its scan started at {FormatUtc(scan.StartedAtUtc)} never finished; the list shows its data from then or earlier.",
-            var scan => $"{label} couldn't be scanned in the latest run; the list shows its data from {FormatUtc(scan.FinishedAtUtc ?? scan.StartedAtUtc)}.",
+                InventoryStatusKind.Missed),
+            var scan => new(
+                $"{label} couldn't be scanned in the latest run; the list shows its data from {FormatUtc(scan.FinishedAtUtc ?? scan.StartedAtUtc)}.",
+                InventoryStatusKind.Missed),
         };
 
     public static string? DescribeLatestRemoval(IReadOnlyList<InventoryScanDto> latestRemovalRun, bool isConfigured)

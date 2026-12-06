@@ -5,6 +5,7 @@ public enum AppAction
 {
     ReadInventory = 1,
     RequestInventoryScan = 2,
+    ApproveInventoryRemoval = 3,
 }
 
 /// <summary>Decides for the operation's current user. Deny by default: an action with no row, or a user with no listed role, is refused.</summary>

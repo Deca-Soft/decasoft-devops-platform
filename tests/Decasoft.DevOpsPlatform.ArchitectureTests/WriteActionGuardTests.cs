@@ -1,158 +1,144 @@
-using System.Text.RegularExpressions;
 using Decasoft.DevOpsPlatform.Application.Security;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Decasoft.DevOpsPlatform.ArchitectureTests;
 
 /// <summary>
-/// Over the Application sources, comments removed: a service file that names a write action demands it through
-/// IActionGuard.DemandAsync as the first statement of the method (before any read, write or transaction), never through
-/// IAuthorizer.Demand, and asks IAuthorizer.IsAllowed about it only where listed below (to show a button). An action held
-/// in a variable is not seen; RoleAuthorizer.Demand throws at run time for an allowed write either way.
+/// Over the syntax of the Application sources (the guard and the authorizer themselves excepted): a file that names a write
+/// action (<c>AppAction.X</c>) demands it through IActionGuard.DemandAsync as the first statement of a method body, never
+/// through IAuthorizer.Demand, and asks IAuthorizer.IsAllowed about it only in the methods listed below (to show a control).
+/// An action held in a variable is not seen; RoleAuthorizer.Demand throws at run time for an allowed write either way.
 /// </summary>
 [TestClass]
-public sealed partial class WriteActionGuardTests
+public sealed class WriteActionGuardTests
 {
+    private static readonly HashSet<string> ExcludedFiles = new(StringComparer.Ordinal) { "EntraActionGuard.cs", "RoleAuthorizer.cs", "IAuthorizer.cs" };
+
     private static readonly HashSet<(string File, string Method)> IsAllowedForWrites =
     [
         ("InventoryScanRequests.cs", "GetAccessAsync"),
+        ("InventoryRemovalApprovals.cs", "ListOpenAsync"),
     ];
 
-    private static readonly string[] UnlistedCanAsync = ["Removals.cs: CanAsync"];
+    private static readonly HashSet<string> WriteActions = [.. Enum.GetValues<AppAction>().Where(AuthorizationTable.IsWrite).Select(action => action.ToString())];
 
-    private static readonly string[] RemovalsScan = ["Removals.cs: RequestInventoryScan"];
-
-    private static readonly string[] WriteActions = [.. Enum.GetValues<AppAction>().Where(AuthorizationTable.IsWrite).Select(action => action.ToString())];
+    private static readonly string[] NoOffenders = [];
 
     [TestMethod]
-    public void EveryWriteActionIsDemandedThroughTheGuardInTheFilesThatNameIt()
+    public void EveryWriteActionIsDemandedThroughTheGuardFirstAndNeverThroughTheAuthorizerAlone()
     {
-        var sources = ServiceSources();
+        var sources = ApplicationSources();
 
-        var offenders = WriteActionsWithoutTheGuard(sources).ToArray();
-        var demanded = sources.Values.SelectMany(source => GuardedDemand().Matches(source)).Select(match => match.Groups["action"].Value).ToHashSet(StringComparer.Ordinal);
+        var offenders = sources.SelectMany(file => Offenders(file.Key, file.Value)).ToArray();
+        var demanded = sources.Values.SelectMany(source => Calls(source, "DemandAsync")).Select(call => call.Action).ToHashSet(StringComparer.Ordinal);
 
-        Assert.IsEmpty(offenders, $"Demand these with IActionGuard.DemandAsync in the same file: {string.Join(", ", offenders)}.");
+        Assert.IsEmpty(offenders, $"Write actions: {string.Join("; ", offenders)}.");
         Assert.IsEmpty(WriteActions.Where(action => !demanded.Contains(action)).ToArray(), "A write action no service demands through the guard.");
     }
 
     [TestMethod]
-    public void NoWriteActionIsDemandedThroughTheAuthorizerAlone()
-    {
-        var offenders = ServiceSources()
-            .SelectMany(file => RoleOnlyDemand().Matches(file.Value)
-                .Where(match => WriteActions.Contains(match.Groups["action"].Value))
-                .Select(match => $"{file.Key}: {match.Groups["action"].Value}"))
-            .ToArray();
-
-        Assert.IsEmpty(offenders, $"Write actions go through IActionGuard.DemandAsync, which checks the account in Entra ID: {string.Join(", ", offenders)}.");
-    }
+    public void TheApplicationSourcesAreFound() =>
+        Assert.IsTrue(ApplicationSources().ContainsKey("InventoryScanRequests.cs"), "The Application sources were not found.");
 
     [TestMethod]
-    public void IsAllowedIsAskedAboutAWriteOnlyWhereListed()
-    {
-        var offenders = ServiceSources().SelectMany(file => UnlistedIsAllowed(file.Key, file.Value)).ToArray();
-
-        Assert.IsEmpty(offenders, $"IsAllowed skips the Entra check: use it for a write only to show a control, and list the method here: {string.Join(", ", offenders)}.");
-    }
-
-    // The guard may revoke and save: it runs before anything else the method does, so outside any transaction.
-    [TestMethod]
-    public void TheGuardIsTheFirstStatementOfEveryMethodThatDemandsAWrite()
-    {
-        var offenders = ServiceSources().SelectMany(file => GuardsNotFirst(file.Key, file.Value)).ToArray();
-
-        Assert.IsEmpty(offenders, $"Make the guard the method's first statement: {string.Join(", ", offenders)}.");
-    }
+    [DataRow("public async Task RunAsync(CancellationToken ct) { await guard.DemandAsync(AppAction.RequestInventoryScan, ct).ConfigureAwait(false); trigger.RequestScan(); }")]
+    [DataRow("public async Task RunAsync(CancellationToken ct)\n{\n    // await other.ReadAsync(ct);\n    await guard.DemandAsync(AppAction.RequestInventoryScan, ct);\n}")]
+    [DataRow("private const string Url = \"https://graph.microsoft.com\"; public async Task RunAsync(CancellationToken ct) { await guard.DemandAsync(AppAction.RequestInventoryScan, ct); }")]
+    [DataRow("public Task<bool> GetAccessAsync() => Task.FromResult(authorizer.IsAllowed(AppAction.RequestInventoryScan)); public async Task RunAsync(CancellationToken ct) { await guard.DemandAsync(AppAction.RequestInventoryScan, ct); }")]
+    public void TheCheckAcceptsTheGuardAsTheFirstStatement(string members) =>
+        CollectionAssert.AreEqual(NoOffenders, Offenders("InventoryScanRequests.cs", InClass(members)).ToArray());
 
     [TestMethod]
-    [DataRow("authorizer.Demand(AppAction.RequestInventoryScan);", "Demand")]
-    [DataRow("authorizer.Demand( AppAction.RequestInventoryScan );", "Demand")]
-    [DataRow("await guard.DemandAsync(AppAction.RequestInventoryScan, ct);", "Guard")]
-    [DataRow("// await guard.DemandAsync(AppAction.RequestInventoryScan, ct);", "None")]
-    [DataRow("/* await guard.DemandAsync(AppAction.RequestInventoryScan, ct); */", "None")]
-    [DataRow("var shown = authorizer.IsAllowed(AppAction.RequestInventoryScan);", "IsAllowed")]
-    public void TheCheckTellsTheCallsApartAndIgnoresComments(string source, string expected)
+    [DataRow("public async Task RunAsync(CancellationToken ct) { var refusal = await refusals.GetAsync(ct); await guard.DemandAsync(AppAction.RequestInventoryScan, ct); }", "not first")]
+    [DataRow("public async Task RunAsync(CancellationToken ct) { var x = await repo.GetAsync(ct); if (x is not null) { await guard.DemandAsync(AppAction.RequestInventoryScan, ct); } }", "not first")]
+    [DataRow("public async Task RunAsync(CancellationToken ct) { if (ct.CanBeCanceled) { await guard.DemandAsync(AppAction.RequestInventoryScan, ct); } }", "not first")]
+    [DataRow("public async Task RunAsync(CancellationToken ct) { using (var scope = Open()) { await guard.DemandAsync(AppAction.RequestInventoryScan, ct); } }", "not first")]
+    [DataRow("public async Task RunAsync(CancellationToken ct) { foreach (var id in ids) { await guard.DemandAsync(AppAction.RequestInventoryScan, ct); } }", "not first")]
+    [DataRow("public async Task RunAsync(CancellationToken ct) { await unitOfWork.ExecuteInTransactionAsync(async t => await guard.DemandAsync(AppAction.RequestInventoryScan, t), ct); }", "not first")]
+    [DataRow("public Task RunAsync(CancellationToken ct) { authorizer.Demand(AppAction.RequestInventoryScan); return Task.CompletedTask; }", "IAuthorizer.Demand")]
+    [DataRow("public bool CanAsync() => authorizer.IsAllowed(AppAction.RequestInventoryScan);", "IsAllowed in CanAsync")]
+    [DataRow("public void Fire() => trigger.Fire(AppAction.RequestInventoryScan);", "without the guard")]
+    [DataRow("public async Task RunAsync(CancellationToken ct) { await guard.DemandAsync(AppAction.ReadInventory, ct); trigger.Fire(AppAction.RequestInventoryScan); }", "without the guard")]
+    public void TheCheckFindsEachWayAWriteSkipsOrDelaysTheGuard(string members, string expected)
     {
-        var code = WithoutComments(source);
+        var offenders = Offenders("Removals.cs", InClass(members)).ToArray();
 
-        var found = GuardedDemand().IsMatch(code) ? "Guard" : RoleOnlyDemand().IsMatch(code) ? "Demand" : IsAllowedCall().IsMatch(code) ? "IsAllowed" : "None";
-
-        Assert.AreEqual(expected, found);
+        Assert.IsTrue(offenders.Any(offender => offender.Contains(expected, StringComparison.Ordinal)), $"Found: {string.Join("; ", offenders)}");
     }
 
-    [TestMethod]
-    public void TheCheckFindsAWriteNamedWithoutTheGuardAnUnlistedIsAllowedAndAGuardThatIsNotFirst()
+    private static string InClass(string members) => $"public sealed class Probe {{ {members} }}";
+
+    private static IEnumerable<string> Offenders(string file, string source)
     {
-        const string source = """
-            public sealed class Removals(IAuthorizer authorizer, IActionGuard guard, IUnitOfWork unitOfWork)
+        var root = CSharpSyntaxTree.ParseText(source).GetRoot();
+        var named = root.DescendantNodes().OfType<MemberAccessExpressionSyntax>()
+            .Select(ActionName).OfType<string>().Where(WriteActions.Contains).ToHashSet(StringComparer.Ordinal);
+        var guarded = Calls(root, "DemandAsync").ToList();
+
+        foreach (var action in named.Where(action => !guarded.Any(call => call.Action == action)))
+        {
+            yield return $"{file}: {action} without the guard";
+        }
+
+        foreach (var call in guarded.Where(call => WriteActions.Contains(call.Action) && !IsFirstStatement(call.Invocation)))
+        {
+            yield return $"{file}: {call.Action} guard not first in {EnclosingMember(call.Invocation)}";
+        }
+
+        foreach (var call in Calls(root, "Demand").Where(call => WriteActions.Contains(call.Action)))
+        {
+            yield return $"{file}: {call.Action} through IAuthorizer.Demand";
+        }
+
+        foreach (var call in Calls(root, "IsAllowed").Where(call => WriteActions.Contains(call.Action)))
+        {
+            var member = EnclosingMember(call.Invocation);
+            if (!IsAllowedForWrites.Contains((file, member)))
             {
-                public Task<bool> CanAsync() => Task.FromResult(authorizer.IsAllowed(AppAction.RequestInventoryScan));
-
-                public async Task RunAsync(CancellationToken cancellationToken)
-                {
-                    await unitOfWork.ExecuteInTransactionAsync(async ct => await guard.DemandAsync(AppAction.RequestInventoryScan, ct), cancellationToken);
-                }
+                yield return $"{file}: {call.Action} IsAllowed in {member}";
             }
-            """;
-        var unguarded = new Dictionary<string, string> { ["Removals.cs"] = "public Task RunAsync() { trigger.Fire(AppAction.RequestInventoryScan); }" };
-
-        CollectionAssert.AreEqual(UnlistedCanAsync, UnlistedIsAllowed("Removals.cs", source).ToArray());
-        CollectionAssert.AreEqual(RemovalsScan, GuardsNotFirst("Removals.cs", source).ToArray());
-        CollectionAssert.AreEqual(RemovalsScan, WriteActionsWithoutTheGuard(unguarded).ToArray());
+        }
     }
 
-    private static IEnumerable<string> WriteActionsWithoutTheGuard(IReadOnlyDictionary<string, string> sources) =>
-        sources.SelectMany(file => WriteActions
-            .Where(action => Regex.IsMatch(file.Value, $@"\bAppAction\.{action}\b"))
-            .Where(action => !GuardedDemand().Matches(file.Value).Any(match => match.Groups["action"].Value == action))
-            .Select(action => $"{file.Key}: {action}"));
+    private static IEnumerable<(string Action, InvocationExpressionSyntax Invocation)> Calls(string source, string method) =>
+        Calls(CSharpSyntaxTree.ParseText(source).GetRoot(), method);
 
-    private static IEnumerable<string> UnlistedIsAllowed(string file, string source) =>
-        IsAllowedCall().Matches(source)
-            .Where(match => WriteActions.Contains(match.Groups["action"].Value))
-            .Select(match => EnclosingMethod(source, match.Index))
-            .Where(method => !IsAllowedForWrites.Contains((file, method)))
-            .Select(method => $"{file}: {method}");
+    private static IEnumerable<(string Action, InvocationExpressionSyntax Invocation)> Calls(SyntaxNode root, string method) =>
+        root.DescendantNodes().OfType<InvocationExpressionSyntax>()
+            .Where(invocation => invocation.Expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: var name } && name == method)
+            .Select(invocation => (Action: invocation.ArgumentList.Arguments.FirstOrDefault()?.Expression is MemberAccessExpressionSyntax first ? ActionName(first) : null, invocation))
+            .Where(call => call.Action is not null)
+            .Select(call => (call.Action!, call.invocation));
 
-    private static IEnumerable<string> GuardsNotFirst(string file, string source) =>
-        GuardedDemand().Matches(source)
-            .Where(match => WriteActions.Contains(match.Groups["action"].Value))
-            .Where(match => !FirstStatement().IsMatch(source[..match.Index]))
-            .Select(match => $"{file}: {match.Groups["action"].Value}");
+    private static string? ActionName(MemberAccessExpressionSyntax access) =>
+        access.Expression is IdentifierNameSyntax { Identifier.ValueText: "AppAction" } ? access.Name.Identifier.ValueText : null;
 
-    private static string EnclosingMethod(string source, int index) =>
-        MethodHeader().Matches(source[..index]).LastOrDefault()?.Groups["name"].Value ?? "(no method)";
+    // "await guard.DemandAsync(...)" or "await guard.DemandAsync(...).ConfigureAwait(false)" as the body's first statement,
+    // directly in the method (not in a lambda, a block or a local function).
+    private static bool IsFirstStatement(InvocationExpressionSyntax call)
+    {
+        SyntaxNode awaited = call.Parent is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "ConfigureAwait", Parent: InvocationExpressionSyntax configured }
+            ? configured
+            : call;
+        return awaited.Parent is AwaitExpressionSyntax { Parent: ExpressionStatementSyntax statement }
+            && statement.Parent is BlockSyntax { Parent: MethodDeclarationSyntax } body
+            && body.Statements.FirstOrDefault() == statement;
+    }
 
-    private static Dictionary<string, string> ServiceSources()
+    private static string EnclosingMember(SyntaxNode node) =>
+        node.Ancestors().OfType<MethodDeclarationSyntax>().FirstOrDefault()?.Identifier.ValueText
+            ?? node.Ancestors().OfType<PropertyDeclarationSyntax>().FirstOrDefault()?.Identifier.ValueText
+            ?? "(no member)";
+
+    private static Dictionary<string, string> ApplicationSources()
     {
         var folder = Path.Combine(UiSources.RepositoryRoot(), "src", "Decasoft.DevOpsPlatform.Application");
         var separator = Path.DirectorySeparatorChar;
-        var files = Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories)
+        return Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories)
             .Where(file => !file.Contains($"{separator}obj{separator}", StringComparison.Ordinal) && !file.Contains($"{separator}bin{separator}", StringComparison.Ordinal))
-            .Where(file => !file.Contains($"{separator}Security{separator}", StringComparison.Ordinal))
-            .ToDictionary(file => Path.GetFileName(file), file => WithoutComments(File.ReadAllText(file)), StringComparer.Ordinal);
-        Assert.IsTrue(files.ContainsKey("InventoryScanRequests.cs"), "The Application sources were not found.");
-        return files;
+            .Where(file => !ExcludedFiles.Contains(Path.GetFileName(file)))
+            .ToDictionary(file => Path.GetFileName(file), File.ReadAllText, StringComparer.Ordinal);
     }
-
-    private static string WithoutComments(string source) => Comment().Replace(source, string.Empty);
-
-    [GeneratedRegex(@"//[^\n]*|/\*.*?\*/", RegexOptions.Singleline)]
-    private static partial Regex Comment();
-
-    [GeneratedRegex(@"\.Demand\s*\(\s*AppAction\.(?<action>\w+)\s*\)")]
-    private static partial Regex RoleOnlyDemand();
-
-    [GeneratedRegex(@"\.DemandAsync\s*\(\s*AppAction\.(?<action>\w+)\s*,")]
-    private static partial Regex GuardedDemand();
-
-    [GeneratedRegex(@"\.IsAllowed\s*\(\s*AppAction\.(?<action>\w+)\s*\)")]
-    private static partial Regex IsAllowedCall();
-
-    // What comes before the call ends with a method's opening brace and "await <field>": nothing ran before it.
-    [GeneratedRegex(@"\)\s*\{\s*await\s+\w+$")]
-    private static partial Regex FirstStatement();
-
-    [GeneratedRegex(@"\b(?:public|internal|private|protected)\s[^;{}=]*?\b(?<name>\w+)\s*\(")]
-    private static partial Regex MethodHeader();
 }

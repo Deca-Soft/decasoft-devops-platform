@@ -110,35 +110,29 @@ public sealed class InventoryScan
     /// <summary>Below this many rows, removing most of a group is believable.</summary>
     public const int MinRowsForShareCheck = 10;
 
-    public static void EnsurePlausibleRemoval(int itemsSeen, int total, int notSeen)
+    public static bool IsPlausibleRemoval(int itemsSeen, int total, int notSeen)
     {
         var emptyButHadRows = itemsSeen == 0 && total > 0;
         var tooMany = total >= MinRowsForShareCheck && notSeen > total * MaxRemovedShare;
-        if (emptyButHadRows || tooMany)
-        {
-            throw new DomainException(
-                RemovalImplausibleCode,
-                DomainErrorKind.Rule,
-                $"The scan would delete {notSeen} of {total} rows; that looks like missing read access, so nothing was deleted.");
-        }
+        return !emptyButHadRows && !tooMany;
     }
+
+    public static DomainException RemovalImplausible(int total, int notSeen) =>
+        new(RemovalImplausibleCode, DomainErrorKind.Rule, $"The scan would delete {notSeen} of {total} rows; that looks like missing read access, so nothing was deleted.");
 
     /// <summary>
     /// The same thresholds over the whole inventory, for groups taken out of the configuration: a configuration that
     /// keeps no rows (every group mistyped) or drops most of a large inventory is more likely a mistake than a decision.
     /// </summary>
-    public static void EnsurePlausibleUnconfiguredRemoval(int total, int removing)
+    public static bool IsPlausibleUnconfiguredRemoval(int total, int removing)
     {
         var keepsNothing = removing > 0 && removing >= total;
         var tooMany = total >= MinRowsForShareCheck && removing > total * MaxRemovedShare;
-        if (keepsNothing || tooMany)
-        {
-            throw new DomainException(
-                UnconfiguredRemovalRefusedCode,
-                DomainErrorKind.Rule,
-                $"Removing the resource groups no longer configured would delete {removing} of {total} rows; that looks like a configuration mistake, so nothing was deleted.");
-        }
+        return !keepsNothing && !tooMany;
     }
+
+    public static DomainException UnconfiguredRemovalRefused(int total, int removing) =>
+        new(UnconfiguredRemovalRefusedCode, DomainErrorKind.Rule, $"Removing the resource groups no longer configured would delete {removing} of {total} rows; that looks like a configuration mistake, so nothing was deleted.");
 
     public void Complete(int itemsSeen, int itemsRemoved, DateTimeOffset finishedAtUtc)
     {

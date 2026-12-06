@@ -282,6 +282,30 @@ public sealed class InventoryScanDescriptionTests
         Assert.IsEmpty(lines);
     }
 
+    [TestMethod]
+    public void EachGroupLineSaysWhetherItFailedWasMissedOrIsNotScannedYet()
+    {
+        var completed = new InventoryScanDto(Subscription, "rg-missed", InventoryScanStatus.Completed, Started, Started.AddMinutes(2), 3, 0, null, InventoryScanKind.Scan);
+        var stuck = new InventoryScanDto(Subscription, "rg-stuck", InventoryScanStatus.Running, Started.AddHours(6), null, 0, 0, null, InventoryScanKind.Scan);
+        var unscanned = new InventoryUnscannedGroupsDto(
+            [
+                new InventoryUnscannedGroupDto(Subscription, "rg-missed", completed),
+                new InventoryUnscannedGroupDto(Subscription, "rg-new", LatestScan: null),
+                new InventoryUnscannedGroupDto(Subscription, "rg-stuck", stuck),
+            ],
+            MoreConfiguredThanChecked: true);
+
+        var lines = InventoryViewModelMapper.DescribeOtherGroups(latest: null, [Failed("rg-failed", Subscription)], unscanned, isConfigured: true);
+
+        CollectionAssert.AreEqual(
+            new[] { InventoryStatusKind.Failed, InventoryStatusKind.Missed, InventoryStatusKind.NotScannedYet, InventoryStatusKind.Missed, InventoryStatusKind.Information },
+            lines.Select(line => line.Kind).ToArray(),
+            string.Join(Environment.NewLine, lines));
+        CollectionAssert.AreEqual(
+            InventoryViewModelMapper.DescribeOtherFailedGroups(latest: null, [Failed("rg-failed", Subscription)], unscanned, isConfigured: true).ToArray(),
+            lines.Select(line => line.Text).ToArray());
+    }
+
     private static InventoryUnscannedGroupsDto Unscanned(params InventoryUnscannedGroupDto[] groups) => new(groups, MoreConfiguredThanChecked: false);
 
     private static InventoryScanDto Failed(string? failureCode) =>
