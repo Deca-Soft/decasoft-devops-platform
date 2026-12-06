@@ -316,7 +316,8 @@
     } else {
       var c = A.costOf(v, fakeReq);
       html += '<section class="card" data-component="SubmitBar"><div class="card-b row-between" style="gap:12px 20px">' +
-        '<div class="small text-2" style="flex:1 1 300px">' + (S.done ? 'Estimated cost after the change: <strong style="color:var(--colorNeutralForeground1)">' + A.money(c.next) + '/mo</strong> (project forecast ' + c.pct + '% of budget). Once submitted, the reviewer agent analyzes risks and DevOps decides.' : 'Answer the assistant to complete the proposal.') + '</div>' +
+        '<div class="small text-2" style="flex:1 1 300px">' + (S.done ? 'Estimated cost after the change: <strong style="color:var(--colorNeutralForeground1)">' + A.money(c.next) + '/mo</strong> (project forecast ' + c.pct + '% of budget). Once submitted, the reviewer agent analyzes risks and DevOps decides.' : 'Answer the assistant to complete the proposal.') +
+          '<label class="check muted" style="margin-top:8px" title="Available in Phase 3"><input type="checkbox" id="run-when-approved" disabled> Run when approved: the approver can approve and run it in one step <span class="badge b-phase">Phase 3</span></label></div>' +
         '<div class="row"><button type="button" class="btn" id="view-bicep">' + A.icon('code') + 'View Bicep</button><button type="button" class="btn" id="save-draft"' + (S.done ? '' : ' disabled') + '>Save draft</button>' +
         '<button type="button" class="btn btn-primary" id="submit"' + (S.done ? '' : ' disabled') + '>Submit for approval</button></div></div></section>';
     }
