@@ -8,8 +8,8 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence;
 
 // Reads run with NoTracking, so a returned entity would silently lose every later change. Navigations read
 // inside the selector are fine; only what the selector can put into its result is checked.
-// Not covered: anything a method or a static member reads from static state, or a reference encoded into a plain value (a GCHandle),
-// when only values flow in and the result is typed wider than the entity.
+// Not covered: a reference encoded into a plain value (a GCHandle in a long) inside a values-only type, whatever flows in or however
+// the result is typed; and anything read from static state, a captured variable or a constant when the result is typed wider than the entity.
 internal static class ReadSelectorGuard
 {
     private static readonly ConditionalWeakTable<IModel, ModelEntities> Models = new();
@@ -123,14 +123,13 @@ internal static class ReadSelectorGuard
 
         public bool ContainsEntity(Type type) => _containsEntity.GetOrAdd(type, t => Search(t, IsEntityOrEntityBase, []));
 
-        // Fail closed: only plain values, and the app's own sealed non-entity types made of them, are trusted not to hold a reference
-        // by type (a reference encoded into a value is not covered; see the class comment). Object, interfaces, unsealed classes, delegates, and framework or third-party types can hold an entity.
+        // Fail closed: only plain values, and the app's own sealed non-entity types made of them, are trusted by type not to hold a
+        // reference (limits in the class comment). Object, interfaces, unsealed classes, delegates, and framework or third-party types can.
         public bool CanHide(Type type) => _canHide.GetOrAdd(type, t => !HoldsOnlyValues(t, []));
 
         private bool HoldsOnlyValues(Type type, HashSet<Type> visited)
         {
-            // nint and nuint are pointer-sized handles by type, and a pointer can address anything; a handle encoded into any
-            // other value is not covered (see the class comment).
+            // nint and nuint are pointer-sized handles by type, and a pointer can address anything (limits in the class comment).
             if (type == typeof(nint) || type == typeof(nuint) || type.IsPointer || type.IsFunctionPointer)
             {
                 return false;
