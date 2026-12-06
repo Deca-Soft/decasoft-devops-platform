@@ -61,6 +61,14 @@ builder.Services.AddOptions<EntraSignInOptions>()
 // Singleton: stateless, like the validators the options system registers itself.
 builder.Services.AddSingleton<IValidateOptions<EntraSignInOptions>, EntraSignInOptionsValidator>();
 
+builder.Services.AddOptions<EntraCheckOptions>()
+    .BindConfiguration(EntraCheckOptions.SectionName)
+    .ValidateOnStart();
+// Singleton: stateless, like the validators the options system registers itself.
+builder.Services.AddSingleton<IValidateOptions<EntraCheckOptions>, EntraCheckOptionsValidator>();
+// Singleton: immutable, built once from the validated options.
+builder.Services.AddSingleton(sp => new EntraCheckSettings(sp.GetRequiredService<IOptions<EntraCheckOptions>>().Value.ServicePrincipalId));
+
 builder.Services.AddOptions<SignInSessionOptions>()
     .BindConfiguration(SignInSessionOptions.SectionName)
     .ValidateOnStart();
@@ -148,6 +156,7 @@ var app = builder.Build();
 _ = app.Services.GetRequiredService<IOptions<EntraSignInOptions>>().Value;
 _ = app.Services.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>().Get(OpenIdConnectDefaults.AuthenticationScheme);
 await TestAuthenticationGuard.ThrowIfTestSchemeOutsideTestingAsync(app.Services, builder.Services, app.Environment);
+EntraCheckStartup.LogIfOff(app.Services);
 
 app.MapDefaultEndpoints();
 

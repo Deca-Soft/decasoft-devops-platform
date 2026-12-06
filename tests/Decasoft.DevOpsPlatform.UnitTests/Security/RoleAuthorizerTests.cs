@@ -68,6 +68,23 @@ public sealed class RoleAuthorizerTests
         }
     }
 
+    // A write demanded here would skip the Entra check; failing loudly makes the service use IActionGuard.
+    [TestMethod]
+    public void AnAllowedWriteDemandedWithoutTheGuardThrows()
+    {
+        var authorizer = new RoleAuthorizer(new FakeCurrentUser(AppRoles.Admin));
+
+        Assert.ThrowsExactly<InvalidOperationException>(() => authorizer.Demand(AppAction.RequestInventoryScan));
+    }
+
+    [TestMethod]
+    public void AnActionNotListedAsAReadIsAWrite()
+    {
+        Assert.IsFalse(AuthorizationTable.IsWrite(AppAction.ReadInventory));
+        Assert.IsTrue(AuthorizationTable.IsWrite(AppAction.RequestInventoryScan));
+        Assert.IsTrue(AuthorizationTable.IsWrite((AppAction)999));
+    }
+
     [TestMethod]
     public void ADeniedDemandThrowsForbiddenWithAStableCode()
     {

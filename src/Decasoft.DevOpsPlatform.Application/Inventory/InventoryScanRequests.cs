@@ -14,7 +14,8 @@ public sealed class InventoryScanRequests(
     IInventorySyncTrigger trigger,
     IInventoryScanRepository scans,
     IInventoryRunRepository runs,
-    IAuthorizer authorizer)
+    IAuthorizer authorizer,
+    IActionGuard guard)
 {
     public Task<InventoryScanAccess> GetAccessAsync(CancellationToken cancellationToken)
     {
@@ -22,11 +23,10 @@ public sealed class InventoryScanRequests(
         return Task.FromResult(new InventoryScanAccess(trigger.IsConfigured, authorizer.IsAllowed(AppAction.RequestInventoryScan)));
     }
 
-    public Task RequestScanAsync(CancellationToken cancellationToken)
+    public async Task RequestScanAsync(CancellationToken cancellationToken)
     {
-        authorizer.Demand(AppAction.RequestInventoryScan);
+        await guard.DemandAsync(AppAction.RequestInventoryScan, cancellationToken).ConfigureAwait(false);
         trigger.RequestScan();
-        return Task.CompletedTask;
     }
 
     /// <summary>Configured groups with no record, or whose newest is from the latest finished run or before and isn't that run's Completed scan; Failed is left to the failed line.</summary>
