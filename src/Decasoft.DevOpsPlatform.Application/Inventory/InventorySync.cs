@@ -140,7 +140,7 @@ public sealed class InventorySync(
                     throw new DomainException(InventoryScan.UnconfiguredRemovalRefusedCode, DomainErrorKind.Rule, "Too many resource groups to judge a removal, so nothing was deleted.");
                 }
 
-                var notCompleted = await scans.ListLatestNotCompletedPerGroupAsync(s => new { s.SubscriptionId, s.ResourceGroup }, ct).ConfigureAwait(false);
+                var notCompleted = await ListLatestNotCompletedPerGroupAsync(ct).ConfigureAwait(false);
 
                 var withRows = groups.Where(g => !IsConfigured(configured, g.SubscriptionId, g.ResourceGroup)).ToList();
                 InventoryScan.EnsurePlausibleUnconfiguredRemoval(groups.Sum(g => g.Rows), withRows.Sum(g => g.Rows));
@@ -166,6 +166,28 @@ public sealed class InventorySync(
         {
             scans.Add(InventoryScan.RecordRemoval(subscriptionId, resourceGroup, removed, now));
             removals.Add(new UnconfiguredGroupRemoval(subscriptionId, resourceGroup, removed));
+        }
+    }
+
+    private async Task<IReadOnlyList<(Guid SubscriptionId, string ResourceGroup)>> ListLatestNotCompletedPerGroupAsync(CancellationToken cancellationToken)
+    {
+        var groups = new List<(Guid SubscriptionId, string ResourceGroup)>();
+        var afterId = 0;
+        while (true)
+        {
+            var page = await scans.ListLatestNotCompletedPerGroupAsync(afterId, s => new { s.Id, s.SubscriptionId, s.ResourceGroup }, cancellationToken).ConfigureAwait(false);
+            groups.AddRange(page.Select(s => (s.SubscriptionId, s.ResourceGroup)));
+            if (groups.Count >= InventoryItem.GroupsMaxCount)
+            {
+                throw new DomainException(InventoryScan.UnconfiguredRemovalRefusedCode, DomainErrorKind.Rule, "Too many resource groups with a failed or running scan to judge a removal, so nothing was deleted.");
+            }
+
+            if (page.Count < InventoryScan.LatestPerGroupMaxCount)
+            {
+                return groups;
+            }
+
+            afterId = page[^1].Id;
         }
     }
 

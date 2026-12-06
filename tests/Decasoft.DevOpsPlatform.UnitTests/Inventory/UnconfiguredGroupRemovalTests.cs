@@ -109,6 +109,34 @@ public sealed class UnconfiguredGroupRemovalTests
     }
 
     [TestMethod]
+    public async Task EveryUnconfiguredGroupWithAFailedScanIsSupersededBeyondTheFirstPage()
+    {
+        var store = new FakeInventoryStore();
+        var unconfigured = Enumerable.Range(0, (2 * InventoryScan.LatestPerGroupMaxCount) + 1).Select(n => $"rg-gone-{n:D4}").ToList();
+        await SeedFailedScansAsync(store, unconfigured);
+
+        await RunAsync(store, Azure(("rg-a", 2)), [GroupA]);
+
+        Assert.IsTrue(
+            unconfigured.All(g => store.Scans.Where(s => s.ResourceGroup == g).MaxBy(s => s.Id)!.Kind == InventoryScanKind.Removal),
+            "Each of the three pages' groups gets its removal record.");
+    }
+
+    [TestMethod]
+    public async Task AsManyFailedOrRunningGroupsAsTheGroupCapAreRefused()
+    {
+        var store = new FakeInventoryStore();
+        await SeedFailedScansAsync(store, [.. Enumerable.Range(0, InventoryItem.GroupsMaxCount).Select(n => $"rg-gone-{n:D4}")]);
+        var scans = store.Scans.Count;
+        var logger = new RecordingLogger<InventorySyncCoordinator>();
+
+        await RunAsync(store, Azure(("rg-a", 2)), [GroupA], logger);
+
+        Assert.HasCount(scans + 1, store.Scans, "Only rg-a's scan; no removal record.");
+        Assert.AreEqual(InventoryScan.UnconfiguredRemovalRefusedCode, Value(Assert.ContainsSingle(logger.Entries), "ErrorCode"));
+    }
+
+    [TestMethod]
     public async Task RemovingMostOfALargeInventoryIsRefused()
     {
         var store = new FakeInventoryStore();
@@ -200,6 +228,18 @@ public sealed class UnconfiguredGroupRemovalTests
         var runner = new FakeOperationRunner(sync, new InventoryScanner(reader));
         var coordinator = new InventorySyncCoordinator(runner, logger is null ? NullLogger<InventorySyncCoordinator>.Instance : logger);
         await coordinator.RunAsync(scopes, CancellationToken.None);
+    }
+
+    private static async Task SeedFailedScansAsync(FakeInventoryStore store, IReadOnlyList<string> groups)
+    {
+        foreach (var group in groups)
+        {
+            var scan = InventoryScan.Start(Subscription, group, Now);
+            scan.Fail(0, InventoryScan.ScanErrorCode, Now);
+            store.Add(scan);
+        }
+
+        await store.SaveAsync(CancellationToken.None);
     }
 
     private static async Task<IReadOnlyList<string>> FailedLinesAsync(FakeInventoryStore store)

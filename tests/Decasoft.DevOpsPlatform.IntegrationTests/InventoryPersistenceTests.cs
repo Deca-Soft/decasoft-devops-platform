@@ -198,14 +198,16 @@ public sealed class InventoryPersistenceTests
         await InScopeAsync<InventorySync, int>(services, s => s.CompleteAsync(newA, groupA, 0, ct));
         var onlyB = await StartAsync(services, groupB);
         await InScopeAsync<InventorySync>(services, s => s.FailAsync(onlyB, 0, InventoryScan.RemovalImplausibleCode, ct));
+        var onlyFirst = await StartAsync(services, ResourceGroupScope.Create(Scope.SubscriptionId, "rg-latest-0"));
+        await InScopeAsync<InventorySync>(services, s => s.FailAsync(onlyFirst, 0, InventoryScan.ScanErrorCode, ct));
 
         var perGroup = await ReadAsViewerAsync<IReadOnlyList<InventoryScanDto>>(services, q => q.ListLatestFailedScanPerGroupAsync(ct));
 
         var mine = perGroup.Where(s => s.ResourceGroup.StartsWith("rg-latest-", StringComparison.Ordinal)).ToList();
         Assert.AreEqual(
-            "rg-latest-b|Failed|inventory.removal_implausible",
+            "rg-latest-0|Failed|inventory.scan_error;rg-latest-b|Failed|inventory.removal_implausible",
             string.Join(';', mine.Select(s => $"{s.ResourceGroup}|{s.Status}|{s.FailureCode}")),
-            "rg-latest-a's failure was superseded by a newer completed scan.");
+            "rg-latest-a's failure was superseded by a newer completed scan; rg-latest-0, scanned last, comes first.");
     }
 
     [TestMethod]

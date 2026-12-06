@@ -76,8 +76,8 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
     public Task<IReadOnlyList<TResult>> ListLatestFailedPerGroupAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken) =>
         LatestPerGroup(s => s.Status == InventoryScanStatus.Failed, selector);
 
-    public Task<IReadOnlyList<TResult>> ListLatestNotCompletedPerGroupAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken) =>
-        LatestPerGroup(s => s.Status != InventoryScanStatus.Completed, selector);
+    public Task<IReadOnlyList<TResult>> ListLatestNotCompletedPerGroupAsync<TResult>(int afterInventoryScanId, Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
 
     public Task<IReadOnlyList<TResult>> ListLatestRemovalRunAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
     {
@@ -85,13 +85,15 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
         return LatestPerGroup(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0 && s.StartedAtUtc == removals.Max(r => r.StartedAtUtc), selector);
     }
 
-    private IEnumerable<InventoryScan> Latest() => _scans.GroupBy(s => (s.SubscriptionId, s.ResourceGroup)).Select(g => g.Last());
+    // Grouped case-insensitively, like the database collation.
+    private IEnumerable<InventoryScan> Latest() => _scans.GroupBy(s => (s.SubscriptionId, s.ResourceGroup.ToUpperInvariant())).Select(g => g.Last());
 
     private Task<IReadOnlyList<TResult>> LatestPerGroup<TResult>(Func<InventoryScan, bool> filter, Expression<Func<InventoryScan, TResult>> selector)
     {
         Reads++;
         return Task.FromResult<IReadOnlyList<TResult>>([.. Latest().Where(filter)
-            .OrderBy(s => s.ResourceGroup, StringComparer.Ordinal).AsQueryable().Select(selector)]);
+            .OrderBy(s => s.ResourceGroup, StringComparer.OrdinalIgnoreCase).ThenBy(s => s.SubscriptionId)
+            .Take(InventoryScan.LatestPerGroupMaxCount + 1).AsQueryable().Select(selector)]);
     }
 
     public Task<IReadOnlyList<InventoryItem>> GetForUpdateByHashesAsync(IReadOnlyCollection<byte[]> resourceIdHashes, CancellationToken cancellationToken) =>

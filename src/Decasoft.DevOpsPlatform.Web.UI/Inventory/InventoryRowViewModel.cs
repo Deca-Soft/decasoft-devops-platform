@@ -60,11 +60,12 @@ public static class InventoryViewModelMapper
         }
 
         List<string> lines = [.. failedPerGroup
+            .Take(InventoryScan.LatestPerGroupMaxCount)
             .Where(s => s.Status == InventoryScanStatus.Failed && s != latest)
             .Select(s => DescribeScan(s, isConfigured))];
-        if (failedPerGroup.Count >= InventoryScan.LatestPerGroupMaxCount)
+        if (failedPerGroup.Count > InventoryScan.LatestPerGroupMaxCount)
         {
-            lines.Add($"Only the first {InventoryScan.LatestPerGroupMaxCount} failed resource groups are listed; more may have failed.");
+            lines.Add($"Only the first {InventoryScan.LatestPerGroupMaxCount} failed resource groups are listed; more have failed.");
         }
 
         return lines;
@@ -78,7 +79,8 @@ public static class InventoryViewModelMapper
             return null;
         }
 
-        var removals = latestRemovalRun.Where(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0).ToList();
+        var truncated = latestRemovalRun.Count > InventoryScan.LatestPerGroupMaxCount;
+        var removals = latestRemovalRun.Take(InventoryScan.LatestPerGroupMaxCount).Where(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0).ToList();
         if (removals.Count == 0)
         {
             return null;
@@ -87,7 +89,6 @@ public static class InventoryViewModelMapper
         // One run records every group it removes with the same time.
         var at = removals.Max(s => s.StartedAtUtc);
         var run = removals.Where(s => s.StartedAtUtc == at).OrderBy(s => s.ResourceGroup, StringComparer.Ordinal).ToList();
-        var truncated = latestRemovalRun.Count >= InventoryScan.LatestPerGroupMaxCount;
         var atLeast = truncated ? "at least " : string.Empty;
         var names = string.Join(", ", run.Take(RemovedGroupsNamedMax).Select(s => s.ResourceGroup));
         if (run.Count > RemovedGroupsNamedMax)

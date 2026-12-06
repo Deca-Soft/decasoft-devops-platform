@@ -82,9 +82,20 @@ public sealed class LatestScanReadsTests
         var failed = await ReadAsync(q => q.ListLatestFailedScanPerGroupAsync(TestContext.CancellationToken));
         var lines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest: null, failed, isConfigured: true);
 
-        Assert.HasCount(InventoryScan.LatestPerGroupMaxCount, failed);
-        Assert.AreEqual("rg-0099", failed[^1].ResourceGroup);
-        Assert.AreEqual("Only the first 100 failed resource groups are listed; more may have failed.", lines[^1]);
+        Assert.HasCount(InventoryScan.LatestPerGroupMaxCount + 1, lines);
+        Assert.StartsWith("The last scan of rg-0099 failed at", lines[^2]);
+        Assert.AreEqual("Only the first 100 failed resource groups are listed; more have failed.", lines[^1]);
+    }
+
+    [TestMethod]
+    public async Task AsManyFailedGroupsAsTheCapAreAllListedWithoutACutLine()
+    {
+        await SeedAsync([.. Enumerable.Range(0, InventoryScan.LatestPerGroupMaxCount).Select(n => Failed($"rg-{n:D4}"))]);
+
+        var lines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest: null, await ReadAsync(q => q.ListLatestFailedScanPerGroupAsync(TestContext.CancellationToken)), isConfigured: true);
+
+        Assert.HasCount(InventoryScan.LatestPerGroupMaxCount, lines);
+        Assert.StartsWith("The last scan of rg-0099 failed at", lines[^1]);
     }
 
     [TestMethod]
@@ -118,6 +129,18 @@ public sealed class LatestScanReadsTests
             s => s.RemoveUnconfiguredGroupsAsync([ResourceGroupScope.Create(Subscription, "rg-0000")], TestContext.CancellationToken));
 
         Assert.AreEqual("rg-zz-failed:0", string.Join(';', removals.Select(r => $"{r.ResourceGroup}:{r.ItemsRemoved}")));
+    }
+
+    [TestMethod]
+    public async Task AnUnconfiguredGroupAfterAsManyFailedConfiguredGroupsAsTheCapGetsItsRemovalRecord()
+    {
+        var configuredGroups = Enumerable.Range(0, InventoryScan.LatestPerGroupMaxCount).Select(n => $"rg-{n:D4}").ToList();
+        await SeedAsync([.. configuredGroups.Select(Failed), Failed("rg-zz-gone")]);
+
+        var removals = await InScopeAsync<InventorySync, IReadOnlyList<UnconfiguredGroupRemoval>>(
+            s => s.RemoveUnconfiguredGroupsAsync([.. configuredGroups.Select(g => ResourceGroupScope.Create(Subscription, g))], TestContext.CancellationToken));
+
+        Assert.AreEqual("rg-zz-gone:0", string.Join(';', removals.Select(r => $"{r.ResourceGroup}:{r.ItemsRemoved}")));
     }
 
     // Exactly the cap of groups whose latest scan completed, all sorting before "rg-zz".
