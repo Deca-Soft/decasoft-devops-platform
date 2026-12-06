@@ -15,7 +15,7 @@ namespace Decasoft.DevOpsPlatform.IntegrationTests;
 // A database per test: the removal looks at the whole inventory, so rows of other tests would change its outcome.
 [TestClass]
 [TestCategory("LocalOnly")]
-[CICondition(ConditionMode.Exclude)]
+[CIOptInCondition(TestSqlServer.EnabledVariable)]
 public sealed class UnconfiguredGroupRemovalTests
 {
     private static readonly Guid Subscription = Guid.Parse("33333333-3333-3333-3333-333333333333");
@@ -34,8 +34,7 @@ public sealed class UnconfiguredGroupRemovalTests
             Assert.Inconclusive("SQL integration tests are off. Set DEVOPSAPP_SQL_TESTS=1 to run them locally.");
         }
 
-        var server = Environment.GetEnvironmentVariable("DEVOPSAPP_TEST_SQL")
-            ?? @"Server=.\LOCALHOST;Trusted_Connection=True;TrustServerCertificate=True;Encrypt=True";
+        var server = TestSqlServer.ConnectionString;
 
         var services = new ServiceCollection();
         services.AddLogging();

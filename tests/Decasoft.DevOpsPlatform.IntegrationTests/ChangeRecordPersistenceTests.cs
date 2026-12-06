@@ -12,11 +12,11 @@ namespace Decasoft.DevOpsPlatform.IntegrationTests;
 /// <summary>
 /// The change record table on a real SQL Server: the migration applies, the unique index turns a second
 /// delivery into <see cref="PersistenceErrorCodes.DuplicateKey"/>, and the unit of work recovers from it.
-/// Uses a throwaway database on the developer's server (DEVOPSAPP_TEST_SQL, default <c>.\LOCALHOST</c>).
+/// Uses a throwaway database on the <see cref="TestSqlServer"/> server.
 /// </summary>
 [TestClass]
 [TestCategory("LocalOnly")]
-[CICondition(ConditionMode.Exclude)]
+[CIOptInCondition(TestSqlServer.EnabledVariable)]
 public sealed class ChangeRecordPersistenceTests
 {
     private const string QueueAccount = "stqueue";
@@ -35,8 +35,7 @@ public sealed class ChangeRecordPersistenceTests
             return;
         }
 
-        var server = Environment.GetEnvironmentVariable("DEVOPSAPP_TEST_SQL")
-            ?? @"Server=.\LOCALHOST;Trusted_Connection=True;TrustServerCertificate=True;Encrypt=True";
+        var server = TestSqlServer.ConnectionString;
         var connectionString = $"{server};Database=DevopsAppTest_{Guid.NewGuid():N}";
 
         var services = new ServiceCollection();
