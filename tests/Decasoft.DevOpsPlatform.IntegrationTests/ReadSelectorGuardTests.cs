@@ -3,6 +3,7 @@ using System.Collections.Specialized;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Security;
@@ -14,6 +15,7 @@ using Decasoft.DevOpsPlatform.Domain.Users;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Decasoft.DevOpsPlatform.IntegrationTests;
 
@@ -23,6 +25,7 @@ public sealed class ReadSelectorGuardTests
 {
     private static readonly IModel Model = BuildPlatformModel();
     private static readonly IModel OrderModel = BuildOrderModel();
+    private static readonly DateTimeOffset Now = new(2026, 12, 6, 0, 0, 0, TimeSpan.Zero);
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -200,6 +203,13 @@ public sealed class ReadSelectorGuardTests
     }
 
     [TestMethod]
+    public void AnAppTypeHoldingAHandleInANativeIntegerIsRejected()
+    {
+        AssertRejected(s => new Pair<HandleHolder>(new HandleHolder(s), 1).First);
+        AssertRejected(s => new Pair<UnsignedHandleHolder>(new UnsignedHandleHolder(s), 1).First);
+    }
+
+    [TestMethod]
     public void ValuesReadBackThroughAppTypesAreAccepted()
     {
         ReadSelectorGuard.EnsureNoEntity(Model, (Expression<Func<InventoryScan, Node?>>)(s => new Node(s.Id, null).Next));
@@ -248,7 +258,7 @@ public sealed class ReadSelectorGuardTests
         var items = GuardingRepository.Create<IInventoryItemRepository>(Model);
         var scans = GuardingRepository.Create<IInventoryScanRepository>(Model);
         var queries = new InventoryQueries(items, scans, new AllowEverything());
-        var sync = new InventorySync(items, scans, new ImmediateUnitOfWork(), new FixedTime());
+        var sync = new InventorySync(items, scans, new ImmediateUnitOfWork(), new FakeTimeProvider(Now));
 
         await queries.ListPageAsync(new InventoryItemFilter(), new PageRequest<InventoryItemSort>(0, 10, InventoryItemSort.Name, false), TestContext.CancellationToken);
         await queries.GetLatestScanAsync(TestContext.CancellationToken);
@@ -265,8 +275,8 @@ public sealed class ReadSelectorGuardTests
     {
         var users = GuardingRepository.Create<IUserRepository>(Model);
 
-        await new UserRegistration(users, new ImmediateUnitOfWork(), new FixedTime()).RegisterAsync(Guid.NewGuid(), TestContext.CancellationToken);
-        await new UserSessions(users, new ImmediateUnitOfWork(), new FixedTime()).IsOpenAsync(1, DateTimeOffset.UnixEpoch, TestContext.CancellationToken);
+        await new UserRegistration(users, new ImmediateUnitOfWork(), new FakeTimeProvider(Now)).RegisterAsync(Guid.NewGuid(), TestContext.CancellationToken);
+        await new UserSessions(users, new ImmediateUnitOfWork(), new FakeTimeProvider(Now)).IsOpenAsync(1, DateTimeOffset.UnixEpoch, TestContext.CancellationToken);
 
         Assert.AreEqual(2, GuardingRepository.Checked(users));
     }
@@ -346,6 +356,20 @@ public sealed class ReadSelectorGuardTests
     private sealed class OpenSub(object value) : OpenHolder
     {
         public object Value { get; } = value;
+    }
+
+    private sealed class HandleHolder(object value)
+    {
+        private readonly nint _handle = GCHandle.ToIntPtr(GCHandle.Alloc(value));
+
+        public object? Value => GCHandle.FromIntPtr(_handle).Target;
+    }
+
+    private sealed class UnsignedHandleHolder(object value)
+    {
+        private readonly nuint _handle = (nuint)GCHandle.ToIntPtr(GCHandle.Alloc(value));
+
+        public object? Value => GCHandle.FromIntPtr((nint)_handle).Target;
     }
 
     private sealed class FieldHolder(InventoryScan scan)
@@ -430,11 +454,6 @@ public sealed class ReadSelectorGuardTests
         public Task SaveAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
         public Task ExecuteInTransactionAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken) => operation(cancellationToken);
-    }
-
-    private sealed class FixedTime : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => new(2026, 12, 6, 0, 0, 0, TimeSpan.Zero);
     }
 }
 

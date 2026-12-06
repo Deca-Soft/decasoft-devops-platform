@@ -7,6 +7,7 @@ using Decasoft.DevOpsPlatform.UnitTests.Security;
 using Decasoft.DevOpsPlatform.Web.UI.Inventory;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Inventory;
 
@@ -78,7 +79,7 @@ public sealed class UnconfiguredGroupRemovalTests
     {
         // A scan cut off by a shutdown stays Running for good.
         var store = new FakeInventoryStore();
-        await new InventorySync(store, store, store, new FixedTime(Now)).StartAsync(GroupB, CancellationToken.None);
+        await new InventorySync(store, store, store, new FakeTimeProvider(Now)).StartAsync(GroupB, CancellationToken.None);
 
         await RunAsync(store, Azure(("rg-a", 2)), [GroupA]);
 
@@ -224,7 +225,7 @@ public sealed class UnconfiguredGroupRemovalTests
 
     private static async Task RunAsync(FakeInventoryStore store, FakeGroupsInventoryReader reader, IReadOnlyList<ResourceGroupScope> scopes, RecordingLogger<InventorySyncCoordinator>? logger = null)
     {
-        var sync = new InventorySync(store, store, store, new FixedTime(Now));
+        var sync = new InventorySync(store, store, store, new FakeTimeProvider(Now));
         var runner = new FakeOperationRunner(sync, new InventoryScanner(reader));
         var coordinator = new InventorySyncCoordinator(runner, logger is null ? NullLogger<InventorySyncCoordinator>.Instance : logger);
         await coordinator.RunAsync(scopes, CancellationToken.None);

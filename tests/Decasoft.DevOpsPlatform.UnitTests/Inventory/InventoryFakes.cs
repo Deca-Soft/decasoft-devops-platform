@@ -265,11 +265,6 @@ internal sealed class FakeOperationRunner(params object[] services) : IBackgroun
         where TService : notnull => operation(services.OfType<TService>().Single(), cancellationToken);
 }
 
-internal sealed class FixedTime(DateTimeOffset now) : TimeProvider
-{
-    public override DateTimeOffset GetUtcNow() => now;
-}
-
 internal sealed class RecordingLogger<T> : ILogger<T>
 {
     public List<(LogLevel Level, IReadOnlyList<KeyValuePair<string, object?>> State, Exception? Exception)> Entries { get; } = [];

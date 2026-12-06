@@ -3,6 +3,7 @@ using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Changes;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Azure;
 
@@ -85,7 +86,7 @@ public sealed class ChangeFeedIngestionTests
     }
 
     private static ChangeFeedIngestion Ingestion(FakeFeed feed, FakeStore store) =>
-        new(feed, store, store, new FixedTime(Now), NullLogger<ChangeFeedIngestion>.Instance);
+        new(feed, store, store, new FakeTimeProvider(Now), NullLogger<ChangeFeedIngestion>.Instance);
 
     private static ResourceChange Change(string eventId) =>
         new("/subscriptions/s/resourceGroups/rg", eventId, "Microsoft.Resources.ResourceWriteSuccess",
@@ -158,10 +159,5 @@ public sealed class ChangeFeedIngestionTests
             _pending.Clear();
             return Task.CompletedTask;
         }
-    }
-
-    private sealed class FixedTime(DateTimeOffset now) : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => now;
     }
 }

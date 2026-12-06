@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Reflection;
 using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Application.Users;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
@@ -16,6 +17,7 @@ namespace Decasoft.DevOpsPlatform.WebTests;
 public sealed class InventoryPageTests
 {
     private const string Resource = "app-visible-only-with-access";
+    private const string LoadError = "The inventory couldn't be loaded. Try again in a moment.";
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -29,6 +31,43 @@ public sealed class InventoryPageTests
         await using var page = await RenderedPage.RenderAsync<Inventory>(circuit, "/inventory");
         var html = WebUtility.HtmlDecode(await page.HtmlAsync());
 
+        Assert.Contains(Resource, html);
+    }
+
+    [TestMethod]
+    public async Task ARowsReadThatFailsShowsTheLoadError()
+    {
+        using var entra = new LocalEntra { Roles = ["Viewer"] };
+        var inventory = new InMemoryInventory().WithResource(Resource);
+        inventory.ListFailure = new TimeoutException("The database did not answer.");
+        await using var factory = CreateFactory(entra, inventory: inventory);
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+
+        await using var page = await RenderedPage.RenderAsync<Inventory>(circuit, "/inventory");
+        var html = WebUtility.HtmlDecode(await page.HtmlAsync());
+
+        Assert.Contains($"data-testid=\"{TestIds.InventoryError}\"", html);
+        Assert.Contains(LoadError, html);
+        Assert.DoesNotContain(Resource, html);
+    }
+
+    [TestMethod]
+    public async Task ARefreshThatLoadsTheRowsClearsTheLoadError()
+    {
+        using var entra = new LocalEntra { Roles = ["Viewer"] };
+        var inventory = new InMemoryInventory().WithResource(Resource);
+        inventory.ListFailure = new TimeoutException("The database did not answer.");
+        await using var factory = CreateFactory(entra, inventory: inventory);
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+        var (page, inventoryPage) = await RenderedPage.RenderWithComponentAsync<Inventory>(circuit, "/inventory");
+        await using var rendered = page;
+        Assert.Contains(LoadError, WebUtility.HtmlDecode(await page.HtmlAsync()), "Arranged: the first load failed.");
+        inventory.ListFailure = null;
+
+        await page.InvokeAsync(() => PressRefreshAsync(inventoryPage));
+        var html = WebUtility.HtmlDecode(await page.HtmlAsync());
+
+        Assert.DoesNotContain(LoadError, html);
         Assert.Contains(Resource, html);
     }
 
@@ -236,6 +275,10 @@ public sealed class InventoryPageTests
         ["Inventory:ResourceGroups:0:SubscriptionId"] = "00000000-0000-0000-0000-0000000000a1",
         ["Inventory:ResourceGroups:0:ResourceGroup"] = resourceGroup,
     };
+
+    // The Refresh button's handler; HtmlRenderer has no events to click it with.
+    private static Task PressRefreshAsync(Inventory page) =>
+        (Task)typeof(Inventory).GetMethod("RefreshAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(page, null)!;
 
     private static WebHostFactory CreateFactory(LocalEntra entra, TimeProvider? time = null, IReadOnlyDictionary<string, string>? settings = null, InMemoryInventory? inventory = null)
     {

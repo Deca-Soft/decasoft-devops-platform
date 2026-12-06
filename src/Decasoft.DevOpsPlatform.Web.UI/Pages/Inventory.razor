@@ -85,9 +85,8 @@ else
     private readonly PaginationState pagination = new() { ItemsPerPage = 50 };
     private GridItemsProvider<InventoryRowViewModel> itemsProvider = default!;
 
+    private InventoryGridSource gridSource = default!;
     private InventoryItemFilter appliedFilter = new();
-    private InventoryItemFilter? countedFilter;
-    private int total;
 
     private string? nameText;
     private string? resourceGroupText;
@@ -103,68 +102,30 @@ else
 
     protected override async Task OnInitializedAsync()
     {
+        gridSource = new InventoryGridSource(Runner, Logger);
         itemsProvider = LoadPageAsync;
         await LoadScanLineAsync();
     }
 
     private async ValueTask<GridItemsProviderResult<InventoryRowViewModel>> LoadPageAsync(GridItemsProviderRequest<InventoryRowViewModel> request)
     {
-        var ct = request.CancellationToken;
-        try
+        var page = new PageRequest<InventoryItemSort>(request.StartIndex, request.Count, MapSort(request.SortByColumn), !request.SortByAscending);
+        var result = await gridSource.LoadAsync(appliedFilter, page, request.CancellationToken);
+        switch (result)
         {
-            var filter = appliedFilter;
-            var page = new PageRequest<InventoryItemSort>(request.StartIndex, request.Count, MapSort(request.SortByColumn), !request.SortByAscending);
-
-            // Calls can overlap at every await (QuickGrid cancels the old one), so work on locals and publish
-            // to the shared fields only from a call that wasn't superseded.
-            var count = countedFilter == filter
-                ? total
-                : await Runner.RunAsync<InventoryQueries, int>((q, token) => q.CountAsync(filter, token), ct);
-
-            var rows = await Runner.RunAsync<InventoryQueries, IReadOnlyList<InventoryItemDto>>((q, token) => q.ListPageAsync(filter, page, token), ct);
-
-            // A short page that isn't the last one means rows changed since the count: count again.
-            if (rows.Count < page.EffectiveCount && request.StartIndex + rows.Count != count)
-            {
-                count = await Runner.RunAsync<InventoryQueries, int>((q, token) => q.CountAsync(filter, token), ct);
-            }
-
-            ct.ThrowIfCancellationRequested();
-            total = count;
-            countedFilter = filter;
-            await SetErrorAsync(null);
-            return GridItemsProviderResult.From([.. rows.Select(r => r.ToViewModel())], count);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            // QuickGrid cancelled this request itself and handles the exception.
-            throw;
-        }
-        catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
-        {
-            LogRefused(Logger, exception.Code);
-            if (!ct.IsCancellationRequested)
-            {
-                Block(message);
+            case { Outcome: InventoryGridOutcome.Loaded }:
+                await SetErrorAsync(null);
+                break;
+            case { Outcome: InventoryGridOutcome.Refused, Refusal: { } refusal }:
+                Block(refusal);
                 await InvokeAsync(StateHasChanged);
-            }
-
-            return GridItemsProviderResult.From(Array.Empty<InventoryRowViewModel>(), 0);
-        }
-#pragma warning disable CA1031 // An exception escaping the provider would end the user's circuit.
-        catch (Exception exception)
-#pragma warning restore CA1031
-        {
-            LogLoadFailed(Logger, exception.GetType().Name);
-            if (!ct.IsCancellationRequested)
-            {
-                // Only the current request may change what the page shows; a superseded one just logs.
-                countedFilter = null;
+                break;
+            case { Outcome: InventoryGridOutcome.Failed }:
                 await SetErrorAsync("The inventory couldn't be loaded. Try again in a moment.");
-            }
-
-            return GridItemsProviderResult.From(Array.Empty<InventoryRowViewModel>(), 0);
+                break;
         }
+
+        return GridItemsProviderResult.From<InventoryRowViewModel>([.. result.Rows], result.Total);
     }
 
     // The provider re-renders only the grid, so the page must re-render itself when the message changes.
@@ -185,8 +146,7 @@ else
         failedScanLines = [];
         removalLine = null;
         access = new InventoryScanAccess(IsConfigured: false, CanRequest: false);
-        countedFilter = null;
-        total = 0;
+        gridSource.ForgetCount();
         error = null;
     }
 
@@ -214,7 +174,7 @@ else
         busy = true;
         try
         {
-            countedFilter = null;
+            gridSource.ForgetCount();
             scanRequested = false;
             await LoadScanLineAsync();
             if (blocked is null)
@@ -238,14 +198,14 @@ else
         }
         catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
         {
-            LogRefused(Logger, exception.Code);
+            InventoryLog.Refused(Logger, exception.Code);
             Block(message);
         }
 #pragma warning disable CA1031 // An exception escaping an event handler would end the user's circuit.
         catch (Exception exception)
 #pragma warning restore CA1031
         {
-            LogScanRequestFailed(Logger, exception.GetType().Name);
+            InventoryLog.ScanRequestFailed(Logger, exception.GetType().Name);
             error = "The scan couldn't be requested. Try again in a moment.";
         }
     }
@@ -275,14 +235,14 @@ else
         }
         catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
         {
-            LogRefused(Logger, exception.Code);
+            InventoryLog.Refused(Logger, exception.Code);
             Block(message);
         }
 #pragma warning disable CA1031 // Same reason as the grid provider: never end the circuit over a status line.
         catch (Exception exception)
 #pragma warning restore CA1031
         {
-            LogLoadFailed(Logger, exception.GetType().Name);
+            InventoryLog.LoadFailed(Logger, exception.GetType().Name);
             scanLine = "The scan status couldn't be loaded.";
             failedScanLines = [];
             removalLine = null;
