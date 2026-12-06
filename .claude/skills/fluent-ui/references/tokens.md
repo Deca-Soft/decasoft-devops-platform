@@ -53,8 +53,8 @@ a value for every theme, never a literal in the component.
 How v5 themes ([themes](https://github.com/microsoft/fluentui-blazor/blob/dev/examples/Demo/FluentUI.Demo.Client/Documentation/General/Theme/Themes.md),
 [styles](https://github.com/microsoft/fluentui-blazor/blob/dev/examples/Demo/FluentUI.Demo.Client/Documentation/General/Styles.md)):
 `FluentDesignTheme` is gone; the library writes the tokens as CSS variables. It takes mode and brand from
-`data-theme` (`dark`, `light`, `system`) and `data-theme-color` on `<body>` once, at start-up, and from
-`IThemeService` calls after that. A single brand colour generates the 16-step brand ramp.
+`data-theme` (`dark`, `light`, `system`) and `data-theme-color` on `<body>` once, at start-up; after that
+from `IThemeService` calls and, when no `mode` is stored, from the operating system's light/dark setting. A single brand colour generates the 16-step brand ramp.
 
 Checked in the source at the `v5.1.0` tag
 ([Theme.ts](https://github.com/microsoft/fluentui-blazor/blob/v5.1.0/src/Core.Scripts/src/Utilities/Theme.ts),
@@ -67,8 +67,11 @@ Checked in the source at the `v5.1.0` tag
   wins over the attribute. (The library's own ReadMe calls the field `theme`; the code reads `mode`.)
 - It reads `<body data-theme>` only then; nothing watches the attribute afterwards, so changing it later
   does not change the library's tokens.
+- It also listens to the operating system's light/dark setting (`addSystemThemeChangeListener`, also in
+  `beforeStart`): unless the stored `mode` is `dark` or `light`, a change there re-applies the system mode
+  and ignores `<body data-theme>`.
 - After applying a mode it sets `<body data-theme="dark">` in dark and removes the attribute in light.
-- `SetThemeAsync(ThemeMode)`, `SetThemeAsync(ThemeColorVariant, ThemeMode)` and
+- `SetThemeAsync(ThemeMode)`, `SetThemeAsync(ThemeColorVariant.Default, ThemeMode)` and
   `SetThemeAsync(ThemeColorVariant)` write the stored entry; so do `SetThemeAsync(ThemeSettings)` and
   `SetThemeAsync(string color, ...)` (base `brand`). `SetThemeAsync(Theme)` and `SetThemeToElementAsync`
   apply tokens without writing it.
@@ -96,8 +99,10 @@ Mapping the app's three themes onto the library's attributes (the prototype's si
 - The app keeps its own `localStorage` key (`dark`, `dark-ds`, `light`; missing means `dark`).
 - An inline script in `<head>` reads that key and sets `<html data-app-theme>` before first paint, so the
   Dark DS block applies from the first frame. The same script makes the library's stored entry agree
-  with the app's choice: if `fluentui-blazor:theme-settings` exists, it sets its `mode` to the library
-  mode of the app theme (`dark` for Dark and Dark DS), because the stored entry beats the body attribute.
+  with the app's choice: it **always** writes `mode` in `fluentui-blazor:theme-settings` (creating the entry
+  if missing) as the library mode of the app theme (`dark` for Dark and Dark DS). The stored `mode` beats
+  the body attribute at start-up and is the only thing that stops the OS listener from switching a Dark
+  user to light tokens mid-session.
 - An inline script as the **first child of `<body>`**, before `blazor.web.js`, sets `<body data-theme>`
   from the same key. A `<head>` script cannot do it: `<body>` does not exist yet. While only Dark and Dark
   DS are offered, static `<body data-theme="dark">` in `App.razor` does the same.
