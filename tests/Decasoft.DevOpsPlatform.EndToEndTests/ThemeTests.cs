@@ -7,7 +7,7 @@ namespace Decasoft.DevOpsPlatform.EndToEndTests;
 
 [TestClass]
 [TestCategory("LocalOnly")]
-[CICondition(ConditionMode.Exclude)]
+[CIOptInCondition(EndToEnd.EnabledVariable)]
 public sealed class ThemeTests : BrowserTest
 {
     // colorNeutralBackground1 in each theme: Fluent's webDarkTheme and webLightTheme, and the Dark DS block of theme.css.
