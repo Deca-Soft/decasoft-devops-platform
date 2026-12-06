@@ -131,7 +131,7 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
 
     public Task<(int Total, int NotSeen)> CountForScanAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken)
     {
-        var group = Items.Where(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup).ToList();
+        var group = Items.Where(i => i.SubscriptionId == subscriptionId && ResourceGroupNames.Same(i.ResourceGroup, resourceGroup)).ToList();
         return Task.FromResult((group.Count, group.Count(i => i.LastScanId < scanId)));
     }
 
@@ -140,7 +140,7 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
     public Task<bool> AnySeenByScanOrLaterAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken) =>
         NewestCheckFailure is { } failure
             ? Task.FromException<bool>(failure)
-            : Task.FromResult(Items.Any(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup && i.LastScanId >= scanId));
+            : Task.FromResult(Items.Any(i => i.SubscriptionId == subscriptionId && ResourceGroupNames.Same(i.ResourceGroup, resourceGroup) && i.LastScanId >= scanId));
 
     // By the group key, like the SQL repository.
     public Task<bool> AnyNewerInGroupAsync(Guid subscriptionId, string resourceGroup, int inventoryScanId, CancellationToken cancellationToken) =>
@@ -223,7 +223,7 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
     {
         DeletedForScans.Add(scanId);
         BeforeDeleteNotSeen?.Invoke(scanId);
-        var removed = Items.RemoveAll(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup && i.LastScanId < scanId);
+        var removed = Items.RemoveAll(i => i.SubscriptionId == subscriptionId && ResourceGroupNames.Same(i.ResourceGroup, resourceGroup) && i.LastScanId < scanId);
         return Task.FromResult(removed);
     }
 

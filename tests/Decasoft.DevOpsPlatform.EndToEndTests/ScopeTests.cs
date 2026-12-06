@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Decasoft.DevOpsPlatform.Web.UI;
+using Decasoft.DevOpsPlatform.Web.UI.Projects;
 using Microsoft.Playwright;
 using static Microsoft.Playwright.Assertions;
 
@@ -69,6 +70,7 @@ public sealed class ScopeTests : BrowserTest
         var billing = ProjectCard(page, "billing");
         var dialog = ProjectsDialog(page);
 
+        await Expect(dialog).ToContainTextAsync("Project key: billing");
         await FillAsync(dialog, 0, "Sandbox");
         await FillAsync(dialog, 1, WebTests.InMemoryInventory.Subscription.ToString("D"));
         await FillAsync(dialog, 2, "rg-sandbox");
@@ -104,7 +106,7 @@ public sealed class ScopeTests : BrowserTest
         await FillAsync(dialog, 1, "not-a-guid");
         await FooterButton(dialog, "Add environment").ClickAsync();
 
-        await Expect(dialog).ToContainTextAsync("Enter an environment name of 1 to 64 characters, with no control or formatting characters.");
+        await Expect(dialog).ToContainTextAsync(ProjectsViewModelMapper.EnvironmentNameInvalid);
         await Expect(dialog).ToContainTextAsync("Enter the subscription ID, a GUID");
         await Expect(dialog).ToContainTextAsync("Enter a resource group name of 1 to 90");
         Assert.HasCount(environments, Inventory.Projects.Environments);

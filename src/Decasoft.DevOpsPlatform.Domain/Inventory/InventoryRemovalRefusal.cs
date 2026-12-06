@@ -156,6 +156,8 @@ public sealed class InventoryRemovalRefusal
     public void Refuse(
         InventoryRemovalRefusalReason reason, int total, int removing, byte[]? removalHash, string? removedGroups, int? inventoryRunId, DateTimeOffset refusedAtUtc)
     {
+        // Rewritten on every refusal, so a row whose key an earlier rule computed heals.
+        ResourceGroupKey = ResourceGroup is null ? null : ResourceGroupNames.KeyOf(ResourceGroup);
         var sameRemoval = removalHash is not null
             ? RemovalHash is not null && removalHash.AsSpan().SequenceEqual(RemovalHash)
             : RemovalHash is null && Total == total && Removing == removing;

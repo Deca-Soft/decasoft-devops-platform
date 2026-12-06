@@ -4,6 +4,14 @@
     gap: var(--spacingVerticalXS);
 }
 
+.dialog-caption {
+    margin: 0 0 var(--spacingVerticalS);
+    font-size: var(--fontSizeBase200);
+    line-height: var(--lineHeightBase200);
+    color: var(--colorNeutralForeground2);
+    overflow-wrap: anywhere;
+}
+
 .dialog-message {
     margin: 0;
     font-size: var(--fontSizeBase300);

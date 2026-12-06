@@ -95,7 +95,7 @@ public sealed class ProjectAdministration(
         ArgumentNullException.ThrowIfNull(command);
         var actor = user.UserId;
         var projectId = 0;
-        await unitOfWork.ExecuteInTransactionAsync(
+        await WithNameRefusalAsync(command.Name, exceptProjectId: 0, () => unitOfWork.ExecuteInTransactionAsync(
             async ct =>
             {
                 // A retry after a commit whose answer was lost finds the project the first attempt wrote.
@@ -112,7 +112,7 @@ public sealed class ProjectAdministration(
                 Audit(command.CommandKey, AuditEntry.ProjectCreated, actor, AuditSubject.Project, project.Id, before: null, after: Values(project));
                 projectId = project.Id;
             },
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken), cancellationToken).ConfigureAwait(false);
         return projectId;
     }
 
@@ -121,7 +121,7 @@ public sealed class ProjectAdministration(
         await guard.DemandAsync(AppAction.ManageProjects, cancellationToken).ConfigureAwait(false);
         ArgumentNullException.ThrowIfNull(command);
         var actor = user.UserId;
-        await unitOfWork.ExecuteInTransactionAsync(
+        await WithNameRefusalAsync(command.Name, command.ProjectId, () => unitOfWork.ExecuteInTransactionAsync(
             async ct =>
             {
                 if (await audit.ExistsAsync(command.CommandKey, ct).ConfigureAwait(false))
@@ -135,7 +135,7 @@ public sealed class ProjectAdministration(
                 await RequireUnusedNameAsync(project, ct).ConfigureAwait(false);
                 Audit(command.CommandKey, AuditEntry.ProjectRenamed, actor, AuditSubject.Project, project.Id, before, Values(project));
             },
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken), cancellationToken).ConfigureAwait(false);
     }
 
     public async Task DeleteProjectAsync(DeleteProjectCommand command, CancellationToken cancellationToken)
@@ -278,14 +278,35 @@ public sealed class ProjectAdministration(
             cancellationToken).ConfigureAwait(false);
     }
 
-    // The unique index on NameKey still stops two concurrent saves; this check names the field for the common case.
     private async Task RequireUnusedNameAsync(Project project, CancellationToken cancellationToken)
     {
         if (await projects.AnyNamedAsync(project.Name, project.Id, cancellationToken).ConfigureAwait(false))
         {
-            throw new DomainException(ProjectErrorCodes.NameTaken, DomainErrorKind.Validation, "Another project has this name.");
+            throw NameTaken();
         }
     }
+
+    // Two saves can both pass the name check; the unique index then refuses the second. Whether the name or another key
+    // collided is asked again afterwards, so the refusal names what was taken.
+    private async Task WithNameRefusalAsync(string name, int exceptProjectId, Func<Task> change, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await change().ConfigureAwait(false);
+        }
+        catch (DomainException exception) when (exception.Code == PersistenceErrorCodes.DuplicateKey)
+        {
+            if (await projects.AnyNamedAsync(name, exceptProjectId, cancellationToken).ConfigureAwait(false))
+            {
+                throw NameTaken();
+            }
+
+            throw;
+        }
+    }
+
+    private static DomainException NameTaken() =>
+        new(ProjectErrorCodes.NameTaken, DomainErrorKind.Validation, "Another project has this name.");
 
     private void Audit(Guid commandKey, string action, int actor, AuditSubject subject, int subjectId, object? before, object? after) =>
         audit.Add(AuditEntry.ProjectChange(

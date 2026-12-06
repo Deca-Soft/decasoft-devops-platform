@@ -70,6 +70,9 @@ public sealed class DialogForm
 {
     public required string Title { get; init; }
 
+    /// <summary>A short line under the title, such as the project's key.</summary>
+    public string? Caption { get; init; }
+
     public string? Message { get; init; }
 
     public IReadOnlyList<DialogField> Fields { get; init; } = [];
@@ -119,8 +122,8 @@ public sealed class DialogForm
 public static class ProjectsViewModelMapper
 {
     public const string KeyInvalid = "Enter a key of 2 to 32 lower-case letters, digits or hyphens, starting and ending with a letter or digit.";
-    public const string NameInvalid = "Enter a project name of 1 to 100 characters, with no control or formatting characters.";
-    public const string EnvironmentNameInvalid = "Enter an environment name of 1 to 64 characters, with no control or formatting characters.";
+    public const string NameInvalid = "Enter a project name of 1 to 100 characters, with no control or formatting characters and letters of one script (not Latin mixed with Cyrillic, for example).";
+    public const string EnvironmentNameInvalid = "Enter an environment name of 1 to 64 characters, with no control or formatting characters and letters of one script (not Latin mixed with Cyrillic, for example).";
     public const string SubscriptionInvalid = "Enter the subscription ID, a GUID such as 00000000-0000-0000-0000-000000000000.";
     public const string ResourceGroupInvalid = "Enter a resource group name of 1 to 90 letters, digits, underscores, hyphens, periods or parentheses, not ending in a period.";
     public const string MemberInvalid = "Enter the person's Microsoft Entra object ID, a GUID.";

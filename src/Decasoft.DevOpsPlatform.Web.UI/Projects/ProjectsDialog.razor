@@ -5,6 +5,10 @@
     <TitleTemplate>@Form.Title</TitleTemplate>
     <ChildContent>
         <div class="dialog-content" data-testid="@TestIds.ProjectsDialog">
+            @if (Form.Caption is not null)
+            {
+                <p class="dialog-caption">@Form.Caption</p>
+            }
             @if (Form.Message is not null)
             {
                 <p class="dialog-message">@Form.Message</p>

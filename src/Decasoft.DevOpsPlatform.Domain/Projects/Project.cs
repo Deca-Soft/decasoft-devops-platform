@@ -33,10 +33,10 @@ public static class ProjectErrorCodes
         }
     }
 
-    // Control and format characters (Cc, Cf: zero-width and bidi overrides among them) could make two names look alike or
-    // reorder what is shown around them.
+    // Control and format characters (Cc, Cf: zero-width and bidi overrides among them) and letters of mixed scripts could
+    // make two names look alike or reorder what is shown around them.
     internal static string RequireText(string? value, int maxLength, string code, string message) =>
-        string.IsNullOrWhiteSpace(value) || value.Trim().Length > maxLength || value.EnumerateRunes().Any(IsControlOrFormat)
+        string.IsNullOrWhiteSpace(value) || value.Trim().Length > maxLength || value.EnumerateRunes().Any(IsControlOrFormat) || !NameScripts.IsSingleScript(value)
             ? throw new DomainException(code, DomainErrorKind.Validation, message)
             : value.Trim();
 
@@ -136,7 +136,7 @@ public sealed partial class Project : AuditableEntity
     }
 
     private static string ValidName(string name) =>
-        ProjectErrorCodes.RequireText(name, NameMaxLength, ProjectErrorCodes.NameInvalid, "A project name is 1 to 100 characters.");
+        ProjectErrorCodes.RequireText(name, NameMaxLength, ProjectErrorCodes.NameInvalid, "A project name is 1 to 100 characters, with no control or formatting characters and letters of one script.");
 
     [GeneratedRegex("^[a-z0-9][a-z0-9-]{0,30}[a-z0-9]$", RegexOptions.CultureInvariant)]
     private static partial Regex KeyPattern();
@@ -195,7 +195,7 @@ public sealed class ProjectEnvironment : AuditableEntity
 
     private void Set(string name, Guid subscriptionId, string resourceGroup)
     {
-        var validName = ProjectErrorCodes.RequireText(name, NameMaxLength, ProjectErrorCodes.EnvironmentNameInvalid, "An environment name is 1 to 64 characters.");
+        var validName = ProjectErrorCodes.RequireText(name, NameMaxLength, ProjectErrorCodes.EnvironmentNameInvalid, "An environment name is 1 to 64 characters, with no control or formatting characters and letters of one script.");
         if (subscriptionId == Guid.Empty)
         {
             throw new DomainException(ProjectErrorCodes.SubscriptionInvalid, DomainErrorKind.Validation, "An environment needs a subscription ID.");

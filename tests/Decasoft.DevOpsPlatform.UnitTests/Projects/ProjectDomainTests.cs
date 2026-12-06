@@ -16,8 +16,8 @@ public sealed class ProjectDomainTests
     [DataRow("payments-")]
     [DataRow("pay ments")]
     [DataRow("payments-and-billing-for-europe-1")]
-    [DataRow("pay‮ments")]
-    [DataRow("pay​ments")]
+    [DataRow("pay\u202Ements")]
+    [DataRow("pay\u200Bments")]
     [DataRow("pay\u0007ments")]
     public void AKeyThatIsNotAShortLowerCaseSlugIsRefused(string key)
     {
@@ -27,10 +27,10 @@ public sealed class ProjectDomainTests
     }
 
     [TestMethod]
-    [DataRow("Pay‮ments", DisplayName = "Right-to-left override (Cf)")]
-    [DataRow("Pay⁦ments⁩", DisplayName = "Left-to-right isolate (Cf)")]
-    [DataRow("Pay​ments", DisplayName = "Zero-width space (Cf)")]
-    [DataRow("Pay­ments", DisplayName = "Soft hyphen (Cf)")]
+    [DataRow("Pay\u202Ements", DisplayName = "Right-to-left override (Cf)")]
+    [DataRow("Pay\u2066ments\u2069", DisplayName = "Left-to-right isolate (Cf)")]
+    [DataRow("Pay\u200Bments", DisplayName = "Zero-width space (Cf)")]
+    [DataRow("Pay\u00ADments", DisplayName = "Soft hyphen (Cf)")]
     [DataRow("Pay\u0007ments", DisplayName = "Bell (Cc)")]
     [DataRow("Pay\u0085ments", DisplayName = "Next line (Cc)")]
     [DataRow("Pay\U000E0041ments", DisplayName = "Tag letter, outside the BMP (Cf)")]
@@ -43,6 +43,38 @@ public sealed class ProjectDomainTests
         Assert.AreEqual(ProjectErrorCodes.EnvironmentNameInvalid,
             Assert.ThrowsExactly<DomainException>(() => project.AddEnvironment(0, Guid.NewGuid(), name, Subscription, "rg-payments")).Code);
         Assert.AreEqual("Payments|0", $"{project.Name}|{project.Version}");
+    }
+
+    [TestMethod]
+    [DataRow("P\u0430yments", DisplayName = "Latin with a Cyrillic a")]
+    [DataRow("Payments \u03A9", DisplayName = "Latin and Greek")]
+    [DataRow("\u041F\u043B\u0430\u0442\u0435\u0436\u0438 \u03B1", DisplayName = "Cyrillic and Greek")]
+    [DataRow("Payments \u10D0", DisplayName = "Latin and Georgian")]
+    [DataRow("Pay\u0570ents", DisplayName = "Latin with an Armenian h")]
+    public void ANameMixingLettersOfTwoScriptsIsRefused(string name)
+    {
+        var project = Project.Create(Guid.NewGuid(), "payments", "Payments");
+
+        Assert.AreEqual(ProjectErrorCodes.NameInvalid, Assert.ThrowsExactly<DomainException>(() => Project.Create(Guid.NewGuid(), "billing", name)).Code);
+        Assert.AreEqual(ProjectErrorCodes.NameInvalid, Assert.ThrowsExactly<DomainException>(() => project.Rename(0, name)).Code);
+        Assert.AreEqual(ProjectErrorCodes.EnvironmentNameInvalid,
+            Assert.ThrowsExactly<DomainException>(() => project.AddEnvironment(0, Guid.NewGuid(), name, Subscription, "rg-payments")).Code);
+    }
+
+    [TestMethod]
+    [DataRow("Payments EU-2 (prod)", DisplayName = "Latin with digits and punctuation")]
+    [DataRow("\u041F\u043B\u0430\u0442\u0435\u0436\u0438 2", DisplayName = "Cyrillic only")]
+    [DataRow("\u03A0\u03BB\u03B7\u03C1\u03C9\u03BC\u03AD\u03C2", DisplayName = "Greek only")]
+    [DataRow("Pagos se\u0301ptimo", DisplayName = "Latin with a combining accent")]
+    [DataRow("\u65E5\u672C\u306E\u30D7\u30ED", DisplayName = "Han, Hiragana and Katakana: Japanese")]
+    [DataRow("ERP \u652F\u4ED8", DisplayName = "Latin and Han")]
+    [DataRow("\uFF30\uFF41\uFF59", DisplayName = "Full-width Latin")]
+    public void ANameInOneScriptOrAnAllowedCombinationIsAccepted(string name)
+    {
+        var project = Project.Create(Guid.NewGuid(), "payments", name);
+
+        Assert.AreEqual(name, project.Name);
+        Assert.AreEqual(name, project.AddEnvironment(0, Guid.NewGuid(), name, Subscription, "rg-payments").Name);
     }
 
     [TestMethod]

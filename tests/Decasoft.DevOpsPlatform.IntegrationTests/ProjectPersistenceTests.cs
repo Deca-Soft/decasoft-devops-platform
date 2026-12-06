@@ -1,3 +1,4 @@
+using System.Globalization;
 using Decasoft.DevOpsPlatform.Application;
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Inventory;
@@ -10,6 +11,7 @@ using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -134,6 +136,44 @@ public sealed class ProjectPersistenceTests
     }
 
     [TestMethod]
+    [DataRow("billing", "PAYMENTS", ProjectErrorCodes.NameTaken, DisplayName = "The other save took the name")]
+    [DataRow("payments", "Billing", PersistenceErrorCodes.DuplicateKey, DisplayName = "The other save took the key")]
+    public async Task ACreateThatLosesARaceIsRefusedForWhatTheOtherSaveTook(string key, string name, string expected)
+    {
+        var connectionString = await InScopeAsync<PlatformDbContext, string>(db => Task.FromResult(db.Database.GetConnectionString()!));
+        // As Azure SQL runs: the create's name check reads past the other save's uncommitted row, then its insert waits on it.
+        await SqlAsync("ALTER DATABASE CURRENT SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;");
+        SqlConnection.ClearAllPools();
+        await using var other = new SqlConnection(connectionString);
+        await other.OpenAsync(TestContext.CancellationToken);
+        await using var otherSave = (SqlTransaction)await other.BeginTransactionAsync(TestContext.CancellationToken);
+        await using (var insert = new SqlCommand(
+            "INSERT INTO [Projects] ([CreationKey], [Key], [Name], [NameKey], [CreatedAtUtc], [CreatedByUserId], [Version]) VALUES (NEWID(), N'payments', N'Payments', N'PAYMENTS', SYSDATETIMEOFFSET(), @user, 0);",
+            other,
+            otherSave))
+        {
+            insert.Parameters.AddWithValue("@user", _adminId);
+            await insert.ExecuteNonQueryAsync(TestContext.CancellationToken);
+        }
+
+        int otherSession;
+        await using (var session = new SqlCommand("SELECT @@SPID;", other, otherSave))
+        {
+            otherSession = Convert.ToInt32(await session.ExecuteScalarAsync(TestContext.CancellationToken), CultureInfo.InvariantCulture);
+        }
+
+        var creating = AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), key, name), ct));
+        await WaitUntilBlockedByAsync(connectionString, otherSession);
+        await otherSave.CommitAsync(TestContext.CancellationToken);
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => creating);
+
+        Assert.AreEqual(expected, error.Code);
+        Assert.AreEqual(1, await CountAsync<Project>());
+        Assert.IsEmpty(await LedgerAsync());
+    }
+
+    [TestMethod]
     public async Task TheDatabaseRefusesASecondNameEvenIfTwoSavesRace()
     {
         await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
@@ -148,14 +188,14 @@ public sealed class ProjectPersistenceTests
     }
 
     [TestMethod]
-    public async Task TheKeyColumnsHoldTheInvariantUpperCase()
+    public async Task TheKeyColumnsHoldTheKeysCSharpComputes()
     {
-        var project = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Paymënts ｅｕ"), ct));
-        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), project, 0, "Production", Subscription, "rg-straße-ｅｕ"), ct));
+        var project = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Paym\u00EBnts \uFF45\uFF55"), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), project, 0, "Production", Subscription, "rg-stra\u00DFe-\uFF45\uFF55"), ct));
 
         var keys = await ScalarAsync<string>("SELECT CONCAT(p.[NameKey], N'|', e.[ResourceGroupKey]) AS [Value] FROM [Projects] p JOIN [Environments] e ON e.[ProjectId] = p.[Id]");
 
-        Assert.AreEqual($"{"Paymënts ｅｕ".ToUpperInvariant()}|{"rg-straße-ｅｕ".ToUpperInvariant()}", keys);
+        Assert.AreEqual("PAYM\u00CBNTS \uFF25\uFF35|RG-STRA\u00DFE-\uFF45\uFF55", keys, "The name upper-cased invariantly; the group with only ASCII letters folded.");
     }
 
     [TestMethod]
@@ -352,9 +392,12 @@ public sealed class ProjectPersistenceTests
     }
 
     [TestMethod]
-    [DataRow("rg-a", "ｒｇ-ａ")]
-    [DataRow("rg-strasse", "rg-straße")]
-    [DataRow("prod", "prodࡰ")]
+    [DataRow("rg-a", "\uFF52\uFF47-\uFF41")]
+    [DataRow("rg-strasse", "rg-stra\u00DFe")]
+    [DataRow("prod", "prod\u0870")]
+    [DataRow("rg-i", "rg-\u0131")]
+    [DataRow("rg-i", "rg-\u0130")]
+    [DataRow("rg-ss", "rg-\u00DF")]
     public async Task ALookAlikeGroupIsAnotherGroupToEveryScope(string mapped, string lookAlike)
     {
         var member = Guid.Parse("88888888-8888-8888-8888-888888888888");
@@ -379,9 +422,12 @@ public sealed class ProjectPersistenceTests
     }
 
     [TestMethod]
-    [DataRow("rg-a", "ｒｇ-ａ")]
-    [DataRow("rg-strasse", "rg-straße")]
-    [DataRow("prod", "prodࡰ")]
+    [DataRow("rg-a", "\uFF52\uFF47-\uFF41")]
+    [DataRow("rg-strasse", "rg-stra\u00DFe")]
+    [DataRow("prod", "prod\u0870")]
+    [DataRow("rg-i", "rg-\u0131")]
+    [DataRow("rg-i", "rg-\u0130")]
+    [DataRow("rg-ss", "rg-\u00DF")]
     public async Task ALookAlikeGroupGetsItsOwnEnvironment(string mapped, string lookAlike)
     {
         var project = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "project-a", "A"), ct));
@@ -393,9 +439,12 @@ public sealed class ProjectPersistenceTests
     }
 
     [TestMethod]
-    [DataRow("rg-a", "ｒｇ-ａ")]
-    [DataRow("rg-strasse", "rg-straße")]
-    [DataRow("prod", "prodࡰ")]
+    [DataRow("rg-a", "\uFF52\uFF47-\uFF41")]
+    [DataRow("rg-strasse", "rg-stra\u00DFe")]
+    [DataRow("prod", "prod\u0870")]
+    [DataRow("rg-i", "rg-\u0131")]
+    [DataRow("rg-i", "rg-\u0130")]
+    [DataRow("rg-ss", "rg-\u00DF")]
     public async Task TheSyncAndTheFilterTreatALookAlikeGroupAsAnotherGroup(string group, string lookAlike)
     {
         var groupScan = await SeedGroupAsync(group, "app-group", failed: false);
@@ -415,6 +464,31 @@ public sealed class ProjectPersistenceTests
         Assert.AreEqual(1, deleted);
         Assert.AreEqual(1, await CountAsync<InventoryItem>(), "The look-alike's row stays.");
     }
+
+    [TestMethod]
+    public async Task TheMigrationBackfillGivesEveryKeyCSharpGives()
+    {
+        string[] names = ["rg-\u0131", "rg-i", "rg-\u0130", "rg-\u00DF", "rg-\u10D0\u10E0\u10E1", "rg-\u00C4", "rg-\u00E4", "Rg-Mixed_01.(x)"];
+        var minute = 0;
+        foreach (var name in names)
+        {
+            await SeedGroupAsync(name, $"app-{++minute}", failed: false);
+        }
+
+        var written = await KeysAsync();
+        await SqlAsync("UPDATE [InventoryItems] SET [ResourceGroupKey] = N'';");
+        await SqlAsync(BackfillStatement);
+        var backfilled = await KeysAsync();
+
+        Assert.AreEqual(string.Join(";", names.Select(ResourceGroupNames.KeyOf)), written, "C# wrote these keys.");
+        Assert.AreEqual(written, backfilled, "The migration's backfill must give each row the key C# gives it.");
+    }
+
+    // The statement the migration runs for the rows whose keys an earlier rule wrote.
+    private static readonly string BackfillStatement = Infrastructure.Persistence.Migrations.GroupKeysAsciiFold.Backfill("InventoryItems");
+
+    private Task<string> KeysAsync() =>
+        InScopeAsync<PlatformDbContext, string>(async db => string.Join(";", await db.Set<InventoryItem>().OrderBy(i => i.Id).Select(i => i.ResourceGroupKey).ToListAsync(TestContext.CancellationToken)));
 
     // One row and one scan (failed or completed) in the group; returns the scan's id.
     private async Task<int> SeedGroupAsync(string group, string name, bool failed) =>
@@ -488,6 +562,25 @@ public sealed class ProjectPersistenceTests
 
     private Task<T> ScalarAsync<T>(string sql) =>
         InScopeAsync<PlatformDbContext, T>(db => db.Database.SqlQueryRaw<T>(sql).SingleAsync(TestContext.CancellationToken));
+
+    private async Task WaitUntilBlockedByAsync(string connectionString, int blockingSession)
+    {
+        await using var watcher = new SqlConnection(connectionString);
+        await watcher.OpenAsync(TestContext.CancellationToken);
+        for (var attempt = 0; attempt < 200; attempt++)
+        {
+            await using var blocked = new SqlCommand("SELECT COUNT(*) FROM sys.dm_exec_requests WHERE blocking_session_id = @session;", watcher);
+            blocked.Parameters.AddWithValue("@session", blockingSession);
+            if (Convert.ToInt32(await blocked.ExecuteScalarAsync(TestContext.CancellationToken), CultureInfo.InvariantCulture) > 0)
+            {
+                return;
+            }
+
+            await Task.Delay(50, TestContext.CancellationToken);
+        }
+
+        Assert.Fail("The create never waited on the other save: it didn't reach its insert.");
+    }
 
     private Task SqlAsync(string sql) =>
         InScopeAsync<PlatformDbContext>(db => db.Database.ExecuteSqlRawAsync(sql, TestContext.CancellationToken));

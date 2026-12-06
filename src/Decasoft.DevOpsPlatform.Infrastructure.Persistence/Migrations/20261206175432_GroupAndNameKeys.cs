@@ -82,9 +82,8 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                 defaultValue: "",
                 collation: "Latin1_General_100_BIN2");
 
-            // The rows written before the keys existed; new rows get theirs from C# (ToUpperInvariant). UPPER under a version 100
-            // collation uses Unicode 5.0 case data, so a name with a character whose casing changed since keeps a key C# would
-            // not give it.
+            // The rows written before the keys existed. UPPER disagrees with C# on some letters; GroupKeysAsciiFold rewrites the
+            // group keys with the rule both compute identically.
             migrationBuilder.Sql("UPDATE [Projects] SET [NameKey] = UPPER([Name] COLLATE Latin1_General_100_BIN2);");
             migrationBuilder.Sql("UPDATE [Environments] SET [ResourceGroupKey] = UPPER([ResourceGroup] COLLATE Latin1_General_100_BIN2);");
             migrationBuilder.Sql("UPDATE [InventoryItems] SET [ResourceGroupKey] = UPPER([ResourceGroup] COLLATE Latin1_General_100_BIN2);");

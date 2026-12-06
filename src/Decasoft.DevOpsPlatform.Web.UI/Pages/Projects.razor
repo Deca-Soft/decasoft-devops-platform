@@ -225,6 +225,7 @@ else
     private Task RenameAsync(ProjectViewModel project) => OpenAsync("Save name", new DialogForm
     {
         Title = $"Rename {project.Name}",
+        Caption = KeyCaption(project),
         Fields = [new DialogField(ProjectField.Name, "Name", Project.NameMaxLength, ProjectsViewModelMapper.NameInvalid) { Value = project.Name }],
         SaveAsync = form =>
         {
@@ -240,7 +241,8 @@ else
             return OpenAsync(primary: null, new DialogForm
             {
                 Title = $"Delete {project.Name}",
-                Message = $"{project.Name} (key {project.Key}) still has {Count(project.Environments.Count, "environment")} and {Count(project.Members.Count, "member")}. Remove them before you delete the project.",
+                Caption = KeyCaption(project),
+                Message = $"{Named(project)} still has {Count(project.Environments.Count, "environment")} and {Count(project.Members.Count, "member")}. Remove them before you delete the project.",
                 SaveAsync = _ => Task.FromResult(DialogOutcome.Closed),
             });
         }
@@ -248,7 +250,8 @@ else
         return OpenAsync("Delete project", new DialogForm
         {
             Title = $"Delete {project.Name}",
-            Message = $"The project {project.Name} (key {project.Key}) goes away. Its history stays in the audit log.",
+            Caption = KeyCaption(project),
+            Message = $"The project {Named(project)} goes away. Its history stays in the audit log.",
             SaveAsync = _ =>
             {
                 var command = new DeleteProjectCommand(Guid.NewGuid(), project.ProjectId, project.Version);
@@ -260,6 +263,7 @@ else
     private Task AddEnvironmentAsync(ProjectViewModel project) => OpenAsync("Add environment", new DialogForm
     {
         Title = $"Add an environment to {project.Name}",
+        Caption = KeyCaption(project),
         Fields = EnvironmentFields(name: null, subscriptionId: null, resourceGroup: null),
         SaveAsync = form =>
         {
@@ -273,6 +277,7 @@ else
     private Task EditEnvironmentAsync(ProjectViewModel project, EnvironmentViewModel environment) => OpenAsync("Save environment", new DialogForm
     {
         Title = $"Edit {environment.Name} of {project.Name}",
+        Caption = KeyCaption(project),
         Fields = EnvironmentFields(environment.Name, environment.SubscriptionId, environment.ResourceGroup),
         SaveAsync = form =>
         {
@@ -286,7 +291,8 @@ else
     private Task RemoveEnvironmentAsync(ProjectViewModel project, EnvironmentViewModel environment) => OpenAsync("Remove environment", new DialogForm
     {
         Title = $"Remove {environment.Name} from {project.Name}",
-        Message = $"The environment {environment.Name} goes away. Members of {project.Name} and approvers stop seeing the resources of {environment.ResourceGroup}; Admins see them as unmapped.",
+        Caption = KeyCaption(project),
+        Message = $"The environment {environment.Name} goes away. Members of {Named(project)} and approvers stop seeing the resources of {environment.ResourceGroup}; Admins see them as unmapped.",
         SaveAsync = _ =>
         {
             var command = new RemoveEnvironmentCommand(Guid.NewGuid(), environment.EnvironmentId, environment.Version);
@@ -296,7 +302,8 @@ else
 
     private Task AddMemberAsync(ProjectViewModel project) => OpenAsync("Add member", new DialogForm
     {
-        Title = $"Add a member to {project.Name} (key {project.Key})",
+        Title = $"Add a member to {project.Name}",
+        Caption = KeyCaption(project),
         Fields =
         [
             new DialogField(ProjectField.ObjectId, "Microsoft Entra object ID", 36, ProjectsViewModelMapper.MemberInvalid)
@@ -314,8 +321,9 @@ else
 
     private Task RemoveMemberAsync(ProjectViewModel project, MemberViewModel member) => OpenAsync("Remove member", new DialogForm
     {
-        Title = $"Remove a member from {project.Name} (key {project.Key})",
-        Message = $"{member.ObjectId} stops being a member of {project.Name} (key {project.Key}) and stops seeing its resources.",
+        Title = $"Remove a member from {project.Name}",
+        Caption = KeyCaption(project),
+        Message = $"{member.ObjectId} stops being a member of {Named(project)} and stops seeing its resources.",
         SaveAsync = _ =>
         {
             var command = new RemoveMemberCommand(Guid.NewGuid(), member.ProjectMemberId, member.Version);
@@ -340,6 +348,11 @@ else
     ];
 
     private static string Count(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
+
+    // Every dialog that names a project shows its key: two names can still look alike, two keys (ASCII slugs) cannot.
+    private static string Named(ProjectViewModel project) => $"{project.Name} (key {project.Key})";
+
+    private static string KeyCaption(ProjectViewModel project) => $"Project key: {project.Key}";
 
     /// <param name="primary">The verb of the primary button; null leaves only Close.</param>
     private Task OpenAsync(string? primary, DialogForm form) =>
