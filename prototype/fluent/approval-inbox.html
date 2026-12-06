@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Approval inbox · Decasoft Agentic DevOps Platform</title>
+<link rel="stylesheet" href="assets/styles.css">
+<script src="assets/data.js"></script>
+<script src="assets/app.js"></script>
+<script src="assets/change-map.js"></script>
+<script src="assets/editor.js"></script>
+</head>
+<body>
+<!--
+  Page: Approval inbox (approver and backup approver; requester sees it read-only)
+  Components: MainLayout, AppHeader, NavMenu, AppFooter, PendingList, PendingListItem, TypeFilter,
+              RequestHeader, VersionSelector, ProductionBanner, ApprovalOverview, ChangeMap, CostChart, WhatIfSummary, PreviewCleanup, WhatIfNoise, ScriptSteps, ClonePlan, PolicyCheck,
+              CostCard, BicepViewer, ScriptViewer, DecisionPanel, ApprovalRequirements, ExecutionModeSelector, Timeline,
+              AccessRequestDetail, ReviewerPanel, AskReviewer
+-->
+<div class="shell" data-component="MainLayout">
+  <header id="app-header" data-component="AppHeader"></header>
+  <div class="shell-body">
+    <nav id="app-nav" data-component="NavMenu"></nav>
+    <main class="page" id="main">
+      <div class="page-head" data-component="PageHeader">
+        <div>
+          <h1>Approval inbox</h1>
+          <div class="sub" id="inbox-sub"></div>
+        </div>
+      </div>
+      <div class="cols">
+        <aside class="card col-list" data-component="PendingList" aria-label="Pending requests" style="max-width:310px">
+          <div class="card-h" style="display:block">
+            <h2>Pending</h2>
+            <div class="small muted" id="list-meta"></div>
+            <div class="tabs" id="type-filter" data-component="TypeFilter" role="group" aria-label="Filter by type" style="margin-top:8px"></div>
+          </div>
+          <ul class="item-list" id="pending"></ul>
+        </aside>
+        <div class="col-main stack" id="detail" aria-live="polite"></div>
+        <aside class="col-side stack" id="side"></aside>
+      </div>
+    </main>
+  </div>
+  <footer id="app-footer" data-component="AppFooter"></footer>
+</div>
+
+<script>
+(function () {
+  var A = window.App, esc = A.esc;
+  var V = { id: null, viewVersion: null, filter: 'all', error: '' };
+  var FILTERS = [ ['all', 'All'], ['InfraChange', 'Infra change'], ['NewProject', 'New project'], ['AccessRequest', 'Access'], ['Drift', 'Drift'] ];
+
+  function itemFor(id) {
+    var r = A.request(id); if (r) return { kind: 'request', id: id, ref: r };
+    var a = A.access(id); if (a) return { kind: 'access', id: id, ref: a };
+    return null;
+  }
+  function matchesFilter(it) {
+    if (V.filter === 'all') return true;
+    if (V.filter === 'Drift') return it.type === 'DriftAdoption' || it.type === 'DriftRevert';
+    if (V.filter === 'InfraChange') return [ 'InfraChange', 'Rollback', 'EnvironmentDelete', 'ResourceDelete' ].indexOf(it.type) >= 0;
+    return it.type === V.filter;
+  }
+  function relation(item) {
+    var uid = A.me().id, rk = A.role().key;
+    if (rk === 'requester') return '';
+    if (item.requesterId === uid) return '<span class="badge b-outline">You requested this</span>';
+    if (A.needsSpecifically(uid, item)) return '<span class="badge b-warn attn">Needs you</span>';
+    if (A.canApprove(uid, item)) return rk === 'backup' ? '<span class="badge b-outline">Covering for Sebastián</span>' : '<span class="badge b-info">Needs you</span>';
+    return '<span class="badge b-outline">Waiting for others</span>';
+  }
+  function accessReviewer(a) {
+    var prod = /-prod$/.test(a.resourceGroup), broad = /Owner|Contributor/.test(a.role);
+    var f = [];
+    f.push({ level: a.durationHours <= 8 ? 'ok' : 'warn', title: 'Time-bound: ' + a.durationHours + ' h', detail: 'PIM-style: the role is removed automatically when it expires.' });
+    f.push({ level: prod && broad ? 'danger' : broad ? 'info' : 'ok', title: (broad ? 'Write access' : 'Read access') + ' on ' + a.resourceGroup, detail: prod && broad ? 'Write access in production: prefer a change request instead.' : broad ? 'Scoped to one non-production resource group.' : 'Least privilege.' });
+    f.push({ level: 'ok', title: 'Justification given', detail: a.justification });
+    var level = f.some(function (x) { return x.level === 'danger'; }) ? 'red' : f.some(function (x) { return x.level === 'warn'; }) ? 'yellow' : 'green';
+    return { no: 1, reviewer: { level: level, findings: f } };
+  }
+
+  /* ---------- List ---------- */
+  function renderList() {
+    var items = A.inboxItems();
+    var counts = {}; FILTERS.forEach(function (f) { counts[f[0]] = 0; });
+    items.forEach(function (it) { FILTERS.forEach(function (f) { var save = V.filter; V.filter = f[0]; if (matchesFilter(it)) counts[f[0]]++; V.filter = save; }); });
+    A.$('#type-filter').innerHTML = FILTERS.map(function (f) { return '<button type="button" class="tab" data-filter="' + f[0] + '" aria-pressed="' + (V.filter === f[0]) + '">' + esc(f[1]) + '<span class="n">' + counts[f[0]] + '</span></button>'; }).join('');
+    var running = A.state.requests.filter(function (r) { return r.status === 'Approved' || r.status === 'Running' || r.status === 'Failed'; }).length;
+    A.$('#list-meta').textContent = items.length + ' awaiting a decision · ' + running + ' approved or running';
+    var shown = items.filter(matchesFilter);
+    A.$('#pending').innerHTML = shown.length ? shown.map(function (it) {
+      var item = it.ref, isReq = it.kind === 'request';
+      var v = isReq ? A.currentVersion(item) : accessReviewer(item);
+      var r = v.reviewer, nF = r.findings.filter(function (f) { return f.level === 'warn' || f.level === 'danger'; }).length;
+      var old = A.minutesSince(it.since) > 60 * 20;
+      var prod = isReq ? A.isProdReq(item) : /-prod$/.test(item.resourceGroup);
+      return '<li data-component="PendingListItem"><a class="item" href="?id=' + esc(it.id) + '" data-id="' + esc(it.id) + '" aria-current="' + (V.id === it.id) + '">' +
+        '<div class="top"><span>' + esc(it.id) + (isReq ? ' · v' + item.currentVersion : '') + ' · ' + esc(A.typeLabel(it.type)) + '</span><span class="' + (old ? 'age-old' : '') + '" title="Waiting since ' + A.fmtDateTime(it.since) + '">' + A.age(it.since) + '</span></div>' +
+        '<div class="title">' + esc(it.title) + ' ' + (prod ? '<span class="badge b-prod">PROD</span>' : '') + '</div>' +
+        '<div class="foot"><span class="dot ' + A.ui.levelDot(r.level) + '" aria-hidden="true"></span>Reviewer: ' + (r.level === 'green' ? 'no risks' : nF + (r.level === 'red' ? ' high risk' : ' warning') + (nF > 1 ? 's' : '')) + ' ' + relation(item) + '</div></a></li>';
+    }).join('') : '<li class="empty">Nothing pending' + (V.filter !== 'all' ? ' for this filter' : '') + '. Requests appear here when submitted.</li>';
+  }
+
+  /* ---------- Detail: request ---------- */
+  function decisionPanel(item, isReq) {
+    var uid = A.me().id, rk = A.role().key, v = isReq ? A.currentVersion(item) : null;
+    var canA = A.canApprove(uid, item), canD = A.canDecide(uid, item);
+    var reason = '';
+    if (rk === 'requester') reason = 'You are viewing as Requester. Switch to an approver role in the header to decide.';
+    else if (item.requesterId === uid) reason = 'You requested this, so you can\'t approve it. ' + A.approvalPlan(item).note;
+    else if (!(item.status === 'InReview' || item.status === 'Pending')) reason = 'This item is ' + (A.STATUS[item.status] || [item.status])[0].toLowerCase() + '; no decision is pending.';
+    else if (!canA && canD) reason = 'You already approved. Waiting for the other approver.';
+    var viewingOld = isReq && V.viewVersion && V.viewVersion !== item.currentVersion;
+    var h = '<section class="card" data-component="DecisionPanel"><div class="card-h"><h2>Decision</h2>' + (isReq ? '<span class="meta">Applies to v' + item.currentVersion + ' only</span>' : '') + '</div><div class="card-b stack">';
+    h += A.ui.approvals(item);
+    if (isReq) {
+      h += '<fieldset class="plain" data-component="ExecutionModeSelector"><legend>Execution mode</legend><div class="row" style="gap:8px 12px">' +
+        '<label class="radio-card on"><input type="radio" name="mode" value="manual" checked> Manual: copy the script and run it in Azure CLI</label>' +
+        (item.runWhenApproved ? '<button type="button" class="btn" disabled title="Available in Phase 3">' + A.icon('play', 14) + 'Approve and run <span class="badge b-phase">Phase 3</span></button>' : '') + '</div>' +
+        (item.runWhenApproved ? '<div class="small muted" style="margin-top:6px">The requester ticked "Run when approved", so you can approve and run in one step. Approve alone never runs anything: you press Run later, when you choose.</div>' : '') + '</fieldset>';
+    }
+    h += '<div class="field"><label for="decision-comment">Comment for the requester <span class="muted">(required to reject or request changes)</span></label>' +
+      '<textarea id="decision-comment" class="textarea" placeholder="e.g. Keep public blob access off in test: set storagePublicAccess to false."' + (V.error ? ' aria-invalid="true" aria-describedby="decision-error"' : '') + '></textarea>' +
+      (V.error ? '<div class="error-text" id="decision-error">' + esc(V.error) + '</div>' : '') + '</div>';
+    var dis = function (ok) { return ok && !viewingOld ? '' : ' disabled'; };
+    h += '<div class="row">' +
+      '<button type="button" class="btn btn-approve" data-decide="Approved"' + dis(canA) + '>Approve' + (isReq ? ' v' + item.currentVersion : '') + '</button>' +
+      (isReq ? '<button type="button" class="btn" data-decide="ChangesRequested"' + dis(canD) + '>Request changes</button>' : '') +
+      '<button type="button" class="btn btn-danger" data-decide="Rejected"' + dis(canD) + '>Reject</button>' +
+      '<button type="button" class="btn" data-decide="Comment"' + (rk === 'requester' && item.requesterId !== uid ? ' disabled' : '') + '>Comment</button>' +
+      (isReq ? '<span class="spacer"></span><button type="button" class="btn" id="edit-version"' + dis(canD) + '>Edit by hand</button><button type="button" class="btn" id="view-bicep">' + A.icon('code', 14) + 'View Bicep</button><button type="button" class="btn" id="view-script">' + A.icon('code', 14) + 'View script</button><button type="button" class="btn" id="copy-script">' + A.icon('copy', 14) + 'Copy script</button>' : '') + '</div>';
+    if (reason) h += '<div class="callout">' + A.icon('info') + '<div>' + esc(reason) + '</div></div>';
+    if (isReq && (item.status === 'Approved' || item.status === 'Failed' || item.status === 'Running')) h += '<div class="callout callout-ok">' + A.icon('check') + '<div><strong>Approved.</strong> Run the script in Azure CLI, then mark it as run. <a href="execution.html?id=' + esc(item.id) + '">Open execution</a></div></div>';
+    if (isReq) h += '<div class="small muted">After running it, mark it as executed: the platform re-runs the what-if and saves the result to the history.</div>';
+    h += '</div></section>';
+    return h;
+  }
+
+  function renderRequest(req) {
+    var vno = V.viewVersion || req.currentVersion, v = A.version(req, vno), e = A.targetEnv(req), prod = A.isProdReq(req);
+    var h = '';
+    h += '<section class="card' + (prod ? ' prod' : '') + '" data-component="RequestHeader"><div class="card-b stack-sm">' +
+      '<div class="row-between" style="align-items:flex-start"><div style="min-width:0"><div class="small muted">' + esc(req.id) + ' · ' + esc(A.typeLabel(req.type)) + ' · requested by ' + esc(A.user(req.requesterId).name) + ' · ' + esc(A.project(req.projectId).name) + ' project · waiting ' + A.age(req.submittedAt) + '</div>' +
+      '<h2 style="font-size:20px;margin-top:2px">' + esc(req.title) + ' ' + A.ui.reqEnvBadge(req) + ' ' + A.ui.statusBadge(req.status) + '</h2>' +
+      '<div class="small muted break" style="margin-top:2px">Target <code>' + esc(A.targetLabel(req)) + '</code>' + (req.sourceEnvironmentId ? ' · source <code>' + esc(A.env(req.sourceEnvironmentId).resourceGroup) + '</code>' : '') + ' · template <code>' + esc(v.template) + '</code></div></div>' +
+      A.ui.counts(v) + '</div>' + A.ui.versionChips(req, vno) +
+      (req.versions.length > 1 ? '<div class="small warn-text strong">Script changed in v' + req.currentVersion + ': approvals of earlier versions no longer apply.</div>' : '') +
+      (vno !== req.currentVersion ? '<div class="callout callout-warn">' + A.icon('history') + '<div>You are viewing <strong>v' + vno + '</strong> (superseded). Decisions apply to v' + req.currentVersion + '.</div></div>' : '') +
+      (req.editedParams && req.editedParams.length ? '<div class="small muted">Requester edited: ' + esc(req.editedParams.join(', ')) + '</div>' : '') +
+      '</div></section>';
+    if (prod) {
+      var locks = e ? e.locks : [];
+      h += '<div class="callout callout-danger" data-component="ProductionBanner">' + A.icon('lock') + '<div><strong>Production change.</strong> ' + esc(A.approvalPlan(req).note) + (locks.length ? ' Resource locks: ' + locks.map(function (l) { return esc(l.name) + ' (' + l.level + ')'; }).join(', ') + '.' : '') +
+        (A.isDestructive(v) ? ' <strong>Deletes or replaces resources (red rows).</strong>' : '') + '</div></div>';
+    }
+    if (!V.viewVersion || V.viewVersion === req.currentVersion) h += A.editor.compare(req);
+    h += ChangeMap.overview(req, v);
+    h += ChangeMap.map(req, v);
+    h += '<div class="grid-2">' + ChangeMap.cost(req, v) + A.ui.policy(v) + '</div>';
+    h += A.ui.whatIfCard(v, { title: 'What-if details' });
+    h += ChangeMap.cleanup(req, v);
+    h += ChangeMap.noise(req, v);
+    h += A.ui.steps(v, { title: 'Step-by-step script, explained (az CLI)' });
+    if (v.clonePlan && v.clonePlan.length) h += A.ui.clonePlan(v.clonePlan);
+    h += A.ui.cost(v, req, { title: 'Cost details' });
+    h += decisionPanel(req, true);
+    h += '<section class="card" data-component="Timeline"><div class="card-h"><h2>Activity</h2><a class="small" href="history.html?request=' + esc(req.id) + '">In history</a></div><div class="card-b">' + A.ui.timeline(req) + '</div></section>';
+    return h;
+  }
+
+  function renderAccess(a) {
+    var prod = /-prod$/.test(a.resourceGroup);
+    var h = '<section class="card' + (prod ? ' prod' : '') + '" data-component="AccessRequestDetail"><div class="card-b stack-sm">' +
+      '<div class="small muted">' + esc(a.id) + ' · Access request · ' + esc(A.project(a.projectId).name) + ' project · waiting ' + A.age(a.requestedAt) + '</div>' +
+      '<h2 style="font-size:20px">' + esc(a.role) + ' on <code>' + esc(a.resourceGroup) + '</code> ' + (prod ? '<span class="badge b-prod">PROD</span>' : '') + ' ' + A.ui.statusBadge(a.status) + '</h2>' +
+      '<dl class="kv" style="margin-top:6px"><div><dt>Requested by</dt><dd>' + A.ui.userChip(a.requesterId) + '</dd></div><div><dt>Duration</dt><dd>' + a.durationHours + ' h, then removed automatically</dd></div>' +
+      '<div><dt>Activation</dt><dd>On approval (Entra PIM-style eligible assignment)</dd></div><div><dt>Justification</dt><dd>' + esc(a.justification) + '</dd></div></dl></div></section>';
+    h += decisionPanel(a, false);
+    return h;
+  }
+
+  /* ---------- Side: reviewer + ask the reviewer ---------- */
+  function answerFor(item, q) {
+    var low = q.toLowerCase().trim(), req = item.kind === 'request' ? item.ref : null;
+    var list = (req && req.blueprint && A.state.blueprints[req.blueprint] && A.state.blueprints[req.blueprint].qa) || [];
+    var hit = null;
+    list.forEach(function (x) { if (!hit && (x.q.toLowerCase() === low || x.match.some(function (m) { return low.indexOf(m) >= 0; }))) hit = x.a; });
+    if (!hit && req) {
+      var v = A.currentVersion(req), c = A.whatIfCounts(v);
+      if (/delet|replac|destroy|lose/.test(low)) hit = c.Delete + c.Replace ? 'Yes: ' + (c.Delete ? c.Delete + ' deletion' + (c.Delete > 1 ? 's' : '') : '') + (c.Delete && c.Replace ? ' and ' : '') + (c.Replace ? c.Replace + ' replacement' + (c.Replace > 1 ? 's' : '') : '') + '. They are the red rows in the what-if.' : 'No. The what-if shows no deletions or replacements.';
+      else if (/wrong|risk|worr/.test(low)) { var f = v.reviewer.findings.filter(function (x) { return x.level === 'warn' || x.level === 'danger'; }); hit = f.length ? 'The points to look at: ' + f.map(function (x) { return x.title; }).join('; ') + '.' : 'Nothing stands out. It follows the template and passes Azure Policy.'; }
+      else if (/cost|budget|price|money/.test(low)) { var co = A.costOf(v, req); hit = co ? 'It moves this environment from ' + A.money(co.current) + ' to ' + A.money(co.next) + ' a month; the project forecast ends at ' + co.pct + '% of its budget.' : 'No cost estimate for this request.'; }
+    }
+    if (!hit && item.kind === 'access') {
+      if (/why|need|justif/.test(low)) hit = 'The requester says: "' + item.ref.justification + '". The role expires on its own after ' + item.ref.durationHours + ' h.';
+      else if (/less|reader|least|smaller/.test(low)) hit = 'Reader would let them look but not change settings. For reproducing a slot swap they need write access, so Contributor on this one test resource group is reasonable.';
+    }
+    A.state.reviewerQa.forEach(function (x) { if (!hit && x.match.some(function (m) { return low.indexOf(m) >= 0; })) hit = x.a; });
+    return hit || 'I can only answer scripted questions in this prototype. Try one of the suggested questions.';
+  }
+  function suggestions(item) {
+    if (item.kind === 'access') return [ 'Why do they need it?', 'Would a smaller role work?' ];
+    var r = item.ref, list = (r.blueprint && A.state.blueprints[r.blueprint] && A.state.blueprints[r.blueprint].qa) || [];
+    var s = list.map(function (x) { return x.q; });
+    s.push('Is anything deleted?'); if (s.length < 4) s.push('What could go wrong?');
+    return s.slice(0, 5);
+  }
+  function renderSide(item) {
+    var isReq = item.kind === 'request', obj = item.ref;
+    var v = isReq ? A.version(obj, V.viewVersion || obj.currentVersion) : accessReviewer(obj);
+    var chat = (obj.reviewerChat || []);
+    var h = A.ui.reviewer(v);
+    h += '<section class="card chat" data-component="AskReviewer"><div class="card-h"><h2>Ask the reviewer</h2><span class="meta">Scripted answers</span></div>' +
+      '<div class="chat-log compact" id="reviewer-log">' + (chat.length ? chat.map(function (m) {
+        return '<div class="msg msg-user ink">' + esc(m.q) + '</div><div class="msg">' + esc(m.a) + '</div>';
+      }).join('') : '<div class="msg-note">' + A.icon('info', 14) + 'Ask about a step, a risk or the cost.</div>') + '</div>' +
+      '<div class="card-b" style="padding-top:0"><div class="chips" role="group" aria-label="Suggested questions">' + suggestions(item).map(function (q) { return '<button type="button" class="chip" data-ask="' + esc(q) + '">' + esc(q) + '</button>'; }).join('') + '</div></div>' +
+      '<form class="chat-input" id="ask-form" autocomplete="off"><label for="ask-text" class="visually-hidden">Question for the reviewer</label>' +
+      '<input id="ask-text" class="input" placeholder="Ask about a step or a risk…"><button type="submit" class="btn btn-ink icon-btn" aria-label="Send question">' + A.icon('send') + '</button></form></section>';
+    A.$('#side').innerHTML = h;
+    var l = A.$('#reviewer-log'); l.scrollTop = l.scrollHeight;
+  }
+  function ask(q) {
+    var item = itemFor(V.id); if (!item || !q.trim()) return;
+    var a = answerFor(item, q);
+    item.ref.reviewerChat = item.ref.reviewerChat || [];
+    A.tick(1);
+    item.ref.reviewerChat.push({ q: q.trim(), a: a, userId: A.me().id, at: A.nowIso(), versionNo: item.ref.currentVersion || 1 });
+    A.addEvent({ type: 'ReviewerQuestion', projectId: item.ref.projectId, requestId: item.kind === 'request' ? item.id : null, accessId: item.kind === 'access' ? item.id : null, summary: 'Asked the reviewer: "' + q.trim() + '"' });
+    A.save();
+    renderSide(item);
+    var input = A.$('#ask-text'); if (input) input.focus();
+  }
+
+  /* ---------- Actions ---------- */
+  function onDecide(kind) {
+    var item = itemFor(V.id); if (!item) return;
+    var comment = (A.$('#decision-comment').value || '').trim();
+    if ((kind === 'Rejected' || kind === 'ChangesRequested' || kind === 'Comment') && !comment) {
+      V.error = kind === 'Comment' ? 'Write a comment first.' : 'Explain what should change. The requester sees this comment.';
+      render(); var t = A.$('#decision-comment'); if (t) t.focus(); return;
+    }
+    V.error = '';
+    var res = A.decide(item.ref, kind, comment);
+    var name = A.user(item.ref.requesterId).name;
+    if (kind === 'Approved') {
+      if (res.complete) A.toast({ title: item.id + ' approved', body: item.kind === 'request' ? 'Manual mode. Copy the script and run it, then mark it as run.' : 'Access is active and expires automatically.', href: item.kind === 'request' ? 'execution.html?id=' + item.id : null, action: 'Open execution' });
+      else A.toast({ title: 'Approval recorded, one more needed', body: 'Waiting for ' + res.waitingFor.join(', ') + '. Notified in Teams.' });
+    } else if (kind === 'Rejected') A.toast({ title: item.id + ' rejected', body: name + ' was notified in Teams.' });
+    else if (kind === 'ChangesRequested') A.toast({ title: 'Changes requested on ' + item.id, body: name + ' was notified in Teams and can create a new version.' });
+    else A.toast({ title: 'Comment added', body: name + ' was notified.' });
+    A.refreshShell();
+    render();
+  }
+
+  function render() {
+    renderList();
+    var item = V.id ? itemFor(V.id) : null;
+    if (!item) {
+      A.$('#detail').innerHTML = '<div class="placeholder-box">Select a request on the left.</div>';
+      A.$('#side').innerHTML = '';
+      return;
+    }
+    if (item.kind === 'request' && V.viewVersion && !item.ref.versions.some(function (x) { return x.no === V.viewVersion; })) V.viewVersion = null;
+    A.$('#detail').innerHTML = item.kind === 'request' ? renderRequest(item.ref) : renderAccess(item.ref);
+    renderSide(item);
+  }
+
+  A.mount({
+    page: 'inbox',
+    render: function () {
+      var rk = A.role().key;
+      A.$('#inbox-sub').textContent = rk === 'requester' ? 'Read-only for requesters. Approvers see what is waiting, with age, reviewer signal, policy and cost.' :
+        rk === 'backup' ? 'Lucía Gómez · backup approver. You see the same inbox; items that specifically need you are marked.' :
+        rk === 'admin' ? 'Sebastián Rojo · Admin.' : rk === 'prodapprover' ? 'Nicolás Vega · production approver. You can approve production changes.' : 'Sebastián Rojo · DevOps approver (backup: Lucía Gómez).';
+      V.id = A.qs('id');
+      if (!V.id) { var first = A.inboxItems()[0]; V.id = first ? first.id : null; }
+      render();
+      var main = A.$('#main');
+      A.on(main, 'click', '[data-filter]', function (e, b) { V.filter = b.getAttribute('data-filter'); renderList(); });
+      A.on(main, 'click', '[data-id]', function (e, a) {
+        e.preventDefault(); V.id = a.getAttribute('data-id'); V.viewVersion = null; V.error = '';
+        try { history.replaceState(null, '', '?id=' + encodeURIComponent(V.id)); } catch (err) { /* file:// may block */ }
+        render(); A.$('#detail').scrollIntoView({ block: 'nearest' });
+      });
+      A.on(main, 'click', '[data-version]', function (e, b) { V.viewVersion = +b.getAttribute('data-version'); render(); });
+      A.on(main, 'click', '[data-decide]', function (e, b) { onDecide(b.getAttribute('data-decide')); });
+      A.on(main, 'click', '#view-script', function () { var req = A.request(V.id); A.showScript(req, A.currentVersion(req)); });
+      A.on(main, 'click', '#edit-version', function () { A.editor.open(A.request(V.id), function () { V.viewVersion = null; A.refreshShell(); render(); }); });
+      A.on(main, 'click', '#view-bicep', function () { var req = A.request(V.id); A.showBicep(A.currentVersion(req), 'Bicep template · ' + req.id + ' v' + req.currentVersion); });
+      A.on(main, 'click', '#copy-script', function () {
+        var req = A.request(V.id), v = A.currentVersion(req);
+        A.copyText(A.scriptText(req, v));
+        A.tick(1);
+        A.addEvent({ type: 'ScriptCopied', projectId: req.projectId, requestId: req.id, versionNo: v.no, summary: 'Script of v' + v.no + ' copied (' + v.steps.length + ' steps)' + (req.status === 'InReview' ? ' for review' : ' to run in Azure CLI') });
+        A.save();
+        A.toast({ title: 'Script copied', body: req.id + ' v' + v.no + ' · ' + v.steps.length + ' steps with explanations as comments.' });
+        render();
+      });
+      A.on(main, 'click', '[data-ask]', function (e, b) { ask(b.getAttribute('data-ask')); });
+      main.addEventListener('submit', function (e) { if (e.target.id === 'ask-form') { e.preventDefault(); var i = A.$('#ask-text'); ask(i.value); } });
+    }
+  });
+})();
+</script>
+<link rel="stylesheet" href="tour/tour.css">
+<script src="tour/tour.js"></script>
+</body>
+</html>

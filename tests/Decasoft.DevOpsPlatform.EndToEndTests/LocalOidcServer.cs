@@ -26,6 +26,8 @@ internal sealed class LocalOidcServer : WebApplicationFactory<Tools.LocalOidc.Pr
 
     public string AuthorizeEndpoint => TenantRoot + "/oauth2/v2.0/authorize";
 
+    public string TokenEndpoint => TenantRoot + "/oauth2/v2.0/token";
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Development");

@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>History · Decasoft Agentic DevOps Platform</title>
+<link rel="stylesheet" href="assets/styles.css">
+<script src="assets/data.js"></script>
+<script src="assets/app.js"></script>
+</head>
+<body>
+<!--
+  Page: History and audit (every event, filterable; related events are linked, e.g. break-glass → portal change → drift)
+  Components: MainLayout, AppHeader, NavMenu, AppFooter, PageHeader, AuditFilters, AuditTable, AuditRow, RelatedEventLinks
+-->
+<div class="shell" data-component="MainLayout">
+  <header id="app-header" data-component="AppHeader"></header>
+  <div class="shell-body">
+    <nav id="app-nav" data-component="NavMenu"></nav>
+    <main class="page" id="main">
+      <div class="page-head" data-component="PageHeader">
+        <div><h1>History and audit</h1><div class="sub">Every proposal, version, reviewer report, decision, run and verification. Stored in the platform's Azure SQL database; nothing is deleted.</div></div>
+      </div>
+
+      <section class="card" data-component="AuditFilters" style="margin-bottom:16px">
+        <form class="card-b form-grid" id="filters" autocomplete="off">
+          <div class="field"><label for="f-project">Project</label><select class="select" id="f-project" name="project"></select></div>
+          <div class="field"><label for="f-person">Person</label><select class="select" id="f-person" name="person"></select></div>
+          <div class="field"><label for="f-type">Type</label><select class="select" id="f-type" name="type"></select></div>
+          <div class="field"><label for="f-from">From</label><input class="input" type="date" id="f-from" name="from"></div>
+          <div class="field"><label for="f-to">To</label><input class="input" type="date" id="f-to" name="to"></div>
+          <div class="field"><label for="f-text">Request or text</label><input class="input" id="f-text" name="text" placeholder="e.g. PR-1046, drift, BG-17"></div>
+        </form>
+        <div class="card-f row-between"><span class="small muted" id="count"></span><button type="button" class="btn btn-sm" id="clear">Clear filters</button></div>
+      </section>
+
+      <section class="card" data-component="AuditTable">
+        <div class="tbl-wrap">
+          <table class="tbl">
+            <thead><tr><th>When (UTC)</th><th>Event</th><th>Project</th><th>Person</th><th>What happened</th><th>Links</th></tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+  <footer id="app-footer" data-component="AppFooter"></footer>
+</div>
+
+<script>
+(function () {
+  var A = window.App, esc = A.esc;
+  var TONE = { Rejected: 'b-danger', RunFailed: 'b-danger', VerificationDiff: 'b-danger', BreakGlass: 'b-danger', DriftDetected: 'b-warn', PortalChange: 'b-warn', ChangesRequested: 'b-warn',
+    Approved: 'b-ok', Verified: 'b-ok', VerificationEmpty: 'b-ok', AccessGranted: 'b-ok', FollowUpClosed: 'b-ok', Submitted: 'b-info', VersionCreated: 'b-info' };
+
+  function options() {
+    var s = A.state;
+    var projects = s.projects.map(function (p) { return [ p.id, p.name ]; });
+    var people = {}; s.events.forEach(function (e) { people[e.actorId] = A.user(e.actorId).name; });
+    var types = {}; s.events.forEach(function (e) { types[e.type] = A.EVENT_TYPES[e.type] || e.type; });
+    function fillSel(id, list, all) { var el = A.$(id), cur = el.value; el.innerHTML = '<option value="">' + all + '</option>' + list.map(function (x) { return '<option value="' + esc(x[0]) + '">' + esc(x[1]) + '</option>'; }).join(''); el.value = cur; }
+    fillSel('#f-project', projects, 'All projects');
+    fillSel('#f-person', Object.keys(people).map(function (k) { return [ k, people[k] ]; }).sort(function (a, b) { return a[1].localeCompare(b[1]); }), 'Everyone');
+    fillSel('#f-type', Object.keys(types).map(function (k) { return [ k, types[k] ]; }).sort(function (a, b) { return a[1].localeCompare(b[1]); }), 'All types');
+  }
+  function filters() {
+    var f = A.$('#filters').elements;
+    return { project: f.project.value, person: f.person.value, type: f.type.value, from: f.from.value, to: f.to.value, text: f.text.value.trim().toLowerCase() };
+  }
+  function evLabel(id) { var e = A.state.events.filter(function (x) { return x.id === id; })[0]; return e ? (A.EVENT_TYPES[e.type] || e.type) + ' · ' + A.fmtDateTime(e.at) : id; }
+
+  function render() {
+    var f = filters();
+    var evs = A.state.events.filter(function (e) {
+      if (f.project && e.projectId !== f.project) return false;
+      if (f.person && e.actorId !== f.person) return false;
+      if (f.type && e.type !== f.type) return false;
+      if (f.from && e.at.slice(0, 10) < f.from) return false;
+      if (f.to && e.at.slice(0, 10) > f.to) return false;
+      if (f.text && (e.summary + ' ' + (e.requestId || '') + ' ' + (e.accessId || '') + ' ' + (e.comment || '')).toLowerCase().indexOf(f.text) < 0) return false;
+      return true;
+    }).sort(function (a, b) { return Date.parse(b.at) - Date.parse(a.at) || (b.id > a.id ? 1 : -1); });
+    A.$('#count').textContent = evs.length + ' of ' + A.state.events.length + ' events';
+    A.$('#rows').innerHTML = evs.length ? evs.map(function (e) {
+      var links = [];
+      if (e.requestId) links.push('<a href="my-requests.html?id=' + esc(e.requestId) + '">' + esc(e.requestId) + (e.versionNo ? ' v' + e.versionNo : '') + '</a>');
+      if (e.accessId) links.push('<a href="access-requests.html#' + esc(e.accessId) + '">' + esc(e.accessId) + '</a>');
+      if (e.resourceId) links.push('<a href="inventory.html?resource=' + encodeURIComponent(e.resourceId) + '">resource</a>');
+      var rel = (e.related || []).map(function (rid) { return '<button type="button" class="btn-link small" data-goto="' + esc(rid) + '">→ ' + esc(evLabel(rid)) + '</button>'; });
+      return '<tr id="row-' + esc(e.id) + '" data-component="AuditRow"><td class="nowrap">' + A.fmtDateTime(e.at) + '</td><td><span class="badge ' + (TONE[e.type] || '') + '">' + esc(A.EVENT_TYPES[e.type] || e.type) + '</span></td>' +
+        '<td>' + esc(e.projectId ? A.project(e.projectId).name : '—') + '</td><td class="nowrap">' + esc(A.user(e.actorId).name) + '</td>' +
+        '<td>' + esc(e.summary) + (e.comment ? '<div class="small muted">“' + esc(e.comment) + '”</div>' : '') + '</td>' +
+        '<td data-component="RelatedEventLinks"><div class="stack-sm" style="gap:2px">' + links.join(' ') + rel.join('') + '</div></td></tr>';
+    }).join('') : '<tr><td colspan="6" class="empty">No events match these filters.</td></tr>';
+  }
+  function goTo(id) {
+    var row = A.$('#row-' + id);
+    if (!row) { A.$('#filters').reset(); render(); row = A.$('#row-' + id); }
+    if (!row) return;
+    row.scrollIntoView({ block: 'center' });
+    row.classList.remove('highlight'); void row.offsetWidth; row.classList.add('highlight');
+    var b = row.querySelector('a, button'); if (b) b.focus({ preventScroll: true });
+  }
+
+  A.mount({
+    page: 'history',
+    render: function () {
+      options();
+      var r = A.qs('request') || A.qs('text'); if (r) A.$('#f-text').value = r;
+      var p = A.qs('project'); if (p) A.$('#f-project').value = p;
+      render();
+      A.$('#filters').addEventListener('input', render);
+      A.$('#filters').addEventListener('change', render);
+      A.$('#filters').addEventListener('submit', function (e) { e.preventDefault(); });
+      A.$('#clear').addEventListener('click', function () { A.$('#filters').reset(); render(); });
+      A.on(A.$('#rows'), 'click', '[data-goto]', function (e, b) { goTo(b.getAttribute('data-goto')); });
+    }
+  });
+})();
+</script>
+<link rel="stylesheet" href="tour/tour.css">
+<script src="tour/tour.js"></script>
+</body>
+</html>

@@ -43,6 +43,9 @@ internal sealed class PlatformHost : WebApplicationFactory<Program>
     /// <summary>Calls the web host tried to make to any host but the provider; they fail instead of leaving the machine.</summary>
     public ConcurrentQueue<Uri?> RefusedCalls { get; } = new();
 
+    /// <summary>Calls let through to the provider: proof the backchannel clients go through the handler at all.</summary>
+    public ConcurrentQueue<Uri> ProviderCalls { get; } = new();
+
     public RefusedAzure Azure { get; } = new();
 
     /// <summary>Empty when the host stayed on this machine: no call outside the provider and none to an Azure port.</summary>
@@ -121,14 +124,15 @@ internal sealed class PlatformHost : WebApplicationFactory<Program>
 
     // The provider is on Kestrel, so the backchannel is real loopback https checked against the trusted development certificate.
     private ProviderOnlyHandler CreateProviderHandler() =>
-        new(_provider.Root, RefusedCalls) { InnerHandler = new SocketsHttpHandler() };
+        new(_provider.Root, RefusedCalls, ProviderCalls) { InnerHandler = new SocketsHttpHandler() };
 
-    private sealed class ProviderOnlyHandler(Uri root, ConcurrentQueue<Uri?> refusedCalls) : DelegatingHandler
+    private sealed class ProviderOnlyHandler(Uri root, ConcurrentQueue<Uri?> refusedCalls, ConcurrentQueue<Uri> providerCalls) : DelegatingHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            if (request.RequestUri?.Authority == root.Authority)
+            if (request.RequestUri is { } uri && uri.Authority == root.Authority)
             {
+                providerCalls.Enqueue(uri);
                 return base.SendAsync(request, cancellationToken);
             }
 

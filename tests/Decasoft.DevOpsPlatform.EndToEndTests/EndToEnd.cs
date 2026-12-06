@@ -10,6 +10,9 @@ internal static class EndToEnd
     public const string EnabledVariable = "DEVOPSAPP_E2E_TESTS";
     public const string ApproveFromVariable = "DEVOPSAPP_E2E_APPROVE_FROM";
 
+    private static readonly Lock UsedPortsLock = new();
+    private static readonly HashSet<int> UsedPorts = [];
+
     public static bool IsEnabled => Environment.GetEnvironmentVariable(EnabledVariable) == "1";
 
     /// <summary>The folder of screenshots someone checked; the visual tests then copy them over the approved images.</summary>
@@ -37,11 +40,22 @@ internal static class EndToEnd
         AppContext.BaseDirectory, "e2e-results", DateTime.UtcNow.ToString("yyyyMMdd'T'HHmmss", CultureInfo.InvariantCulture));
 
     // Another process can take the port between this check and Kestrel's bind; the test then fails at start, it never passes wrongly.
+    // Never the same port twice in a run: IdentityModel caches each authority's issuer validator, with its HTTP client, process-wide.
     public static int FreeLoopbackPort()
     {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        return ((IPEndPoint)listener.LocalEndpoint).Port;
+        lock (UsedPortsLock)
+        {
+            while (true)
+            {
+                using var listener = new TcpListener(IPAddress.Loopback, 0);
+                listener.Start();
+                var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+                if (UsedPorts.Add(port))
+                {
+                    return port;
+                }
+            }
+        }
     }
 
     private static string ProjectDirectory()

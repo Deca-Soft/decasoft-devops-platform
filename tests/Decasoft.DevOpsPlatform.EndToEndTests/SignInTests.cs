@@ -28,7 +28,15 @@ public sealed class SignInTests : BrowserTest
             await Expect(page.GetByTestId(TestIds.InventoryGrid).GetByRole(AriaRole.Row).Filter(new() { HasText = resource })).ToHaveCountAsync(1);
         }
 
-        await Expect(page.GetByTestId(TestIds.InventoryScanNow)).ToHaveCountAsync(seesScanNow ? 1 : 0);
+        var scanNow = page.GetByTestId(TestIds.InventoryScanNow);
+        if (seesScanNow)
+        {
+            await Expect(scanNow).ToHaveCountAsync(1);
+        }
+        else
+        {
+            await AssertStaysAbsentAsync(scanNow, TimeSpan.FromSeconds(1));
+        }
     }
 
     [TestMethod]
@@ -49,6 +57,6 @@ public sealed class SignInTests : BrowserTest
 
         await WaitForPathAsync(page, "/signed-out");
         await Expect(page.GetByTestId(TestIds.SignedOutTitle)).ToBeVisibleAsync();
-        await Expect(page.GetByTestId(TestIds.LayoutUserName)).ToHaveCountAsync(0);
+        await AssertStaysAbsentAsync(page.GetByTestId(TestIds.LayoutUserName), TimeSpan.FromSeconds(1));
     }
 }
