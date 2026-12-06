@@ -40,7 +40,7 @@ public sealed class VisualTests : BrowserTest
         var name = ScreenName(Screen.InventoryViewer, DesktopWidth);
         Assert.IsTrue(File.Exists(Path.Combine(EndToEnd.BaselineDirectory, name + ".png")), "This check needs the approved image of " + name);
         var page = await OpenScreenAsync(Screen.InventoryViewer, DesktopWidth);
-        await page.AddStyleTagAsync(new() { Content = $"[data-testid=\"{TestIds.SignOut}\"] {{ margin-left: 48px; }}" });
+        await page.AddStyleTagAsync(new() { Content = $"[data-testid=\"{TestIds.ProfileMenu}\"] {{ translate: -48px 0; }}" });
 
         var problems = await ScreenChecks.VisualProblemsAsync(page, name, ArtifactsDirectory);
 

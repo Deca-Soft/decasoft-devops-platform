@@ -30,10 +30,9 @@ inject, `data-testid` on hosts and the planned DOP-55 and DOP-56 are decided in 
 the shell lands.
 
 What a component may inject, and the one Fluent base class it may derive from, are in that same section;
-Fluent components are used by composition, never as a base class. The decision is wider than
-`ComponentInjectionTests` enforces today, and the app-shell ticket widens the test to match. Before that
-ticket lands, a component that needs one of those services fails the test: that is the ticket's work, not
-a reason to weaken the test elsewhere.
+Fluent components are used by composition, never as a base class. `ComponentInjectionTests` enforces
+exactly that list (DOP-64); a component that needs anything else is a change to docs/17 first, never a
+reason to widen the test.
 
 ### Why Fluent 2
 

@@ -5,17 +5,110 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <base href="/" />
+    @* Runs before the first paint, so the chosen theme is there from the first frame. It always writes the library's stored
+       mode: without it the library follows the operating system's light/dark setting and can switch a Dark user to light. *@
+    <script>
+        (() => {
+            const appKey = 'devopsapp:theme';
+            const libraryKey = 'fluentui-blazor:theme-settings';
+            const known = ['dark', 'dark-ds', 'light'];
+            const offered = ['dark', 'dark-ds'];
+            const read = () => {
+                try {
+                    const theme = localStorage.getItem(appKey);
+                    return known.includes(theme) ? theme : 'dark';
+                } catch {
+                    return 'dark';
+                }
+            };
+            const libraryMode = theme => theme === 'light' ? 'light' : 'dark';
+            const syncChoices = theme => document.querySelectorAll('input[name="app-theme"]').forEach(input => {
+                input.checked = input.value === theme;
+            });
+            const apply = () => {
+                const theme = read();
+                document.documentElement.setAttribute('data-app-theme', theme);
+                document.body?.setAttribute('data-theme', libraryMode(theme));
+                syncChoices(theme);
+                return theme;
+            };
+            const theme = apply();
+            let settings = {};
+            try {
+                const stored = JSON.parse(localStorage.getItem(libraryKey));
+                if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+                    settings = stored;
+                }
+            } catch {
+            }
+            settings.mode = libraryMode(theme);
+            try {
+                localStorage.setItem(libraryKey, JSON.stringify(settings));
+            } catch {
+            }
+            window.devopsAppTheme = { apply };
+            document.addEventListener('change', event => {
+                const input = event.target;
+                if (input instanceof HTMLInputElement && input.name === 'app-theme' && offered.includes(input.value)) {
+                    try {
+                        localStorage.setItem(appKey, input.value);
+                    } catch {
+                    }
+                    apply();
+                }
+            });
+            // The radios render with the circuit, unchecked; opening the profile menu is a click. A click on a radio
+            // itself is left alone: it has already changed the radio when this listener runs.
+            document.addEventListener('click', event => {
+                if (!(event.target instanceof Element && event.target.closest('.theme-choice'))) {
+                    syncChoices(document.documentElement.dataset.appTheme);
+                }
+            }, true);
+            window.addEventListener('storage', event => {
+                if (event.key === appKey || event.key === null) {
+                    apply();
+                }
+            });
+        })();
+    </script>
     <ResourcePreloader />
     <link rel="stylesheet" href="@Assets["app.css"]" />
     <link rel="stylesheet" href="@Assets["Decasoft.DevOpsPlatform.Hosts.Web.styles.css"]" />
+    <link rel="stylesheet" href="@Assets["theme.css"]" />
     <ImportMap />
     <HeadOutlet @rendermode="PageRenderMode" />
 </head>
 
 <body>
+    @* The library reads <body data-theme> once, when blazor.web.js starts; <body> does not exist yet for the <head> script. *@
+    <script>window.devopsAppTheme.apply();</script>
     <Routes @rendermode="PageRenderMode" />
     <ReconnectModal />
     <script src="@Assets["_framework/blazor.web.js"]"></script>
+    @* An enhanced navigation can replace the attributes the scripts set with the server's markup. *@
+    <script>Blazor.addEventListener('enhancedload', () => window.devopsAppTheme.apply());</script>
+    @* FluentLayoutHamburger keeps the drawer's open state in aria-expanded on its wrapper, which nobody focuses; the
+       button inside is what a screen reader announces, so it gets the state and the drawer it controls. *@
+    <script>
+        (() => {
+            const sync = () => document.querySelectorAll('.fluent-layout-hamburger').forEach(wrapper => {
+                const button = wrapper.querySelector('fluent-button');
+                const drawer = document.getElementById(`${wrapper.id}-drawer`);
+                if (!button) {
+                    return;
+                }
+                const expanded = wrapper.getAttribute('aria-expanded') === 'true' ? 'true' : 'false';
+                if (button.getAttribute('aria-expanded') !== expanded) {
+                    button.setAttribute('aria-expanded', expanded);
+                }
+                if (drawer && button.getAttribute('aria-controls') !== drawer.id) {
+                    button.setAttribute('aria-controls', drawer.id);
+                }
+            });
+            new MutationObserver(sync).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-expanded'] });
+            sync();
+        })();
+    </script>
 </body>
 
 </html>

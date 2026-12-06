@@ -558,15 +558,15 @@
       },
       "Microsoft.Extensions.Http": {
         "type": "Transitive",
-        "resolved": "10.0.12",
-        "contentHash": "x/fnoUGgmIUjSgLR1p6Mpi/vXc1Xe0xDPJnggPp23I6vwM/kY4nxyOjo8i6G5KPVw+esJM+rJsqnHbdjasvCBw==",
+        "resolved": "10.0.15",
+        "contentHash": "ha8VdL1mvHkRUbRyXBfhMwCfbl02YQvCzZe72jQRFrvrRCbW2riFha52Vb84j8YpAcn/ld/B/2oQAsDj9gvbyg==",
         "dependencies": {
-          "Microsoft.Extensions.Configuration.Abstractions": "10.0.12",
-          "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.12",
-          "Microsoft.Extensions.Diagnostics": "10.0.12",
-          "Microsoft.Extensions.Logging": "10.0.12",
-          "Microsoft.Extensions.Logging.Abstractions": "10.0.12",
-          "Microsoft.Extensions.Options": "10.0.12"
+          "Microsoft.Extensions.Configuration.Abstractions": "10.0.15",
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.15",
+          "Microsoft.Extensions.Diagnostics": "10.0.15",
+          "Microsoft.Extensions.Logging": "10.0.15",
+          "Microsoft.Extensions.Logging.Abstractions": "10.0.15",
+          "Microsoft.Extensions.Options": "10.0.15"
         }
       },
       "Microsoft.Extensions.Http.Diagnostics": {
@@ -1171,6 +1171,8 @@
           "Decasoft.DevOpsPlatform.Infrastructure.Persistence": "[1.0.0, )",
           "Decasoft.DevOpsPlatform.ServiceDefaults": "[1.0.0, )",
           "Decasoft.DevOpsPlatform.Web.UI": "[1.0.0, )",
+          "Microsoft.FluentUI.AspNetCore.Components": "[5.1.0, )",
+          "Microsoft.FluentUI.AspNetCore.Components.Icons": "[5.1.0, )",
           "Microsoft.Identity.Web": "[4.18.0, )"
         }
       },
@@ -1214,7 +1216,9 @@
         "dependencies": {
           "Decasoft.DevOpsPlatform.Application": "[1.0.0, )",
           "Microsoft.AspNetCore.Components.QuickGrid": "[10.0.15, )",
-          "Microsoft.AspNetCore.Components.Web": "[10.0.15, )"
+          "Microsoft.AspNetCore.Components.Web": "[10.0.15, )",
+          "Microsoft.FluentUI.AspNetCore.Components": "[5.1.0, )",
+          "Microsoft.FluentUI.AspNetCore.Components.Icons": "[5.1.0, )"
         }
       },
       "Azure.Identity": {
@@ -1349,6 +1353,25 @@
         "dependencies": {
           "Microsoft.Extensions.Http": "10.0.12",
           "Microsoft.Extensions.ServiceDiscovery.Abstractions": "10.10.0"
+        }
+      },
+      "Microsoft.FluentUI.AspNetCore.Components": {
+        "type": "CentralTransitive",
+        "requested": "[5.1.0, )",
+        "resolved": "5.1.0",
+        "contentHash": "9d68Jk4PI4hf9+uhF/3IdeKNkLm9fJ+n4BsG4IuZ1p6cC5ZrSV69e19GbXtpBAOfxT36DV8/U/HWxDUj7rgcaQ==",
+        "dependencies": {
+          "Microsoft.AspNetCore.Components.Web": "10.0.15",
+          "Microsoft.Extensions.Http": "10.0.15"
+        }
+      },
+      "Microsoft.FluentUI.AspNetCore.Components.Icons": {
+        "type": "CentralTransitive",
+        "requested": "[5.1.0, )",
+        "resolved": "5.1.0",
+        "contentHash": "qisq1Qj9oiuG2ubj/f4aBtLd+XuCHGYunhLnwLIRRXDf0NRjAiQsq7EL1UrvYSkdgWVfR3jBhbR9NvK/u9QgvQ==",
+        "dependencies": {
+          "Microsoft.FluentUI.AspNetCore.Components": "4.14.5"
         }
       },
       "Microsoft.Identity.Web": {

@@ -3,12 +3,15 @@ using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.ArchitectureTests.Probes;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.Logging;
+using Microsoft.FluentUI.AspNetCore.Components;
+using Microsoft.FluentUI.AspNetCore.Components.Localization;
 
 namespace Decasoft.DevOpsPlatform.ArchitectureTests;
 
 /// <summary>
 /// A service injected straight into a component runs outside the runner's per-operation scope, and
 /// OperationAuthorizationTests never sees it; components reach services only through IOperationRunner.
+/// The UI-only Fluent services are the exception docs/17 "UI component library" allows.
 /// </summary>
 [TestClass]
 public sealed class ComponentInjectionTests
@@ -19,8 +22,17 @@ public sealed class ComponentInjectionTests
         typeof(Hosts.Web.Components.Layout.MainLayout).Assembly,
     ];
 
+    private static readonly Type[] AllowedServices =
+    [
+        typeof(IOperationRunner),
+        typeof(NavigationManager),
+        typeof(IDialogService),
+        typeof(INotificationService),
+        typeof(IThemeService),
+    ];
+
     [TestMethod]
-    public void ComponentsTakeNoConstructorArgumentsAndInjectOnlyTheRunnerNavigationAndLoggers()
+    public void ComponentsTakeNoConstructorArgumentsAndInjectOnlyTheRunnerNavigationLoggersAndTheUiOnlyFluentServices()
     {
         var components = ComponentAssemblies.SelectMany(assembly => assembly.GetTypes()).Where(IsComponent).ToList();
 
@@ -29,7 +41,7 @@ public sealed class ComponentInjectionTests
         Assert.IsTrue(components.Any(component => InjectedProperties(component).Any(property => property.PropertyType == typeof(IOperationRunner))),
             "No component injects IOperationRunner: the check no longer sees the components.");
         Assert.IsEmpty(offenders,
-            $"Components may take no constructor arguments and may inject only IOperationRunner, NavigationManager and ILogger<T>; found: {string.Join(", ", offenders)}.");
+            $"Components may take no constructor arguments and may inject only IOperationRunner, NavigationManager, ILogger<T>, IDialogService, INotificationService and IThemeService; found: {string.Join(", ", offenders)}.");
     }
 
     [TestMethod]
@@ -61,6 +73,32 @@ public sealed class ComponentInjectionTests
         CollectionAssert.AreEquivalent(expected, offenders.ToArray());
     }
 
+    [TestMethod]
+    public void TheCheckAllowsTheUiOnlyFluentServicesAndTheDialogBaseButNotTheFluentComponentBaseOrTheJsRuntime()
+    {
+        Type[] probes =
+        [
+            typeof(FluentServicesProbe),
+            typeof(DialogContentProbe),
+            typeof(LocalizerOverrideProbe),
+            typeof(FluentBaseProbe),
+            typeof(JsRuntimeProbe),
+        ];
+        string[] expected =
+        [
+            "LocalizerOverrideProbe.Localizer: IFluentLocalizer",
+            "FluentBaseProbe: constructor(LibraryConfiguration)",
+            "FluentBaseProbe.ServiceProvider: IServiceProvider",
+            "FluentBaseProbe.JSRuntime: IJSRuntime",
+            "FluentBaseProbe.Localizer: IFluentLocalizer",
+            "JsRuntimeProbe.Js: IJSRuntime",
+        ];
+
+        var offenders = Offenders(probes);
+
+        CollectionAssert.AreEquivalent(expected, offenders.ToArray());
+    }
+
     private static bool IsComponent(Type type) =>
         type is { IsClass: true, IsAbstract: false } && typeof(IComponent).IsAssignableFrom(type);
 
@@ -70,7 +108,7 @@ public sealed class ComponentInjectionTests
             .Where(constructor => constructor.GetParameters().Length > 0)
             .Select(constructor => $"{component.Name}: constructor({string.Join(", ", constructor.GetParameters().Select(parameter => parameter.ParameterType.Name))})")
             .Concat(InjectedProperties(component)
-                .Where(property => !IsAllowed(property.PropertyType))
+                .Where(property => !IsAllowed(property))
                 .Select(property => $"{component.Name}.{property.Name}: {property.PropertyType.Name}")))];
 
     private static IEnumerable<PropertyInfo> InjectedProperties(Type component)
@@ -87,8 +125,9 @@ public sealed class ComponentInjectionTests
         }
     }
 
-    private static bool IsAllowed(Type type) =>
-        type == typeof(IOperationRunner)
-        || type == typeof(NavigationManager)
-        || (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ILogger<>));
+    // FluentDialogInstance, the one Fluent base class allowed, brings its localizer and nothing else.
+    private static bool IsAllowed(PropertyInfo property) =>
+        AllowedServices.Contains(property.PropertyType)
+        || (property.PropertyType.IsGenericType && property.PropertyType.GetGenericTypeDefinition() == typeof(ILogger<>))
+        || (property.DeclaringType == typeof(FluentDialogInstance) && property.PropertyType == typeof(IFluentLocalizer));
 }
