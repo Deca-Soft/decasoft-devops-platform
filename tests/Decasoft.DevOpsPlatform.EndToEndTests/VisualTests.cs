@@ -16,6 +16,18 @@ public sealed class VisualTests : BrowserTest
     [DataRow(Screen.AccessDenied, PhoneWidth)]
     [DataRow(Screen.SignedOut, DesktopWidth)]
     [DataRow(Screen.SignedOut, PhoneWidth)]
+    [DataRow(Screen.InventoryScopeAdmin, DesktopWidth)]
+    [DataRow(Screen.InventoryScopeAdmin, PhoneWidth)]
+    [DataRow(Screen.InventoryScopeApprover, DesktopWidth)]
+    [DataRow(Screen.InventoryScopeApprover, PhoneWidth)]
+    [DataRow(Screen.InventoryScopeRequester, DesktopWidth)]
+    [DataRow(Screen.InventoryScopeRequester, PhoneWidth)]
+    [DataRow(Screen.InventoryEmpty, DesktopWidth)]
+    [DataRow(Screen.InventoryEmpty, PhoneWidth)]
+    [DataRow(Screen.Projects, DesktopWidth)]
+    [DataRow(Screen.Projects, PhoneWidth)]
+    [DataRow(Screen.ProjectsDialog, DesktopWidth)]
+    [DataRow(Screen.ProjectsDialog, PhoneWidth)]
     public async Task EachScreenMatchesItsApprovedImage(Screen screen, int width)
     {
         var name = ScreenName(screen, width);

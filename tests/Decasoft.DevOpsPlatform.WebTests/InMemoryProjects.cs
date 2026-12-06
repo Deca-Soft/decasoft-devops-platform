@@ -1,0 +1,245 @@
+using System.Linq.Expressions;
+using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Domain.Projects;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace Decasoft.DevOpsPlatform.WebTests;
+
+/// <summary>
+/// Projects, environments and members as the SQL repositories keep them: ids as IDENTITY gives them, the unique indexes
+/// refused as a duplicate key, group names compared by <see cref="ResourceGroupNames"/> like the database's key columns.
+/// </summary>
+internal sealed class InMemoryProjects : IProjectRepository, IProjectEnvironmentRepository, IProjectMemberRepository
+{
+    private readonly Lock _lock = new();
+    private readonly List<Project> _projects = [];
+    private readonly List<ProjectEnvironment> _environments = [];
+    private readonly List<ProjectMember> _members = [];
+    private int _nextId = 1;
+    private int _reads;
+
+    /// <summary>Every repository call made through the interfaces, seeding excluded: what a refused call must not reach.</summary>
+    public int Reads => Volatile.Read(ref _reads);
+
+    public IReadOnlyList<Project> Projects => _projects;
+
+    public IReadOnlyList<ProjectEnvironment> Environments => _environments;
+
+    public IReadOnlyList<ProjectMember> Members => _members;
+
+    /// <summary>A project with one environment per group, named after the group.</summary>
+    public Project Seed(string key, params InventoryGroupKey[] groups)
+    {
+        var project = Project.Create(Guid.NewGuid(), key, key);
+        Insert(project);
+        foreach (var group in groups)
+        {
+            Insert(project.AddEnvironment(project.Version, Guid.NewGuid(), group.ResourceGroup, group.SubscriptionId, group.ResourceGroup));
+        }
+
+        return project;
+    }
+
+    public ProjectMember AddMember(Project project, Guid memberObjectId)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        var member = project.AddMember(project.Version, Guid.NewGuid(), memberObjectId);
+        Insert(member);
+        return member;
+    }
+
+    public void RemoveMembers(Guid memberObjectId)
+    {
+        lock (_lock)
+        {
+            _members.RemoveAll(m => m.MemberObjectId == memberObjectId);
+        }
+    }
+
+    public void ReplaceRepositories(IServiceCollection services)
+    {
+        services.RemoveAll<IProjectRepository>();
+        services.RemoveAll<IProjectEnvironmentRepository>();
+        services.RemoveAll<IProjectMemberRepository>();
+        services.AddSingleton<IProjectRepository>(this);
+        services.AddSingleton<IProjectEnvironmentRepository>(this);
+        services.AddSingleton<IProjectMemberRepository>(this);
+    }
+
+    public bool Sees(InventoryScope scope, Guid subscriptionId, string resourceGroup)
+    {
+        lock (_lock)
+        {
+            return scope.Kind switch
+            {
+                InventoryScopeKind.All => true,
+                InventoryScopeKind.Mapped => _environments.Any(e => SameGroup(e, subscriptionId, resourceGroup)),
+                InventoryScopeKind.Member => _environments.Any(e => SameGroup(e, subscriptionId, resourceGroup) && IsMember(scope, e.ProjectId)),
+                _ => false,
+            };
+        }
+    }
+
+    public void Add(Project project)
+    {
+        Interlocked.Increment(ref _reads);
+        Insert(project);
+    }
+
+    private void Insert(Project project)
+    {
+        lock (_lock)
+        {
+            if (_projects.Any(p => p.CreationKey == project.CreationKey || p.Key == project.Key || p.NameKey == project.NameKey))
+            {
+                throw Duplicate();
+            }
+
+            SetId(project);
+            _projects.Add(project);
+        }
+    }
+
+    public void Remove(Project project)
+    {
+        Interlocked.Increment(ref _reads);
+        lock (_lock)
+        {
+            _projects.Remove(project);
+        }
+    }
+
+    public void Add(ProjectEnvironment environment)
+    {
+        Interlocked.Increment(ref _reads);
+        Insert(environment);
+    }
+
+    private void Insert(ProjectEnvironment environment)
+    {
+        lock (_lock)
+        {
+            if (_environments.Any(e => e.CreationKey == environment.CreationKey || SameGroup(e, environment.SubscriptionId, environment.ResourceGroup)))
+            {
+                throw Duplicate();
+            }
+
+            SetId(environment);
+            _environments.Add(environment);
+        }
+    }
+
+    public void Remove(ProjectEnvironment environment)
+    {
+        Interlocked.Increment(ref _reads);
+        lock (_lock)
+        {
+            _environments.Remove(environment);
+        }
+    }
+
+    public void Add(ProjectMember member)
+    {
+        Interlocked.Increment(ref _reads);
+        Insert(member);
+    }
+
+    private void Insert(ProjectMember member)
+    {
+        lock (_lock)
+        {
+            if (_members.Any(m => m.CreationKey == member.CreationKey || (m.ProjectId == member.ProjectId && m.MemberObjectId == member.MemberObjectId)))
+            {
+                throw Duplicate();
+            }
+
+            SetId(member);
+            _members.Add(member);
+        }
+    }
+
+    public void Remove(ProjectMember member)
+    {
+        Interlocked.Increment(ref _reads);
+        lock (_lock)
+        {
+            _members.Remove(member);
+        }
+    }
+
+    public Task<Project?> GetForUpdateAsync(int projectId, CancellationToken cancellationToken) =>
+        Task.FromResult(Locked(() => _projects.FirstOrDefault(p => p.Id == projectId)));
+
+    Task<Project?> IProjectRepository.GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) =>
+        Task.FromResult(Locked(() => _projects.FirstOrDefault(p => p.CreationKey == creationKey)));
+
+    public Task<bool> AnyNamedAsync(string name, int exceptProjectId, CancellationToken cancellationToken) =>
+        Task.FromResult(Locked(() => _projects.Any(p => p.NameKey == Project.NameKeyOf(name) && p.Id != exceptProjectId)));
+
+    public Task<IReadOnlyList<TResult>> ListAsync<TResult>(Expression<Func<Project, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>(Locked(() => _projects.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.Id)
+            .Take(Project.ListMaxCount + 1).AsQueryable().Select(selector).ToList()));
+
+    Task<ProjectEnvironment?> IProjectEnvironmentRepository.GetForUpdateAsync(int environmentId, CancellationToken cancellationToken) =>
+        Task.FromResult(Locked(() => _environments.FirstOrDefault(e => e.Id == environmentId)));
+
+    Task<ProjectEnvironment?> IProjectEnvironmentRepository.GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) =>
+        Task.FromResult(Locked(() => _environments.FirstOrDefault(e => e.CreationKey == creationKey)));
+
+    Task<int> IProjectEnvironmentRepository.CountInProjectAsync(int projectId, CancellationToken cancellationToken) =>
+        Task.FromResult(Locked(() => _environments.Count(e => e.ProjectId == projectId)));
+
+    public Task<IReadOnlyList<TResult>> ListAsync<TResult>(Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>(Locked(() => _environments.OrderBy(e => e.ProjectId).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Id)
+            .Take(ProjectEnvironment.ListMaxCount + 1).AsQueryable().Select(selector).ToList()));
+
+    public Task<IReadOnlyList<InventoryGroupKey>> ListVisibleAmongAsync(InventoryScope scope, IReadOnlyCollection<InventoryGroupKey> groups, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(groups.Count, InventoryScan.LatestPerGroupMaxCount);
+        Interlocked.Increment(ref _reads);
+        return Task.FromResult<IReadOnlyList<InventoryGroupKey>>([.. groups.Where(g => Sees(scope, g.SubscriptionId, g.ResourceGroup))]);
+    }
+
+    public Task<bool> AnyVisibleAsync(InventoryScope scope, CancellationToken cancellationToken) =>
+        Task.FromResult(Locked(() => scope.Kind switch
+        {
+            InventoryScopeKind.All or InventoryScopeKind.Mapped => _environments.Count > 0,
+            InventoryScopeKind.Member => _environments.Any(e => IsMember(scope, e.ProjectId)),
+            _ => false,
+        }));
+
+    Task<ProjectMember?> IProjectMemberRepository.GetForUpdateAsync(int projectMemberId, CancellationToken cancellationToken) =>
+        Task.FromResult(Locked(() => _members.FirstOrDefault(m => m.Id == projectMemberId)));
+
+    Task<ProjectMember?> IProjectMemberRepository.GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) =>
+        Task.FromResult(Locked(() => _members.FirstOrDefault(m => m.CreationKey == creationKey)));
+
+    Task<int> IProjectMemberRepository.CountInProjectAsync(int projectId, CancellationToken cancellationToken) =>
+        Task.FromResult(Locked(() => _members.Count(m => m.ProjectId == projectId)));
+
+    public Task<IReadOnlyList<TResult>> ListAsync<TResult>(Expression<Func<ProjectMember, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>(Locked(() => _members.OrderBy(m => m.ProjectId).ThenBy(m => m.MemberObjectId).ThenBy(m => m.Id)
+            .Take(ProjectMember.ListMaxCount + 1).AsQueryable().Select(selector).ToList()));
+
+    private bool IsMember(InventoryScope scope, int projectId) =>
+        _members.Any(m => m.ProjectId == projectId && m.MemberObjectId == scope.MemberObjectId);
+
+    private static bool SameGroup(ProjectEnvironment environment, Guid subscriptionId, string resourceGroup) =>
+        environment.SubscriptionId == subscriptionId && ResourceGroupNames.Same(environment.ResourceGroup, resourceGroup);
+
+    private T Locked<T>(Func<T> read)
+    {
+        Interlocked.Increment(ref _reads);
+        lock (_lock)
+        {
+            return read();
+        }
+    }
+
+    private void SetId(AuditableEntity entity) =>
+        typeof(AuditableEntity).GetProperty(nameof(AuditableEntity.Id))!.SetValue(entity, _nextId++);
+
+    private static DomainException Duplicate() => new(PersistenceErrorCodes.DuplicateKey, DomainErrorKind.Conflict, "The row already exists.");
+}

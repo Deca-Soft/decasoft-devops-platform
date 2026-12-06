@@ -10,7 +10,8 @@ public sealed record InventoryRowViewModel(
     string Type,
     string ResourceGroup,
     string Location,
-    string LastSeen);
+    string LastSeen,
+    bool Unmapped = false);
 
 /// <summary>In the order the page stacks them: failures first, information last.</summary>
 public enum InventoryStatusKind
@@ -22,6 +23,8 @@ public enum InventoryStatusKind
 }
 
 public sealed record InventoryStatusLine(string Text, InventoryStatusKind Kind);
+
+public sealed record InventoryEmptyState(string Title, string Text, bool OffersClear);
 
 public static class InventoryViewModelMapper
 {
@@ -36,7 +39,29 @@ public static class InventoryViewModelMapper
             dto.Type,
             dto.ResourceGroup,
             string.IsNullOrEmpty(dto.Location) ? "—" : dto.Location,
-            FormatUtc(dto.LastSeenAtUtc));
+            FormatUtc(dto.LastSeenAtUtc),
+            dto.Unmapped);
+    }
+
+    /// <summary>What an empty list says, in the user's own terms: why their scope holds nothing, or that the filters match nothing.</summary>
+    public static InventoryEmptyState DescribeEmpty(InventoryVisibilityDto visibility, bool filtered)
+    {
+        ArgumentNullException.ThrowIfNull(visibility);
+        if (visibility.Kind == InventoryScopeKind.Member && !visibility.SeesAnyEnvironment)
+        {
+            return new("You aren't in any project yet",
+                "You see the resources of the projects you're a member of. Ask an Admin to add you to a project.", OffersClear: false);
+        }
+
+        if (visibility.Kind == InventoryScopeKind.Mapped && !visibility.SeesAnyEnvironment)
+        {
+            return new("No resource group is mapped yet",
+                "You see the resources of every project's environments, and no project has one yet. Ask an Admin to add an environment.", OffersClear: false);
+        }
+
+        return filtered
+            ? new("No resources match these filters", "Change or clear the filters to see more.", OffersClear: true)
+            : new("No resources yet", "The list fills in after the next scan of your projects' resource groups.", OffersClear: false);
     }
 
     public static string DescribeScan(InventoryScanDto? scan, bool isConfigured)
@@ -65,7 +90,7 @@ public static class InventoryViewModelMapper
     }
 
     private static bool IsGroupOf(InventoryUnscannedGroupDto group, InventoryScanDto scan) =>
-        group.SubscriptionId == scan.SubscriptionId && string.Equals(group.ResourceGroup, scan.ResourceGroup, StringComparison.OrdinalIgnoreCase);
+        group.SubscriptionId == scan.SubscriptionId && ResourceGroupNames.Same(group.ResourceGroup, scan.ResourceGroup);
 
     private static string Describe(InventoryScanDto scan, string group) =>
         scan.Status switch
@@ -160,7 +185,7 @@ public static class InventoryViewModelMapper
         // One run records every group it removes with the same time.
         var at = removals.Max(s => s.StartedAtUtc);
         var run = removals.Where(s => s.StartedAtUtc == at)
-            .OrderBy(s => s.ResourceGroup, StringComparer.OrdinalIgnoreCase).ThenBy(s => s.SubscriptionId).ToList();
+            .OrderBy(s => s.ResourceGroup, ResourceGroupNames.Comparer).ThenBy(s => s.SubscriptionId).ToList();
         var repeated = RepeatedNames(run.Select(s => s.ResourceGroup));
         var atLeast = truncated ? "at least " : string.Empty;
         var names = string.Join(", ", run.Take(RemovedGroupsNamedMax).Select(s => Label(s.SubscriptionId, s.ResourceGroup, repeated)));
@@ -172,10 +197,10 @@ public static class InventoryViewModelMapper
         return $"Removed {atLeast}{run.Sum(s => s.ItemsRemoved)} resources of {names} at {FormatUtc(at)} (no longer configured in Inventory:ResourceGroups).";
     }
 
-    // Resource group names ignore case in Azure, so "rg-a" and "RG-A" in two subscriptions are the same name twice.
+    // "rg-a" and "RG-A" in two subscriptions are the same name twice, so each is labelled with its subscription.
     private static HashSet<string> RepeatedNames(IEnumerable<string> resourceGroups) =>
-        resourceGroups.GroupBy(g => g, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1)
-            .Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        resourceGroups.GroupBy(g => g, ResourceGroupNames.Comparer).Where(g => g.Count() > 1)
+            .Select(g => g.Key).ToHashSet(ResourceGroupNames.Comparer);
 
     private static string Label(Guid subscriptionId, string resourceGroup, HashSet<string> repeated) =>
         repeated.Contains(resourceGroup) ? $"{resourceGroup} (subscription {subscriptionId})" : resourceGroup;

@@ -2,11 +2,13 @@ using System.Reflection;
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Operations;
+using Decasoft.DevOpsPlatform.Application.Projects;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Domain.Projects;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -23,6 +25,14 @@ public sealed class ServiceRoleCheckTests
         [typeof(PageRequest<InventoryItemSort>)] = new PageRequest<InventoryItemSort>(0, null, InventoryItemSort.Name, Descending: false),
         [typeof(int)] = 1,
         [typeof(Guid)] = Guid.Parse("00000000-0000-0000-0000-0000000000b1"),
+        [typeof(CreateProjectCommand)] = new CreateProjectCommand(Guid.Parse("00000000-0000-0000-0000-0000000000c1"), "payments", "Payments"),
+        [typeof(RenameProjectCommand)] = new RenameProjectCommand(Guid.Parse("00000000-0000-0000-0000-0000000000c2"), 1, 0, "Payments"),
+        [typeof(DeleteProjectCommand)] = new DeleteProjectCommand(Guid.Parse("00000000-0000-0000-0000-0000000000c3"), 1, 0),
+        [typeof(AddEnvironmentCommand)] = new AddEnvironmentCommand(Guid.Parse("00000000-0000-0000-0000-0000000000c4"), 1, 0, "Production", Guid.Parse("00000000-0000-0000-0000-0000000000a1"), "rg-test"),
+        [typeof(ChangeEnvironmentCommand)] = new ChangeEnvironmentCommand(Guid.Parse("00000000-0000-0000-0000-0000000000c5"), 1, 0, "Production", Guid.Parse("00000000-0000-0000-0000-0000000000a1"), "rg-test"),
+        [typeof(RemoveEnvironmentCommand)] = new RemoveEnvironmentCommand(Guid.Parse("00000000-0000-0000-0000-0000000000c6"), 1, 0),
+        [typeof(AddMemberCommand)] = new AddMemberCommand(Guid.Parse("00000000-0000-0000-0000-0000000000c7"), 1, 0, Guid.Parse("00000000-0000-0000-0000-0000000000d1")),
+        [typeof(RemoveMemberCommand)] = new RemoveMemberCommand(Guid.Parse("00000000-0000-0000-0000-0000000000c8"), 1, 0),
     };
 
     // "Touches nothing" holds only for ports this test replaces with a counting fake.
@@ -37,10 +47,14 @@ public sealed class ServiceRoleCheckTests
         typeof(IUnitOfWork),
         typeof(IInventorySyncTrigger),
         typeof(IActionGuard),
+        typeof(IProjectRepository),
+        typeof(IProjectEnvironmentRepository),
+        typeof(IProjectMemberRepository),
     ];
 
-    // Hold no data a role check protects: the signed-in user the authorizer itself reads, and the clock.
-    private static readonly HashSet<Type> AmbientConstructorParameters = [typeof(ICurrentUser), typeof(TimeProvider)];
+    // Hold no data a role check protects: the signed-in user the authorizer itself reads, the scope the role table gives
+    // that same user, and the clock.
+    private static readonly HashSet<Type> AmbientConstructorParameters = [typeof(ICurrentUser), typeof(IVisibleScopeResolver), typeof(TimeProvider)];
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -54,6 +68,7 @@ public sealed class ServiceRoleCheckTests
 
         Assert.Contains(typeof(InventoryQueries), services);
         Assert.Contains(typeof(InventoryScanRequests), services);
+        Assert.Contains(typeof(ProjectAdministration), services);
     }
 
     [TestMethod]
@@ -87,6 +102,7 @@ public sealed class ServiceRoleCheckTests
         Assert.AreEqual(DomainErrorKind.Forbidden, error.Kind);
         Assert.AreEqual(AuthErrorCodes.Forbidden, error.Code);
         Assert.AreEqual(0, inventory.Reads);
+        Assert.AreEqual(0, inventory.Projects.Reads);
         Assert.AreEqual(0, trigger.Touches);
         Assert.AreEqual(0, directory.Calls, "The guard checks the token's roles before asking Entra ID.");
         Assert.AreEqual(unitOfWorkTouchesBefore, unitOfWork.Touches, "Signing in saves the user; the refused call must save nothing.");

@@ -168,7 +168,7 @@ public sealed class UnconfiguredGroupRemovalTests
     private async Task<TResult> ReadAsync<TResult>(Func<InventoryQueries, Task<TResult>> read)
     {
         await using var scope = _services!.CreateAsyncScope();
-        scope.ServiceProvider.GetRequiredService<ScopeUser>().SignInAsViewer();
+        scope.ServiceProvider.GetRequiredService<ScopeUser>().SignInAsAdmin();
         return await read(scope.ServiceProvider.GetRequiredService<InventoryQueries>());
     }
 
@@ -186,7 +186,7 @@ public sealed class UnconfiguredGroupRemovalTests
         await operation(scope.ServiceProvider.GetRequiredService<TService>());
     }
 
-    // The removal is the job's, with no user; the reads that check it are a page's, so they run as a Viewer.
+    // The removal is the job's, with no user; the reads that check it are a page's, so they run as an Admin, who sees the whole inventory.
     private sealed class ScopeUser : ICurrentUser
     {
         private string[]? _roles;
@@ -197,7 +197,7 @@ public sealed class UnconfiguredGroupRemovalTests
 
         public IReadOnlyList<string> Roles => _roles ?? throw NoUser();
 
-        public void SignInAsViewer() => _roles = [AppRoles.Viewer];
+        public void SignInAsAdmin() => _roles = [AppRoles.Admin];
 
         private static InvalidOperationException NoUser() => new("The inventory sync must not need a signed-in user.");
     }

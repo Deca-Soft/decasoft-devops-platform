@@ -42,7 +42,7 @@ public sealed class InventoryRetentionTests
         services.AddApplication();
         services.AddSingleton<TimeProvider>(_time);
         services.AddPersistence($"{server};Database=DevopsAppTest_{Guid.NewGuid():N}");
-        services.AddScoped<ICurrentUser, Viewer>();
+        services.AddScoped<ICurrentUser, Admin>();
         services.AddSingleton<IInventorySyncTrigger>(_trigger);
         // These tests only read: the Entra check before a write is not reached.
         services.AddSingleton<IEntraDirectory>(new Decasoft.DevOpsPlatform.WebTests.EntitledEntraDirectory());
@@ -260,13 +260,13 @@ public sealed class InventoryRetentionTests
         return await operation(scope.ServiceProvider.GetRequiredService<TService>());
     }
 
-    private sealed class Viewer : ICurrentUser
+    private sealed class Admin : ICurrentUser
     {
         public int UserId => throw new InvalidOperationException("Inventory reads need no user id.");
 
         public Guid ObjectId => throw new InvalidOperationException("Inventory reads need no object id.");
 
-        public IReadOnlyList<string> Roles => [AppRoles.Viewer];
+        public IReadOnlyList<string> Roles => [AppRoles.Admin];
     }
 
     private sealed class Trigger : IInventorySyncTrigger

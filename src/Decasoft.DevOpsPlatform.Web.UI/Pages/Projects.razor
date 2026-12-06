@@ -1,0 +1,416 @@
+@page "/projects"
+@attribute [Authorize(Roles = AppRoles.Admin)]
+@using Decasoft.DevOpsPlatform.Application.Operations
+@using Decasoft.DevOpsPlatform.Application.Projects
+@using Decasoft.DevOpsPlatform.Application.Security
+@using Decasoft.DevOpsPlatform.Domain.Common
+@using Decasoft.DevOpsPlatform.Domain.Inventory
+@using Decasoft.DevOpsPlatform.Domain.Projects
+@using Decasoft.DevOpsPlatform.Web.UI.Projects
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.Extensions.Logging
+@inject IOperationRunner Runner
+@inject IDialogService Dialogs
+@inject ILogger<Projects> Logger
+
+<PageTitle>Projects · Decasoft Agentic DevOps Platform</PageTitle>
+
+<nav class="breadcrumb" aria-label="Breadcrumb">
+    <ol>
+        <li><a href="/">Home</a></li>
+        <li><FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" aria-hidden="true" /><span aria-current="page">Projects</span></li>
+    </ol>
+</nav>
+
+<header class="page-head">
+    <h1 data-testid="@TestIds.ProjectsTitle">Projects</h1>
+    <p class="sub">An environment maps one Azure resource group to a project. Members see their projects' groups, approvers see every mapped group, and Admins also see the unmapped ones.</p>
+</header>
+
+@if (blocked is not null)
+{
+    <AccessMessage Message="blocked" />
+}
+else
+{
+    <div class="command-bar">
+        <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Add())"
+                      OnClick="CreateAsync" data-testid="@TestIds.ProjectsNew">New project</FluentButton>
+        <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Subtle" IconStart="@(new Icons.Regular.Size20.ArrowSync())"
+                      OnClick="LoadAsync">Refresh</FluentButton>
+    </div>
+
+    <div class="messages">
+        @if (error is not null)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" role="alert" data-testid="@TestIds.ProjectsError">@error</FluentMessageBar>
+        }
+        @if (view.MoreThanListed)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false" data-testid="@TestIds.ProjectsCapped">Showing the first @Project.ListMaxCount projects and the first @ProjectEnvironment.ListMaxCount environments and members.</FluentMessageBar>
+        }
+        @if (view.MoreUnmappedThanListed)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false" data-testid="@TestIds.ProjectsUnmappedCapped">Showing the first @InventoryScan.LatestPerGroupMaxCount unmapped resource groups.</FluentMessageBar>
+        }
+    </div>
+
+    @if (loaded && view.Projects.Count == 0)
+    {
+        <div class="panel empty" role="status" data-testid="@TestIds.ProjectsEmpty">
+            <h2>No projects yet</h2>
+            <p>Create a project, then add its resource groups as environments and the people who work on it as members.</p>
+        </div>
+    }
+
+    @foreach (var project in view.Projects)
+    {
+        <section class="panel project" aria-label="@project.Name" data-testid="@TestIds.ProjectCard">
+            <div class="project-head">
+                <div class="project-title">
+                    <h2>@project.Name</h2>
+                    @if (project.KeyCaption is { } caption)
+                    {
+                        <span class="caption">@caption</span>
+                    }
+                </div>
+                @Actions($"project-{project.ProjectId}", project.Name, wideCount: 2,
+                    new RowAction("Rename", () => RenameAsync(project)),
+                    new RowAction("Delete project", () => DeleteAsync(project)),
+                    new RowAction("Add environment", () => AddEnvironmentAsync(project)),
+                    new RowAction("Add member", () => AddMemberAsync(project)))
+            </div>
+
+            <div class="section-head">
+                <h3>Environments</h3>
+                <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Subtle" IconStart="@(new Icons.Regular.Size16.Add())" Class="wide-only"
+                              OnClick="() => AddEnvironmentAsync(project)" aria-label="@($"Add an environment to {project.Name}")" data-testid="@TestIds.ProjectAddEnvironment">Add environment</FluentButton>
+            </div>
+            @if (project.Environments.Count == 0)
+            {
+                <p class="none">No environments yet: nobody sees this project's resources.</p>
+            }
+            <ul class="rows" aria-label="Environments of @project.Name">
+                @foreach (var environment in project.Environments)
+                {
+                    <li class="row" data-testid="@TestIds.ProjectEnvironment">
+                        <div class="row-text">
+                            <span class="row-name">@environment.Name</span>
+                            <span class="row-meta">@environment.ResourceGroup · subscription @environment.SubscriptionId</span>
+                        </div>
+                        @if (!environment.Inventoried)
+                        {
+                            <FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Informative" Content="Not inventoried"
+                                         title="The group isn't in Inventory:ResourceGroups, so the sync doesn't scan it." data-testid="@TestIds.ProjectNotInventoried" />
+                        }
+                        @Actions($"environment-{environment.EnvironmentId}", environment.Name, wideCount: 2,
+                            new RowAction("Edit", () => EditEnvironmentAsync(project, environment)),
+                            new RowAction("Remove", () => RemoveEnvironmentAsync(project, environment)))
+                    </li>
+                }
+            </ul>
+
+            <div class="section-head">
+                <h3>Members</h3>
+                <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Subtle" IconStart="@(new Icons.Regular.Size16.Add())" Class="wide-only"
+                              OnClick="() => AddMemberAsync(project)" aria-label="@($"Add a member to {project.Name}")" data-testid="@TestIds.ProjectAddMember">Add member</FluentButton>
+            </div>
+            @if (project.Members.Count == 0)
+            {
+                <p class="none">No members yet: only approvers and Admins see this project's resources.</p>
+            }
+            <ul class="rows" aria-label="Members of @project.Name">
+                @foreach (var member in project.Members)
+                {
+                    <li class="row" data-testid="@TestIds.ProjectMember">
+                        <div class="row-text">
+                            <span class="row-name mono">@member.ObjectId</span>
+                        </div>
+                        @Actions($"member-{member.ProjectMemberId}", member.ObjectId, wideCount: 1,
+                            new RowAction("Remove", () => RemoveMemberAsync(project, member)))
+                    </li>
+                }
+            </ul>
+        </section>
+    }
+
+    @if (view.UnmappedGroups.Count > 0)
+    {
+        <section class="panel" aria-label="Unmapped resource groups" data-testid="@TestIds.ProjectsUnmappedGroups">
+            <h2>Unmapped resource groups</h2>
+            <p class="none">Scanned, but in no project: only Admins see their resources. Add one as an environment to show it to that project's members and to approvers.</p>
+            <ul class="chips">
+                @foreach (var group in view.UnmappedGroups)
+                {
+                    <li>@group</li>
+                }
+            </ul>
+        </section>
+    }
+}
+
+@code {
+    private ProjectsViewModel view = ProjectsViewModel.Empty;
+    private bool loaded;
+    private string? error;
+    private UserMessage? blocked;
+
+    private sealed record RowAction(string Text, Func<Task> RunAsync);
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    // The first wideCount actions sit beside the row from 640 px up; under it every action is in the overflow menu: a native
+    // popover like the profile menu, anchored to its trigger and closed by the item chosen.
+    private RenderFragment Actions(string id, string subject, int wideCount, params RowAction[] actions) =>
+        @<div class="actions">
+            <div class="wide-only row-actions">
+                @foreach (var action in actions.Take(wideCount))
+                {
+                    <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Subtle" OnClick="action.RunAsync"
+                                  aria-label="@($"{action.Text} {subject}")">@action.Text</FluentButton>
+                }
+            </div>
+            <div class="phone-only">
+                <button type="button" class="overflow-trigger" popovertarget="@($"{id}-menu")" style="@($"anchor-name: --{id}-menu")"
+                        aria-label="@($"Actions for {subject}")" data-testid="@TestIds.ProjectActions">
+                    <FluentIcon Value="@(new Icons.Regular.Size20.MoreHorizontal())" aria-hidden="true" />
+                </button>
+                <div id="@($"{id}-menu")" class="overflow-panel" popover role="group" aria-label="@($"Actions for {subject}")" style="@($"position-anchor: --{id}-menu")">
+                    @foreach (var action in actions)
+                    {
+                        <button type="button" class="overflow-item" popovertarget="@($"{id}-menu")" popovertargetaction="hide" @onclick="action.RunAsync">@action.Text</button>
+                    }
+                </div>
+            </div>
+        </div>;
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            var overview = await Runner.RunAsync<ProjectAdministration, ProjectsOverviewDto>((s, ct) => s.ListAsync(ct), CancellationToken.None);
+            view = overview.ToViewModel();
+            loaded = true;
+        }
+        catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
+        {
+            ProjectsLog.Refused(Logger, exception.Code);
+            Block(message);
+        }
+#pragma warning disable CA1031 // An exception escaping a lifecycle method or handler would end the user's circuit.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            ProjectsLog.LoadFailed(Logger, exception.GetType().Name);
+            error = "The projects couldn't be loaded. Try again in a moment.";
+        }
+    }
+
+    private Task CreateAsync() => OpenAsync("Create project", new DialogForm
+    {
+        Title = "New project",
+        Fields =
+        [
+            new DialogField(ProjectField.Name, "Name", Project.NameMaxLength, ProjectsViewModelMapper.NameInvalid) { Placeholder = "Payments" },
+            new DialogField(ProjectField.Key, "Key", Project.KeyMaxLength, ProjectsViewModelMapper.KeyInvalid) { Placeholder = "payments" },
+        ],
+        SaveAsync = form =>
+        {
+            // New per save: a retry of this command is recognised as the same one; another save is another command.
+            var command = new CreateProjectCommand(Guid.NewGuid(), form.Value(ProjectField.Key), form.Value(ProjectField.Name));
+            return SaveAsync((s, ct) => s.CreateProjectAsync(command, ct), "A project with this key already exists.", ProjectField.Key);
+        },
+    });
+
+    private Task RenameAsync(ProjectViewModel project) => OpenAsync("Save name", new DialogForm
+    {
+        Title = $"Rename {project.Name}",
+        Caption = KeyCaption(project),
+        Fields = [new DialogField(ProjectField.Name, "Name", Project.NameMaxLength, ProjectsViewModelMapper.NameInvalid) { Value = project.Name }],
+        SaveAsync = form =>
+        {
+            var command = new RenameProjectCommand(Guid.NewGuid(), project.ProjectId, project.Version, form.Value(ProjectField.Name));
+            return SaveAsync((s, ct) => s.RenameProjectAsync(command, ct), "The change couldn't be saved.", duplicateField: null);
+        },
+    });
+
+    private Task DeleteAsync(ProjectViewModel project)
+    {
+        if (project.Environments.Count > 0 || project.Members.Count > 0)
+        {
+            return OpenAsync(primary: null, new DialogForm
+            {
+                Title = $"Delete {project.Name}",
+                Caption = KeyCaption(project),
+                Message = $"{Named(project)} still has {Count(project.Environments.Count, "environment")} and {Count(project.Members.Count, "member")}. Remove them before you delete the project.",
+                SaveAsync = _ => Task.FromResult(DialogOutcome.Closed),
+            });
+        }
+
+        return OpenAsync("Delete project", new DialogForm
+        {
+            Title = $"Delete {project.Name}",
+            Caption = KeyCaption(project),
+            Message = $"The project {Named(project)} goes away. Its history stays in the audit log.",
+            SaveAsync = _ =>
+            {
+                var command = new DeleteProjectCommand(Guid.NewGuid(), project.ProjectId, project.Version);
+                return SaveAsync((s, ct) => s.DeleteProjectAsync(command, ct), "The change couldn't be saved.", duplicateField: null);
+            },
+        });
+    }
+
+    private Task AddEnvironmentAsync(ProjectViewModel project) => OpenAsync("Add environment", new DialogForm
+    {
+        Title = $"Add an environment to {project.Name}",
+        Caption = KeyCaption(project),
+        Fields = EnvironmentFields(name: null, subscriptionId: null, resourceGroup: null),
+        SaveAsync = form =>
+        {
+            var command = new AddEnvironmentCommand(
+                Guid.NewGuid(), project.ProjectId, project.Version, form.Value(ProjectField.Name),
+                ProjectsViewModelMapper.ParseGuid(form.Value(ProjectField.Subscription)), form.Value(ProjectField.ResourceGroup));
+            return SaveAsync((s, ct) => s.AddEnvironmentAsync(command, ct), "That resource group already belongs to an environment.", ProjectField.ResourceGroup);
+        },
+    });
+
+    private Task EditEnvironmentAsync(ProjectViewModel project, EnvironmentViewModel environment) => OpenAsync("Save environment", new DialogForm
+    {
+        Title = $"Edit {environment.Name} of {project.Name}",
+        Caption = KeyCaption(project),
+        Fields = EnvironmentFields(environment.Name, environment.SubscriptionId, environment.ResourceGroup),
+        SaveAsync = form =>
+        {
+            var command = new ChangeEnvironmentCommand(
+                Guid.NewGuid(), environment.EnvironmentId, environment.Version, form.Value(ProjectField.Name),
+                ProjectsViewModelMapper.ParseGuid(form.Value(ProjectField.Subscription)), form.Value(ProjectField.ResourceGroup));
+            return SaveAsync((s, ct) => s.ChangeEnvironmentAsync(command, ct), "That resource group already belongs to an environment.", ProjectField.ResourceGroup);
+        },
+    });
+
+    private Task RemoveEnvironmentAsync(ProjectViewModel project, EnvironmentViewModel environment) => OpenAsync("Remove environment", new DialogForm
+    {
+        Title = $"Remove {environment.Name} from {project.Name}",
+        Caption = KeyCaption(project),
+        Message = $"The environment {environment.Name} goes away. Members of {Named(project)} and approvers stop seeing the resources of {environment.ResourceGroup}; Admins see them as unmapped.",
+        SaveAsync = _ =>
+        {
+            var command = new RemoveEnvironmentCommand(Guid.NewGuid(), environment.EnvironmentId, environment.Version);
+            return SaveAsync((s, ct) => s.RemoveEnvironmentAsync(command, ct), "The change couldn't be saved.", duplicateField: null);
+        },
+    });
+
+    private Task AddMemberAsync(ProjectViewModel project) => OpenAsync("Add member", new DialogForm
+    {
+        Title = $"Add a member to {project.Name}",
+        Caption = KeyCaption(project),
+        Fields =
+        [
+            new DialogField(ProjectField.ObjectId, "Microsoft Entra object ID", 36, ProjectsViewModelMapper.MemberInvalid)
+            {
+                Placeholder = "00000000-0000-0000-0000-000000000000",
+                IsGuid = true,
+            },
+        ],
+        SaveAsync = form =>
+        {
+            var command = new AddMemberCommand(Guid.NewGuid(), project.ProjectId, project.Version, ProjectsViewModelMapper.ParseGuid(form.Value(ProjectField.ObjectId)));
+            return SaveAsync((s, ct) => s.AddMemberAsync(command, ct), "That person is already a member of this project.", ProjectField.ObjectId);
+        },
+    });
+
+    private Task RemoveMemberAsync(ProjectViewModel project, MemberViewModel member) => OpenAsync("Remove member", new DialogForm
+    {
+        Title = $"Remove a member from {project.Name}",
+        Caption = KeyCaption(project),
+        Message = $"{member.ObjectId} stops being a member of {Named(project)} and stops seeing its resources.",
+        SaveAsync = _ =>
+        {
+            var command = new RemoveMemberCommand(Guid.NewGuid(), member.ProjectMemberId, member.Version);
+            return SaveAsync((s, ct) => s.RemoveMemberAsync(command, ct), "The change couldn't be saved.", duplicateField: null);
+        },
+    });
+
+    private static DialogField[] EnvironmentFields(string? name, string? subscriptionId, string? resourceGroup) =>
+    [
+        new(ProjectField.Name, "Environment name", ProjectEnvironment.NameMaxLength, ProjectsViewModelMapper.EnvironmentNameInvalid) { Placeholder = "Production", Value = name },
+        new(ProjectField.Subscription, "Subscription ID", 36, ProjectsViewModelMapper.SubscriptionInvalid)
+        {
+            Placeholder = "00000000-0000-0000-0000-000000000000",
+            IsGuid = true,
+            Value = subscriptionId,
+        },
+        new(ProjectField.ResourceGroup, "Resource group", ProjectEnvironment.ResourceGroupMaxLength, ProjectsViewModelMapper.ResourceGroupInvalid)
+        {
+            Placeholder = "rg-payments-prod",
+            Value = resourceGroup,
+        },
+    ];
+
+    private static string Count(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
+
+    // Every dialog that names a project shows its key: two names can still look alike, two keys (ASCII slugs) cannot.
+    private static string Named(ProjectViewModel project) => $"{project.Name} (key {project.Key})";
+
+    private static string KeyCaption(ProjectViewModel project) => $"Project key: {project.Key}";
+
+    /// <param name="primary">The verb of the primary button; null leaves only Close.</param>
+    private Task OpenAsync(string? primary, DialogForm form) =>
+        Dialogs.ShowDialogAsync<ProjectsDialog>(options =>
+        {
+            options.Modal = true;
+            options.Parameters.Add(nameof(ProjectsDialog.Form), form);
+            options.Footer.PrimaryAction.Label = primary;
+            options.Footer.PrimaryAction.Visible = primary is not null;
+            options.Footer.SecondaryAction.Label = primary is null ? "Close" : "Cancel";
+        });
+
+    private async Task<DialogOutcome> SaveAsync(Func<ProjectAdministration, CancellationToken, Task> change, string duplicate, string? duplicateField)
+    {
+        try
+        {
+            await Runner.RunAsync<ProjectAdministration>(change, CancellationToken.None);
+            error = null;
+            await LoadAsync();
+            return DialogOutcome.Closed;
+        }
+        catch (DomainException exception) when (ProjectsViewModelMapper.Describe(exception, duplicate) is { } message)
+        {
+            ProjectsLog.Refused(Logger, exception.Code);
+            var field = exception.Code == PersistenceErrorCodes.DuplicateKey ? duplicateField : ProjectsViewModelMapper.FieldOf(exception.Code);
+            if (field is not null)
+            {
+                return DialogOutcome.Refused(field, message);
+            }
+
+            error = message;
+            await LoadAsync();
+            return DialogOutcome.Closed;
+        }
+        catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
+        {
+            ProjectsLog.Refused(Logger, exception.Code);
+            Block(message);
+            return DialogOutcome.Closed;
+        }
+#pragma warning disable CA1031 // An exception escaping an event handler would end the user's circuit.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            ProjectsLog.ChangeFailed(Logger, exception.GetType().Name);
+            return DialogOutcome.Refused(field: null, "The change couldn't be saved. Try again in a moment.");
+        }
+        finally
+        {
+            StateHasChanged();
+        }
+    }
+
+    // Nothing read before the refusal stays on screen.
+    private void Block(UserMessage message)
+    {
+        blocked = message;
+        view = ProjectsViewModel.Empty;
+        error = null;
+    }
+}

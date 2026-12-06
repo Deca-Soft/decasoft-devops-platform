@@ -321,7 +321,7 @@ public sealed class LatestScanReadsTests
         var latest = await ReadAsync(q => q.GetLatestScanAsync(TestContext.CancellationToken));
         var failed = await ReadAsync(q => q.ListLatestFailedScanPerGroupAsync(TestContext.CancellationToken));
         await using var scope = _services!.CreateAsyncScope();
-        scope.ServiceProvider.GetRequiredService<ScopeUser>().SignInAsViewer();
+        scope.ServiceProvider.GetRequiredService<ScopeUser>().SignInAsAdmin();
         var unscanned = await scope.ServiceProvider.GetRequiredService<InventoryScanRequests>().ListUnscannedGroupsAsync(TestContext.CancellationToken);
         return InventoryViewModelMapper.DescribeOtherFailedGroups(latest, failed, unscanned, isConfigured: true);
     }
@@ -361,7 +361,7 @@ public sealed class LatestScanReadsTests
     private async Task<TResult> ReadAsync<TResult>(Func<InventoryQueries, Task<TResult>> read)
     {
         await using var scope = _services!.CreateAsyncScope();
-        scope.ServiceProvider.GetRequiredService<ScopeUser>().SignInAsViewer();
+        scope.ServiceProvider.GetRequiredService<ScopeUser>().SignInAsAdmin();
         return await read(scope.ServiceProvider.GetRequiredService<InventoryQueries>());
     }
 
@@ -372,7 +372,7 @@ public sealed class LatestScanReadsTests
         return await operation(scope.ServiceProvider.GetRequiredService<TService>());
     }
 
-    // The removal is the job's, with no user; the reads are a page's, so they run as a Viewer.
+    // The removal is the job's, with no user; the reads are a page's, so they run as an Admin, who sees the whole inventory.
     private sealed class ScopeUser : ICurrentUser
     {
         private string[]? _roles;
@@ -383,7 +383,7 @@ public sealed class LatestScanReadsTests
 
         public IReadOnlyList<string> Roles => _roles ?? throw NoUser();
 
-        public void SignInAsViewer() => _roles = [AppRoles.Viewer];
+        public void SignInAsAdmin() => _roles = [AppRoles.Admin];
 
         private static InvalidOperationException NoUser() => new("The inventory sync must not need a signed-in user.");
     }

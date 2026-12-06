@@ -33,6 +33,12 @@ public sealed class LayoutTests : BrowserTest
     [DataRow(Screen.AccessDenied, PhoneWidth)]
     [DataRow(Screen.SignedOut, DesktopWidth)]
     [DataRow(Screen.SignedOut, PhoneWidth)]
+    [DataRow(Screen.InventoryScopeAdmin, DesktopWidth)]
+    [DataRow(Screen.InventoryScopeAdmin, PhoneWidth)]
+    [DataRow(Screen.InventoryEmpty, DesktopWidth)]
+    [DataRow(Screen.InventoryEmpty, PhoneWidth)]
+    [DataRow(Screen.Projects, DesktopWidth)]
+    [DataRow(Screen.Projects, PhoneWidth)]
     public async Task EachScreenFitsItsWidthWithItsKeyElementsVisibleAndApart(Screen screen, int width)
     {
         var page = await OpenScreenAsync(screen, width);

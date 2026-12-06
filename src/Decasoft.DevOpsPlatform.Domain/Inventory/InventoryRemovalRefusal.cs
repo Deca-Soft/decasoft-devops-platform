@@ -70,6 +70,9 @@ public sealed class InventoryRemovalRefusal
     /// <summary>Null for <see cref="InventoryRemovalGuard.UnconfiguredGroups"/>.</summary>
     public string? ResourceGroup { get; private set; }
 
+    /// <summary><see cref="ResourceGroupNames.KeyOf"/> of <see cref="ResourceGroup"/>: the target is found by this.</summary>
+    public string? ResourceGroupKey { get; private set; }
+
     /// <summary>The rows the guard counted when it refused: the group's, or the whole inventory's. For display only.</summary>
     public int Total { get; private set; }
 
@@ -142,6 +145,7 @@ public sealed class InventoryRemovalRefusal
             Guard = guard,
             SubscriptionId = subscriptionId,
             ResourceGroup = resourceGroup,
+            ResourceGroupKey = resourceGroup is null ? null : ResourceGroupNames.KeyOf(resourceGroup),
         };
     }
 
@@ -152,6 +156,8 @@ public sealed class InventoryRemovalRefusal
     public void Refuse(
         InventoryRemovalRefusalReason reason, int total, int removing, byte[]? removalHash, string? removedGroups, int? inventoryRunId, DateTimeOffset refusedAtUtc)
     {
+        // Rewritten on every refusal, so a row whose key an earlier rule computed heals.
+        ResourceGroupKey = ResourceGroup is null ? null : ResourceGroupNames.KeyOf(ResourceGroup);
         var sameRemoval = removalHash is not null
             ? RemovalHash is not null && removalHash.AsSpan().SequenceEqual(RemovalHash)
             : RemovalHash is null && Total == total && Removing == removing;
@@ -296,9 +302,9 @@ public sealed class InventoryRemovalRefusal
         return hash.GetHashAndReset();
     }
 
-    /// <summary>The groups the unconfigured removal would delete with their row counts, in any order; names ignore case, as in Azure.</summary>
+    /// <summary>The groups the unconfigured removal would delete with their row counts, in any order; names compared by <see cref="ResourceGroupNames"/> (ASCII case only).</summary>
     public static byte[] HashGroups(IEnumerable<InventoryGroupCount> groups) =>
-        SHA256.HashData(Encoding.UTF8.GetBytes(Normalized(groups, g => g.ResourceGroup.ToUpperInvariant())));
+        SHA256.HashData(Encoding.UTF8.GetBytes(Normalized(groups, g => ResourceGroupNames.KeyOf(g.ResourceGroup))));
 
     public static string DescribeGroups(IEnumerable<InventoryGroupCount> groups) => Normalized(groups, g => g.ResourceGroup);
 

@@ -44,6 +44,9 @@ public sealed class InventoryScan
 
     public string ResourceGroup { get; private set; } = string.Empty;
 
+    /// <summary><see cref="ResourceGroupNames.KeyOf"/> of <see cref="ResourceGroup"/>: every match by group compares this.</summary>
+    public string ResourceGroupKey { get; private set; } = string.Empty;
+
     public InventoryScanKind Kind { get; private set; }
 
     public InventoryScanStatus Status { get; private set; }
@@ -94,6 +97,7 @@ public sealed class InventoryScan
         {
             SubscriptionId = subscriptionId,
             ResourceGroup = resourceGroup,
+            ResourceGroupKey = ResourceGroupNames.KeyOf(resourceGroup),
             Kind = InventoryScanKind.Scan,
             Status = InventoryScanStatus.Running,
             StartedAtUtc = startedAtUtc.ToUniversalTime(),
@@ -137,6 +141,7 @@ public sealed class InventoryScan
     public void Complete(int itemsSeen, int itemsRemoved, DateTimeOffset finishedAtUtc)
     {
         EnsureRunning();
+        ResourceGroupKey = ResourceGroupNames.KeyOf(ResourceGroup);
         ItemsSeen = Math.Max(itemsSeen, 0);
         ItemsRemoved = Math.Max(itemsRemoved, 0);
         Status = InventoryScanStatus.Completed;
@@ -148,6 +153,7 @@ public sealed class InventoryScan
         ArgumentException.ThrowIfNullOrWhiteSpace(failureCode);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(failureCode.Length, FailureCodeMaxLength, nameof(failureCode));
         EnsureRunning();
+        ResourceGroupKey = ResourceGroupNames.KeyOf(ResourceGroup);
         ItemsSeen = Math.Max(itemsSeen, 0);
         FailureCode = failureCode;
         Status = InventoryScanStatus.Failed;

@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Infrastructure.Persistence.Projects;
 using Microsoft.EntityFrameworkCore;
 
 namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Inventory;
@@ -9,6 +10,7 @@ internal sealed class InventoryItemRepository(PlatformDbContext db) : IInventory
 {
     public async Task<IReadOnlyList<TResult>> ListPageAsync<TResult>(
         InventoryItemFilter filter,
+        InventoryScope scope,
         PageRequest<InventoryItemSort> page,
         Expression<Func<InventoryItem, TResult>> selector,
         CancellationToken cancellationToken)
@@ -16,7 +18,7 @@ internal sealed class InventoryItemRepository(PlatformDbContext db) : IInventory
         ArgumentNullException.ThrowIfNull(page);
         ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
 
-        return await Order(Filter(filter), page.Sort, page.Descending)
+        return await Order(Filter(filter).Visible(db, scope), page.Sort, page.Descending)
             .Skip(page.EffectiveStartIndex)
             .Take(page.EffectiveCount)
             .Select(selector)
@@ -24,8 +26,8 @@ internal sealed class InventoryItemRepository(PlatformDbContext db) : IInventory
             .ConfigureAwait(false);
     }
 
-    public Task<int> CountAsync(InventoryItemFilter filter, CancellationToken cancellationToken) =>
-        Filter(filter).CountAsync(cancellationToken);
+    public Task<int> CountAsync(InventoryItemFilter filter, InventoryScope scope, CancellationToken cancellationToken) =>
+        Filter(filter).Visible(db, scope).CountAsync(cancellationToken);
 
     public async Task<IReadOnlyList<InventoryItem>> GetForUpdateByHashesAsync(IReadOnlyCollection<byte[]> resourceIdHashes, CancellationToken cancellationToken)
     {
@@ -48,7 +50,7 @@ internal sealed class InventoryItemRepository(PlatformDbContext db) : IInventory
     {
         // One query: GROUP BY a constant gives both counts in a single row (none when the group has no rows).
         var counts = await db.Set<InventoryItem>()
-            .Where(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup)
+            .Where(i => i.SubscriptionId == subscriptionId && i.ResourceGroupKey == ResourceGroupNames.KeyOf(resourceGroup))
             .GroupBy(_ => 1)
             .Select(g => new { Total = g.Count(), NotSeen = g.Count(i => i.LastScanId < scanId) })
             .SingleOrDefaultAsync(cancellationToken)
@@ -58,13 +60,13 @@ internal sealed class InventoryItemRepository(PlatformDbContext db) : IInventory
 
     public Task<bool> AnySeenByScanOrLaterAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken) =>
         db.Set<InventoryItem>()
-            .AnyAsync(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup && i.LastScanId >= scanId, cancellationToken);
+            .AnyAsync(i => i.SubscriptionId == subscriptionId && i.ResourceGroupKey == ResourceGroupNames.KeyOf(resourceGroup) && i.LastScanId >= scanId, cancellationToken);
 
     public async Task<IReadOnlyList<byte[]>> ListNotSeenHashesAsync(Guid subscriptionId, string resourceGroup, int scanId, int maxCount, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCount);
         return await db.Set<InventoryItem>()
-            .Where(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup && i.LastScanId < scanId)
+            .Where(i => i.SubscriptionId == subscriptionId && i.ResourceGroupKey == ResourceGroupNames.KeyOf(resourceGroup) && i.LastScanId < scanId)
             .OrderBy(i => i.ResourceIdHash)
             .Take(maxCount)
             .Select(i => i.ResourceIdHash)
@@ -74,24 +76,25 @@ internal sealed class InventoryItemRepository(PlatformDbContext db) : IInventory
 
     public Task<int> DeleteNotSeenAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken) =>
         db.Set<InventoryItem>()
-            .Where(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup && i.LastScanId < scanId)
+            .Where(i => i.SubscriptionId == subscriptionId && i.ResourceGroupKey == ResourceGroupNames.KeyOf(resourceGroup) && i.LastScanId < scanId)
             .ExecuteDeleteAsync(cancellationToken);
 
     public async Task<IReadOnlyList<InventoryGroupCount>> CountPerGroupAsync(CancellationToken cancellationToken)
     {
         var counts = await db.Set<InventoryItem>()
-            .GroupBy(i => new { i.SubscriptionId, i.ResourceGroup })
-            .Select(g => new { g.Key.SubscriptionId, g.Key.ResourceGroup, Rows = g.Count() })
-            .OrderBy(g => g.ResourceGroup).ThenBy(g => g.SubscriptionId)
+            .GroupBy(i => new { i.SubscriptionId, i.ResourceGroupKey })
+            .Select(g => new { g.Key.SubscriptionId, g.Key.ResourceGroupKey, ResourceGroup = g.Min(i => i.ResourceGroup)!, Rows = g.Count() })
+            .OrderBy(g => g.ResourceGroup).ThenBy(g => g.SubscriptionId).ThenBy(g => g.ResourceGroupKey)
             .Take(InventoryItem.GroupsMaxCount)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
         return [.. counts.Select(g => new InventoryGroupCount(g.SubscriptionId, g.ResourceGroup, g.Rows))];
     }
 
-    public async Task<IReadOnlyList<string>> ListTypesAsync(CancellationToken cancellationToken) =>
+    public async Task<IReadOnlyList<string>> ListTypesAsync(InventoryScope scope, CancellationToken cancellationToken) =>
         await db.Set<InventoryItem>()
             .AsNoTracking()
+            .Visible(db, scope)
             .Select(i => i.Type)
             .Distinct()
             .OrderBy(type => type)
@@ -101,7 +104,7 @@ internal sealed class InventoryItemRepository(PlatformDbContext db) : IInventory
 
     public Task<int> DeleteGroupAsync(Guid subscriptionId, string resourceGroup, CancellationToken cancellationToken) =>
         db.Set<InventoryItem>()
-            .Where(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup)
+            .Where(i => i.SubscriptionId == subscriptionId && i.ResourceGroupKey == ResourceGroupNames.KeyOf(resourceGroup))
             .ExecuteDeleteAsync(cancellationToken);
 
     private IQueryable<InventoryItem> Filter(InventoryItemFilter filter)
@@ -111,7 +114,7 @@ internal sealed class InventoryItemRepository(PlatformDbContext db) : IInventory
         var query = db.Set<InventoryItem>().AsQueryable();
         if (filter.ResourceGroup is { } resourceGroup)
         {
-            query = query.Where(i => i.ResourceGroup == resourceGroup);
+            query = query.Where(i => i.ResourceGroupKey == ResourceGroupNames.KeyOf(resourceGroup));
         }
 
         if (filter.Type is { } type)
@@ -152,20 +155,21 @@ internal sealed class InventoryScanRepository(PlatformDbContext db) : IInventory
 
     public Task<bool> AnyNewerInGroupAsync(Guid subscriptionId, string resourceGroup, int inventoryScanId, CancellationToken cancellationToken) =>
         db.Set<InventoryScan>()
-            .AnyAsync(s => s.SubscriptionId == subscriptionId && s.ResourceGroup == resourceGroup && s.Id > inventoryScanId, cancellationToken);
+            .AnyAsync(s => s.SubscriptionId == subscriptionId && s.ResourceGroupKey == ResourceGroupNames.KeyOf(resourceGroup) && s.Id > inventoryScanId, cancellationToken);
 
-    public Task<TResult?> GetLatestAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
+    public Task<TResult?> GetLatestAsync<TResult>(InventoryScope scope, Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
     {
         ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
         return db.Set<InventoryScan>()
             .Where(s => s.Kind == InventoryScanKind.Scan)
+            .Visible(db, scope)
             .OrderByDescending(s => s.StartedAtUtc).ThenByDescending(s => s.Id)
             .Select(selector)
             .FirstOrDefaultAsync(cancellationToken);
     }
 
-    public Task<IReadOnlyList<TResult>> ListLatestFailedPerGroupAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken) =>
-        ListInGroupOrderAsync(LatestPerGroup().Where(s => s.Status == InventoryScanStatus.Failed), selector, cancellationToken);
+    public Task<IReadOnlyList<TResult>> ListLatestFailedPerGroupAsync<TResult>(InventoryScope scope, Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken) =>
+        ListInGroupOrderAsync(LatestPerGroup().Where(s => s.Status == InventoryScanStatus.Failed).Visible(db, scope), selector, cancellationToken);
 
     public async Task<IReadOnlyList<TResult>> ListLatestNotCompletedPerGroupAsync<TResult>(int afterInventoryScanId, Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
     {
@@ -198,15 +202,15 @@ internal sealed class InventoryScanRepository(PlatformDbContext db) : IInventory
         ArgumentOutOfRangeException.ThrowIfGreaterThan(groups.Count, InventoryScan.LatestPerGroupMaxCount, nameof(groups));
         ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
 
-        // One TOP(1) seek per exact (subscription, group) pair, joined by UNION ALL: grouping the pairs' whole history
+        // One TOP(1) seek per (subscription, group key) pair, joined by UNION ALL: grouping the pairs' whole history
         // instead read every record of every group and spilled to tempdb (measured on 146,000 scans).
         var scans = db.Set<InventoryScan>();
         IQueryable<InventoryScan>? newest = null;
         foreach (var group in groups)
         {
             var subscriptionId = group.SubscriptionId;
-            var resourceGroup = group.ResourceGroup;
-            var one = scans.Where(s => s.SubscriptionId == subscriptionId && s.ResourceGroup == resourceGroup).OrderByDescending(s => s.Id).Take(1);
+            var key = ResourceGroupNames.KeyOf(group.ResourceGroup);
+            var one = scans.Where(s => s.SubscriptionId == subscriptionId && s.ResourceGroupKey == key).OrderByDescending(s => s.Id).Take(1);
             newest = newest is null ? one : newest.Concat(one);
         }
 
@@ -233,9 +237,9 @@ internal sealed class InventoryScanRepository(PlatformDbContext db) : IInventory
             ? scans.Where(s => s.InventoryRunId == null || s.InventoryRunId < runId)
             : scans.Where(s => s.InventoryRunId == null);
         var expired = outsideKeptRuns.Where(s => s.StartedAtUtc < startedBeforeUtc
-            && scans.Any(newer => newer.SubscriptionId == s.SubscriptionId && newer.ResourceGroup == s.ResourceGroup && newer.Id > s.Id)
+            && scans.Any(newer => newer.SubscriptionId == s.SubscriptionId && newer.ResourceGroupKey == s.ResourceGroupKey && newer.Id > s.Id)
             // A row's last scan is always a scan of the row's own group; matching the group too makes the check a seek.
-            && !items.Any(i => i.SubscriptionId == s.SubscriptionId && i.ResourceGroup == s.ResourceGroup && i.LastScanId == s.Id)
+            && !items.Any(i => i.SubscriptionId == s.SubscriptionId && i.ResourceGroupKey == s.ResourceGroupKey && i.LastScanId == s.Id)
             && s.Id != scans.Where(r => r.Kind == InventoryScanKind.Removal && r.ItemsRemoved > 0).OrderByDescending(r => r.Id).Select(r => r.Id).FirstOrDefault()
             && s.Id != scans.Where(l => l.Kind == InventoryScanKind.Scan).OrderByDescending(l => l.StartedAtUtc).ThenByDescending(l => l.Id).Select(l => l.Id).FirstOrDefault());
         // Bounded by the batch's highest id: a retried delete re-checks the same rows instead of taking the next batch.
@@ -261,7 +265,7 @@ internal sealed class InventoryScanRepository(PlatformDbContext db) : IInventory
     private IQueryable<InventoryScan> LatestPerGroup()
     {
         var scans = db.Set<InventoryScan>();
-        return scans.Where(s => !scans.Any(newer => newer.SubscriptionId == s.SubscriptionId && newer.ResourceGroup == s.ResourceGroup && newer.Id > s.Id));
+        return scans.Where(s => !scans.Any(newer => newer.SubscriptionId == s.SubscriptionId && newer.ResourceGroupKey == s.ResourceGroupKey && newer.Id > s.Id));
     }
 }
 
