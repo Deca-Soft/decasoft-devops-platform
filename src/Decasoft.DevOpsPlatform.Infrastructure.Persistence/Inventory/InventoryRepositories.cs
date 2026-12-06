@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Infrastructure.Persistence.Projects;
 using Microsoft.EntityFrameworkCore;
 
 namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Inventory;
@@ -9,6 +10,7 @@ internal sealed class InventoryItemRepository(PlatformDbContext db) : IInventory
 {
     public async Task<IReadOnlyList<TResult>> ListPageAsync<TResult>(
         InventoryItemFilter filter,
+        InventoryScope scope,
         PageRequest<InventoryItemSort> page,
         Expression<Func<InventoryItem, TResult>> selector,
         CancellationToken cancellationToken)
@@ -16,7 +18,7 @@ internal sealed class InventoryItemRepository(PlatformDbContext db) : IInventory
         ArgumentNullException.ThrowIfNull(page);
         ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
 
-        return await Order(Filter(filter), page.Sort, page.Descending)
+        return await Order(Filter(filter).Visible(db, scope), page.Sort, page.Descending)
             .Skip(page.EffectiveStartIndex)
             .Take(page.EffectiveCount)
             .Select(selector)
@@ -24,8 +26,8 @@ internal sealed class InventoryItemRepository(PlatformDbContext db) : IInventory
             .ConfigureAwait(false);
     }
 
-    public Task<int> CountAsync(InventoryItemFilter filter, CancellationToken cancellationToken) =>
-        Filter(filter).CountAsync(cancellationToken);
+    public Task<int> CountAsync(InventoryItemFilter filter, InventoryScope scope, CancellationToken cancellationToken) =>
+        Filter(filter).Visible(db, scope).CountAsync(cancellationToken);
 
     public async Task<IReadOnlyList<InventoryItem>> GetForUpdateByHashesAsync(IReadOnlyCollection<byte[]> resourceIdHashes, CancellationToken cancellationToken)
     {
@@ -89,9 +91,10 @@ internal sealed class InventoryItemRepository(PlatformDbContext db) : IInventory
         return [.. counts.Select(g => new InventoryGroupCount(g.SubscriptionId, g.ResourceGroup, g.Rows))];
     }
 
-    public async Task<IReadOnlyList<string>> ListTypesAsync(CancellationToken cancellationToken) =>
+    public async Task<IReadOnlyList<string>> ListTypesAsync(InventoryScope scope, CancellationToken cancellationToken) =>
         await db.Set<InventoryItem>()
             .AsNoTracking()
+            .Visible(db, scope)
             .Select(i => i.Type)
             .Distinct()
             .OrderBy(type => type)
@@ -154,18 +157,19 @@ internal sealed class InventoryScanRepository(PlatformDbContext db) : IInventory
         db.Set<InventoryScan>()
             .AnyAsync(s => s.SubscriptionId == subscriptionId && s.ResourceGroup == resourceGroup && s.Id > inventoryScanId, cancellationToken);
 
-    public Task<TResult?> GetLatestAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
+    public Task<TResult?> GetLatestAsync<TResult>(InventoryScope scope, Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
     {
         ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
         return db.Set<InventoryScan>()
             .Where(s => s.Kind == InventoryScanKind.Scan)
+            .Visible(db, scope)
             .OrderByDescending(s => s.StartedAtUtc).ThenByDescending(s => s.Id)
             .Select(selector)
             .FirstOrDefaultAsync(cancellationToken);
     }
 
-    public Task<IReadOnlyList<TResult>> ListLatestFailedPerGroupAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken) =>
-        ListInGroupOrderAsync(LatestPerGroup().Where(s => s.Status == InventoryScanStatus.Failed), selector, cancellationToken);
+    public Task<IReadOnlyList<TResult>> ListLatestFailedPerGroupAsync<TResult>(InventoryScope scope, Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken) =>
+        ListInGroupOrderAsync(LatestPerGroup().Where(s => s.Status == InventoryScanStatus.Failed).Visible(db, scope), selector, cancellationToken);
 
     public async Task<IReadOnlyList<TResult>> ListLatestNotCompletedPerGroupAsync<TResult>(int afterInventoryScanId, Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
     {

@@ -1,0 +1,17 @@
+.dialog-content {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacingVerticalXS);
+}
+
+.dialog-message {
+    margin: 0;
+    font-size: var(--fontSizeBase300);
+    line-height: var(--lineHeightBase300);
+    color: var(--colorNeutralForeground1);
+    overflow-wrap: anywhere;
+}
+
+.dialog-content ::deep fluent-text-input {
+    width: 100%;
+}

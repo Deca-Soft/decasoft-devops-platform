@@ -14,6 +14,7 @@ public static class DependencyInjection
 
         services.AddScoped<Security.IAuthorizer, Security.RoleAuthorizer>();
         services.AddScoped<Security.IActionGuard, Security.EntraActionGuard>();
+        services.AddScoped<Security.IVisibleScopeResolver, Security.VisibleScopeResolver>();
 
         services.AddScoped<Azure.Inventory.InventoryScanner>();
         services.AddScoped<Azure.Changes.ChangeFeedIngestion>();
@@ -25,6 +26,8 @@ public static class DependencyInjection
         services.AddScoped<Inventory.InventoryRuns>();
         services.AddScoped<Inventory.InventoryRetention>();
         services.AddScoped<Jobs.JobLeases>();
+
+        services.AddScoped<Projects.ProjectAdministration>();
 
         services.AddScoped<Users.UserRegistration>();
         services.AddScoped<Users.UserSessions>();

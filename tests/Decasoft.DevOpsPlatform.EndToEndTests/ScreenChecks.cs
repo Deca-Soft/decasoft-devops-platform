@@ -46,12 +46,16 @@ internal static class ScreenChecks
     {
         Screen.InventoryAdmin => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.InventoryTitle, TestIds.InventoryScanNow, InventoryList(width)],
         Screen.InventoryViewer => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.InventoryTitle, InventoryList(width)],
+        Screen.InventoryScopeAdmin => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.InventoryTitle, TestIds.InventoryScanNow, InventoryList(width)],
+        Screen.InventoryScopeApprover or Screen.InventoryScopeRequester => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.InventoryTitle, InventoryList(width)],
+        Screen.InventoryEmpty => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.InventoryTitle, TestIds.InventoryEmpty],
+        Screen.Projects => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.ProjectsTitle, TestIds.ProjectsNew, TestIds.ProjectCard],
         Screen.AccessDenied => [TestIds.LayoutUserName, TestIds.SignOut, TestIds.AccessDeniedTitle],
         Screen.SignedOut => [TestIds.SignedOutTitle],
         _ => throw new ArgumentOutOfRangeException(nameof(screen), screen, null),
     };
 
-    public static bool HasProfileMenu(Screen screen) => screen is Screen.InventoryAdmin or Screen.InventoryViewer;
+    public static bool HasProfileMenu(Screen screen) => screen is not (Screen.AccessDenied or Screen.SignedOut);
 
     private static string InventoryList(int width) => width < BrowserTest.ShellBreakpoint ? TestIds.InventoryCards : TestIds.InventoryGrid;
 

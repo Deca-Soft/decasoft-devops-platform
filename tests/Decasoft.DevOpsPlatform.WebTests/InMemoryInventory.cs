@@ -25,12 +25,19 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
     /// <summary>Every page the grid asked for, in order, with its filter: what the UI sent to the server.</summary>
     public IReadOnlyList<(InventoryItemFilter Filter, PageRequest<InventoryItemSort> Page)> PageRequests => [.. _pageRequests];
 
-    public InMemoryInventory WithResource(string name, string type = "Microsoft.Web/sites")
+    public static readonly Guid Subscription = Guid.Parse("00000000-0000-0000-0000-0000000000a1");
+
+    public const string DefaultGroup = "rg-test";
+
+    /// <summary>Who sees what: the reads apply the visible scope against these, as the SQL repositories do.</summary>
+    public InMemoryProjects Projects { get; } = new();
+
+    public InMemoryInventory WithResource(string name, string type = "Microsoft.Web/sites", string resourceGroup = DefaultGroup)
     {
         _items.Add(InventoryItem.Create(
-            $"/subscriptions/00000000-0000-0000-0000-0000000000a1/resourceGroups/rg-test/providers/{type}/{name}",
-            Guid.Parse("00000000-0000-0000-0000-0000000000a1"),
-            "rg-test",
+            $"/subscriptions/{Subscription:D}/resourceGroups/{resourceGroup}/providers/{type}/{name}",
+            Subscription,
+            resourceGroup,
             name,
             type,
             "westeurope",
@@ -40,8 +47,21 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
         return this;
     }
 
+    public InMemoryInventory WithProject(string key, string[] resourceGroups, params Guid[] members)
+    {
+        ArgumentNullException.ThrowIfNull(resourceGroups);
+        var project = Projects.Seed(key, [.. resourceGroups.Select(g => new InventoryGroupKey(Subscription, g))]);
+        foreach (var member in members)
+        {
+            Projects.AddMember(project, member);
+        }
+
+        return this;
+    }
+
     public void ReplaceRepositories(IServiceCollection services)
     {
+        Projects.ReplaceRepositories(services);
         services.RemoveAll<IInventoryItemRepository>();
         services.RemoveAll<IInventoryScanRepository>();
         services.RemoveAll<IInventoryRunRepository>();
@@ -56,7 +76,7 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
 
     public Exception? ListFailure { get; set; }
 
-    public Task<IReadOnlyList<TResult>> ListPageAsync<TResult>(InventoryItemFilter filter, PageRequest<InventoryItemSort> page, Expression<Func<InventoryItem, TResult>> selector, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<TResult>> ListPageAsync<TResult>(InventoryItemFilter filter, InventoryScope scope, PageRequest<InventoryItemSort> page, Expression<Func<InventoryItem, TResult>> selector, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(page);
         Reads++;
@@ -66,14 +86,14 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
             throw failure;
         }
 
-        return Task.FromResult<IReadOnlyList<TResult>>([.. _items.OrderBy(i => i.Name, StringComparer.Ordinal)
+        return Task.FromResult<IReadOnlyList<TResult>>([.. Visible(filter, scope).OrderBy(i => i.Name, StringComparer.Ordinal)
             .Skip(page.EffectiveStartIndex).Take(page.EffectiveCount).AsQueryable().Select(selector)]);
     }
 
     /// <summary>Runs inside the first count, after that operation's session check: the next operation sees its effect.</summary>
     public Func<Task>? DuringFirstCount { get; set; }
 
-    public async Task<int> CountAsync(InventoryItemFilter filter, CancellationToken cancellationToken)
+    public async Task<int> CountAsync(InventoryItemFilter filter, InventoryScope scope, CancellationToken cancellationToken)
     {
         Reads++;
         if (DuringFirstCount is { } action)
@@ -82,8 +102,15 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
             await action();
         }
 
-        return _items.Count;
+        return Visible(filter, scope).Count();
     }
+
+    // The filter as the SQL repository applies it, case-insensitive like the database collation.
+    private IEnumerable<InventoryItem> Visible(InventoryItemFilter filter, InventoryScope scope) =>
+        _items.Where(i => Projects.Sees(scope, i.SubscriptionId, i.ResourceGroup)
+            && (filter.ResourceGroup is null || string.Equals(i.ResourceGroup, filter.ResourceGroup, StringComparison.OrdinalIgnoreCase))
+            && (filter.Type is null || string.Equals(i.Type, filter.Type, StringComparison.OrdinalIgnoreCase))
+            && (filter.NameContains is null || i.Name.Contains(filter.NameContains, StringComparison.OrdinalIgnoreCase)));
 
     public InMemoryInventory WithScan(InventoryScan scan)
     {
@@ -100,14 +127,15 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
     }
 
     // As the SQL repository answers, with the list's order standing in for the IDENTITY order.
-    public Task<TResult?> GetLatestAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
+    public Task<TResult?> GetLatestAsync<TResult>(InventoryScope scope, Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
     {
         Reads++;
-        return Task.FromResult(_scans.Where(s => s.Kind == InventoryScanKind.Scan).AsQueryable().Select(selector).LastOrDefault());
+        return Task.FromResult(_scans.Where(s => s.Kind == InventoryScanKind.Scan && Projects.Sees(scope, s.SubscriptionId, s.ResourceGroup))
+            .AsQueryable().Select(selector).LastOrDefault());
     }
 
-    public Task<IReadOnlyList<TResult>> ListLatestFailedPerGroupAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken) =>
-        LatestPerGroup(s => s.Status == InventoryScanStatus.Failed, selector);
+    public Task<IReadOnlyList<TResult>> ListLatestFailedPerGroupAsync<TResult>(InventoryScope scope, Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken) =>
+        LatestPerGroup(s => s.Status == InventoryScanStatus.Failed && Projects.Sees(scope, s.SubscriptionId, s.ResourceGroup), selector);
 
     public Task<IReadOnlyList<TResult>> ListLatestNotCompletedPerGroupAsync<TResult>(int afterInventoryScanId, Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
@@ -180,6 +208,9 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
         _audit.Add(entry);
     }
 
+    public Task<bool> ExistsAsync(Guid creationKey, CancellationToken cancellationToken) =>
+        Task.FromResult(_audit.Any(a => a.CreationKey == creationKey));
+
     /// <summary>
     /// For the approval's transaction: runs the operation with no database, as the sign-in's save already does with nothing
     /// tracked. Changes made to these lists are kept, as a commit would.
@@ -244,10 +275,10 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
     public Task<IReadOnlyList<InventoryGroupCount>> CountPerGroupAsync(CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
-    public Task<IReadOnlyList<string>> ListTypesAsync(CancellationToken cancellationToken)
+    public Task<IReadOnlyList<string>> ListTypesAsync(InventoryScope scope, CancellationToken cancellationToken)
     {
         Reads++;
-        return Task.FromResult<IReadOnlyList<string>>([.. _items.Select(i => i.Type).Distinct(StringComparer.OrdinalIgnoreCase)
+        return Task.FromResult<IReadOnlyList<string>>([.. Visible(new InventoryItemFilter(), scope).Select(i => i.Type).Distinct(StringComparer.OrdinalIgnoreCase)
             .Order(StringComparer.OrdinalIgnoreCase).Take(InventoryItem.TypesMaxCount)]);
     }
 

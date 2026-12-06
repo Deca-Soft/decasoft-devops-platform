@@ -1,0 +1,320 @@
+.breadcrumb ol {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--spacingHorizontalXS);
+    margin: 0 0 var(--spacingVerticalXS);
+    padding: 0;
+    list-style: none;
+    font-size: var(--fontSizeBase200);
+    line-height: var(--lineHeightBase200);
+    color: var(--colorNeutralForeground3);
+}
+
+.breadcrumb li {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacingHorizontalXS);
+}
+
+.breadcrumb a {
+    color: var(--colorNeutralForeground3);
+    text-decoration: none;
+}
+
+.breadcrumb a:hover {
+    color: var(--colorNeutralForeground2);
+    text-decoration: underline;
+}
+
+.breadcrumb a:focus-visible {
+    outline: var(--strokeWidthThick) solid var(--colorStrokeFocus2);
+    outline-offset: var(--strokeWidthThin);
+    border-radius: var(--borderRadiusMedium);
+}
+
+.page-head h1 {
+    margin: 0;
+    font-size: var(--fontSizeBase600);
+    line-height: var(--lineHeightBase600);
+    font-weight: var(--fontWeightSemibold);
+    color: var(--colorNeutralForeground1);
+}
+
+.sub {
+    margin: var(--spacingVerticalXXS) 0 0;
+    font-size: var(--fontSizeBase300);
+    line-height: var(--lineHeightBase300);
+    color: var(--colorNeutralForeground3);
+}
+
+.command-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--spacingHorizontalXS);
+    margin: var(--spacingVerticalL) 0 var(--spacingVerticalM);
+    padding: var(--spacingVerticalXS);
+    background-color: var(--colorNeutralBackground1);
+    border-radius: var(--borderRadiusMedium);
+    box-shadow: var(--shadow2);
+}
+
+.command-bar ::deep fluent-button[appearance="subtle"]:not([disabled]) > svg {
+    color: var(--colorBrandForeground1);
+}
+
+.messages {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacingVerticalS);
+    margin-bottom: var(--spacingVerticalM);
+}
+
+.messages:empty {
+    display: none;
+}
+
+.messages ::deep fluent-message-bar {
+    color: var(--colorNeutralForeground1);
+    font-size: var(--fontSizeBase300);
+    line-height: var(--lineHeightBase300);
+}
+
+.panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacingVerticalS);
+    margin-bottom: var(--spacingVerticalM);
+    padding: var(--spacingVerticalL) var(--spacingHorizontalL);
+    background-color: var(--colorNeutralBackground1);
+    border: var(--strokeWidthThin) solid var(--colorNeutralStroke3);
+    border-radius: var(--borderRadiusXLarge);
+    box-shadow: var(--shadow4);
+    min-width: 0;
+    color: var(--colorNeutralForeground1);
+}
+
+.panel h2 {
+    margin: 0;
+    font-size: var(--fontSizeBase400);
+    line-height: var(--lineHeightBase400);
+    font-weight: var(--fontWeightSemibold);
+}
+
+.panel h3 {
+    margin: var(--spacingVerticalS) 0 0;
+    font-size: var(--fontSizeBase300);
+    line-height: var(--lineHeightBase300);
+    font-weight: var(--fontWeightSemibold);
+}
+
+.project-head,
+.section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacingVerticalS) var(--spacingHorizontalM);
+    min-width: 0;
+}
+
+.section-head {
+    margin-top: var(--spacingVerticalS);
+}
+
+.project-title {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.project-title h2 {
+    overflow-wrap: anywhere;
+}
+
+.caption {
+    font-size: var(--fontSizeBase200);
+    line-height: var(--lineHeightBase200);
+    color: var(--colorNeutralForeground3);
+    overflow-wrap: anywhere;
+}
+
+.section-head h3 {
+    margin: 0;
+}
+
+.mono {
+    font-family: var(--fontFamilyMonospace);
+    font-size: var(--fontSizeBase200);
+    color: var(--colorNeutralForeground1);
+    overflow-wrap: anywhere;
+}
+
+.none {
+    margin: 0;
+    font-size: var(--fontSizeBase300);
+    line-height: var(--lineHeightBase300);
+    color: var(--colorNeutralForeground3);
+}
+
+.rows {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.rows:empty {
+    display: none;
+}
+
+.row {
+    display: flex;
+    align-items: center;
+    gap: var(--spacingHorizontalM);
+    min-height: var(--appGridRowHeight);
+    padding: var(--spacingVerticalXS) 0;
+    border-top: var(--strokeWidthThin) solid var(--colorNeutralStroke3);
+    min-width: 0;
+}
+
+.row-text {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.row-name {
+    overflow-wrap: anywhere;
+}
+
+.row-meta {
+    font-size: var(--fontSizeBase200);
+    line-height: var(--lineHeightBase200);
+    color: var(--colorNeutralForeground3);
+    overflow-wrap: anywhere;
+}
+
+.actions {
+    flex: none;
+}
+
+.row-actions {
+    display: flex;
+    gap: var(--spacingHorizontalXS);
+}
+
+.phone-only {
+    display: none;
+}
+
+.overflow-trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--appTouchTarget);
+    height: var(--appTouchTarget);
+    padding: 0;
+    border: none;
+    border-radius: var(--borderRadiusMedium);
+    background-color: transparent;
+    color: var(--colorNeutralForeground1);
+    cursor: pointer;
+}
+
+.overflow-trigger:hover {
+    background-color: var(--colorSubtleBackgroundHover);
+}
+
+.overflow-trigger:focus-visible,
+.overflow-item:focus-visible {
+    outline: var(--strokeWidthThick) solid var(--colorStrokeFocus2);
+    outline-offset: calc(-1 * var(--strokeWidthThick));
+}
+
+/* A popover sits in the top layer; anchor positioning puts it under its trigger, right edges aligned. */
+.overflow-panel {
+    inset: auto;
+    position-area: bottom span-left;
+    position-try-fallbacks: flip-block;
+    margin: var(--spacingVerticalXXS) 0;
+    padding: var(--spacingVerticalXS);
+    min-width: var(--appFilterMinWidth);
+    border: var(--strokeWidthThin) solid var(--colorNeutralStroke2);
+    border-radius: var(--borderRadiusMedium);
+    background-color: var(--colorNeutralBackground1);
+    color: var(--colorNeutralForeground1);
+    box-shadow: var(--shadow16);
+}
+
+.overflow-panel:popover-open {
+    display: flex;
+    flex-direction: column;
+}
+
+.overflow-item {
+    min-height: var(--appTouchTarget);
+    padding: 0 var(--spacingHorizontalM);
+    border: none;
+    border-radius: var(--borderRadiusMedium);
+    background-color: transparent;
+    color: var(--colorNeutralForeground1);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+.overflow-item:hover {
+    background-color: var(--colorSubtleBackgroundHover);
+}
+
+.chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacingHorizontalS);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.chips li {
+    padding: var(--spacingVerticalXXS) var(--spacingHorizontalS);
+    border: var(--strokeWidthThin) solid var(--colorNeutralStroke2);
+    border-radius: var(--borderRadiusMedium);
+    font-size: var(--fontSizeBase200);
+    overflow-wrap: anywhere;
+}
+
+.empty {
+    align-items: center;
+    text-align: center;
+}
+
+.empty p {
+    margin: 0;
+    color: var(--colorNeutralForeground2);
+}
+
+@media (max-width: 639.98px) {
+    .page-head h1 {
+        font-size: var(--fontSizeBase500);
+        line-height: var(--lineHeightBase500);
+    }
+
+    .wide-only,
+    ::deep .wide-only {
+        display: none;
+    }
+
+    .phone-only {
+        display: block;
+    }
+
+    .row {
+        flex-wrap: wrap;
+    }
+
+    .row .actions {
+        margin-inline-start: auto;
+    }
+}

@@ -10,7 +10,8 @@ public sealed record InventoryRowViewModel(
     string Type,
     string ResourceGroup,
     string Location,
-    string LastSeen);
+    string LastSeen,
+    bool Unmapped = false);
 
 /// <summary>In the order the page stacks them: failures first, information last.</summary>
 public enum InventoryStatusKind
@@ -22,6 +23,8 @@ public enum InventoryStatusKind
 }
 
 public sealed record InventoryStatusLine(string Text, InventoryStatusKind Kind);
+
+public sealed record InventoryEmptyState(string Title, string Text, bool OffersClear);
 
 public static class InventoryViewModelMapper
 {
@@ -36,7 +39,29 @@ public static class InventoryViewModelMapper
             dto.Type,
             dto.ResourceGroup,
             string.IsNullOrEmpty(dto.Location) ? "—" : dto.Location,
-            FormatUtc(dto.LastSeenAtUtc));
+            FormatUtc(dto.LastSeenAtUtc),
+            dto.Unmapped);
+    }
+
+    /// <summary>Null while rows may still show; an empty list then says why, in the user's own terms.</summary>
+    public static InventoryEmptyState DescribeEmpty(InventoryVisibilityDto visibility, bool filtered)
+    {
+        ArgumentNullException.ThrowIfNull(visibility);
+        if (visibility.Kind == InventoryScopeKind.Member && !visibility.SeesAnyEnvironment)
+        {
+            return new("You aren't in any project yet",
+                "You see the resources of the projects you're a member of. Ask an Admin to add you to a project.", OffersClear: false);
+        }
+
+        if (visibility.Kind == InventoryScopeKind.Mapped && !visibility.SeesAnyEnvironment)
+        {
+            return new("No resource group is mapped yet",
+                "You see the resources of every project's environments, and no project has one yet. Ask an Admin to add an environment.", OffersClear: false);
+        }
+
+        return filtered
+            ? new("No resources match these filters", "Change or clear the filters to see more.", OffersClear: true)
+            : new("No resources yet", "The list fills in after the next scan of your projects' resource groups.", OffersClear: false);
     }
 
     public static string DescribeScan(InventoryScanDto? scan, bool isConfigured)

@@ -389,7 +389,7 @@ public sealed class InventorySyncTests
         await Coordinator(store, [[]]).SyncAsync([refused], CancellationToken.None);
         await Coordinator(store, [[Resource("b1", scope: healthy)]]).SyncAsync([healthy], CancellationToken.None);
 
-        var queries = new InventoryQueries(store, store, new RoleAuthorizer(new FakeCurrentUser(AppRoles.Viewer)));
+        var queries = InventoryReads.Queries(store, AppRoles.Admin);
         var latest = await queries.GetLatestScanAsync(CancellationToken.None);
         var perGroup = await queries.ListLatestFailedScanPerGroupAsync(CancellationToken.None);
         var failedLines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest, perGroup, isConfigured: true);
@@ -409,7 +409,7 @@ public sealed class InventorySyncTests
         await Coordinator(store, [[Resource("a")]]).SyncAsync([Scope], CancellationToken.None);
         await Coordinator(store, [[Resource("b1", scope: other)]]).SyncAsync([other], CancellationToken.None);
 
-        var queries = new InventoryQueries(store, store, new RoleAuthorizer(new FakeCurrentUser(AppRoles.Viewer)));
+        var queries = InventoryReads.Queries(store, AppRoles.Admin);
         var failedLines = InventoryViewModelMapper.DescribeOtherFailedGroups(
             await queries.GetLatestScanAsync(CancellationToken.None), await queries.ListLatestFailedScanPerGroupAsync(CancellationToken.None), isConfigured: true);
 

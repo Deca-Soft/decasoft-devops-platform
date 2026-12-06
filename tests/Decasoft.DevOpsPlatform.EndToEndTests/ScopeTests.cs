@@ -1,0 +1,180 @@
+using System.Text.RegularExpressions;
+using Decasoft.DevOpsPlatform.Web.UI;
+using Microsoft.Playwright;
+using static Microsoft.Playwright.Assertions;
+
+namespace Decasoft.DevOpsPlatform.EndToEndTests;
+
+[TestClass]
+[TestCategory("LocalOnly")]
+[CIOptInCondition(EndToEnd.EnabledVariable)]
+public sealed class ScopeTests : BrowserTest
+{
+    [TestMethod]
+    [DataRow(DesktopWidth)]
+    [DataRow(PhoneWidth)]
+    public async Task ARequesterSeesOnlyTheGroupsOfTheirProject(int width)
+    {
+        var page = await OpenScreenAsync(Screen.InventoryScopeRequester, width);
+
+        await Expect(InventoryItem(page, SeededResources[0])).ToHaveCountAsync(1);
+        await AssertStaysAbsentAsync(InventoryItem(page, OtherProjectResource), TimeSpan.FromSeconds(1));
+        await AssertStaysAbsentAsync(InventoryItem(page, UnmappedResource), TimeSpan.FromSeconds(1));
+    }
+
+    [TestMethod]
+    [DataRow(DesktopWidth)]
+    [DataRow(PhoneWidth)]
+    public async Task AnApproverSeesEveryMappedGroupAndNoUnmappedOne(int width)
+    {
+        var page = await OpenScreenAsync(Screen.InventoryScopeApprover, width);
+
+        await Expect(InventoryItem(page, OtherProjectResource)).ToHaveCountAsync(1);
+        await AssertStaysAbsentAsync(InventoryItem(page, UnmappedResource), TimeSpan.FromSeconds(1));
+        await AssertStaysAbsentAsync(page.GetByTestId(TestIds.InventoryUnmapped).Locator("visible=true"), TimeSpan.FromSeconds(1));
+    }
+
+    [TestMethod]
+    [DataRow(DesktopWidth)]
+    [DataRow(PhoneWidth)]
+    public async Task AnAdminAlsoSeesUnmappedGroupsWithAnUnmappedChipOnTheirRow(int width)
+    {
+        var page = await OpenScreenAsync(Screen.InventoryScopeAdmin, width);
+
+        var unmapped = InventoryItem(page, UnmappedResource);
+        await Expect(unmapped.GetByTestId(TestIds.InventoryUnmapped)).ToBeVisibleAsync();
+        await Expect(unmapped.GetByTestId(TestIds.InventoryUnmapped)).ToHaveTextAsync("Unmapped");
+        await Expect(page.GetByTestId(TestIds.InventoryUnmapped).Locator("visible=true")).ToHaveCountAsync(1);
+        await Expect(InventoryItem(page, OtherProjectResource)).ToHaveCountAsync(1);
+    }
+
+    [TestMethod]
+    [DataRow(DesktopWidth)]
+    [DataRow(PhoneWidth)]
+    public async Task AViewerInNoProjectSeesAnEmptyInventoryThatSaysWhy(int width)
+    {
+        var page = await OpenScreenAsync(Screen.InventoryEmpty, width);
+
+        await Expect(page.GetByTestId(TestIds.InventoryEmpty)).ToContainTextAsync("You aren't in any project yet");
+        await Expect(page.GetByTestId(TestIds.InventoryEmpty)).ToContainTextAsync("Ask an Admin to add you to a project.");
+        await AssertStaysAbsentAsync(InventoryItem(page, SeededResources[0]), TimeSpan.FromSeconds(1));
+    }
+
+    [TestMethod]
+    [DataRow(DesktopWidth)]
+    [DataRow(PhoneWidth)]
+    public async Task AnAdminMapsAnUnmappedGroupInADialogAndItsChipGoes(int width)
+    {
+        var page = await OpenScreenAsync(Screen.ProjectsDialog, width);
+        var billing = ProjectCard(page, "billing");
+        var dialog = ProjectsDialog(page);
+
+        await FillAsync(dialog, 0, "Sandbox");
+        await FillAsync(dialog, 1, WebTests.InMemoryInventory.Subscription.ToString("D"));
+        await FillAsync(dialog, 2, "rg-sandbox");
+        await FooterButton(dialog, "Add environment").ClickAsync();
+
+        await Expect(dialog).ToHaveCountAsync(0);
+        await Expect(billing.GetByTestId(TestIds.ProjectEnvironment).Filter(new() { HasText = "rg-sandbox" })).ToHaveCountAsync(1);
+        Assert.AreEqual("project.environment_added", Inventory.Audit[^1].Action);
+        await page.GotoAsync(new Uri(Host.Root, "inventory").AbsoluteUri);
+        await WaitForInventoryRowsAsync(page, SeededResources.Length + 2);
+        await AssertStaysAbsentAsync(page.GetByTestId(TestIds.InventoryUnmapped), TimeSpan.FromSeconds(1));
+    }
+
+    [TestMethod]
+    public async Task OnlyAnAdminIsOfferedTheProjectsPage()
+    {
+        var page = await OpenScreenAsync(Screen.InventoryScopeApprover, DesktopWidth);
+
+        await AssertStaysAbsentAsync(NavLink(page, "Projects"), TimeSpan.FromSeconds(1));
+        await page.GotoAsync(new Uri(Host.Root, "projects").AbsoluteUri);
+        await WaitForPathAsync(page, "/access-denied");
+        await Expect(page.GetByTestId(TestIds.AccessDeniedTitle)).ToBeVisibleAsync();
+        await AssertStaysAbsentAsync(page.GetByTestId(TestIds.ProjectCard), TimeSpan.FromSeconds(1));
+    }
+
+    [TestMethod]
+    public async Task ADialogLeftBlankMarksEveryFieldAndSavesNothing()
+    {
+        var page = await OpenScreenAsync(Screen.ProjectsDialog, DesktopWidth);
+        var dialog = ProjectsDialog(page);
+        var environments = Inventory.Projects.Environments.Count;
+
+        await FillAsync(dialog, 1, "not-a-guid");
+        await FooterButton(dialog, "Add environment").ClickAsync();
+
+        await Expect(dialog).ToContainTextAsync("Enter an environment name of 1 to 64 characters.");
+        await Expect(dialog).ToContainTextAsync("Enter the subscription ID, a GUID");
+        await Expect(dialog).ToContainTextAsync("Enter a resource group name of 1 to 90");
+        Assert.HasCount(environments, Inventory.Projects.Environments);
+        Assert.IsFalse(Inventory.Audit.Any(entry => entry.Action == "project.environment_added"));
+    }
+
+    [TestMethod]
+    public async Task AGroupAlreadyMappedIsRefusedUnderItsFieldAndTheDialogStaysOpen()
+    {
+        var page = await OpenScreenAsync(Screen.ProjectsDialog, DesktopWidth);
+        var dialog = ProjectsDialog(page);
+
+        await FillAsync(dialog, 0, "Shared");
+        await FillAsync(dialog, 1, WebTests.InMemoryInventory.Subscription.ToString("D"));
+        await FillAsync(dialog, 2, "RG-TEST");
+        await FooterButton(dialog, "Add environment").ClickAsync();
+
+        await Expect(dialog).ToContainTextAsync("That resource group already belongs to an environment.");
+        await FooterButton(dialog, "Cancel").ClickAsync();
+        await Expect(dialog).ToHaveCountAsync(0);
+    }
+
+    [TestMethod]
+    [DataRow(DesktopWidth)]
+    [DataRow(PhoneWidth)]
+    public async Task RemovingAMemberIsConfirmedInADialogThatNamesWhoGoes(int width)
+    {
+        var page = await OpenScreenAsync(Screen.Projects, width);
+        var member = ProjectCard(page, "platform").GetByTestId(TestIds.ProjectMember).Filter(new() { HasText = ViewerObjectId.ToString("D") });
+
+        if (IsPhone(page))
+        {
+            await member.GetByTestId(TestIds.ProjectActions).ClickAsync();
+            await page.Locator(".overflow-panel:popover-open").GetByRole(AriaRole.Button, new() { Name = "Remove", Exact = true }).ClickAsync();
+        }
+        else
+        {
+            await member.Locator("fluent-button").Filter(new() { HasText = "Remove" }).ClickAsync();
+        }
+
+        var dialog = ProjectsDialog(page);
+        await Expect(dialog).ToContainTextAsync($"{ViewerObjectId:D} stops being a member of platform");
+        await FooterButton(dialog, "Remove member").ClickAsync();
+
+        await Expect(member).ToHaveCountAsync(0);
+        Assert.AreEqual("project.member_removed", Inventory.Audit[^1].Action);
+    }
+
+    [TestMethod]
+    public async Task AProjectWithEnvironmentsIsNotOfferedForDeletion()
+    {
+        var page = await OpenScreenAsync(Screen.Projects, DesktopWidth);
+
+        await ChooseProjectActionAsync(page, ProjectCard(page, "billing"), "Delete project");
+
+        var dialog = ProjectsDialog(page);
+        await Expect(dialog).ToContainTextAsync("billing still has 1 environment and 0 members. Remove them before you delete the project.");
+        await AssertStaysAbsentAsync(FooterButton(dialog, "Delete project"), TimeSpan.FromSeconds(1));
+        await FooterButton(dialog, "Close").ClickAsync();
+        await Expect(page.GetByTestId(TestIds.ProjectCard)).ToHaveCountAsync(2);
+    }
+
+    // The Fluent text input keeps its native input in its open shadow root; the value reaches the circuit on change, at blur.
+    private static async Task FillAsync(ILocator form, int field, string value)
+    {
+        var input = form.Locator("fluent-text-input").Nth(field).Locator("input");
+        await input.FillAsync(value);
+        await input.BlurAsync();
+    }
+
+    private static ILocator FooterButton(ILocator dialog, string text) =>
+        dialog.Locator("fluent-button").Filter(new() { HasTextRegex = new Regex($@"^\s*{Regex.Escape(text)}\s*$") });
+}

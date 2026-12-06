@@ -19,6 +19,18 @@ public enum Screen
     InventoryViewer,
     AccessDenied,
     SignedOut,
+
+    /// <summary>With a second project nobody signed in belongs to, and an unmapped group (<see cref="BrowserTest.SeedScope"/>).</summary>
+    InventoryScopeAdmin,
+    InventoryScopeApprover,
+    InventoryScopeRequester,
+
+    /// <summary>A Viewer who is a member of no project.</summary>
+    InventoryEmpty,
+    Projects,
+
+    /// <summary>The Projects page with the Add environment dialog open on the billing project.</summary>
+    ProjectsDialog,
 }
 
 /// <summary>
@@ -51,6 +63,14 @@ public abstract class BrowserTest : IAsyncDisposable
     ];
 
     internal static readonly string[] SeededResources = [.. Seeded.Select(resource => resource.Name)];
+
+    // The local provider's users (tools/LocalOidc/TestUsers.cs): the Requester and the Viewer are members of the project
+    // that maps the seeded resources' group, so every role sees them.
+    internal static readonly Guid RequesterObjectId = Guid.Parse("10000000-0000-0000-0000-000000000003");
+    internal static readonly Guid ViewerObjectId = Guid.Parse("10000000-0000-0000-0000-000000000004");
+
+    internal const string OtherProjectResource = "app-billing-api";
+    internal const string UnmappedResource = "stsandbox01";
 
     private readonly List<IPage> _pages = [];
     private IBrowserContext? _context;
@@ -163,6 +183,8 @@ public abstract class BrowserTest : IAsyncDisposable
             inventory.WithResource(name, type);
         }
 
+        inventory.WithProject("platform", [InMemoryInventory.DefaultGroup], RequesterObjectId, ViewerObjectId);
+
         _provider = new LocalOidcServer();
         _provider.StartServer();
         // Starts at the real time: the browser judges cookie expiry by its own clock.
@@ -227,17 +249,25 @@ public abstract class BrowserTest : IAsyncDisposable
 
     internal static bool IsPhone(IPage page) => page.ViewportSize is { Width: < ShellBreakpoint };
 
-    internal static async Task WaitForInventoryRowsAsync(IPage page)
+    /// <summary>A resource in a second project's group, nobody signed in a member of it, and one in a group no project maps.</summary>
+    internal void SeedScope() =>
+        Inventory
+            .WithResource(OtherProjectResource, "Microsoft.Web/sites", "rg-billing")
+            .WithResource(UnmappedResource, "Microsoft.Storage/storageAccounts", "rg-sandbox")
+            .WithProject("billing", ["rg-billing"]);
+
+    internal static async Task WaitForInventoryRowsAsync(IPage page, int? resources = null)
     {
+        var expected = resources ?? SeededResources.Length;
         if (IsPhone(page))
         {
-            await Assertions.Expect(page.GetByTestId(TestIds.InventoryCards).GetByRole(AriaRole.Listitem)).ToHaveCountAsync(SeededResources.Length);
+            await Assertions.Expect(page.GetByTestId(TestIds.InventoryCards).GetByRole(AriaRole.Listitem)).ToHaveCountAsync(expected);
             return;
         }
 
         // The header row plus one per resource; QuickGrid's hidden placeholder rows have no role for the browser.
         var rows = page.GetByTestId(TestIds.InventoryGrid).GetByRole(AriaRole.Row);
-        await Assertions.Expect(rows).ToHaveCountAsync(SeededResources.Length + 1);
+        await Assertions.Expect(rows).ToHaveCountAsync(expected + 1);
     }
 
     /// <summary>The visible list's entry for a resource: a grid row on a desktop, a card under the shell's breakpoint.</summary>
@@ -248,6 +278,34 @@ public abstract class BrowserTest : IAsyncDisposable
         .Filter(new() { HasText = resource });
 
     /// <summary>A link of the side nav or its drawer copy; the Inventory breadcrumb has a Home link too.</summary>
+    internal static ILocator ProjectCard(IPage page, string name) =>
+        page.GetByTestId(TestIds.ProjectCard).Filter(new() { Has = page.GetByRole(AriaRole.Heading, new() { Name = name, Exact = true }) });
+
+    internal static ILocator ProjectsDialog(IPage page) =>
+        page.Locator("fluent-dialog").Filter(new() { Has = page.GetByTestId(TestIds.ProjectsDialog) });
+
+    /// <summary>A card's own action: beside its title from 640 px up, in its overflow menu below.</summary>
+    internal static async Task ChooseProjectActionAsync(IPage page, ILocator card, string action)
+    {
+        if (IsPhone(page))
+        {
+            await card.GetByTestId(TestIds.ProjectActions).First.ClickAsync();
+            await page.Locator(".overflow-panel:popover-open").GetByRole(AriaRole.Button, new() { Name = action, Exact = true }).ClickAsync();
+            return;
+        }
+
+        var testId = action switch
+        {
+            "Add environment" => TestIds.ProjectAddEnvironment,
+            "Add member" => TestIds.ProjectAddMember,
+            _ => null,
+        };
+        var button = testId is null
+            ? card.Locator(".project-head fluent-button").Filter(new() { HasText = action })
+            : card.GetByTestId(testId);
+        await button.ClickAsync();
+    }
+
     internal static ILocator NavLink(IPage page, string name) =>
         page.Locator(".fluent-nav").GetByRole(AriaRole.Link, new() { Name = name, Exact = true });
 
@@ -274,6 +332,41 @@ public abstract class BrowserTest : IAsyncDisposable
                 await SignInAsync(page, "roleless");
                 await WaitForPathAsync(page, "/access-denied");
                 await Assertions.Expect(page.GetByTestId(TestIds.AccessDeniedTitle)).ToBeVisibleAsync();
+                break;
+            case Screen.InventoryScopeAdmin:
+                SeedScope();
+                await SignInAsync(page, "admin");
+                await WaitForInventoryRowsAsync(page, SeededResources.Length + 2);
+                break;
+            case Screen.InventoryScopeApprover:
+                SeedScope();
+                await SignInAsync(page, "approver");
+                await WaitForInventoryRowsAsync(page, SeededResources.Length + 1);
+                break;
+            case Screen.InventoryScopeRequester:
+                SeedScope();
+                await SignInAsync(page, "requester");
+                await WaitForInventoryRowsAsync(page);
+                break;
+            case Screen.InventoryEmpty:
+                Inventory.Projects.RemoveMembers(ViewerObjectId);
+                await SignInAsync(page, "viewer");
+                await Assertions.Expect(page.GetByTestId(TestIds.InventoryEmpty)).ToBeVisibleAsync();
+                break;
+            case Screen.Projects:
+                SeedScope();
+                await SignInAsync(page, "admin");
+                await WaitForInventoryRowsAsync(page, SeededResources.Length + 2);
+                await page.GotoAsync(new Uri(Host.Root, "projects").AbsoluteUri);
+                await Assertions.Expect(page.GetByTestId(TestIds.ProjectCard)).ToHaveCountAsync(2);
+                break;
+            case Screen.ProjectsDialog:
+                SeedScope();
+                await SignInAsync(page, "admin");
+                await WaitForInventoryRowsAsync(page, SeededResources.Length + 2);
+                await page.GotoAsync(new Uri(Host.Root, "projects").AbsoluteUri);
+                await ChooseProjectActionAsync(page, ProjectCard(page, "billing"), "Add environment");
+                await Assertions.Expect(ProjectsDialog(page).GetByTestId(TestIds.ProjectsDialog)).ToBeVisibleAsync();
                 break;
             case Screen.SignedOut:
                 await SignInAsync(page, "viewer");

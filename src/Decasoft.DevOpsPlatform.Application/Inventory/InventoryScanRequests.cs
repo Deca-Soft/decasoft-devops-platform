@@ -1,5 +1,6 @@
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Domain.Projects;
 
 namespace Decasoft.DevOpsPlatform.Application.Inventory;
 
@@ -14,8 +15,10 @@ public sealed class InventoryScanRequests(
     IInventorySyncTrigger trigger,
     IInventoryScanRepository scans,
     IInventoryRunRepository runs,
+    IProjectEnvironmentRepository environments,
     IAuthorizer authorizer,
-    IActionGuard guard)
+    IActionGuard guard,
+    IVisibleScopeResolver visibility)
 {
     public Task<InventoryScanAccess> GetAccessAsync(CancellationToken cancellationToken)
     {
@@ -29,12 +32,14 @@ public sealed class InventoryScanRequests(
         trigger.RequestScan();
     }
 
-    /// <summary>Configured groups with no record, or whose newest is from the latest finished run or before and isn't that run's Completed scan; Failed is left to the failed line.</summary>
+    /// <summary>
+    /// Configured groups the user sees with no record, or whose newest is from the latest finished run or before and isn't
+    /// that run's Completed scan; Failed is left to the failed line. In group, then subscription order.
+    /// </summary>
     public async Task<InventoryUnscannedGroupsDto> ListUnscannedGroupsAsync(CancellationToken cancellationToken)
     {
         authorizer.Demand(AppAction.ReadInventory);
-        var configured = trigger.ConfiguredGroups;
-        List<InventoryGroupKey> checkedGroups = [.. configured.Take(InventoryScan.LatestPerGroupMaxCount).Select(g => new InventoryGroupKey(g.SubscriptionId, g.ResourceGroupName))];
+        var (checkedGroups, moreThanChecked) = await VisibleConfiguredGroupsAsync(visibility.Resolve(), cancellationToken).ConfigureAwait(false);
         if (checkedGroups.Count == 0)
         {
             return InventoryUnscannedGroupsDto.None;
@@ -74,7 +79,29 @@ public sealed class InventoryScanRequests(
 
         return new InventoryUnscannedGroupsDto(
             [.. groups.OrderBy(g => g.ResourceGroup, StringComparer.OrdinalIgnoreCase).ThenBy(g => g.SubscriptionId)],
-            MoreConfiguredThanChecked: configured.Count > InventoryScan.LatestPerGroupMaxCount);
+            MoreConfiguredThanChecked: moreThanChecked);
+    }
+
+    // The first LatestPerGroupMaxCount configured groups the scope sees, in configuration order.
+    private async Task<(IReadOnlyList<InventoryGroupKey> Groups, bool MoreThanChecked)> VisibleConfiguredGroupsAsync(InventoryScope scope, CancellationToken cancellationToken)
+    {
+        var configured = trigger.ConfiguredGroups.Select(g => new InventoryGroupKey(g.SubscriptionId, g.ResourceGroupName)).ToList();
+        if (scope.Kind == InventoryScopeKind.All)
+        {
+            return ([.. configured.Take(InventoryScan.LatestPerGroupMaxCount)], configured.Count > InventoryScan.LatestPerGroupMaxCount);
+        }
+
+        var visible = new List<InventoryGroupKey>();
+        foreach (var chunk in configured.Chunk(InventoryScan.LatestPerGroupMaxCount))
+        {
+            visible.AddRange(await environments.ListVisibleAmongAsync(scope, chunk, cancellationToken).ConfigureAwait(false));
+            if (visible.Count > InventoryScan.LatestPerGroupMaxCount)
+            {
+                break;
+            }
+        }
+
+        return ([.. visible.Take(InventoryScan.LatestPerGroupMaxCount)], visible.Count > InventoryScan.LatestPerGroupMaxCount);
     }
 
     // Azure resource group names ignore case, and so does the database collation the records were matched with.

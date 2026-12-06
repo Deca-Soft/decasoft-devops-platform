@@ -246,7 +246,7 @@ public sealed class UnconfiguredGroupRemovalTests
 
     private static async Task<IReadOnlyList<string>> FailedLinesAsync(FakeInventoryStore store)
     {
-        var queries = new InventoryQueries(store, store, new RoleAuthorizer(new FakeCurrentUser(AppRoles.Viewer)));
+        var queries = InventoryReads.Queries(store, AppRoles.Admin);
         var perGroup = await queries.ListLatestFailedScanPerGroupAsync(CancellationToken.None);
         var failed = InventoryViewModelMapper.DescribeOtherFailedGroups(latest: null, perGroup, isConfigured: true);
         return failed;

@@ -4,6 +4,7 @@ using Decasoft.DevOpsPlatform.Domain.Inventory;
 namespace Decasoft.DevOpsPlatform.Application.Inventory;
 
 /// <summary>Every text field comes from Azure: untrusted, always rendered encoded, never as markup.</summary>
+/// <param name="Unmapped">The row's group has no environment; only set for a user who sees unmapped groups.</param>
 public sealed record InventoryItemDto(
     int InventoryItemId,
     string Name,
@@ -11,7 +12,9 @@ public sealed record InventoryItemDto(
     string ResourceGroup,
     string Location,
     string ResourceId,
-    DateTimeOffset LastSeenAtUtc);
+    DateTimeOffset LastSeenAtUtc,
+    Guid SubscriptionId,
+    bool Unmapped = false);
 
 public sealed record InventoryScanDto(
     Guid SubscriptionId,
@@ -42,7 +45,7 @@ internal static class InventoryProjections
         new InventoryScanInRun(s.InventoryRunId, new InventoryScanDto(s.SubscriptionId, s.ResourceGroup, s.Status, s.StartedAtUtc, s.FinishedAtUtc, s.ItemsSeen, s.ItemsRemoved, s.FailureCode, s.Kind));
 
     public static readonly Expression<Func<InventoryItem, InventoryItemDto>> Row = i =>
-        new InventoryItemDto(i.Id, i.Name, i.Type, i.ResourceGroup, i.Location, i.ResourceId, i.LastSeenAtUtc);
+        new InventoryItemDto(i.Id, i.Name, i.Type, i.ResourceGroup, i.Location, i.ResourceId, i.LastSeenAtUtc, i.SubscriptionId, false);
 
     public static readonly Expression<Func<InventoryScan, InventoryScanDto>> Scan = s =>
         new InventoryScanDto(s.SubscriptionId, s.ResourceGroup, s.Status, s.StartedAtUtc, s.FinishedAtUtc, s.ItemsSeen, s.ItemsRemoved, s.FailureCode, s.Kind);

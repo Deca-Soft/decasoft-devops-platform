@@ -12,6 +12,25 @@ public sealed class AuditEntry
 
     public const string InventoryRemovalApprovalUsed = "inventory.removal_approval_used";
 
+    public const string ProjectCreated = "project.created";
+
+    public const string ProjectRenamed = "project.renamed";
+
+    public const string ProjectDeleted = "project.deleted";
+
+    public const string EnvironmentAdded = "project.environment_added";
+
+    public const string EnvironmentChanged = "project.environment_changed";
+
+    public const string EnvironmentRemoved = "project.environment_removed";
+
+    public const string MemberAdded = "project.member_added";
+
+    public const string MemberRemoved = "project.member_removed";
+
+    private static readonly HashSet<string> ProjectActions =
+        [ProjectCreated, ProjectRenamed, ProjectDeleted, EnvironmentAdded, EnvironmentChanged, EnvironmentRemoved, MemberAdded, MemberRemoved];
+
     private AuditEntry()
     {
     }
@@ -44,6 +63,40 @@ public sealed class AuditEntry
     public string? RemovedGroups { get; private set; }
 
     public int? InventoryRunId { get; private set; }
+
+    public AuditSubject? Subject { get; private set; }
+
+    public int? SubjectId { get; private set; }
+
+    /// <summary>The changed values before and after, as JSON; for a create only after, for a delete only before.</summary>
+    public string? ChangeJson { get; private set; }
+
+    /// <param name="creationKey">The command's own key: a retried command finds the entry its first attempt wrote.</param>
+    public static AuditEntry ProjectChange(Guid creationKey, string action, int actorUserId, AuditSubject subject, int subjectId, string changeJson, DateTimeOffset occurredAtUtc)
+    {
+        if (creationKey == Guid.Empty)
+        {
+            throw new DomainException("audit.creation_key_required", DomainErrorKind.Validation, "An audit entry needs a creation key.");
+        }
+
+        if (!ProjectActions.Contains(action))
+        {
+            throw new ArgumentException("Not a project audit action.", nameof(action));
+        }
+
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(subjectId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(changeJson);
+        return new AuditEntry
+        {
+            CreationKey = creationKey,
+            Action = action,
+            ActorUserId = actorUserId,
+            OccurredAtUtc = occurredAtUtc.ToUniversalTime(),
+            Subject = subject,
+            SubjectId = subjectId,
+            ChangeJson = changeJson,
+        };
+    }
 
     public static AuditEntry RemovalApproved(Guid creationKey, InventoryRemovalRefusal refusal, DateTimeOffset occurredAtUtc)
     {

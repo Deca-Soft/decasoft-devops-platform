@@ -30,13 +30,14 @@ public sealed class RemovalApprovalTests : BrowserTest
     }
 
     [TestMethod]
-    public async Task AViewerSeesARefusedRemovalWithoutTheApproveButton()
+    public async Task AViewerIsNotShownARefusedRemoval()
     {
         var page = await OpenScreenAsync(Screen.InventoryViewer, DesktopWidth);
         Inventory.WithRefusal(Refusal());
         await RefreshAsync(page);
 
-        await Expect(page.GetByTestId(TestIds.InventoryRemovalRefusal)).ToContainTextAsync("would remove 6 of its 10 resources");
+        await WaitForInventoryRowsAsync(page);
+        await AssertStaysAbsentAsync(page.GetByTestId(TestIds.InventoryRemovalRefusal), TimeSpan.FromSeconds(1));
         await AssertStaysAbsentAsync(page.GetByTestId(TestIds.InventoryApproveRemoval), TimeSpan.FromSeconds(1));
     }
 

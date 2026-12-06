@@ -21,14 +21,15 @@ public sealed record InventoryGroupKey(Guid SubscriptionId, string ResourceGroup
 
 public interface IInventoryItemRepository
 {
-    /// <summary>One page of rows, ordered by the sort plus Id so pages never skip or repeat rows.</summary>
+    /// <summary>One page of the rows <paramref name="scope"/> sees, ordered by the sort plus Id so pages never skip or repeat rows.</summary>
     Task<IReadOnlyList<TResult>> ListPageAsync<TResult>(
         InventoryItemFilter filter,
+        InventoryScope scope,
         PageRequest<InventoryItemSort> page,
         Expression<Func<InventoryItem, TResult>> selector,
         CancellationToken cancellationToken);
 
-    Task<int> CountAsync(InventoryItemFilter filter, CancellationToken cancellationToken);
+    Task<int> CountAsync(InventoryItemFilter filter, InventoryScope scope, CancellationToken cancellationToken);
 
     Task<IReadOnlyList<InventoryItem>> GetForUpdateByHashesAsync(IReadOnlyCollection<byte[]> resourceIdHashes, CancellationToken cancellationToken);
 
@@ -47,8 +48,8 @@ public interface IInventoryItemRepository
     /// <summary>Every group that has rows, at most <see cref="InventoryItem.GroupsMaxCount"/>.</summary>
     Task<IReadOnlyList<InventoryGroupCount>> CountPerGroupAsync(CancellationToken cancellationToken);
 
-    /// <summary>The distinct resource types that have rows, in type order, at most <see cref="InventoryItem.TypesMaxCount"/>.</summary>
-    Task<IReadOnlyList<string>> ListTypesAsync(CancellationToken cancellationToken);
+    /// <summary>The distinct resource types of the rows <paramref name="scope"/> sees, in type order, at most <see cref="InventoryItem.TypesMaxCount"/>.</summary>
+    Task<IReadOnlyList<string>> ListTypesAsync(InventoryScope scope, CancellationToken cancellationToken);
 
     /// <summary>Deletes at once, not on save: call it inside <c>IUnitOfWork.ExecuteInTransactionAsync</c>.</summary>
     Task<int> DeleteGroupAsync(Guid subscriptionId, string resourceGroup, CancellationToken cancellationToken);
@@ -63,14 +64,14 @@ public interface IInventoryScanRepository
     /// <summary>Removal records count: they also take part in which record is the group's newest.</summary>
     Task<bool> AnyNewerInGroupAsync(Guid subscriptionId, string resourceGroup, int inventoryScanId, CancellationToken cancellationToken);
 
-    /// <summary>The newest read of Azure: removal records are skipped.</summary>
-    Task<TResult?> GetLatestAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken);
+    /// <summary>The newest read of Azure in a group <paramref name="scope"/> sees, by start time then Id: removal records are skipped.</summary>
+    Task<TResult?> GetLatestAsync<TResult>(InventoryScope scope, Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken);
 
     /// <summary>
-    /// The groups whose newest record is a failed scan, in group order; at most one more than
-    /// <see cref="InventoryScan.LatestPerGroupMaxCount"/>, so the caller knows when the list is cut.
+    /// The groups <paramref name="scope"/> sees whose newest record is a failed scan, in group, subscription and Id order; at
+    /// most one more than <see cref="InventoryScan.LatestPerGroupMaxCount"/>, so the caller knows when the list is cut.
     /// </summary>
-    Task<IReadOnlyList<TResult>> ListLatestFailedPerGroupAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken);
+    Task<IReadOnlyList<TResult>> ListLatestFailedPerGroupAsync<TResult>(InventoryScope scope, Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken);
 
     /// <summary>
     /// One page of the groups whose newest record is a failed or running scan, in scan Id order after

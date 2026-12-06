@@ -1,0 +1,412 @@
+using Decasoft.DevOpsPlatform.Application;
+using Decasoft.DevOpsPlatform.Application.Azure;
+using Decasoft.DevOpsPlatform.Application.Inventory;
+using Decasoft.DevOpsPlatform.Application.Projects;
+using Decasoft.DevOpsPlatform.Application.Security;
+using Decasoft.DevOpsPlatform.Application.Users;
+using Decasoft.DevOpsPlatform.Domain.Abstractions;
+using Decasoft.DevOpsPlatform.Domain.Audit;
+using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Domain.Projects;
+using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Decasoft.DevOpsPlatform.IntegrationTests;
+
+// A database per test: ledger rows can't be deleted between tests.
+[TestClass]
+[TestCategory("LocalOnly")]
+[CIOptInCondition(TestSqlServer.EnabledVariable)]
+public sealed class ProjectPersistenceTests
+{
+    private static readonly Guid Subscription = Guid.Parse("55555555-5555-5555-5555-555555555555");
+
+    private ServiceProvider? _services;
+    private int _adminId;
+
+    public TestContext TestContext { get; set; } = null!;
+
+    [TestInitialize]
+    public async Task CreateDatabaseAsync()
+    {
+        if (Environment.GetEnvironmentVariable(TestSqlServer.EnabledVariable) != "1")
+        {
+            Assert.Inconclusive("SQL integration tests are off. Set DEVOPSAPP_SQL_TESTS=1 to run them locally.");
+        }
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddApplication();
+        services.AddPersistence($"{TestSqlServer.ConnectionString};Database=DevopsAppTest_{Guid.NewGuid():N}");
+        services.AddScoped<ScopeUser>();
+        services.AddScoped<ICurrentUser>(sp => sp.GetRequiredService<ScopeUser>());
+        // The Entra check is off, as in Development: these tests are about the SQL, the check has its own tests.
+        services.AddSingleton<IEntraDirectory>(new Decasoft.DevOpsPlatform.WebTests.EntitledEntraDirectory());
+        services.AddSingleton(new EntraCheckSettings(Application: null));
+        services.AddSingleton<IInventorySyncTrigger>(new TwoConfiguredGroups());
+        _services = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+
+        // A test database only: production migrations run from a script or bundle, never from code (docs/18).
+        await using (var scope = _services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<PlatformDbContext>().Database.MigrateAsync(TestContext.CancellationToken);
+        }
+
+        _adminId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), TestContext.CancellationToken));
+    }
+
+    [TestCleanup]
+    public async Task DropDatabaseAsync()
+    {
+        if (_services is null)
+        {
+            return;
+        }
+
+        await using (var scope = _services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<PlatformDbContext>().Database.EnsureDeletedAsync();
+        }
+
+        await _services.DisposeAsync();
+    }
+
+    [TestMethod]
+    public async Task ADoubleCreateMakesOneProjectAndOneAuditRow()
+    {
+        var create = new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments");
+
+        var first = await AdminAsync((s, ct) => s.CreateProjectAsync(create, ct));
+        var second = await AdminAsync((s, ct) => s.CreateProjectAsync(create, ct));
+
+        Assert.AreEqual(first, second);
+        Assert.AreEqual(1, await CountAsync<Project>());
+        Assert.AreEqual(AuditEntry.ProjectCreated, Assert.ContainsSingle(await LedgerAsync()).Action);
+    }
+
+    [TestMethod]
+    public async Task EveryChangeIsAuditedWithItsSubjectAndWhatChangedAndStampsTheRow()
+    {
+        var projectId = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
+        await AdminAsync((s, ct) => s.RenameProjectAsync(new RenameProjectCommand(Guid.NewGuid(), projectId, 0, "Payments team"), ct));
+        var environmentId = await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), projectId, 1, "Production", Subscription, "rg-pay"), ct));
+        await AdminAsync((s, ct) => s.ChangeEnvironmentAsync(new ChangeEnvironmentCommand(Guid.NewGuid(), environmentId, 0, "Prod", Subscription, "rg-pay-prod"), ct));
+        var memberId = await AdminAsync((s, ct) => s.AddMemberAsync(new AddMemberCommand(Guid.NewGuid(), projectId, 2, Guid.Parse("66666666-6666-6666-6666-666666666666")), ct));
+        await AdminAsync((s, ct) => s.RemoveMemberAsync(new RemoveMemberCommand(Guid.NewGuid(), memberId, 0), ct));
+        await AdminAsync((s, ct) => s.RemoveEnvironmentAsync(new RemoveEnvironmentCommand(Guid.NewGuid(), environmentId, 1), ct));
+        await AdminAsync((s, ct) => s.DeleteProjectAsync(new DeleteProjectCommand(Guid.NewGuid(), projectId, 3), ct));
+
+        var ledger = await LedgerAsync();
+        Assert.AreEqual(
+            $"project.created|Project|{projectId};project.renamed|Project|{projectId};project.environment_added|Environment|{environmentId};"
+            + $"project.environment_changed|Environment|{environmentId};project.member_added|Member|{memberId};project.member_removed|Member|{memberId};"
+            + $"project.environment_removed|Environment|{environmentId};project.deleted|Project|{projectId}",
+            string.Join(';', ledger.Select(a => $"{a.Action}|{a.Subject}|{a.SubjectId}")));
+        Assert.IsTrue(ledger.All(a => a.ActorUserId == _adminId));
+        Assert.AreEqual(
+            """{"before":{"projectId":1,"name":"Production","subscriptionId":"55555555-5555-5555-5555-555555555555","resourceGroup":"rg-pay"},"after":{"projectId":1,"name":"Prod","subscriptionId":"55555555-5555-5555-5555-555555555555","resourceGroup":"rg-pay-prod"}}""",
+            ledger[3].ChangeJson);
+        Assert.AreEqual(0, await CountAsync<Project>() + await CountAsync<ProjectEnvironment>() + await CountAsync<ProjectMember>());
+        Assert.AreEqual(4, await ScalarAsync<int>("SELECT COUNT(*) AS [Value] FROM [ProjectsHistory]"), "Created, renamed, two children added, deleted: the temporal history keeps every earlier row.");
+    }
+
+    [TestMethod]
+    public async Task TheRowsCarryTheirCreatorAndLastEditorFromTheSignedInUser()
+    {
+        var projectId = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
+        await AdminAsync((s, ct) => s.RenameProjectAsync(new RenameProjectCommand(Guid.NewGuid(), projectId, 0, "Payments team"), ct));
+
+        var stamps = await InScopeAsync<PlatformDbContext, string>(async db => await db.Set<Project>()
+            .Select(p => $"{p.CreatedByUserId}|{p.ModifiedByUserId}|{p.Version}")
+            .SingleAsync(TestContext.CancellationToken));
+
+        Assert.AreEqual($"{_adminId}|{_adminId}|1", stamps);
+    }
+
+    [TestMethod]
+    public async Task ACreateWhoseAuditRowFailsLeavesNoProject()
+    {
+        var projectId = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
+        var usedKey = Guid.NewGuid();
+        await AdminAsync((s, ct) => s.RenameProjectAsync(new RenameProjectCommand(usedKey, projectId, 0, "Payments team"), ct));
+
+        // The ledger already has a row with this key, so the second insert of the transaction fails after the project's.
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() =>
+            AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(usedKey, "billing", "Billing"), ct)));
+
+        Assert.AreEqual(PersistenceErrorCodes.DuplicateKey, error.Code);
+        Assert.AreEqual(1, await CountAsync<Project>(), "The billing project's insert was rolled back with the audit row.");
+        Assert.HasCount(2, await LedgerAsync());
+    }
+
+    [TestMethod]
+    public async Task AnAddedEnvironmentWhoseAuditRowFailsLeavesNoEnvironmentAndTheProjectsVersion()
+    {
+        var projectId = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
+        var usedKey = Guid.NewGuid();
+        await AdminAsync((s, ct) => s.RenameProjectAsync(new RenameProjectCommand(usedKey, projectId, 0, "Payments team"), ct));
+
+        await Assert.ThrowsExactlyAsync<DomainException>(() =>
+            AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(usedKey, projectId, 1, "Production", Subscription, "rg-pay"), ct)));
+
+        Assert.AreEqual(0, await CountAsync<ProjectEnvironment>());
+        Assert.AreEqual(1, await InScopeAsync<PlatformDbContext, int>(db => db.Set<Project>().Select(p => p.Version).SingleAsync(TestContext.CancellationToken)));
+        Assert.HasCount(2, await LedgerAsync());
+    }
+
+    [TestMethod]
+    public async Task ARenameThatFailsAfterItsAuditRowLeavesNeitherTheNameNorTheRow()
+    {
+        var projectId = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
+        // Test database only: stands in for any failure of the update in the transaction that also inserts the audit row.
+        await SqlAsync("CREATE TRIGGER [TR_Test_FailProjectUpdate] ON [Projects] AFTER UPDATE AS THROW 50001, N'The update failed.', 1;");
+
+        await Assert.ThrowsAsync<Exception>(() =>
+            AdminAsync((s, ct) => s.RenameProjectAsync(new RenameProjectCommand(Guid.NewGuid(), projectId, 0, "Payments team"), ct)));
+
+        Assert.AreEqual("Payments", await InScopeAsync<PlatformDbContext, string>(db => db.Set<Project>().Select(p => p.Name).SingleAsync(TestContext.CancellationToken)));
+        Assert.AreEqual(AuditEntry.ProjectCreated, Assert.ContainsSingle(await LedgerAsync()).Action);
+    }
+
+    [TestMethod]
+    public async Task ARemovalThatFailsAfterItsAuditRowLeavesTheMemberAndNoRow()
+    {
+        var projectId = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
+        var memberId = await AdminAsync((s, ct) => s.AddMemberAsync(new AddMemberCommand(Guid.NewGuid(), projectId, 0, Guid.NewGuid()), ct));
+        await SqlAsync("CREATE TRIGGER [TR_Test_FailMemberDelete] ON [ProjectMembers] AFTER DELETE AS THROW 50001, N'The delete failed.', 1;");
+
+        await Assert.ThrowsAsync<Exception>(() =>
+            AdminAsync((s, ct) => s.RemoveMemberAsync(new RemoveMemberCommand(Guid.NewGuid(), memberId, 0), ct)));
+
+        Assert.AreEqual(1, await CountAsync<ProjectMember>());
+        Assert.HasCount(2, await LedgerAsync());
+    }
+
+    [TestMethod]
+    public async Task ADeleteThatReadTheProjectBeforeAMemberWasAddedConflicts()
+    {
+        var projectId = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
+        await using var deleting = _services!.CreateAsyncScope();
+        deleting.ServiceProvider.GetRequiredService<ScopeUser>().SignIn(_adminId, AppRoles.Admin, Guid.NewGuid());
+        var stale = (await deleting.ServiceProvider.GetRequiredService<IProjectRepository>().GetForUpdateAsync(projectId, TestContext.CancellationToken))!;
+        stale.ConfirmDelete(0, environments: 0, members: 0);
+        deleting.ServiceProvider.GetRequiredService<IProjectRepository>().Remove(stale);
+        await AdminAsync((s, ct) => s.AddMemberAsync(new AddMemberCommand(Guid.NewGuid(), projectId, 0, Guid.NewGuid()), ct));
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => deleting.ServiceProvider.GetRequiredService<IUnitOfWork>().SaveAsync(TestContext.CancellationToken));
+
+        Assert.AreEqual(PersistenceErrorCodes.ConcurrencyConflict, error.Code, "Adding the member changed the project's Version, the delete's concurrency token.");
+        Assert.AreEqual(1, await CountAsync<Project>());
+    }
+
+    [TestMethod]
+    public async Task AGroupBelongsToOneEnvironmentIgnoringCase()
+    {
+        var first = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
+        var second = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "billing", "Billing"), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), first, 0, "Production", Subscription, "rg-shared"), ct));
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() =>
+            AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), second, 0, "Production", Subscription, "RG-SHARED"), ct)));
+
+        Assert.AreEqual(PersistenceErrorCodes.DuplicateKey, error.Code);
+        Assert.AreEqual(1, await CountAsync<ProjectEnvironment>());
+        Assert.HasCount(3, await LedgerAsync(), "Two creates and the first environment; the refused one left no row.");
+    }
+
+    [TestMethod]
+    public async Task TheProjectListsTranslateAndComeInTheirStatedOrder()
+    {
+        var zeta = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "zeta", "Zeta"), ct));
+        var alpha = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "alpha", "Alpha"), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), alpha, 0, "Test", Subscription, "rg-configured"), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), alpha, 1, "Production", Subscription, "rg-elsewhere"), ct));
+        await AdminAsync((s, ct) => s.AddMemberAsync(new AddMemberCommand(Guid.NewGuid(), zeta, 0, Guid.Parse("77777777-7777-7777-7777-777777777777")), ct));
+
+        var overview = await AdminAsync((s, ct) => s.ListAsync(ct));
+
+        Assert.AreEqual("Alpha;Zeta", string.Join(';', overview.Projects.Select(p => p.Name)));
+        Assert.AreEqual("Production:False;Test:True", string.Join(';', overview.Environments.Select(e => $"{e.Name}:{e.Inventoried}")));
+        Assert.AreEqual(zeta, Assert.ContainsSingle(overview.Members).ProjectId);
+        Assert.AreEqual("rg-unmapped", Assert.ContainsSingle(overview.UnmappedGroups).ResourceGroup);
+        Assert.IsFalse(overview.MoreThanListed);
+    }
+
+    [TestMethod]
+    [DataRow(AppRoles.Requester, "app-a", "rg-a")]
+    [DataRow(AppRoles.Approver, "app-a;app-b", "rg-a;rg-b")]
+    [DataRow(AppRoles.Admin, "app-a;app-b;app-free", "rg-a;rg-b;rg-free")]
+    public async Task EachRoleReadsOnlyItsScopeInSql(string role, string rows, string failedGroups)
+    {
+        var member = Guid.Parse("88888888-8888-8888-8888-888888888888");
+        await SeedScopeAsync(member);
+
+        var visible = await ReadAsync(role, member, q => q.ListPageAsync(new InventoryItemFilter(), new PageRequest<InventoryItemSort>(0, 50, InventoryItemSort.Name, false), TestContext.CancellationToken));
+        var count = await ReadAsync(role, member, q => q.CountAsync(new InventoryItemFilter(), TestContext.CancellationToken));
+        var types = await ReadAsync(role, member, q => q.ListTypesAsync(TestContext.CancellationToken));
+        var failed = await ReadAsync(role, member, q => q.ListLatestFailedScanPerGroupAsync(TestContext.CancellationToken));
+        var latest = await ReadAsync(role, member, q => q.GetLatestScanAsync(TestContext.CancellationToken));
+
+        Assert.AreEqual(rows, string.Join(';', visible.Select(r => r.Name)));
+        Assert.AreEqual(visible.Count, count);
+        Assert.HasCount(visible.Select(r => r.Type).Distinct().Count(), types);
+        Assert.AreEqual(failedGroups, string.Join(';', failed.Select(s => s.ResourceGroup)));
+        Assert.AreEqual(failedGroups.Split(';')[^1], latest?.ResourceGroup, "The newest scan the user may see.");
+        Assert.AreEqual(role == AppRoles.Admin ? "app-free" : "", string.Join(';', visible.Where(r => r.Unmapped).Select(r => r.Name)));
+    }
+
+    [TestMethod]
+    [DataRow(AppRoles.Requester, "rg-b")]
+    [DataRow(AppRoles.Viewer, "rg-free")]
+    [DataRow(AppRoles.Approver, "rg-free")]
+    public async Task AnOutOfScopeGroupFiltersLikeAGroupThatDoesNotExist(string role, string outOfScope)
+    {
+        var member = Guid.Parse("88888888-8888-8888-8888-888888888888");
+        await SeedScopeAsync(member);
+        var page = new PageRequest<InventoryItemSort>(0, 50, InventoryItemSort.Name, false);
+
+        var hidden = (
+            await ReadAsync(role, member, q => q.CountAsync(new InventoryItemFilter(outOfScope), TestContext.CancellationToken)),
+            (await ReadAsync(role, member, q => q.ListPageAsync(new InventoryItemFilter(outOfScope), page, TestContext.CancellationToken))).Count);
+        var missing = (
+            await ReadAsync(role, member, q => q.CountAsync(new InventoryItemFilter("rg-nowhere"), TestContext.CancellationToken)),
+            (await ReadAsync(role, member, q => q.ListPageAsync(new InventoryItemFilter("rg-nowhere"), page, TestContext.CancellationToken))).Count);
+
+        Assert.AreEqual((0, 0), missing);
+        Assert.AreEqual(missing, hidden);
+    }
+
+    [TestMethod]
+    public async Task AViewerWithNoMembershipReadsNothingAndIsToldWhy()
+    {
+        await SeedScopeAsync(Guid.Parse("88888888-8888-8888-8888-888888888888"));
+        var stranger = Guid.Parse("99999999-9999-9999-9999-999999999999");
+
+        var count = await ReadAsync(AppRoles.Viewer, stranger, q => q.CountAsync(new InventoryItemFilter(), TestContext.CancellationToken));
+        var visibility = await ReadAsync(AppRoles.Viewer, stranger, q => q.GetVisibilityAsync(TestContext.CancellationToken));
+
+        Assert.AreEqual(0, count);
+        Assert.AreEqual(new InventoryVisibilityDto(InventoryScopeKind.Member, SeesAnyEnvironment: false), visibility);
+    }
+
+    [TestMethod]
+    public async Task TheVisibleConfiguredGroupsMatchIgnoringCase()
+    {
+        var member = Guid.Parse("88888888-8888-8888-8888-888888888888");
+        await SeedScopeAsync(member);
+        InventoryGroupKey[] groups = [new(Subscription, "RG-A"), new(Subscription, "rg-b"), new(Subscription, "rg-free")];
+
+        var asMember = await InScopeAsync<IProjectEnvironmentRepository, IReadOnlyList<InventoryGroupKey>>(r => r.ListVisibleAmongAsync(InventoryScope.Member(member), groups, TestContext.CancellationToken));
+        var mapped = await InScopeAsync<IProjectEnvironmentRepository, IReadOnlyList<InventoryGroupKey>>(r => r.ListVisibleAmongAsync(InventoryScope.Mapped, groups, TestContext.CancellationToken));
+
+        Assert.AreEqual("RG-A", string.Join(';', asMember.Select(g => g.ResourceGroup)));
+        Assert.AreEqual("RG-A;rg-b", string.Join(';', mapped.Select(g => g.ResourceGroup)));
+    }
+
+    // rg-a in project A with the member, rg-b in project B, rg-free in no project; each group's scan failed, rg-free's last.
+    private async Task SeedScopeAsync(Guid member)
+    {
+        var a = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "project-a", "A"), ct));
+        var b = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "project-b", "B"), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), a, 0, "Production", Subscription, "rg-a"), ct));
+        await AdminAsync((s, ct) => s.AddMemberAsync(new AddMemberCommand(Guid.NewGuid(), a, 1, member), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), b, 0, "Production", Subscription, "RG-B"), ct));
+        await InScopeAsync<PlatformDbContext>(async db =>
+        {
+            var at = new DateTimeOffset(2026, 12, 6, 8, 0, 0, TimeSpan.Zero);
+            var minute = 0;
+            foreach (var (name, type, group) in new[] { ("app-a", "Microsoft.Web/sites", "rg-a"), ("app-b", "Microsoft.KeyVault/vaults", "rg-b"), ("app-free", "Microsoft.Storage/storageAccounts", "rg-free") })
+            {
+                db.Add(InventoryItem.Create($"/subscriptions/{Subscription}/resourceGroups/{group}/providers/{type}/{name}", Subscription, group, name, type, "westeurope", "{}", scanId: 1, at));
+                var scan = InventoryScan.Start(Subscription, group, at.AddMinutes(++minute));
+                scan.Fail(0, InventoryScan.ScanErrorCode, at.AddMinutes(minute));
+                db.Add(scan);
+            }
+
+            await db.SaveChangesAsync(TestContext.CancellationToken);
+        });
+    }
+
+    private async Task<TResult> ReadAsync<TResult>(string role, Guid objectId, Func<InventoryQueries, Task<TResult>> read)
+    {
+        await using var scope = _services!.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<ScopeUser>().SignIn(_adminId, role, objectId);
+        return await read(scope.ServiceProvider.GetRequiredService<InventoryQueries>());
+    }
+
+    private async Task AdminAsync(Func<ProjectAdministration, CancellationToken, Task> change)
+    {
+        await using var scope = _services!.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<ScopeUser>().SignIn(_adminId, AppRoles.Admin, Guid.NewGuid());
+        await change(scope.ServiceProvider.GetRequiredService<ProjectAdministration>(), TestContext.CancellationToken);
+    }
+
+    private async Task<TResult> AdminAsync<TResult>(Func<ProjectAdministration, CancellationToken, Task<TResult>> change)
+    {
+        await using var scope = _services!.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<ScopeUser>().SignIn(_adminId, AppRoles.Admin, Guid.NewGuid());
+        return await change(scope.ServiceProvider.GetRequiredService<ProjectAdministration>(), TestContext.CancellationToken);
+    }
+
+    private Task<int> CountAsync<TEntity>()
+        where TEntity : class =>
+        InScopeAsync<PlatformDbContext, int>(db => db.Set<TEntity>().CountAsync(TestContext.CancellationToken));
+
+    private Task<List<AuditEntry>> LedgerAsync() =>
+        InScopeAsync<PlatformDbContext, List<AuditEntry>>(db => db.Set<AuditEntry>().OrderBy(a => a.Id).ToListAsync(TestContext.CancellationToken));
+
+    private Task<T> ScalarAsync<T>(string sql) =>
+        InScopeAsync<PlatformDbContext, T>(db => db.Database.SqlQueryRaw<T>(sql).SingleAsync(TestContext.CancellationToken));
+
+    private Task SqlAsync(string sql) =>
+        InScopeAsync<PlatformDbContext>(db => db.Database.ExecuteSqlRawAsync(sql, TestContext.CancellationToken));
+
+    private async Task<TResult> InScopeAsync<TService, TResult>(Func<TService, Task<TResult>> operation)
+        where TService : notnull
+    {
+        await using var scope = _services!.CreateAsyncScope();
+        return await operation(scope.ServiceProvider.GetRequiredService<TService>());
+    }
+
+    private async Task InScopeAsync<TService>(Func<TService, Task> operation)
+        where TService : notnull
+    {
+        await using var scope = _services!.CreateAsyncScope();
+        await operation(scope.ServiceProvider.GetRequiredService<TService>());
+    }
+
+    private sealed class TwoConfiguredGroups : IInventorySyncTrigger
+    {
+        public bool IsConfigured => true;
+
+        public IReadOnlyList<ResourceGroupScope> ConfiguredGroups =>
+            [ResourceGroupScope.Create(Subscription, "rg-configured"), ResourceGroupScope.Create(Subscription, "rg-unmapped")];
+
+        public void RequestScan() => throw new NotSupportedException("These tests never scan.");
+    }
+
+    // Registration runs with no user, as sign-in does; every other operation as the user signed in here.
+    private sealed class ScopeUser : ICurrentUser
+    {
+        private int? _userId;
+        private string[]? _roles;
+        private Guid? _objectId;
+
+        public int UserId => _userId ?? throw NoUser();
+
+        public Guid ObjectId => _objectId ?? throw NoUser();
+
+        public IReadOnlyList<string> Roles => _roles ?? throw NoUser();
+
+        public void SignIn(int userId, string role, Guid objectId)
+        {
+            _userId = userId;
+            _roles = [role];
+            _objectId = objectId;
+        }
+
+        private static InvalidOperationException NoUser() => new("No user is signed in to this scope.");
+    }
+}

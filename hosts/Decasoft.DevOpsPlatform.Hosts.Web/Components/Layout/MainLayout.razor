@@ -46,6 +46,10 @@
                     <FluentNavItem Href="/" Match="NavLinkMatch.All" IconRest="@(new Icons.Regular.Size20.Home())" IconActive="@(new Icons.Filled.Size20.Home())">Home</FluentNavItem>
                     <FluentNavSectionHeader Title="Explore" />
                     <FluentNavItem Href="inventory" IconRest="@(new Icons.Regular.Size20.Box())" IconActive="@(new Icons.Filled.Size20.Box())">Inventory</FluentNavItem>
+                    <AuthorizeView Roles="@AppRoles.Admin">
+                        <FluentNavSectionHeader Title="Manage" />
+                        <FluentNavItem Href="projects" IconRest="@(new Icons.Regular.Size20.Folder())" IconActive="@(new Icons.Filled.Size20.Folder())">Projects</FluentNavItem>
+                    </AuthorizeView>
                 </FluentNav>
             </FluentLayoutItem>
             <FluentLayoutItem Area="LayoutArea.Content" Class="app-content">

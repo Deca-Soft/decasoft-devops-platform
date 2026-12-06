@@ -1,0 +1,225 @@
+using System.Text.RegularExpressions;
+using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Inventory;
+
+namespace Decasoft.DevOpsPlatform.Domain.Projects;
+
+public static class ProjectErrorCodes
+{
+    public const string VersionConflict = "projects.version_conflict";
+    public const string CreationKeyRequired = "projects.creation_key_required";
+    public const string KeyInvalid = "projects.key_invalid";
+    public const string NameInvalid = "projects.name_invalid";
+    public const string EnvironmentNameInvalid = "projects.environment_name_invalid";
+    public const string SubscriptionInvalid = "projects.subscription_invalid";
+    public const string ResourceGroupInvalid = "projects.resource_group_invalid";
+    public const string MemberInvalid = "projects.member_invalid";
+    public const string ProjectNotEmpty = "projects.project_not_empty";
+    public const string ProjectNotFound = "projects.project_not_found";
+    public const string EnvironmentNotFound = "projects.environment_not_found";
+    public const string MemberNotFound = "projects.member_not_found";
+
+    internal static DomainException Conflict() =>
+        new(VersionConflict, DomainErrorKind.Conflict, "The project changed after it was read.");
+
+    internal static void RequireKey(Guid creationKey)
+    {
+        if (creationKey == Guid.Empty)
+        {
+            throw new DomainException(CreationKeyRequired, DomainErrorKind.Validation, "A change to projects needs a creation key.");
+        }
+    }
+
+    internal static string RequireText(string? value, int maxLength, string code, string message) =>
+        string.IsNullOrWhiteSpace(value) || value.Trim().Length > maxLength
+            ? throw new DomainException(code, DomainErrorKind.Validation, message)
+            : value.Trim();
+}
+
+/// <summary>
+/// A group of environments and the people who may see their inventory. Adding an environment or a member changes the
+/// project's <see cref="AuditableEntity.Version"/>, so a delete that read it empty can't race a new child.
+/// </summary>
+public sealed partial class Project : AuditableEntity
+{
+    public const int KeyMaxLength = 32;
+    public const int NameMaxLength = 100;
+
+    public const int ListMaxCount = 200;
+
+    private Project()
+    {
+    }
+
+    public Guid CreationKey { get; private set; }
+
+    /// <summary>A short slug, unique; fixed once created.</summary>
+    public string Key { get; private set; } = string.Empty;
+
+    public string Name { get; private set; } = string.Empty;
+
+    public static Project Create(Guid creationKey, string key, string name)
+    {
+        ProjectErrorCodes.RequireKey(creationKey);
+        if (string.IsNullOrEmpty(key) || !KeyPattern().IsMatch(key))
+        {
+            throw new DomainException(ProjectErrorCodes.KeyInvalid, DomainErrorKind.Validation, "A project key is 2 to 32 lower-case letters, digits or hyphens, starting and ending with a letter or digit.");
+        }
+
+        return new Project
+        {
+            CreationKey = creationKey,
+            Key = key,
+            Name = ValidName(name),
+        };
+    }
+
+    public void Rename(int expectedVersion, string name)
+    {
+        RequireVersion(expectedVersion);
+        Name = ValidName(name);
+        Touch();
+    }
+
+    public ProjectEnvironment AddEnvironment(int expectedVersion, Guid creationKey, string name, Guid subscriptionId, string resourceGroup)
+    {
+        RequireVersion(expectedVersion);
+        var environment = ProjectEnvironment.Create(Id, creationKey, name, subscriptionId, resourceGroup);
+        Touch();
+        return environment;
+    }
+
+    public ProjectMember AddMember(int expectedVersion, Guid creationKey, Guid memberObjectId)
+    {
+        RequireVersion(expectedVersion);
+        var member = ProjectMember.Create(Id, creationKey, memberObjectId);
+        Touch();
+        return member;
+    }
+
+    /// <summary>The counts come from the same transaction as the delete; a child added since changes the version.</summary>
+    public void ConfirmDelete(int expectedVersion, int environments, int members)
+    {
+        RequireVersion(expectedVersion);
+        if (environments > 0 || members > 0)
+        {
+            throw new DomainException(ProjectErrorCodes.ProjectNotEmpty, DomainErrorKind.Rule, "Remove the project's environments and members before deleting it.");
+        }
+    }
+
+    private void RequireVersion(int expectedVersion)
+    {
+        if (expectedVersion != Version)
+        {
+            throw ProjectErrorCodes.Conflict();
+        }
+    }
+
+    private static string ValidName(string name) =>
+        ProjectErrorCodes.RequireText(name, NameMaxLength, ProjectErrorCodes.NameInvalid, "A project name is 1 to 100 characters.");
+
+    [GeneratedRegex("^[a-z0-9][a-z0-9-]{0,30}[a-z0-9]$", RegexOptions.CultureInvariant)]
+    private static partial Regex KeyPattern();
+}
+
+/// <summary>
+/// One Azure resource group of a project. The (subscription, group) pair belongs to one environment at most, compared
+/// ignoring case as Azure does. An environment never changes what the sync scans: that stays Inventory:ResourceGroups.
+/// </summary>
+public sealed class ProjectEnvironment : AuditableEntity
+{
+    public const int NameMaxLength = 64;
+    public const int ResourceGroupMaxLength = InventoryItem.ResourceGroupMaxLength;
+
+    public const int ListMaxCount = 1000;
+
+    private ProjectEnvironment()
+    {
+    }
+
+    public int ProjectId { get; private set; }
+
+    public Guid CreationKey { get; private set; }
+
+    public string Name { get; private set; } = string.Empty;
+
+    public Guid SubscriptionId { get; private set; }
+
+    public string ResourceGroup { get; private set; } = string.Empty;
+
+    internal static ProjectEnvironment Create(int projectId, Guid creationKey, string name, Guid subscriptionId, string resourceGroup)
+    {
+        ProjectErrorCodes.RequireKey(creationKey);
+        var environment = new ProjectEnvironment { ProjectId = projectId, CreationKey = creationKey };
+        environment.Set(name, subscriptionId, resourceGroup);
+        return environment;
+    }
+
+    public void Change(int expectedVersion, string name, Guid subscriptionId, string resourceGroup)
+    {
+        ConfirmVersion(expectedVersion);
+        Set(name, subscriptionId, resourceGroup);
+        Touch();
+    }
+
+    public void ConfirmVersion(int expectedVersion)
+    {
+        if (expectedVersion != Version)
+        {
+            throw ProjectErrorCodes.Conflict();
+        }
+    }
+
+    private void Set(string name, Guid subscriptionId, string resourceGroup)
+    {
+        var validName = ProjectErrorCodes.RequireText(name, NameMaxLength, ProjectErrorCodes.EnvironmentNameInvalid, "An environment name is 1 to 64 characters.");
+        if (subscriptionId == Guid.Empty)
+        {
+            throw new DomainException(ProjectErrorCodes.SubscriptionInvalid, DomainErrorKind.Validation, "An environment needs a subscription ID.");
+        }
+
+        if (string.IsNullOrWhiteSpace(resourceGroup) || resourceGroup.Length > ResourceGroupMaxLength)
+        {
+            throw new DomainException(ProjectErrorCodes.ResourceGroupInvalid, DomainErrorKind.Validation, "A resource group name is 1 to 90 characters.");
+        }
+
+        Name = validName;
+        SubscriptionId = subscriptionId;
+        ResourceGroup = resourceGroup;
+    }
+}
+
+/// <summary>A person who may see a project's inventory, by Entra object ID, so a member can be added before a first sign-in.</summary>
+public sealed class ProjectMember : AuditableEntity
+{
+    public const int ListMaxCount = 1000;
+
+    private ProjectMember()
+    {
+    }
+
+    public int ProjectId { get; private set; }
+
+    public Guid CreationKey { get; private set; }
+
+    public Guid MemberObjectId { get; private set; }
+
+    internal static ProjectMember Create(int projectId, Guid creationKey, Guid memberObjectId)
+    {
+        ProjectErrorCodes.RequireKey(creationKey);
+        if (memberObjectId == Guid.Empty)
+        {
+            throw new DomainException(ProjectErrorCodes.MemberInvalid, DomainErrorKind.Validation, "A member is the Entra object ID of a person.");
+        }
+
+        return new ProjectMember { ProjectId = projectId, CreationKey = creationKey, MemberObjectId = memberObjectId };
+    }
+
+    public void ConfirmVersion(int expectedVersion)
+    {
+        if (expectedVersion != Version)
+        {
+            throw ProjectErrorCodes.Conflict();
+        }
+    }
+}

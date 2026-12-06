@@ -24,9 +24,11 @@ public sealed class InventoryRemovalApprovalPageTests
     [DataRow("Approver", false)]
     [DataRow("BackupApprover", false)]
     [DataRow("Admin", true)]
-    public async Task ARefusedRemovalIsShownToEveryoneAndOnlyAnAdminCanApproveIt(string role, bool canApprove)
+    public async Task ARefusedRemovalIsShownOnlyToAnAdminWhoCanApproveIt(string role, bool shown)
     {
-        var inventory = new InMemoryInventory().WithRefusal(GroupRefusal());
+        var inventory = new InMemoryInventory()
+            .WithProject("platform", [InMemoryInventory.DefaultGroup], Guid.Parse(LocalEntra.DefaultObjectId))
+            .WithRefusal(GroupRefusal());
         using var entra = new LocalEntra { Roles = [role] };
         await using var factory = CreateFactory(entra, inventory);
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
@@ -34,8 +36,8 @@ public sealed class InventoryRemovalApprovalPageTests
         await using var page = await RenderedPage.RenderAsync<Inventory>(circuit, "/inventory");
         var html = await page.HtmlAsync();
 
-        Assert.Contains("The last scan of rg-test would remove 6 of its 10 resources", WebUtility.HtmlDecode(html));
-        Assert.AreEqual(canApprove, html.Contains($"data-testid=\"{TestIds.InventoryApproveRemoval}\"", StringComparison.Ordinal));
+        Assert.AreEqual(shown, WebUtility.HtmlDecode(html).Contains("The last scan of rg-test would remove 6 of its 10 resources", StringComparison.Ordinal));
+        Assert.AreEqual(shown, html.Contains($"data-testid=\"{TestIds.InventoryApproveRemoval}\"", StringComparison.Ordinal));
     }
 
     [TestMethod]
@@ -44,7 +46,7 @@ public sealed class InventoryRemovalApprovalPageTests
         var inventory = new InMemoryInventory().WithRefusal(InventoryRemovalRefusal.ForUnconfiguredGroups(
             Guid.NewGuid(), InventoryRemovalRefusalReason.Implausible, 11, 10,
             InventoryRemovalRefusal.HashGroups([new InventoryGroupCount(Subscription, "rg-old", 10)]), $"{Subscription:D}/rg-old:10", inventoryRunId: 1, RefusedAt));
-        using var entra = new LocalEntra { Roles = ["Viewer"] };
+        using var entra = new LocalEntra { Roles = ["Admin"] };
         await using var factory = CreateFactory(entra, inventory);
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
 

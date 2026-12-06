@@ -6,12 +6,14 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Inventory;
+using Decasoft.DevOpsPlatform.Application.Projects;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Application.Users;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Users;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -261,7 +263,8 @@ public sealed class ReadSelectorGuardTests
         var runs = GuardingRepository.Create<IInventoryRunRepository>(Model);
         var refusals = GuardingRepository.Create<IInventoryRemovalRefusalRepository>(Model);
         var audit = GuardingRepository.Create<IAuditEntryRepository>(Model);
-        var queries = new InventoryQueries(items, scans, new AllowEverything());
+        var environments = GuardingRepository.Create<IProjectEnvironmentRepository>(Model);
+        var queries = new InventoryQueries(items, scans, environments, new AllowEverything(), new FixedScope(InventoryScope.All));
         var sync = new InventorySync(items, scans, runs, refusals, audit, new ImmediateUnitOfWork(), new FakeTimeProvider(Now));
         var approvals = new InventoryRemovalApprovals(refusals, runs, audit, new ImmediateUnitOfWork(), new AllowEverything(), new ReadsOnlyGuard(), new NoUser(), new FakeTimeProvider(Now));
 
@@ -275,6 +278,23 @@ public sealed class ReadSelectorGuardTests
         Assert.AreEqual(1, GuardingRepository.Checked(items));
         Assert.AreEqual(4, GuardingRepository.Checked(scans));
         Assert.AreEqual(1, GuardingRepository.Checked(refusals));
+    }
+
+    [TestMethod]
+    public async Task TheProjectSelectorsAreAccepted()
+    {
+        var projects = GuardingRepository.Create<IProjectRepository>(Model);
+        var environments = GuardingRepository.Create<IProjectEnvironmentRepository>(Model);
+        var members = GuardingRepository.Create<IProjectMemberRepository>(Model);
+        var administration = new ProjectAdministration(
+            projects, environments, members, GuardingRepository.Create<IAuditEntryRepository>(Model), new ImmediateUnitOfWork(), new NoGroupsTrigger(),
+            new AllowEverything(), new ReadsOnlyGuard(), new NoUser(), new FakeTimeProvider(Now));
+
+        await administration.ListAsync(TestContext.CancellationToken);
+
+        Assert.AreEqual(1, GuardingRepository.Checked(projects));
+        Assert.AreEqual(1, GuardingRepository.Checked(environments));
+        Assert.AreEqual(1, GuardingRepository.Checked(members));
     }
 
     [TestMethod]
@@ -459,6 +479,20 @@ public sealed class ReadSelectorGuardTests
         public void Demand(AppAction action)
         {
         }
+    }
+
+    private sealed class FixedScope(InventoryScope scope) : IVisibleScopeResolver
+    {
+        public InventoryScope Resolve() => scope;
+    }
+
+    private sealed class NoGroupsTrigger : IInventorySyncTrigger
+    {
+        public bool IsConfigured => false;
+
+        public IReadOnlyList<ResourceGroupScope> ConfiguredGroups => [];
+
+        public void RequestScan() => throw new NotSupportedException("These tests only read.");
     }
 
     private sealed class NoUser : ICurrentUser
