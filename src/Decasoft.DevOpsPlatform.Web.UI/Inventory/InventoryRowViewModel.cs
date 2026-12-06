@@ -90,9 +90,14 @@ public static class InventoryViewModelMapper
 
         // One run records every group it removes with the same time.
         var at = removals.Max(s => s.StartedAtUtc);
-        var run = removals.Where(s => s.StartedAtUtc == at).OrderBy(s => s.ResourceGroup, StringComparer.Ordinal).ToList();
+        var run = removals.Where(s => s.StartedAtUtc == at)
+            .OrderBy(s => s.ResourceGroup, StringComparer.OrdinalIgnoreCase).ThenBy(s => s.SubscriptionId).ToList();
+        // Resource group names ignore case in Azure, so "rg-a" and "RG-A" in two subscriptions are the same name twice.
+        var repeated = run.GroupBy(s => s.ResourceGroup, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1)
+            .Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var atLeast = truncated ? "at least " : string.Empty;
-        var names = string.Join(", ", run.Take(RemovedGroupsNamedMax).Select(s => s.ResourceGroup));
+        var names = string.Join(", ", run.Take(RemovedGroupsNamedMax)
+            .Select(s => repeated.Contains(s.ResourceGroup) ? $"{s.ResourceGroup} (subscription {s.SubscriptionId})" : s.ResourceGroup));
         if (run.Count > RemovedGroupsNamedMax)
         {
             names += $" and {atLeast}{run.Count - RemovedGroupsNamedMax} more";

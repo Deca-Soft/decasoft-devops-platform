@@ -159,8 +159,11 @@ internal sealed class InventoryScanRepository(PlatformDbContext db) : IInventory
 
     public Task<IReadOnlyList<TResult>> ListLatestRemovalRunAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
     {
-        var removals = LatestPerGroup().Where(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0);
-        return ListInGroupOrderAsync(removals.Where(s => s.StartedAtUtc == removals.Max(r => r.StartedAtUtc)), selector, cancellationToken);
+        // The latest run's time comes from every removal, not only the newest per group: once its groups are all scanned
+        // again, an older run must not pass for the latest.
+        var allRemovals = db.Set<InventoryScan>().Where(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0);
+        var run = LatestPerGroup().Where(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0 && s.StartedAtUtc == allRemovals.Max(r => r.StartedAtUtc));
+        return ListInGroupOrderAsync(run, selector, cancellationToken);
     }
 
     // Filtered before the cap: every group keeps its records, so a cap over all groups would hide a failure sorting after the 100th.

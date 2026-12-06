@@ -121,6 +121,24 @@ public sealed class LatestScanReadsTests
     }
 
     [TestMethod]
+    public async Task AnOlderRemovalRunDoesNotComeBackWhenEveryGroupOfTheLatestRunIsScannedAgain()
+    {
+        var latestRun = Start.AddHours(1);
+        await SeedAsync(
+        [
+            InventoryScan.RecordRemoval(Subscription, "rg-older", 9, Start),
+            InventoryScan.RecordRemoval(Subscription, "rg-back-a", 4, latestRun),
+            InventoryScan.RecordRemoval(Subscription, "rg-back-b", 2, latestRun),
+        ]);
+        await SeedAsync([Completed("rg-back-a", Start.AddHours(2)), Completed("rg-back-b", Start.AddHours(2))]);
+
+        var run = await ReadAsync(q => q.ListLatestRemovalRunAsync(TestContext.CancellationToken));
+
+        Assert.IsEmpty(run, "rg-older was removed by an earlier run; showing it as the latest would date it wrongly.");
+        Assert.IsNull(InventoryViewModelMapper.DescribeLatestRemoval(run, isConfigured: true));
+    }
+
+    [TestMethod]
     public async Task AnUnconfiguredFailedGroupSortingAfterTheCapGetsItsRemovalRecord()
     {
         await SeedAsync([.. CompletedGroups(), Failed("rg-zz-failed")]);
@@ -150,6 +168,13 @@ public sealed class LatestScanReadsTests
         scan.Complete(0, 0, Start);
         return scan;
     });
+
+    private static InventoryScan Completed(string group, DateTimeOffset at)
+    {
+        var scan = InventoryScan.Start(Subscription, group, at);
+        scan.Complete(1, 0, at);
+        return scan;
+    }
 
     private static InventoryScan Failed(string group)
     {

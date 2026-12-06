@@ -8,6 +8,8 @@ namespace Decasoft.DevOpsPlatform.UnitTests.Inventory;
 public sealed class InventoryScanDescriptionTests
 {
     private static readonly DateTimeOffset Started = new(2026, 12, 5, 8, 0, 0, TimeSpan.Zero);
+    private static readonly Guid Subscription = Guid.Parse("11111111-1111-1111-1111-111111111111");
+    private static readonly Guid OtherSubscription = Guid.Parse("22222222-2222-2222-2222-222222222222");
 
     [TestMethod]
     public void ARefusedRemovalSaysWhyAndThatNothingWasDeleted()
@@ -125,6 +127,31 @@ public sealed class InventoryScanDescriptionTests
     }
 
     [TestMethod]
+    public void AGroupNameRemovedFromTwoSubscriptionsNamesEachSubscription()
+    {
+        IReadOnlyList<InventoryScanDto> run =
+        [
+            Removal("rg-a", 1, Started),
+            Removal("rg-dup", 2, Started, OtherSubscription),
+            Removal("RG-DUP", 3, Started),
+        ];
+
+        var line = InventoryViewModelMapper.DescribeLatestRemoval(run, isConfigured: true);
+
+        Assert.AreEqual(
+            "Removed 6 resources of rg-a, RG-DUP (subscription 11111111-1111-1111-1111-111111111111), rg-dup (subscription 22222222-2222-2222-2222-222222222222) at Dec 5, 08:00 UTC (no longer configured in Inventory:ResourceGroups).",
+            line);
+    }
+
+    [TestMethod]
+    public void AGroupNameSeenOnceIsNotQualifiedWithItsSubscription()
+    {
+        var line = InventoryViewModelMapper.DescribeLatestRemoval([Removal("rg-a", 1, Started), Removal("rg-b", 1, Started, OtherSubscription)], isConfigured: true);
+
+        Assert.AreEqual("Removed 2 resources of rg-a, rg-b at Dec 5, 08:00 UTC (no longer configured in Inventory:ResourceGroups).", line);
+    }
+
+    [TestMethod]
     public void ARemovalThatDeletedNothingShowsNoLine()
     {
         var line = InventoryViewModelMapper.DescribeLatestRemoval([Removal("rg-a", 0, Started)], isConfigured: true);
@@ -133,8 +160,8 @@ public sealed class InventoryScanDescriptionTests
     }
 
     private static InventoryScanDto Failed(string? failureCode) =>
-        new("rg-test", InventoryScanStatus.Failed, Started, Started.AddMinutes(1), ItemsSeen: 0, ItemsRemoved: 0, failureCode, InventoryScanKind.Scan);
+        new(Subscription, "rg-test", InventoryScanStatus.Failed, Started, Started.AddMinutes(1), ItemsSeen: 0, ItemsRemoved: 0, failureCode, InventoryScanKind.Scan);
 
-    private static InventoryScanDto Removal(string resourceGroup, int removed, DateTimeOffset at) =>
-        new(resourceGroup, InventoryScanStatus.Completed, at, at, ItemsSeen: 0, ItemsRemoved: removed, FailureCode: null, InventoryScanKind.Removal);
+    private static InventoryScanDto Removal(string resourceGroup, int removed, DateTimeOffset at, Guid? subscriptionId = null) =>
+        new(subscriptionId ?? Subscription, resourceGroup, InventoryScanStatus.Completed, at, at, ItemsSeen: 0, ItemsRemoved: removed, FailureCode: null, InventoryScanKind.Removal);
 }
