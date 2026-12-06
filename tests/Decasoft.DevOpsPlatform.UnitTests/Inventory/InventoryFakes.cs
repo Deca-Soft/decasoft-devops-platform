@@ -135,8 +135,8 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
 
     public Task<IReadOnlyList<TResult>> ListLatestRemovalRunAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
     {
-        var removals = Scans.Where(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0).ToList();
-        return LatestPerGroup(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0 && s.StartedAtUtc == removals.Max(r => r.StartedAtUtc), selector);
+        var runAt = Scans.Where(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0).MaxBy(s => s.Id)?.StartedAtUtc;
+        return LatestPerGroup(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0 && s.StartedAtUtc == runAt, selector);
     }
 
     // Grouped case-insensitively, like the database collation.

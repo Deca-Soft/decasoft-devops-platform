@@ -103,10 +103,9 @@ public sealed class LatestScanReadsTests
     {
         var removedThenScannedAgain = InventoryScan.Start(Subscription, "rg-zz-back", Start.AddHours(2));
         removedThenScannedAgain.Complete(1, 0, Start.AddHours(2));
+        await SeedAsync([.. CompletedGroups(), InventoryScan.RecordRemoval(Subscription, "rg-zz-earlier", 9, Start)]);
         await SeedAsync(
         [
-            .. CompletedGroups(),
-            InventoryScan.RecordRemoval(Subscription, "rg-zz-earlier", 9, Start),
             InventoryScan.RecordRemoval(Subscription, "rg-zz-back", 4, Start.AddHours(1)),
             InventoryScan.RecordRemoval(Subscription, "rg-zz-empty", 0, Start.AddHours(1)),
             InventoryScan.RecordRemoval(Subscription, "rg-zz-removed", 3, Start.AddHours(1)),
@@ -124,9 +123,9 @@ public sealed class LatestScanReadsTests
     public async Task AnOlderRemovalRunDoesNotComeBackWhenEveryGroupOfTheLatestRunIsScannedAgain()
     {
         var latestRun = Start.AddHours(1);
+        await SeedAsync([InventoryScan.RecordRemoval(Subscription, "rg-older", 9, Start)]);
         await SeedAsync(
         [
-            InventoryScan.RecordRemoval(Subscription, "rg-older", 9, Start),
             InventoryScan.RecordRemoval(Subscription, "rg-back-a", 4, latestRun),
             InventoryScan.RecordRemoval(Subscription, "rg-back-b", 2, latestRun),
         ]);
@@ -136,6 +135,18 @@ public sealed class LatestScanReadsTests
 
         Assert.IsEmpty(run, "rg-older was removed by an earlier run; showing it as the latest would date it wrongly.");
         Assert.IsNull(InventoryViewModelMapper.DescribeLatestRemoval(run, isConfigured: true));
+    }
+
+    [TestMethod]
+    public async Task TheNewestRemovalByIdIsTheLatestRunEvenWhenTheClockWentBack()
+    {
+        await SeedAsync([InventoryScan.RecordRemoval(Subscription, "rg-a", 4, Start.AddHours(2))]);
+        await SeedAsync([Completed("rg-a", Start.AddHours(3))]);
+        await SeedAsync([InventoryScan.RecordRemoval(Subscription, "rg-b", 2, Start.AddHours(1))]);
+
+        var run = await ReadAsync(q => q.ListLatestRemovalRunAsync(TestContext.CancellationToken));
+
+        Assert.AreEqual("rg-b", Assert.ContainsSingle(run).ResourceGroup, "rg-b's removal is the newest record; an earlier clock must not hide it.");
     }
 
     [TestMethod]

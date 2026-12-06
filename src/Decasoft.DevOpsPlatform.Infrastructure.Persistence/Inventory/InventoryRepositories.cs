@@ -159,10 +159,11 @@ internal sealed class InventoryScanRepository(PlatformDbContext db) : IInventory
 
     public Task<IReadOnlyList<TResult>> ListLatestRemovalRunAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
     {
-        // The latest run's time comes from every removal, not only the newest per group: once its groups are all scanned
-        // again, an older run must not pass for the latest.
-        var allRemovals = db.Set<InventoryScan>().Where(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0);
-        var run = LatestPerGroup().Where(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0 && s.StartedAtUtc == allRemovals.Max(r => r.StartedAtUtc));
+        // The run is the newest removal by id over every record, not only the newest per group: once its groups are all
+        // scanned again, an older run must not pass for the latest; and a clock that went back must not hide it.
+        var removals = db.Set<InventoryScan>().Where(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0);
+        var run = LatestPerGroup().Where(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0
+            && s.StartedAtUtc == removals.OrderByDescending(r => r.Id).Select(r => r.StartedAtUtc).FirstOrDefault());
         return ListInGroupOrderAsync(run, selector, cancellationToken);
     }
 

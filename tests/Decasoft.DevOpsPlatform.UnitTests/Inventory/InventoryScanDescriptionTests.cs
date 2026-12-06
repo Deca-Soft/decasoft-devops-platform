@@ -152,6 +152,32 @@ public sealed class InventoryScanDescriptionTests
     }
 
     [TestMethod]
+    public void AGroupNameFailingInTwoSubscriptionsNamesEachSubscription()
+    {
+        IReadOnlyList<InventoryScanDto> failed = [Failed("rg-dup", Subscription), Failed("RG-DUP", OtherSubscription), Failed("rg-x", Subscription)];
+
+        var lines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest: null, failed, isConfigured: true);
+
+        Assert.HasCount(3, lines);
+        Assert.AreEqual("The last scan of rg-dup (subscription 11111111-1111-1111-1111-111111111111) failed at Dec 5, 08:01 UTC; the list shows the previous data.", lines[0]);
+        Assert.AreEqual("The last scan of RG-DUP (subscription 22222222-2222-2222-2222-222222222222) failed at Dec 5, 08:01 UTC; the list shows the previous data.", lines[1]);
+        Assert.AreEqual("The last scan of rg-x failed at Dec 5, 08:01 UTC; the list shows the previous data.", lines[2]);
+    }
+
+    [TestMethod]
+    public void TheSameGroupNameFailingInAnotherSubscriptionThanTheLatestScanKeepsItsLine()
+    {
+        var latest = Failed("rg-dup", Subscription);
+
+        var lines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest, [Failed("rg-dup", Subscription), Failed("rg-dup", OtherSubscription)], isConfigured: true);
+
+        Assert.AreEqual(
+            "The last scan of rg-dup (subscription 22222222-2222-2222-2222-222222222222) failed at Dec 5, 08:01 UTC; the list shows the previous data.",
+            Assert.ContainsSingle(lines),
+            "Only the latest scan's own record is left out; its line above names the same group, so this one names its subscription.");
+    }
+
+    [TestMethod]
     public void ARemovalThatDeletedNothingShowsNoLine()
     {
         var line = InventoryViewModelMapper.DescribeLatestRemoval([Removal("rg-a", 0, Started)], isConfigured: true);
@@ -161,6 +187,9 @@ public sealed class InventoryScanDescriptionTests
 
     private static InventoryScanDto Failed(string? failureCode) =>
         new(Subscription, "rg-test", InventoryScanStatus.Failed, Started, Started.AddMinutes(1), ItemsSeen: 0, ItemsRemoved: 0, failureCode, InventoryScanKind.Scan);
+
+    private static InventoryScanDto Failed(string resourceGroup, Guid subscriptionId) =>
+        new(subscriptionId, resourceGroup, InventoryScanStatus.Failed, Started, Started.AddMinutes(1), ItemsSeen: 0, ItemsRemoved: 0, FailureCode: null, InventoryScanKind.Scan);
 
     private static InventoryScanDto Removal(string resourceGroup, int removed, DateTimeOffset at, Guid? subscriptionId = null) =>
         new(subscriptionId ?? Subscription, resourceGroup, InventoryScanStatus.Completed, at, at, ItemsSeen: 0, ItemsRemoved: removed, FailureCode: null, InventoryScanKind.Removal);
