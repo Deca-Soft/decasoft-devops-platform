@@ -4,7 +4,7 @@ using Decasoft.DevOpsPlatform.Domain.Inventory;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Inventory;
 
-// A record written outside a run is never judged by /inventory, so production code must not be able to write one.
+// A record written outside a run never counts as the latest run's, so production code must not be able to write one.
 [TestClass]
 public sealed class RunRequiredTests
 {
