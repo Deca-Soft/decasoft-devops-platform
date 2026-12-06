@@ -6,13 +6,96 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.StaticAssets;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
 
 namespace Decasoft.DevOpsPlatform.Hosts.Web;
 
 // The options and their events are shared by every request, so the Scoped services come from the request's own scope.
 // Nothing on these paths reads ICurrentUser (a request scope has none).
-internal static class PlatformSignIn
+internal static partial class PlatformSignIn
 {
+    private const string RefusalKey = "Decasoft.PlatformSignIn.Refusal";
+    private const string SignInFailedPath = "/sign-in-failed";
+    private const string UnrecognizedError = "unrecognized";
+
+    // The error codes of RFC 6749 4.1.2.1 and 5.2 and OpenID Connect Core 3.1.2.6; anything else in the callback is the caller's text.
+    private static readonly HashSet<string> ProtocolErrors = new(StringComparer.Ordinal)
+    {
+        "access_denied", "invalid_request", "unauthorized_client", "unsupported_response_type", "invalid_scope", "server_error",
+        "temporarily_unavailable", "invalid_client", "invalid_grant", "unsupported_grant_type", "interaction_required",
+        "login_required", "account_selection_required", "consent_required", "invalid_request_uri", "invalid_request_object",
+        "request_not_supported", "request_uri_not_supported", "registration_not_supported",
+    };
+
+    private enum SignInFailure
+    {
+        Other,
+        IdentityProviderError,
+        ProtocolValidationFailed,
+        TokenRejected,
+        ClaimTypesDifferOnlyInCase,
+        NoSingleObjectId,
+        ReservedSessionClaim,
+        IdTokenInAuthorizationResponse,
+    }
+
+    /// <summary>
+    /// The handler writes the callback's error, description and URI into its own log line and exception message, which reach
+    /// every provider under that provider's own rules; Entra's description can name the account, so only a known code stays.
+    /// </summary>
+    public static void HideEntraErrorTextOnMessageReceived(OpenIdConnectOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        var previous = options.Events.OnMessageReceived;
+        options.Events.OnMessageReceived = context =>
+        {
+            if (context.ProtocolMessage is { Error: { Length: > 0 } error } message)
+            {
+                message.Error = ProtocolErrors.Contains(error) ? error : UnrecognizedError;
+                message.ErrorDescription = null;
+                message.ErrorUri = null;
+            }
+
+            return previous(context);
+        };
+    }
+
+    /// <summary>
+    /// Logs before the handler set earlier runs, so one that takes over the failure still leaves the warning; if none does, the
+    /// browser goes to the sign-in-failed page instead of an unhandled exception, whose log line would carry Entra's description.
+    /// </summary>
+    public static void HandleRemoteFailures(OpenIdConnectOptions options, ILogger logger)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        var previous = options.Events.OnRemoteFailure;
+        options.Events.OnRemoteFailure = async context =>
+        {
+            var failure = context.Failure;
+            // The handler's own nonce, state and hash checks throw this type too; only Entra's answer carries an error code.
+            var entraError = failure is OpenIdConnectProtocolException && failure.Data["error"] is string { Length: > 0 } error ? error : null;
+            var reason = failure switch
+            {
+                { Data: var data } when data[RefusalKey] is SignInFailure refusal => refusal,
+                OpenIdConnectProtocolException => entraError is null ? SignInFailure.ProtocolValidationFailed : SignInFailure.IdentityProviderError,
+                SecurityTokenException => SignInFailure.TokenRejected,
+                _ => SignInFailure.Other,
+            };
+            var protocolError = entraError is null ? "none" : ProtocolErrors.Contains(entraError) ? entraError : UnrecognizedError;
+            // Without the exception: Entra's error description can name the account.
+            LogSignInFailed(logger, reason, protocolError, failure?.GetType().Name ?? "none");
+
+            await previous(context).ConfigureAwait(false);
+            if (context.Result is null)
+            {
+                context.Response.Redirect(context.Request.PathBase + SignInFailedPath);
+                context.HandleResponse();
+            }
+        };
+    }
+
     /// <summary>Wraps whatever handler Microsoft.Identity.Web set, and runs only when that one accepted the token.</summary>
     public static void AddPlatformSessionOnTokenValidated(OpenIdConnectOptions options, SignInSessionOptions session, TimeProvider time)
     {
@@ -27,6 +110,14 @@ internal static class PlatformSignIn
                 await AddPlatformSessionAsync(context, session, time).ConfigureAwait(false);
             }
         };
+    }
+
+    /// <summary>Wraps the token-validated handlers so the nonce check runs before any of them.</summary>
+    public static void CheckNonceOnTokenValidated(OpenIdConnectOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        options.Events.OnTokenValidated = new RedeemedTokenNonceCheck(options.Events.OnTokenValidated).RunAsync;
     }
 
     /// <summary>
@@ -76,7 +167,7 @@ internal static class PlatformSignIn
         // set of roles or object IDs at sign-in and another in the session.
         if (context.Principal is { } token && PlatformClaims.HasTypesDifferingOnlyInCase(token))
         {
-            context.Fail("The token carries claim types that differ only in case.");
+            context.Fail(Refusal(SignInFailure.ClaimTypesDifferOnlyInCase, "The token carries claim types that differ only in case."));
             return;
         }
 
@@ -85,14 +176,14 @@ internal static class PlatformSignIn
             || !Guid.TryParse(PlatformClaims.Single(context.Principal, PlatformClaims.ObjectId), out var objectId)
             || objectId == Guid.Empty)
         {
-            context.Fail("The token has no single object ID.");
+            context.Fail(Refusal(SignInFailure.NoSingleObjectId, "The token has no single object ID."));
             return;
         }
 
         // A claims-mapping policy can put any claim in a token, and claim lookups ignore case.
         if (identity.Claims.Any(claim => PlatformClaims.SessionTypes.Contains(claim.Type, StringComparer.OrdinalIgnoreCase)))
         {
-            context.Fail("The token carries a claim reserved for the platform session.");
+            context.Fail(Refusal(SignInFailure.ReservedSessionClaim, "The token carries a claim reserved for the platform session."));
             return;
         }
 
@@ -116,4 +207,42 @@ internal static class PlatformSignIn
         properties.ExpiresUtc = expires;
         properties.AllowRefresh = false;
     }
+
+    // Once Microsoft.Identity.Web redeems the code (HandleCodeRedemption), the handler skips ValidateTokenResponse, its only
+    // nonce check on the code flow, so the host runs it with what the handler would pass. A failure throws, as there.
+    internal sealed class RedeemedTokenNonceCheck(Func<TokenValidatedContext, Task> next)
+    {
+        public Task RunAsync(TokenValidatedContext context)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+
+            // Null for an id_token posted in the authorization response, which the handler accepts whatever the response type
+            // and checks only after these handlers ran; the host asks for the code alone, so nothing honest sends one.
+            if (context.TokenEndpointResponse is not { } tokenResponse)
+            {
+                context.Fail(Refusal(SignInFailure.IdTokenInAuthorizationResponse, "The authorization response carried an id_token; the host asks for the code alone."));
+                return Task.CompletedTask;
+            }
+
+            context.Options.ProtocolValidator.ValidateTokenResponse(new OpenIdConnectProtocolValidationContext
+            {
+                ClientId = context.Options.ClientId,
+                ProtocolMessage = tokenResponse,
+                ValidatedIdToken = context.SecurityToken,
+                Nonce = context.Nonce,
+            });
+
+            return next(context);
+        }
+    }
+
+    private static AuthenticationFailureException Refusal(SignInFailure reason, string message)
+    {
+        var failure = new AuthenticationFailureException(message);
+        failure.Data[RefusalKey] = reason;
+        return failure;
+    }
+
+    [LoggerMessage(EventId = 1, EventName = "SignInFailed", Level = LogLevel.Warning, Message = "Sign-in failed with {Reason} ({ErrorType}, protocol error {ProtocolError}); no session was issued.")]
+    private static partial void LogSignInFailed(ILogger logger, SignInFailure reason, string protocolError, string errorType);
 }

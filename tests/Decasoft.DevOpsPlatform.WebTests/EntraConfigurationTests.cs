@@ -274,6 +274,8 @@ public sealed class EntraConfigurationTests
     [DataRow("ResponseType")]
     [DataRow("RequireNonce")]
     [DataRow("RequireState")]
+    [DataRow("ProtocolValidator")]
+    [DataRow("OnTokenValidated")]
     [DataRow("RequireHttpsMetadata")]
     [DataRow("Configuration")]
     [DataRow("IssuerValidator")]
@@ -349,6 +351,13 @@ public sealed class EntraConfigurationTests
                     case "RequireState":
                         options.ProtocolValidator.RequireState = false;
                         break;
+                    case "ProtocolValidator":
+                        options.ProtocolValidator = new NonceIgnoringValidator();
+                        break;
+                    case "OnTokenValidated":
+                        var nonceChecked = options.Events.OnTokenValidated;
+                        options.Events.OnTokenValidated = context => nonceChecked(context);
+                        break;
                     case "RequireHttpsMetadata":
                         options.RequireHttpsMetadata = false;
                         break;
@@ -361,6 +370,36 @@ public sealed class EntraConfigurationTests
         var exception = Assert.Throws<OptionsValidationException>(() => factory.CreateHttpsClient());
 
         Assert.Contains(setting, exception.Message);
+    }
+
+    [TestMethod]
+    public void TheHostRefusesATokenValidatedHandlerAddedBeforeTheNonceCheck()
+    {
+        using var factory = new WebHostFactory("Production", configureServices: services =>
+            services.PostConfigure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, options =>
+            {
+                Func<TokenValidatedContext, Task> runsFirst = _ => Task.CompletedTask;
+                options.Events.OnTokenValidated = runsFirst + options.Events.OnTokenValidated;
+            }));
+
+        var exception = Assert.Throws<OptionsValidationException>(() => factory.CreateHttpsClient());
+
+        Assert.Contains("OnTokenValidated", exception.Message);
+    }
+
+    [TestMethod]
+    [DataRow("code id_token")]
+    [DataRow("code token")]
+    [DataRow("id_token code")]
+    public void TheHostRefusesAResponseTypeOtherThanCodeAlone(string responseType)
+    {
+        using var factory = new WebHostFactory("Production", configureServices: services =>
+            services.PostConfigure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, options =>
+                options.ResponseType = responseType));
+
+        var exception = Assert.Throws<OptionsValidationException>(() => factory.CreateHttpsClient());
+
+        Assert.Contains("ResponseType", exception.Message);
     }
 
     [TestMethod]
@@ -454,5 +493,12 @@ public sealed class EntraConfigurationTests
             Task.FromResult(new ConfigurationEventHandlerResult<OpenIdConnectConfiguration>(handedOver, DateTimeOffset.UnixEpoch));
 
         public Task AfterUpdateAsync(string metadataAddress, OpenIdConnectConfiguration configuration, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private sealed class NonceIgnoringValidator : OpenIdConnectProtocolValidator
+    {
+        protected override void ValidateNonce(OpenIdConnectProtocolValidationContext validationContext)
+        {
+        }
     }
 }
