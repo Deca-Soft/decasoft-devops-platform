@@ -7,7 +7,9 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
+using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Components.Server.Circuits;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.AuthenticatedEncryption;
 using Microsoft.AspNetCore.DataProtection.AuthenticatedEncryption.ConfigurationModel;
@@ -145,6 +147,43 @@ public sealed class TestAuthenticationGuardTests
         var exception = Assert.Throws<InvalidOperationException>(() => factory.CreateHttpsClient(), route);
 
         Assert.Contains(nameof(AnyoneStateProvider), exception.Message, route);
+    }
+
+    [TestMethod]
+    [DataRow("a host-environment provider that sets the real provider's state", "IHostEnvironmentAuthenticationStateProvider")]
+    [DataRow("a circuit handler that sets the state on circuit open", nameof(SetsAnyoneOnCircuitOpen))]
+    [DataRow("a current user the services authorize against", nameof(AnyoneCurrentUser))]
+    [DataRow("an operation user built outside the host", "OperationUser")]
+    public void TheHostRefusesToStartInProductionWithTheCircuitUserReplaced(string route, string expected)
+    {
+        using var factory = new WebHostFactory("Production", configureServices: services =>
+        {
+            switch (route)
+            {
+                case "a host-environment provider that sets the real provider's state":
+                    services.AddScoped(serviceProvider =>
+                    {
+                        var real = (IHostEnvironmentAuthenticationStateProvider)serviceProvider.GetRequiredService<AuthenticationStateProvider>();
+                        real.SetAuthenticationState(Task.FromResult(new AuthenticationState(AnyoneCookieEvents.Admin)));
+                        return real;
+                    });
+                    break;
+                case "a circuit handler that sets the state on circuit open":
+                    services.AddScoped<CircuitHandler, SetsAnyoneOnCircuitOpen>();
+                    break;
+                case "a current user the services authorize against":
+                    services.AddScoped<ICurrentUser, AnyoneCurrentUser>();
+                    break;
+                default:
+                    var operationUser = typeof(Program).Assembly.GetType("Decasoft.DevOpsPlatform.Hosts.Web.OperationUser", throwOnError: true)!;
+                    services.AddScoped(operationUser, _ => Activator.CreateInstance(operationUser, nonPublic: true)!);
+                    break;
+            }
+        });
+
+        var exception = Assert.Throws<InvalidOperationException>(() => factory.CreateHttpsClient(), route);
+
+        Assert.Contains(expected, exception.Message, route);
     }
 
     [TestMethod]
@@ -415,6 +454,25 @@ public sealed class TestAuthenticationGuardTests
     private sealed class AnyoneStateProvider : AuthenticationStateProvider
     {
         public override Task<AuthenticationState> GetAuthenticationStateAsync() => Task.FromResult(new AuthenticationState(AnyoneCookieEvents.Admin));
+    }
+
+    private sealed class SetsAnyoneOnCircuitOpen(AuthenticationStateProvider authentication) : CircuitHandler
+    {
+        public override Task OnCircuitOpenedAsync(Circuit circuit, CancellationToken cancellationToken)
+        {
+            ((IHostEnvironmentAuthenticationStateProvider)authentication).SetAuthenticationState(
+                Task.FromResult(new AuthenticationState(AnyoneCookieEvents.Admin)));
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class AnyoneCurrentUser : ICurrentUser
+    {
+        public int UserId => 1;
+
+        public Guid ObjectId => Guid.NewGuid();
+
+        public IReadOnlyList<string> Roles => ["Admin"];
     }
 
     private sealed class ForeignAes : SymmetricAlgorithm

@@ -9,7 +9,9 @@ using Microsoft.AspNetCore.Authorization.Infrastructure;
 using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Components.Authorization;
+using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Microsoft.AspNetCore.Components.Server;
+using Microsoft.AspNetCore.Components.Server.Circuits;
 using Microsoft.AspNetCore.DataProtection.AuthenticatedEncryption.ConfigurationModel;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.Extensions.Options;
@@ -45,6 +47,10 @@ internal static class TestAuthenticationGuard
         (typeof(IAuthorizationHandler), typeof(PassThroughAuthorizationHandler)),
         (typeof(IAuthorizationMiddlewareResultHandler), typeof(AuthorizationMiddlewareResultHandler)),
     ];
+
+    private static readonly Assembly Host = typeof(TestAuthenticationGuard).Assembly;
+
+    private static readonly Assembly BlazorServer = typeof(CircuitHandler).Assembly;
 
     private static readonly Assembly DataProtection = typeof(KeyManagementOptions).Assembly;
 
@@ -101,6 +107,10 @@ internal static class TestAuthenticationGuard
         }
 
         ThrowIfStateProviderReplaced(registrations);
+        ThrowIfDeclaredElsewhere(registrations, typeof(IHostEnvironmentAuthenticationStateProvider), BlazorServer);
+        ThrowIfDeclaredElsewhere(registrations, typeof(CircuitHandler), BlazorServer, Host);
+        ThrowIfDeclaredElsewhere(registrations, typeof(ICurrentUser), Host);
+        ThrowIfDeclaredElsewhere(registrations, typeof(OperationUser), Host);
 
         // The handler provider asks DI for the scheme's handler type first, so a registration could swap the handler behind the name.
         foreach (var scheme in schemes)
@@ -152,15 +162,31 @@ internal static class TestAuthenticationGuard
         }
     }
 
+    private static void ThrowIfDeclaredElsewhere(IServiceCollection registrations, Type service, params Assembly[] allowed)
+    {
+        foreach (var registration in registrations.Where(descriptor => !descriptor.IsKeyedService && descriptor.ServiceType == service))
+        {
+            if (!allowed.Contains(DeclaredBy(registration)))
+            {
+                throw new InvalidOperationException(
+                    $"{service.Name} is registered as {Describe(registration)}, declared outside ASP.NET Core and this host, "
+                    + $"and is refused outside the '{TestingEnvironment}' environment.");
+            }
+        }
+    }
+
+    // An instance counts as declared nowhere: whoever created it chose its state.
+    private static Assembly? DeclaredBy(ServiceDescriptor registration) =>
+        registration.IsKeyedService
+            ? registration.KeyedImplementationType?.Assembly ?? registration.KeyedImplementationFactory?.Method.Module.Assembly
+            : registration.ImplementationType?.Assembly ?? registration.ImplementationFactory?.Method.Module.Assembly;
+
     private static void ThrowIfDataProtectionReplaced(IServiceProvider services, IServiceCollection registrations)
     {
         // A factory is accepted only when Data Protection declares it: an instance would carry keys or settings chosen by its caller.
         foreach (var registration in registrations.Where(descriptor => DataProtectionServices.Contains(descriptor.ServiceType.Assembly)))
         {
-            var declaredBy = registration.IsKeyedService
-                ? registration.KeyedImplementationType?.Assembly ?? registration.KeyedImplementationFactory?.Method.Module.Assembly
-                : registration.ImplementationType?.Assembly ?? registration.ImplementationFactory?.Method.Module.Assembly;
-            if (declaredBy != DataProtection)
+            if (DeclaredBy(registration) != DataProtection)
             {
                 throw new InvalidOperationException(
                     $"{registration.ServiceType.Name} is registered as {Describe(registration)}, not by ASP.NET Core Data Protection, "
