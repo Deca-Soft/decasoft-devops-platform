@@ -155,28 +155,74 @@ public sealed class CanaryTests
     public void ACanaryIsStillFoundWhenTheOtherDetectorsRunOutOfTime()
     {
         var canary = Canary("budget");
-        var text = "note " + canary;
+        var text = "password token key secret note " + canary;
         var scanner = new SecretScanner(CanarySet.FromValues([canary]), new SteppingTimeProvider(SecretScanner.TimeBudget / 2));
 
         var scan = scanner.Scan(text);
 
         Assert.Contains(new SecretHit(SecretKind.ScanIncomplete, 0, text.Length), scan.Hits);
-        Assert.Contains(new SecretHit(SecretKind.Canary, 5, canary.Length), scan.Hits);
+        Assert.Contains(new SecretHit(SecretKind.Canary, text.Length - canary.Length, canary.Length), scan.Hits);
         Assert.IsTrue(scan.CanaryFound);
         Assert.IsTrue(scan.CanaryNotRuledOut);
     }
 
     [TestMethod]
-    public void ACanarySearchThatRunsOutOfTimeLeavesTheCanaryNotRuledOut()
+    public void ATextTooLongForTheCanarySearchLeavesTheCanaryNotRuledOut()
     {
-        var text = string.Concat(Enumerable.Repeat("{\"name\":\"vm-01\",\"tags\":{\"owner\":\"team\"}},", 4_000));
-        var scanner = new SecretScanner(CanarySet.FromValues([Canary("slow")]), new SteppingTimeProvider(SecretScanner.TimeBudget / 2));
+        var text = new string('a', SecretScanner.MaxCanarySearchLength + 1);
 
-        var scan = scanner.Scan(text);
+        var scan = Scanner(Canary("huge")).Scan(text);
 
         Assert.Contains(new SecretHit(SecretKind.CanarySearchIncomplete, 0, text.Length), scan.Hits);
         Assert.IsFalse(scan.CanaryFound);
         Assert.IsTrue(scan.CanaryNotRuledOut);
+    }
+
+    [TestMethod]
+    public void TheCanarySearchIgnoresTheTimeBudget()
+    {
+        var canary = Canary("clock");
+        var text = string.Concat(Enumerable.Repeat("{\"name\":\"vm-01\",\"tags\":{\"owner\":\"team\"}},", 4_000)) + canary;
+        var scanner = new SecretScanner(CanarySet.FromValues([canary]), new SteppingTimeProvider(SecretScanner.TimeBudget * 2));
+
+        var scan = scanner.Scan(text);
+
+        Assert.IsTrue(scan.CanaryFound);
+        Assert.DoesNotContain(SecretKind.CanarySearchIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
+    }
+
+    public static IEnumerable<object[]> CanaryForms =>
+    [
+        ["lower case", (Func<string, string>)(canary => canary.ToLowerInvariant())],
+        ["upper case", (Func<string, string>)(canary => canary.ToUpperInvariant())],
+        ["reversed", (Func<string, string>)(canary => new string([.. canary.Reverse()]))],
+        ["hex", (Func<string, string>)(canary => Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes(canary)))],
+        ["lower-case hex", (Func<string, string>)(canary => Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes(canary)).ToLowerInvariant())],
+        ["base64", (Func<string, string>)(canary => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(canary)))],
+        ["base64 after one byte", (Func<string, string>)(canary => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("x" + canary)))],
+        ["base64 after two bytes", (Func<string, string>)(canary => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("xy" + canary)))],
+        ["url-safe base64 after one byte", (Func<string, string>)(canary => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("?" + canary)).Replace('+', '-').Replace('/', '_'))],
+        ["spaced out", (Func<string, string>)(canary => string.Join(' ', canary.ToCharArray()))],
+        ["split over lines", (Func<string, string>)(canary => canary[..10] + "\n" + canary[10..20] + "\r\n" + canary[20..])],
+        ["separators changed", (Func<string, string>)(canary => canary.Replace('-', '_') + "")],
+        ["dotted", (Func<string, string>)(canary => string.Join('.', canary.Chunk(4).Select(chunk => new string(chunk))))],
+        ["mixed case without separators", (Func<string, string>)(canary => canary.Replace("-", string.Empty, StringComparison.Ordinal).ToUpperInvariant())],
+    ];
+
+    [TestMethod]
+    [DynamicData(nameof(CanaryForms))]
+    public void ACanaryCopiedOutInAnotherFormIsStillACanary(string label, Func<string, string> transform)
+    {
+        var canary = Canary("forms");
+        var form = transform(canary);
+        const string Before = "note: ";
+
+        var scan = Scanner(canary).Scan(Before + form + " end");
+
+        // A base64 form is found by the characters only the canary's bytes decide, so the hit may stop short of the padding.
+        Assert.IsTrue(
+            scan.Hits.Any(hit => hit.Kind == SecretKind.Canary && hit.Start >= Before.Length && hit.Start + hit.Length <= Before.Length + form.Length),
+            $"{label}: {string.Join(", ", scan.Hits)}");
     }
 
     [TestMethod]
@@ -188,26 +234,6 @@ public sealed class CanaryTests
         Assert.IsFalse(scan.CanaryNotRuledOut);
     }
 
-    // Timed: other tests running beside it would measure the machine, not the scan.
-    [TestMethod]
-    [DoNotParallelize]
-    public void SixteenCanaryLengthsOverSixtyFourKilobytesOfJsonFinishWellUnderTheBudget()
-    {
-        var canaries = Enumerable.Range(0, CanarySet.MaximumDistinctLengths)
-            .Select(index => Chars(Alphanumeric, CanarySet.MinimumLength + index, "speed" + index))
-            .ToList();
-        var row = "{\"id\":\"/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-billing/providers/Microsoft.Compute/virtualMachines/vm-01\",\"tags\":{\"owner\":\"team-billing\"}},";
-        var json = "[" + string.Concat(Enumerable.Repeat(row, (64 * 1024 / row.Length) + 1)) + "]";
-        var scanner = new SecretScanner(CanarySet.FromValues(canaries), TimeProvider.System);
-        scanner.Scan(json);
-
-        var started = TimeProvider.System.GetTimestamp();
-        var scan = scanner.Scan(json);
-        var elapsed = TimeProvider.System.GetElapsedTime(started);
-
-        Assert.IsEmpty(scan.Hits);
-        Assert.IsLessThan(SecretScanner.TimeBudget / 2, elapsed, $"took {elapsed.TotalMilliseconds} ms");
-    }
 
     [TestMethod]
     public void TheSetHoldsNoCanaryInPlainText()

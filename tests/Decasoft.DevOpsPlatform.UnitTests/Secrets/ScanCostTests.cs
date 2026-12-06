@@ -1,0 +1,96 @@
+using Decasoft.DevOpsPlatform.Application.Secrets;
+using static Decasoft.DevOpsPlatform.UnitTests.Secrets.FakeSecrets;
+
+namespace Decasoft.DevOpsPlatform.UnitTests.Secrets;
+
+// Timed: other tests in this process running beside these would measure the machine, not the scan.
+[TestClass]
+[DoNotParallelize]
+public sealed class ScanCostTests
+{
+    // mysql's line was quadratic in round 2, so it keeps the 50 ms the round set; the others must stay well under the budget.
+    public static IEnumerable<object[]> Repetitions =>
+    [
+        ["mysql", "mysql ", 50],
+        ["mysql and -p", "mysql -p ", 125],
+        ["openssl", "openssl -k ", 125],
+        ["password words", "password word ", 125],
+        ["machine and login", "machine login ", 125],
+        ["url schemes", "https://a:", 125],
+        ["escapes", "\u001B]", 125],
+        ["percent escapes", "%25", 125],
+        ["html escapes", "&amp;", 125],
+        ["base64 run", "QUJD", 125],
+        ["begin private key", "-----BEGIN PRIVATE KEY-----", 125],
+    ];
+
+    [TestMethod]
+    [DynamicData(nameof(Repetitions))]
+    public void SixtyFourKilobytesOfOneRepeatedShapeScanWithinTheirBound(string label, string piece, int milliseconds)
+    {
+        var text = string.Concat(Enumerable.Repeat(piece, (64 * 1024 / piece.Length) + 1));
+        var scanner = new SecretScanner(CanarySet.FromValues([Canary("cost")]), TimeProvider.System);
+
+        var (scan, elapsed) = Fastest(() => scanner.Scan(text));
+
+        Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList(), label);
+        Assert.IsLessThan(TimeSpan.FromMilliseconds(milliseconds), elapsed, $"{label} took {elapsed.TotalMilliseconds} ms");    }
+
+    [TestMethod]
+    public void SixteenCanaryLengthsOverSixtyFourKilobytesOfJsonFinishWellUnderTheBudget()
+    {
+        var canaries = Enumerable.Range(0, CanarySet.MaximumDistinctLengths)
+            .Select(index => Chars(Alphanumeric, CanarySet.MinimumLength + index, "speed" + index))
+            .ToList();
+        var row = "{\"id\":\"/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-billing/providers/Microsoft.Compute/virtualMachines/vm-01\",\"tags\":{\"owner\":\"team-billing\"}},";
+        var json = "[" + string.Concat(Enumerable.Repeat(row, (64 * 1024 / row.Length) + 1)) + "]";
+        var scanner = new SecretScanner(CanarySet.FromValues(canaries), TimeProvider.System);
+
+        var (scan, elapsed) = Fastest(() => scanner.Scan(json));
+
+        Assert.IsEmpty(scan.Hits);
+        Assert.IsLessThan(SecretScanner.TimeBudget / 2, elapsed, $"took {elapsed.TotalMilliseconds} ms");
+    }
+
+    [TestMethod]
+    public void APauseOnlyInTheFirstAttemptDoesNotFailTheScan()
+    {
+        var token = "ghp_" + Chars(Alphanumeric, 36, "pause");
+
+        var scan = new SecretScanner(CanarySet.None, new PausingTimeProvider(SecretScanner.TimeBudget * 2, pausedReadings: 3)).Scan("use " + token);
+
+        Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
+        Assert.Contains(new SecretHit(SecretKind.GitHubToken, 4, token.Length), scan.Hits);
+    }
+
+    // The fastest of five runs: test processes running beside this one slow single runs, never all of them.
+    private static (SecretScan Scan, TimeSpan Elapsed) Fastest(Func<SecretScan> scan)
+    {
+        scan();
+        var fastest = (Scan: SecretScan.Clean, Elapsed: TimeSpan.MaxValue);
+        for (var run = 0; run < 5; run++)
+        {
+            var started = TimeProvider.System.GetTimestamp();
+            var result = scan();
+            var elapsed = TimeProvider.System.GetElapsedTime(started);
+            if (elapsed < fastest.Elapsed)
+            {
+                fastest = (result, elapsed);
+            }
+        }
+
+        return fastest;
+    }
+
+    /// <summary>The first readings each jump the clock, as a pause would; after them the clock stands still.</summary>
+    private sealed class PausingTimeProvider(TimeSpan jump, int pausedReadings) : TimeProvider
+    {
+        private long _ticks;
+        private int _readings;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() =>
+            Interlocked.Increment(ref _readings) <= pausedReadings ? Interlocked.Add(ref _ticks, jump.Ticks) : Interlocked.Read(ref _ticks);
+    }
+}

@@ -1,159 +1,204 @@
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text;
 
 namespace Decasoft.DevOpsPlatform.Application.Secrets;
 
-/// <summary>Configured canary values, held only as HMACs under a key made for this set (docs/23 §9).</summary>
+/// <summary>
+/// Configured canary values, held only as HMACs under a key made for this set (docs/23 §9), together with the forms a canary
+/// takes when it is copied out: lower case, reversed, hex and base64, and its letters and digits alone.
+/// </summary>
 public sealed class CanarySet
 {
+    /// <summary>Counted in letters and digits, so the letters-and-digits form can be searched too.</summary>
     public const int MinimumLength = 16;
+
     public const int MaximumLength = 256;
 
-    /// <summary>The search costs one pass over the text per distinct length.</summary>
     public const int MaximumDistinctLengths = 16;
 
+    private const int Gram = MinimumLength;
     private const int PrefilterBits = 16;
-    private const int CharactersPerClockRead = 4096;
 
     private readonly byte[] _key;
     private readonly ulong _base;
-    private readonly Dictionary<int, Length> _lengths;
+    private readonly ulong _gramPower;
+    private readonly Forms _written = new();
+    private readonly Forms _skeleton = new();
 
-    private CanarySet(byte[] key, ulong hashBase, Dictionary<int, Length> lengths)
+    private CanarySet(byte[] key, ulong hashBase)
     {
         _key = key;
         _base = hashBase;
-        _lengths = lengths;
+        _gramPower = Enumerable.Repeat(hashBase, Gram - 1).Aggregate(1UL, (power, factor) => unchecked(power * factor));
     }
 
-    public static CanarySet None { get; } = new([], 0, []);
+    public static CanarySet None { get; } = new([], 1);
 
     /// <exception cref="ArgumentException">
-    /// A canary is outside <see cref="MinimumLength"/> and <see cref="MaximumLength"/> or holds anything but printable ASCII
+    /// A canary is outside <see cref="MinimumLength"/> and <see cref="MaximumLength"/>, holds anything but printable ASCII
     /// without spaces, or the canaries have more than <see cref="MaximumDistinctLengths"/> lengths.
     /// </exception>
     public static CanarySet FromValues(IEnumerable<string> canaries)
     {
         ArgumentNullException.ThrowIfNull(canaries);
 
-        var key = RandomNumberGenerator.GetBytes(32);
-        var hashBase = BinaryPrimitives.ReadUInt64LittleEndian(RandomNumberGenerator.GetBytes(8)) | 1;
-        var lengths = new Dictionary<int, Length>();
+        var set = new CanarySet(RandomNumberGenerator.GetBytes(32), BinaryPrimitives.ReadUInt64LittleEndian(RandomNumberGenerator.GetBytes(8)) | 1);
+        var lengths = new HashSet<int>();
 
         foreach (var canary in canaries)
         {
             // The message never carries the value: an exception can reach a log.
-            if (canary is null || canary.Length is < MinimumLength or > MaximumLength || !canary.All(character => character is > ' ' and <= '~'))
+            if (canary is null
+                || canary.Length > MaximumLength
+                || !canary.All(character => character is > ' ' and <= '~')
+                || canary.Count(char.IsAsciiLetterOrDigit) < MinimumLength)
             {
                 throw new ArgumentException(
-                    $"Every canary must be {MinimumLength} to {MaximumLength} characters of printable ASCII with no space.",
+                    $"Every canary must be at most {MaximumLength} characters of printable ASCII with no space, {MinimumLength} of them letters or digits.",
                     nameof(canaries));
             }
 
-            if (!lengths.TryGetValue(canary.Length, out var length))
+            if (lengths.Add(canary.Length) && lengths.Count > MaximumDistinctLengths)
             {
-                if (lengths.Count == MaximumDistinctLengths)
-                {
-                    throw new ArgumentException($"Canaries may have at most {MaximumDistinctLengths} distinct lengths.", nameof(canaries));
-                }
-
-                length = new Length(Power(hashBase, canary.Length - 1));
-                lengths.Add(canary.Length, length);
+                throw new ArgumentException($"Canaries may have at most {MaximumDistinctLengths} distinct lengths.", nameof(canaries));
             }
 
-            length.Digests.Add(Digest(key, canary));
-            var hash = RollingHash(hashBase, canary);
-            length.Prefilter[Bucket(hash) >> 6] |= 1UL << (int)(Bucket(hash) & 63);
+            set.AddForms(canary);
         }
 
-        return new CanarySet(key, hashBase, lengths);
+        return set;
     }
 
-    /// <returns>False when <paramref name="outOfTime"/> stopped the search before the end of the text.</returns>
-    internal bool Search(string text, Action<int, int> found, Func<bool> outOfTime)
+    /// <summary>Finds every written form of every canary in <paramref name="text"/>.</summary>
+    internal void Search(string text, Action<int, int> found) => Search(text, _written, found);
+
+    /// <summary>Finds every canary in a text reduced to its lower-case letters and digits.</summary>
+    internal void SearchSkeleton(string projection, Action<int, int> found) => Search(projection, _skeleton, found);
+
+    internal static bool IsSkeletonCharacter(char character) => char.IsAsciiLetterOrDigit(character);
+
+    private void AddForms(string canary)
     {
-        foreach (var (length, digests) in _lengths)
+        var bytes = Encoding.UTF8.GetBytes(canary);
+        var hex = Convert.ToHexString(bytes);
+        var skeleton = string.Concat(canary.Where(IsSkeletonCharacter)).ToLowerInvariant();
+
+        foreach (var form in new[] { canary, canary.ToLowerInvariant(), canary.ToUpperInvariant(), Reversed(canary), hex, hex.ToLowerInvariant() }.Concat(Base64Forms(bytes)))
         {
-            if (text.Length < length)
+            Add(_written, form);
+        }
+
+        foreach (var form in new[] { skeleton, Reversed(skeleton), hex.ToLowerInvariant() })
+        {
+            Add(_skeleton, form);
+        }
+    }
+
+    // A base64 encoder reads three bytes at a time, so the canary's characters depend on where it starts: the characters
+    // that only its own bytes decide are kept for each of the three starting places.
+    private static IEnumerable<string> Base64Forms(byte[] bytes)
+    {
+        for (var offset = 0; offset < 3; offset++)
+        {
+            var padded = new byte[offset + bytes.Length];
+            bytes.CopyTo(padded, offset);
+            var encoded = Convert.ToBase64String(padded);
+            var start = offset switch { 0 => 0, 1 => 2, _ => 3 };
+            var stable = encoded[start..(4 * (padded.Length / 3))];
+            yield return stable;
+            yield return stable.Replace('+', '-').Replace('/', '_');
+        }
+    }
+
+    private void Add(Forms forms, string form)
+    {
+        var gram = form.AsSpan(0, Gram);
+        var bucket = Bucket(Hash(gram));
+        forms.Prefilter[bucket >> 6] |= 1UL << (int)(bucket & 63);
+        var gramDigest = Digest(gram);
+        if (!forms.ByGram.TryGetValue(gramDigest, out var whole))
+        {
+            whole = [];
+            forms.ByGram.Add(gramDigest, whole);
+        }
+
+        whole.Add((form.Length, Digest(form)));
+    }
+
+    private void Search(string text, Forms forms, Action<int, int> found)
+    {
+        if (forms.ByGram.Count == 0 || text.Length < Gram)
+        {
+            return;
+        }
+
+        var hash = 0UL;
+        for (var index = 0; index < text.Length; index++)
+        {
+            if (index >= Gram)
+            {
+                hash = unchecked(hash - (text[index - Gram] * _gramPower));
+            }
+
+            hash = unchecked((hash * _base) + text[index]);
+
+            var start = index - Gram + 1;
+            if (start < 0)
             {
                 continue;
             }
 
-            var hash = 0UL;
-            var lastSpace = -1;
-            var nextAllowed = 0;
-            for (var index = 0; index < text.Length; index++)
+            var bucket = Bucket(hash);
+            if ((forms.Prefilter[bucket >> 6] & (1UL << (int)(bucket & 63))) == 0
+                || !forms.ByGram.TryGetValue(Digest(text.AsSpan(start, Gram)), out var whole))
             {
-                if (index % CharactersPerClockRead == CharactersPerClockRead - 1 && outOfTime())
-                {
-                    return false;
-                }
+                continue;
+            }
 
-                var character = text[index];
-                if (char.IsWhiteSpace(character))
-                {
-                    lastSpace = index;
-                }
-
-                if (index >= length)
-                {
-                    hash = Subtract(hash, Multiply(text[index - length], digests.Power));
-                }
-
-                hash = Add(Multiply(hash, _base), character);
-
-                var start = index - length + 1;
-                if (start >= nextAllowed
-                    && lastSpace < start
-                    && (digests.Prefilter[Bucket(hash) >> 6] & (1UL << (int)(Bucket(hash) & 63))) != 0
-                    && digests.Digests.Contains(Digest(_key, text.AsSpan(start, length))))
+            foreach (var (length, digest) in whole)
+            {
+                if (start + length <= text.Length && Digest(text.AsSpan(start, length)) == digest)
                 {
                     found(start, length);
-                    nextAllowed = index + 1;
                 }
             }
         }
-
-        return true;
     }
 
-    private static UInt128 Digest(byte[] key, ReadOnlySpan<char> value)
+    // Arithmetic wraps at 2^64: the hash only picks the windows worth an HMAC, and its base is secret, so a collision costs time, never a miss.
+    private ulong Hash(ReadOnlySpan<char> gram)
     {
-        Span<byte> hash = stackalloc byte[HMACSHA256.HashSizeInBytes];
-        HMACSHA256.HashData(key, MemoryMarshal.AsBytes(value), hash);
-        return BinaryPrimitives.ReadUInt128LittleEndian(hash);
-    }
-
-    private static ulong RollingHash(ulong hashBase, string value) =>
-        value.Aggregate(0UL, (hash, character) => Add(Multiply(hash, hashBase), character));
-
-    private static ulong Power(ulong hashBase, int exponent)
-    {
-        var result = 1UL;
-        for (var step = 0; step < exponent; step++)
+        var hash = 0UL;
+        foreach (var character in gram)
         {
-            result = Multiply(result, hashBase);
+            hash = unchecked((hash * _base) + character);
         }
 
-        return result;
+        return hash;
+    }
+
+    private UInt128 Digest(ReadOnlySpan<char> value)
+    {
+        Span<byte> hash = stackalloc byte[HMACSHA256.HashSizeInBytes];
+        HMACSHA256.HashData(_key, MemoryMarshal.AsBytes(value), hash);
+        return BinaryPrimitives.ReadUInt128LittleEndian(hash);
     }
 
     private static ulong Bucket(ulong hash) => hash >> (64 - PrefilterBits);
 
-    // Arithmetic wraps at 2^64: the hash only picks the windows worth an HMAC, and its base is secret, so a collision costs time, never a miss.
-    private static ulong Multiply(ulong left, ulong right) => unchecked(left * right);
-
-    private static ulong Add(ulong left, ulong right) => unchecked(left + right);
-
-    private static ulong Subtract(ulong left, ulong right) => unchecked(left - right);
-
-    private sealed class Length(ulong power)
+    private static string Reversed(string value)
     {
-        public ulong Power { get; } = power;
+        var characters = value.ToCharArray();
+        Array.Reverse(characters);
+        return new string(characters);
+    }
 
+    private sealed class Forms
+    {
         public ulong[] Prefilter { get; } = new ulong[(1 << PrefilterBits) / 64];
 
-        public HashSet<UInt128> Digests { get; } = [];
+        public Dictionary<UInt128, List<(int Length, UInt128 Digest)>> ByGram { get; } = [];
     }
 }

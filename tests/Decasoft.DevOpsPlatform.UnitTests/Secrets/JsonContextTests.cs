@@ -1,0 +1,92 @@
+using System.Text.Json;
+using Decasoft.DevOpsPlatform.Application.Secrets;
+using Microsoft.Extensions.Time.Testing;
+using static Decasoft.DevOpsPlatform.UnitTests.Secrets.FakeSecrets;
+
+namespace Decasoft.DevOpsPlatform.UnitTests.Secrets;
+
+[TestClass]
+public sealed class JsonContextTests
+{
+    private static readonly string Pw = Password("json-context");
+
+    public static IEnumerable<object[]> Documents =>
+    [
+        ["property named password", "{\"password\":\"" + Pw + "\"}", 1],
+        ["property named client_secret", "{\"client_secret\":\"" + Chars(Alphanumeric, 40, "json-secret") + "\"}", 1],
+        ["property named accountKey", "{\"accountKey\":\"" + Chars(Base64, 86, "json-account") + "==\"}", 1],
+        ["app setting by name and value", "[{\"name\":\"DB_PASSWORD\",\"value\":\"" + Pw + "\"}]", 3],
+        ["kubernetes env entry", "{\"env\":[{\"name\":\"dbPassword\",\"value\":\"" + Pw + "\"}]}", 4],
+        ["argument after a password flag", "{\"args\":[\"--password\",\"" + Pw + "\"]}", 2],
+        ["arm parameter wrapped in value", "{\"adminPassword\":{\"value\":\"" + Pw + "\"}}", 2],
+        ["escaped characters in the value", "{\"password\":\"Xk9\\u0023" + Chars(Alphanumeric, 8, "json-escaped") + "\\u0021q\"}", 1],
+        ["a password a person typed", "{\"settings\":{\"dbPassword\":\"hunter2x\"}}", 2],
+    ];
+
+    [TestMethod]
+    [DynamicData(nameof(Documents))]
+    public void AValueIsJudgedByThePropertyThatNamesIt(string label, string json, int stringIndex)
+    {
+        using var document = JsonDocument.Parse(json);
+        var value = StringAt(document.RootElement, stringIndex);
+
+        var scan = Scanner().ScanJson(document.RootElement);
+
+        Assert.Contains(new JsonSecretHit(stringIndex, InPropertyName: false, SecretKind.KeywordToken, 0, value.Length), scan.Hits, $"{label}: {string.Join(", ", scan.Hits)}");
+    }
+
+    [TestMethod]
+    public void TheRawJsonTextIsScannedToo()
+    {
+        var token = "ghp_" + Chars(Alphanumeric, 36, "json-raw");
+        using var document = JsonDocument.Parse("{\"note\":\"" + token + "\"}");
+
+        var scan = Scanner().ScanJson(document.RootElement);
+
+        Assert.Contains(SecretKind.GitHubToken, scan.Hits.Where(hit => hit.StringIndex == JsonSecretHit.RawText).Select(hit => hit.Kind).ToList());
+    }
+
+    [TestMethod]
+    public void ANameThatOnlyMentionsAPasswordDoesNotMakeItsValueASecret()
+    {
+        using var document = JsonDocument.Parse("{\"passwordPolicies\":\"DisablePasswordExpiration\",\"passwordProfile\":{\"forceChangePasswordNextSignIn\":true}}");
+
+        Assert.IsFalse(Scanner().ScanJson(document.RootElement).Found);
+    }
+
+    private static string StringAt(JsonElement root, int wanted)
+    {
+        var strings = new List<string>();
+        Collect(root);
+        return strings[wanted];
+
+        void Collect(JsonElement element)
+        {
+            switch (element.ValueKind)
+            {
+                case JsonValueKind.Object:
+                    foreach (var property in element.EnumerateObject())
+                    {
+                        strings.Add(property.Name);
+                        Collect(property.Value);
+                    }
+
+                    break;
+                case JsonValueKind.Array:
+                    foreach (var item in element.EnumerateArray())
+                    {
+                        Collect(item);
+                    }
+
+                    break;
+                case JsonValueKind.String:
+                    strings.Add(element.GetString()!);
+                    break;
+                default:
+                    break;
+            }
+        }
+    }
+
+    private static SecretScanner Scanner() => new(CanarySet.None, new FakeTimeProvider());
+}

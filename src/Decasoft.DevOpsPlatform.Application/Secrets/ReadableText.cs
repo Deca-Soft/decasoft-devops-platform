@@ -4,27 +4,15 @@ using System.Text;
 namespace Decasoft.DevOpsPlatform.Application.Secrets;
 
 /// <summary>
-/// The text as a person reads it: invisible characters and terminal escapes removed, NFKC per code point, look-alike
-/// letters and hyphens folded to ASCII. Keeps where each character came from.
+/// The text as a person reads it: invisible characters, combining marks and terminal escapes removed, NFKC per code point,
+/// and look-alike characters folded to their ASCII skeleton (UTS #39). Keeps where each character came from.
 /// </summary>
 internal sealed class ReadableText
 {
     private const char Escape = '\u001B';
+    private const int LongestOperatingSystemCommand = 512;
 
-    // Cyrillic, Greek, Armenian and Latin look-alikes of the letters in the token prefixes the detectors know (UTS #39 skeletons).
-    private static readonly Dictionary<char, char> LookAlikes = new()
-    {
-        ['\u0430'] = 'a', ['\u0435'] = 'e', ['\u043E'] = 'o', ['\u0440'] = 'p', ['\u0441'] = 'c', ['\u0443'] = 'y',
-        ['\u0445'] = 'x', ['\u0456'] = 'i', ['\u0455'] = 's', ['\u0458'] = 'j', ['\u04BB'] = 'h', ['\u051B'] = 'q',
-        ['\u051D'] = 'w', ['\u043A'] = 'k', ['\u0410'] = 'A', ['\u0412'] = 'B', ['\u0415'] = 'E', ['\u041A'] = 'K',
-        ['\u041C'] = 'M', ['\u041D'] = 'H', ['\u041E'] = 'O', ['\u0420'] = 'P', ['\u0421'] = 'C', ['\u0422'] = 'T',
-        ['\u0425'] = 'X', ['\u0406'] = 'I', ['\u0405'] = 'S', ['\u0408'] = 'J', ['\u0391'] = 'A', ['\u0392'] = 'B',
-        ['\u0395'] = 'E', ['\u0396'] = 'Z', ['\u0397'] = 'H', ['\u0399'] = 'I', ['\u039A'] = 'K', ['\u039C'] = 'M',
-        ['\u039D'] = 'N', ['\u039F'] = 'O', ['\u03A1'] = 'P', ['\u03A4'] = 'T', ['\u03A5'] = 'Y', ['\u03A7'] = 'X',
-        ['\u03B1'] = 'a', ['\u03B9'] = 'i', ['\u03BA'] = 'k', ['\u03BD'] = 'v', ['\u03BF'] = 'o', ['\u03C1'] = 'p',
-        ['\u03C5'] = 'u', ['\u0131'] = 'i', ['\u0261'] = 'g', ['\u0585'] = 'o', ['\u057D'] = 'u', ['\u0570'] = 'h',
-        ['\u0581'] = 'g', ['\u2010'] = '-', ['\u2011'] = '-', ['\u2012'] = '-', ['\u2013'] = '-', ['\u2212'] = '-',
-    };
+    private static readonly Dictionary<int, char> Skeletons = BuildSkeletons();
 
     private readonly int[]? _starts;
     private readonly int[]? _ends;
@@ -38,7 +26,8 @@ internal sealed class ReadableText
 
     public string Text { get; }
 
-    public static ReadableText From(string original)
+    /// <param name="parseEscapes">False drops every control character and keeps the bytes of a terminal escape sequence as text.</param>
+    public static ReadableText From(string original, bool parseEscapes = true)
     {
         if (!original.Any(NeedsWork))
         {
@@ -48,13 +37,14 @@ internal sealed class ReadableText
         var text = new StringBuilder(original.Length);
         var starts = new List<int>(original.Length);
         var ends = new List<int>(original.Length);
+        var terminators = parseEscapes ? OperatingSystemCommandEnds(original) : null;
 
         for (var index = 0; index < original.Length;)
         {
             var character = original[index];
-            if (character == Escape)
+            if (character == Escape && terminators is not null)
             {
-                index = AfterEscapeSequence(original, index);
+                index = AfterEscapeSequence(original, index, terminators);
                 continue;
             }
 
@@ -70,12 +60,28 @@ internal sealed class ReadableText
             {
                 var unit = original.Substring(index, width);
                 var lone = width == 1 && char.IsSurrogate(character);
-                foreach (var folded in codePoint < 0x80 || lone ? unit : unit.Normalize(NormalizationForm.FormKC))
+                var normalized = codePoint < 0x80 || lone ? unit : unit.Normalize(NormalizationForm.FormKC);
+                for (var at = 0; at < normalized.Length; at++)
                 {
+                    var pair = char.IsHighSurrogate(normalized[at]) && at + 1 < normalized.Length && char.IsLowSurrogate(normalized[at + 1]);
+                    var folded = pair ? char.ConvertToUtf32(normalized[at], normalized[at + 1]) : normalized[at];
                     if (!IsInvisible(folded))
                     {
-                        Append(text, starts, ends, LookAlikes.GetValueOrDefault(folded, folded), index, end);
+                        if (Skeletons.TryGetValue(folded, out var skeleton))
+                        {
+                            Append(text, starts, ends, skeleton, index, end);
+                        }
+                        else
+                        {
+                            Append(text, starts, ends, normalized[at], index, end);
+                            if (pair)
+                            {
+                                Append(text, starts, ends, normalized[at + 1], index, end);
+                            }
+                        }
                     }
+
+                    at += pair ? 1 : 0;
                 }
             }
 
@@ -97,12 +103,13 @@ internal sealed class ReadableText
         return (first, _ends[start + length - 1] - first);
     }
 
-    // Every Default_Ignorable_Code_Point (Unicode DerivedCoreProperties) and every control but tab, line feed and carriage return.
+    // Default_Ignorable_Code_Point (Unicode DerivedCoreProperties), every Format character, combining marks, the braille
+    // blank, and every control but tab, line feed and carriage return.
     public static bool IsInvisible(int codePoint) =>
         codePoint is not ('\t' or '\n' or '\r')
         && (codePoint < 0x20
             || codePoint is >= 0x7F and <= 0x9F
-            || codePoint is 0x00AD or 0x034F or 0x061C or 0x3164 or 0xFFA0 or 0xFEFF
+            || codePoint is 0x00AD or 0x034F or 0x061C or 0x2800 or 0x3164 or 0xFFA0 or 0xFEFF
             || codePoint is >= 0x115F and <= 0x1160
             || codePoint is >= 0x17B4 and <= 0x17B5
             || codePoint is >= 0x180B and <= 0x180F
@@ -114,7 +121,8 @@ internal sealed class ReadableText
             || codePoint is >= 0x1BCA0 and <= 0x1BCA3
             || codePoint is >= 0x1D173 and <= 0x1D17A
             || codePoint is >= 0xE0000 and <= 0xE0FFF
-            || (codePoint is <= 0xFFFF and not (>= 0xD800 and <= 0xDFFF) && CharUnicodeInfo.GetUnicodeCategory((char)codePoint) == UnicodeCategory.Format));
+            || (codePoint is not (>= 0xD800 and <= 0xDFFF) && CharUnicodeInfo.GetUnicodeCategory(codePoint)
+                is UnicodeCategory.Format or UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark));
 
     private static void Append(StringBuilder text, List<int> starts, List<int> ends, char character, int start, int end)
     {
@@ -123,45 +131,65 @@ internal sealed class ReadableText
         ends.Add(end);
     }
 
-    // CSI (ESC [ ... final byte) and OSC (ESC ] ... BEL or ESC \) are dropped whole; any other escape drops ESC and the next character.
-    private static int AfterEscapeSequence(string text, int index)
+    // A complete CSI (ESC [ parameters final) or a terminated OSC (ESC ] ... BEL or ESC \) is dropped whole; anything else
+    // drops only the ESC, so a broken sequence can never swallow the text after it.
+    private static int AfterEscapeSequence(string text, int index, int[] terminators)
     {
         var next = index + 1;
-        if (next >= text.Length)
-        {
-            return next;
-        }
-
-        if (text[next] == '[')
+        if (next < text.Length && text[next] == '[')
         {
             var at = next + 1;
-            while (at < text.Length && text[at] is >= ' ' and <= '?')
+            while (at < text.Length && text[at] is >= '\u0020' and <= '\u003F')
             {
                 at++;
             }
 
-            return at < text.Length && text[at] is >= '@' and <= '~' ? at + 1 : at;
+            return at < text.Length && text[at] is >= '\u0040' and <= '\u007E' ? at + 1 : next;
         }
 
-        if (text[next] == ']')
+        if (next + 1 < text.Length && text[next] == ']' && terminators[next + 1] is var end and > 0 && end - index <= LongestOperatingSystemCommand)
         {
-            for (var at = next + 1; at < text.Length; at++)
-            {
-                if (text[at] == '\u0007')
-                {
-                    return at + 1;
-                }
+            return end;
+        }
 
-                if (text[at] == Escape && at + 1 < text.Length && text[at + 1] == '\\')
-                {
-                    return at + 2;
-                }
+        return next;
+    }
+
+    /// <summary>For each position, where the nearest OSC terminator at or after it ends, or 0: one pass, so many openings cost no more than one.</summary>
+    private static int[] OperatingSystemCommandEnds(string text)
+    {
+        var ends = new int[text.Length + 1];
+        var end = 0;
+        for (var index = text.Length - 1; index >= 0; index--)
+        {
+            if (text[index] == '\u0007')
+            {
+                end = index + 1;
+            }
+            else if (text[index] == Escape && index + 1 < text.Length && text[index + 1] == '\\')
+            {
+                end = index + 2;
             }
 
-            return text.Length;
+            ends[index] = end;
         }
 
-        return next + 1;
+        return ends;
+    }
+    // UTS #39 maps a capital I look-alike to 'l', since the skeleton of "I" is "l"; the detectors read capitals as written.
+    private static Dictionary<int, char> BuildSkeletons()
+    {
+        var skeletons = new Dictionary<int, char>(Confusables.Pairs.Length / 2);
+        for (var index = 0; index < Confusables.Pairs.Length; index += 2)
+        {
+            var source = Confusables.Pairs[index];
+            var target = (char)Confusables.Pairs[index + 1];
+            skeletons[source] = target == 'l' && CharUnicodeInfo.GetUnicodeCategory(source) == UnicodeCategory.UppercaseLetter ? 'I' : target;
+        }
+
+        skeletons[0x2012] = '-';
+        skeletons[0x2013] = '-';
+        return skeletons;
     }
 
     private static bool NeedsWork(char character) => character >= 0x7F || (character < 0x20 && character is not ('\t' or '\n' or '\r'));

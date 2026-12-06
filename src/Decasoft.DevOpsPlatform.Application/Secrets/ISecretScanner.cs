@@ -13,7 +13,7 @@ public interface ISecretScanner
     JsonSecretScan ScanJson(JsonElement json);
 }
 
-/// <summary>The number is what a record keeps, so it never changes; each detector has its own.</summary>
+/// <summary>The number is what a record keeps, so it never changes; each rule family has its own.</summary>
 public enum SecretKind
 {
     PrivateKey = 1,
@@ -41,6 +41,8 @@ public enum SecretKind
     BasicCredential = 18,
     CommandLinePassword = 19,
     KeyField = 20,
+    UrlCredential = 21,
+    SqlPassword = 22,
 }
 
 /// <param name="Start">Offset in the scanned text, in UTF-16 code units, hidden characters included.</param>
@@ -58,9 +60,15 @@ public sealed record SecretScan(IReadOnlyList<SecretHit> Hits)
     public bool CanaryNotRuledOut => CanaryFound || Hits.Any(hit => hit.Kind == SecretKind.CanarySearchIncomplete);
 }
 
-/// <param name="StringIndex">Which string of the document, counting property names and string values in document order from 0.</param>
-/// <param name="Start">Offset in that decoded string.</param>
-public readonly record struct JsonSecretHit(int StringIndex, bool InPropertyName, SecretKind Kind, int Start, int Length);
+/// <param name="StringIndex">
+/// Which string of the document, counting property names and string values in document order from 0; <see cref="RawText"/>
+/// for a hit in the document's JSON text as written.
+/// </param>
+/// <param name="Start">Offset in that decoded string, or in the JSON text.</param>
+public readonly record struct JsonSecretHit(int StringIndex, bool InPropertyName, SecretKind Kind, int Start, int Length)
+{
+    public const int RawText = -1;
+}
 
 public sealed record JsonSecretScan(IReadOnlyList<JsonSecretHit> Hits)
 {

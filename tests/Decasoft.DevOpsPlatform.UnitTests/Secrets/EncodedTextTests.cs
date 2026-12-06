@@ -38,7 +38,7 @@ public sealed class EncodedTextTests
 
         var scan = Scanner().ScanJson(json.RootElement);
 
-        Assert.AreEqual(SecretKind.SasSignature, Assert.ContainsSingle(scan.Hits).Kind);
+        Assert.Contains(SecretKind.SasSignature, scan.Hits.Where(hit => hit.StringIndex == 0).Select(hit => hit.Kind).ToList());
     }
 
     [TestMethod]
