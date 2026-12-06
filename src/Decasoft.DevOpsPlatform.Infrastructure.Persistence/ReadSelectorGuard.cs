@@ -31,8 +31,8 @@ internal static class ReadSelectorGuard
         }
     }
 
-    // The static type misses an entity typed as object, so every expression that can reach the result is walked.
-    // Fail closed: a method call other than a LINQ projection or scalar aggregate carries whatever it is given.
+    // The static type misses an entity behind a wider type, so every expression that can reach the result is walked. Fail closed:
+    // a method call carries what it is given, except a LINQ projection (its lambdas are walked) or a scalar aggregate that can't hide one.
     private static bool Carries(Expression? expression, ModelEntities entities)
     {
         switch (expression)
@@ -86,7 +86,7 @@ internal static class ReadSelectorGuard
         return Carries(call.Object, entities) || call.Arguments.Any(argument => Carries(argument, entities));
     }
 
-    // An entity-typed lambda parameter shows in the body's types; one typed as object can hide what its source holds.
+    // An entity-typed lambda parameter shows in the body's types; any other parameter can stand for what its source holds.
     private static bool ProjectionCarries(Expression source, List<LambdaExpression> lambdas, LambdaExpression result, ModelEntities entities) =>
         Carries(result.Body, entities)
         || (!entities.ContainsEntity(result.Parameters[0].Type) && Carries(source, entities))
@@ -108,14 +108,65 @@ internal static class ReadSelectorGuard
 
     private sealed class ModelEntities(IModel model)
     {
+        private const string AppAssemblyPrefix = "Decasoft.DevOpsPlatform.";
+
+        private static readonly HashSet<Type> PlainValues =
+        [
+            typeof(string), typeof(decimal), typeof(DateTime), typeof(DateTimeOffset), typeof(DateOnly), typeof(TimeOnly), typeof(TimeSpan), typeof(Guid),
+        ];
+
         private readonly Type[] _entityTypes = [.. model.GetEntityTypes().Where(e => !e.HasSharedClrType).Select(e => e.ClrType).Distinct()];
         private readonly ConcurrentDictionary<Type, bool> _containsEntity = new();
         private readonly ConcurrentDictionary<Type, bool> _canHide = new();
 
         public bool ContainsEntity(Type type) => _containsEntity.GetOrAdd(type, t => Search(t, IsEntityOrEntityBase, []));
 
-        // Whether a value of this type can hold an entity that its static type doesn't show.
-        public bool CanHide(Type type) => _canHide.GetOrAdd(type, t => Search(t, IsUntypedSlot, []));
+        // Fail closed: only plain values, and the app's own sealed non-entity types made of them, are known not to hold a reference.
+        // Object, interfaces, unsealed classes, delegates, and framework or third-party types can hold an entity.
+        public bool CanHide(Type type) => _canHide.GetOrAdd(type, t => !HoldsOnlyValues(t, []));
+
+        private bool HoldsOnlyValues(Type type, HashSet<Type> visited)
+        {
+            if (type.IsPrimitive || type.IsEnum || PlainValues.Contains(type))
+            {
+                return true;
+            }
+
+            if (Nullable.GetUnderlyingType(type) is { } underlying)
+            {
+                return HoldsOnlyValues(underlying, visited);
+            }
+
+            if (type.IsArray)
+            {
+                return HoldsOnlyValues(type.GetElementType()!, visited);
+            }
+
+            if (!visited.Add(type))
+            {
+                return true;
+            }
+
+            if (IsEntityOrEntityBase(type)
+                || !(type.IsValueType || type.IsSealed)
+                || type.Assembly.GetName().Name?.StartsWith(AppAssemblyPrefix, StringComparison.Ordinal) != true)
+            {
+                return false;
+            }
+
+            return InstanceFields(type).All(field => HoldsOnlyValues(field.FieldType, visited));
+        }
+
+        private static IEnumerable<FieldInfo> InstanceFields(Type type)
+        {
+            for (var current = type; current is not null && current != typeof(object); current = current.BaseType)
+            {
+                foreach (var field in current.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+                {
+                    yield return field;
+                }
+            }
+        }
 
         private static bool Search(Type type, Func<Type, bool> isTarget, HashSet<Type> visited)
         {
@@ -139,7 +190,8 @@ internal static class ReadSelectorGuard
                 return true;
             }
 
-            // Framework types (DateTimeOffset, Guid, List<T>) hold no entity beyond their type arguments.
+            // A framework type's own members are not searched: List<T> shows its entity in T, and one hidden behind
+            // object or an interface is CanHide's question.
             if (type.Namespace is "System" || type.Namespace?.StartsWith("System.", StringComparison.Ordinal) == true)
             {
                 return false;
@@ -148,8 +200,6 @@ internal static class ReadSelectorGuard
             return type.GetProperties(BindingFlags.Public | BindingFlags.Instance).Any(property => Search(property.PropertyType, isTarget, visited))
                 || type.GetFields(BindingFlags.Public | BindingFlags.Instance).Any(field => Search(field.FieldType, isTarget, visited));
         }
-
-        private static bool IsUntypedSlot(Type type) => type == typeof(object) || type.Namespace == "System.Collections";
 
         // A base class or interface of an entity can hold one too; object is left to the expression walk.
         private bool IsEntityOrEntityBase(Type type) =>

@@ -1,6 +1,8 @@
 using System.Collections;
+using System.Collections.Specialized;
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Security;
@@ -172,6 +174,40 @@ public sealed class ReadSelectorGuardTests
     {
         ReadSelectorGuard.EnsureNoEntity(Model, (Expression<Func<InventoryScan, List<object>>>)(s => new object[] { s.Id }.Where(x => x != null).ToList()));
         ReadSelectorGuard.EnsureNoEntity(Model, (Expression<Func<InventoryScan, List<object>>>)(s => new object[] { s.Id }.AsQueryable().Where(x => x != null).ToList()));
+        ReadSelectorGuard.EnsureNoEntity(Model, (Expression<Func<InventoryScan, List<object>>>)(s => new object[] { s.Id }.Select(x => x).ToList()));
+    }
+
+    [TestMethod]
+    public void AnEntityReadBackThroughAFrameworkTypeIsRejected()
+    {
+        AssertRejected(s => Tuple.Create((Array)new object[] { s }).Item1);
+        AssertRejected(s => Tuple.Create(new WeakReference(s)).Item1);
+        AssertRejected(s => Tuple.Create(new WeakReference<object>(s)).Item1);
+        AssertRejected(s => new KeyValuePair<int, Array>(1, new object[] { s }).Value);
+        AssertRejected(s => Tuple.Create(new ListDictionary { { "k", s } }).Item1);
+        AssertRejected(s => Tuple.Create((ITuple)Tuple.Create<object>(s)).Item1);
+        AssertRejected(s => Tuple.Create(new InvalidOperationException { Data = { { "k", s } } }).Item1);
+        AssertRejected(s => new[] { (Array)new object[] { s } }.Max());
+    }
+
+    [TestMethod]
+    public void AnEntityReadBackThroughAnAppTypeThatCanHoldItIsRejected()
+    {
+        AssertRejected(s => new Pair<Secret>(new Secret(s), 1).First);
+        AssertRejected(s => new Pair<SecretScan>(new SecretScan(s), 1).First);
+        AssertRejected(s => new Pair<SecretChild>(new SecretChild(s), 1).First);
+        AssertRejected(s => new Pair<OpenHolder>(new OpenSub(s), 1).First);
+    }
+
+    [TestMethod]
+    public void ValuesReadBackThroughAppTypesAreAccepted()
+    {
+        ReadSelectorGuard.EnsureNoEntity(Model, (Expression<Func<InventoryScan, Node?>>)(s => new Node(s.Id, null).Next));
+        ReadSelectorGuard.EnsureNoEntity(Model, (Expression<Func<InventoryScan, Node>>)(s => new ScanAndNode(s, new Node(s.Id, null)).Node));
+        ReadSelectorGuard.EnsureNoEntity(Model, (Expression<Func<InventoryItem, byte[]>>)(i => i.ResourceIdHash));
+        ReadSelectorGuard.EnsureNoEntity(
+            Model,
+            (Expression<Func<InventoryScan, ScanSummary>>)(s => new Pair<ScanSummary>(new ScanSummary(s.Id, s.ResourceGroup, s.StartedAtUtc), 1).First));
     }
 
     [TestMethod]
@@ -274,6 +310,43 @@ public sealed class ReadSelectorGuardTests
     private sealed record DeepRow(InventoryScan Scan);
 
     private sealed record Node(int Id, Node? Next);
+
+    private sealed record Pair<T>(T First, int Second);
+
+    private sealed record ScanAndNode(InventoryScan Scan, Node Node);
+
+    private sealed class Secret(object value)
+    {
+        private readonly object _value = value;
+
+        public override string ToString() => _value.ToString() ?? "";
+    }
+
+    private sealed class SecretScan(InventoryScan scan)
+    {
+        private readonly InventoryScan _scan = scan;
+
+        public int Id => _scan.Id;
+    }
+
+    private abstract class SecretBase(object value)
+    {
+        private readonly object _value = value;
+
+        public override string ToString() => _value.ToString() ?? "";
+    }
+
+    private sealed class SecretChild(object value) : SecretBase(value);
+
+    private class OpenHolder
+    {
+        public int Id { get; init; }
+    }
+
+    private sealed class OpenSub(object value) : OpenHolder
+    {
+        public object Value { get; } = value;
+    }
 
     private sealed class FieldHolder(InventoryScan scan)
     {
