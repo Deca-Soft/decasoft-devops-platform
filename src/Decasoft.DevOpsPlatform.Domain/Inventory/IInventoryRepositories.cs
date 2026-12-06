@@ -34,6 +34,8 @@ public interface IInventoryItemRepository
 
     Task<(int Total, int NotSeen)> CountForScanAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken);
 
+    Task<bool> AnySeenByScanOrLaterAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken);
+
     /// <summary>Deletes at once, not on save: call it inside <c>IUnitOfWork.ExecuteInTransactionAsync</c>.</summary>
     Task<int> DeleteNotSeenAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken);
 
@@ -49,6 +51,9 @@ public interface IInventoryScanRepository
     void Add(InventoryScan scan);
 
     Task<InventoryScan?> GetForUpdateAsync(int inventoryScanId, CancellationToken cancellationToken);
+
+    /// <summary>Removal records count: they also take part in which record is the group's newest.</summary>
+    Task<bool> AnyNewerInGroupAsync(Guid subscriptionId, string resourceGroup, int inventoryScanId, CancellationToken cancellationToken);
 
     /// <summary>The newest read of Azure: removal records are skipped.</summary>
     Task<TResult?> GetLatestAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken);

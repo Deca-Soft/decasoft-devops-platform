@@ -47,6 +47,8 @@ public static class InventoryViewModelMapper
             InventoryScanStatus.Completed => $"Read from Azure Resource Graph · last scan {FormatUtc(scan.FinishedAtUtc ?? scan.StartedAtUtc)}",
             InventoryScanStatus.Failed when scan.FailureCode == InventoryScan.RemovalImplausibleCode =>
                 $"The last scan of {scan.ResourceGroup} stopped at {FormatUtc(scan.FinishedAtUtc ?? scan.StartedAtUtc)}: it would have removed most or all of the group's resources, which usually means lost read access. Nothing was deleted.",
+            InventoryScanStatus.Failed when scan.FailureCode == InventoryScan.ScanIdNotNewerCode =>
+                $"The last scan of {scan.ResourceGroup} stopped at {FormatUtc(scan.FinishedAtUtc ?? scan.StartedAtUtc)}: the inventory's scan id counter went back, so a scan can't tell which resources are gone. Nothing was deleted; an administrator must fix the scan id counter (see docs/17, \"Database\").",
             _ => $"The last scan of {scan.ResourceGroup} failed at {FormatUtc(scan.FinishedAtUtc ?? scan.StartedAtUtc)}; the list shows the previous data.",
         };
     }

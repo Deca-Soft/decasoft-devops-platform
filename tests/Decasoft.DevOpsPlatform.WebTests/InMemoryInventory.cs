@@ -104,6 +104,9 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
     public Task<(int Total, int NotSeen)> CountForScanAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
+    public Task<bool> AnySeenByScanOrLaterAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
     public Task<int> DeleteNotSeenAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
@@ -116,5 +119,8 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
     public void Add(InventoryScan scan) => throw new NotSupportedException();
 
     public Task<InventoryScan?> GetForUpdateAsync(int inventoryScanId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<bool> AnyNewerInGroupAsync(Guid subscriptionId, string resourceGroup, int inventoryScanId, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 }

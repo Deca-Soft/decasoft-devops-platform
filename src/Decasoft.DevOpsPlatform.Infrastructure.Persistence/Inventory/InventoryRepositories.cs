@@ -56,6 +56,10 @@ internal sealed class InventoryItemRepository(PlatformDbContext db) : IInventory
         return counts is null ? (0, 0) : (counts.Total, counts.NotSeen);
     }
 
+    public Task<bool> AnySeenByScanOrLaterAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken) =>
+        db.Set<InventoryItem>()
+            .AnyAsync(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup && i.LastScanId >= scanId, cancellationToken);
+
     public Task<int> DeleteNotSeenAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken) =>
         db.Set<InventoryItem>()
             .Where(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup && i.LastScanId < scanId)
@@ -123,6 +127,10 @@ internal sealed class InventoryScanRepository(PlatformDbContext db) : IInventory
 
     public Task<InventoryScan?> GetForUpdateAsync(int inventoryScanId, CancellationToken cancellationToken) =>
         db.Set<InventoryScan>().AsTracking().FirstOrDefaultAsync(s => s.Id == inventoryScanId, cancellationToken);
+
+    public Task<bool> AnyNewerInGroupAsync(Guid subscriptionId, string resourceGroup, int inventoryScanId, CancellationToken cancellationToken) =>
+        db.Set<InventoryScan>()
+            .AnyAsync(s => s.SubscriptionId == subscriptionId && s.ResourceGroup == resourceGroup && s.Id > inventoryScanId, cancellationToken);
 
     public Task<TResult?> GetLatestAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
     {

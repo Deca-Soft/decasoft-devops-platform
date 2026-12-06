@@ -47,6 +47,27 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
         return Task.FromResult((group.Count, group.Count(i => i.LastScanId < scanId)));
     }
 
+    public Exception? NewestCheckFailure { get; init; }
+
+    public Task<bool> AnySeenByScanOrLaterAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken) =>
+        NewestCheckFailure is { } failure
+            ? Task.FromException<bool>(failure)
+            : Task.FromResult(Items.Any(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup && i.LastScanId >= scanId));
+
+    // Case-insensitive, like the database collation.
+    public Task<bool> AnyNewerInGroupAsync(Guid subscriptionId, string resourceGroup, int inventoryScanId, CancellationToken cancellationToken) =>
+        Task.FromResult(Scans.Any(s => s.SubscriptionId == subscriptionId && string.Equals(s.ResourceGroup, resourceGroup, StringComparison.OrdinalIgnoreCase) && s.Id > inventoryScanId));
+
+    /// <summary>Plays TRUNCATE TABLE: the scans go and the IDENTITY counter starts again at its seed.</summary>
+    public void TruncateScans()
+    {
+        Scans.Clear();
+        _nextScanId = 1;
+    }
+
+    /// <summary>Plays DBCC CHECKIDENT RESEED on a table that keeps its rows: the next scan gets <paramref name="nextScanId"/>.</summary>
+    public void ReseedScans(int nextScanId) => _nextScanId = nextScanId;
+
     /// <summary>Plays the transaction: if the operation or the save throws, the rows deleted inside it come back.</summary>
     public async Task ExecuteInTransactionAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken)
     {

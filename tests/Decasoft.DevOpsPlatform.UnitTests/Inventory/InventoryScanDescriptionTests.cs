@@ -20,6 +20,16 @@ public sealed class InventoryScanDescriptionTests
     }
 
     [TestMethod]
+    public void AScanRefusedForItsIdSaysAnAdministratorMustFixTheCounter()
+    {
+        var line = InventoryViewModelMapper.DescribeScan(Failed(InventoryScan.ScanIdNotNewerCode), isConfigured: true);
+
+        Assert.AreEqual(
+            "The last scan of rg-test stopped at Dec 5, 08:01 UTC: the inventory's scan id counter went back, so a scan can't tell which resources are gone. Nothing was deleted; an administrator must fix the scan id counter (see docs/17, \"Database\").",
+            line);
+    }
+
+    [TestMethod]
     [DataRow(InventoryScan.ScanErrorCode)]
     [DataRow("inventory.scan_not_found")]
     [DataRow(null)]
