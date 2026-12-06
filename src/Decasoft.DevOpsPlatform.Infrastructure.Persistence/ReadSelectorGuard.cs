@@ -8,8 +8,8 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence;
 
 // Reads run with NoTracking, so a returned entity would silently lose every later change. Navigations read
 // inside the selector are fine; only what the selector can put into its result is checked.
-// Not covered: a reference encoded into a plain value (a GCHandle in a long) inside a values-only type, whatever flows in or however
-// the result is typed; and anything read from static state, a captured variable or a constant when the result is typed wider than the entity.
+// Not covered: an entity read back through a member of a values-only type (a GCHandle encoded in a long field, say), and anything
+// read from static state, a captured variable or a constant whose own declared type is wider than the entity (object, an interface).
 internal static class ReadSelectorGuard
 {
     private static readonly ConditionalWeakTable<IModel, ModelEntities> Models = new();
