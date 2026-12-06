@@ -61,6 +61,23 @@ internal sealed class InventoryItemRepository(PlatformDbContext db) : IInventory
             .Where(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup && i.LastScanId < scanId)
             .ExecuteDeleteAsync(cancellationToken);
 
+    public async Task<IReadOnlyList<InventoryGroupCount>> CountPerGroupAsync(CancellationToken cancellationToken)
+    {
+        var counts = await db.Set<InventoryItem>()
+            .GroupBy(i => new { i.SubscriptionId, i.ResourceGroup })
+            .Select(g => new { g.Key.SubscriptionId, g.Key.ResourceGroup, Rows = g.Count() })
+            .OrderBy(g => g.ResourceGroup).ThenBy(g => g.SubscriptionId)
+            .Take(InventoryItem.GroupsMaxCount)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        return [.. counts.Select(g => new InventoryGroupCount(g.SubscriptionId, g.ResourceGroup, g.Rows))];
+    }
+
+    public Task<int> DeleteGroupAsync(Guid subscriptionId, string resourceGroup, CancellationToken cancellationToken) =>
+        db.Set<InventoryItem>()
+            .Where(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup)
+            .ExecuteDeleteAsync(cancellationToken);
+
     private IQueryable<InventoryItem> Filter(InventoryItemFilter filter)
     {
         ArgumentNullException.ThrowIfNull(filter);
@@ -111,6 +128,7 @@ internal sealed class InventoryScanRepository(PlatformDbContext db) : IInventory
     {
         ReadSelectorGuard.EnsureNoEntity<TResult>();
         return db.Set<InventoryScan>()
+            .Where(s => s.Kind == InventoryScanKind.Scan)
             .OrderByDescending(s => s.StartedAtUtc).ThenByDescending(s => s.Id)
             .Select(selector)
             .FirstOrDefaultAsync(cancellationToken);

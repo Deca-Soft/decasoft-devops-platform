@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Home · Decasoft Agentic DevOps Platform</title>
+<link rel="stylesheet" href="assets/styles.css">
+<script src="assets/data.js"></script>
+<script src="assets/app.js"></script>
+</head>
+<body>
+<!--
+  Page: Home (overview)
+  Components: MainLayout, AppHeader, NavMenu, AppFooter, PageHeader, PlatformStats, PendingWork,
+              DemoScenarios, QuickActions, ExpiringEnvironments, RecentActivity
+-->
+<div class="shell" data-component="MainLayout">
+  <header id="app-header" data-component="AppHeader"></header>
+  <div class="shell-body">
+    <nav id="app-nav" data-component="NavMenu"></nav>
+    <main class="page" id="main">
+      <div class="page-head" data-component="PageHeader">
+        <div>
+          <h1 id="greeting">Home</h1>
+          <div class="sub" id="greeting-sub"></div>
+        </div>
+      </div>
+
+      <div class="grid-auto" data-component="PlatformStats" id="stats" style="margin-bottom:16px"></div>
+
+      <div class="cols">
+        <div class="col-main stack">
+          <section class="card" data-component="PendingWork">
+            <div class="card-h"><h2 id="pending-title">Waiting for you</h2><span class="meta" id="pending-meta"></span></div>
+            <ul class="item-list" id="pending-list"></ul>
+          </section>
+
+          <section class="card" data-component="DemoScenarios">
+            <div class="card-h"><h2>Demo scenarios</h2><span class="meta">Each one resets the sample data, picks the right role and opens the starting screen</span></div>
+            <div id="scenarios"></div>
+          </section>
+
+          <section class="card" data-component="RecentActivity">
+            <div class="card-h"><h2>Recent activity</h2><a class="small" href="history.html">Full history</a></div>
+            <ol class="timeline card-b" id="recent" style="padding-bottom:4px"></ol>
+          </section>
+        </div>
+
+        <div class="col-side stack">
+          <section class="card" data-component="QuickActions">
+            <div class="card-h"><h2>Quick actions</h2></div>
+            <div class="card-b stack-sm">
+              <a class="btn btn-primary" href="new-request.html">Start a request in the chat</a>
+              <a class="btn" href="new-project.html">New project (golden path)</a>
+              <a class="btn" href="compare.html">Compare environments</a>
+              <a class="btn" href="access-requests.html">Request access</a>
+            </div>
+          </section>
+
+          <section class="card" data-component="ExpiringEnvironments">
+            <div class="card-h"><h2>Expiring soon</h2><a class="small" href="inventory.html#lifecycle">Lifecycle</a></div>
+            <ul class="item-list" id="expiring"></ul>
+          </section>
+
+          <section class="card" data-component="HowItWorks">
+            <div class="card-h"><h2>How it works</h2></div>
+            <div class="card-b small text-2 stack-sm">
+              <div><strong>AI proposes</strong> · the assistant agent reads Azure (read-only) and drafts Bicep, a what-if and a script.</div>
+              <div><strong>A person decides</strong> · the requester never approves their own request; prod needs a second approver.</div>
+              <div><strong>The platform executes</strong> · manual mode today (Azure CLI); in Phase 3 the platform runs it when the approver presses Run. A verification what-if closes every run.</div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+  <footer id="app-footer" data-component="AppFooter"></footer>
+</div>
+
+<script>
+(function () {
+  var A = window.App;
+
+  function renderStats() {
+    var s = A.state;
+    var open = s.requests.filter(function (r) { return ['InReview', 'ChangesRequested', 'Approved', 'Running', 'Failed', 'Draft'].indexOf(r.status) >= 0; }).length;
+    var review = A.inboxItems().length;
+    var drift = s.resources.filter(function (r) { return r.drift && r.drift.status === 'Open'; }).length;
+    var orphans = s.resources.filter(function (r) { return !r.tags.owner; }).length;
+    var tiles = [
+      { v: open, l: 'Open requests', href: 'my-requests.html' },
+      { v: review, l: 'Awaiting a decision', href: 'approval-inbox.html' },
+      { v: drift, l: 'Changed outside platform', href: 'inventory.html', tone: drift ? 'danger-text' : '' },
+      { v: orphans, l: 'Orphaned resources', href: 'inventory.html#orphans', tone: orphans ? 'warn-text' : '' }
+    ];
+    A.$('#stats').innerHTML = tiles.map(function (t) {
+      return '<a class="card stat" href="' + t.href + '" style="text-decoration:none;color:inherit"><div class="v ' + (t.tone || '') + '">' + t.v + '</div><div class="l">' + A.esc(t.l) + '</div></a>';
+    }).join('');
+  }
+
+  function renderPending() {
+    var role = A.role(), items = A.pendingFor(role.key);
+    A.$('#pending-title').textContent = 'Waiting for you as ' + role.label;
+    A.$('#pending-meta').textContent = items.length ? items.length + ' item' + (items.length > 1 ? 's' : '') : '';
+    var dot = { warn: 'd-warn', danger: 'd-danger', ok: 'd-ok', info: 'd-info', neutral: '' };
+    A.$('#pending-list').innerHTML = items.length ? items.map(function (it) {
+      return '<li><a class="item" href="' + it.href + '"><div class="top"><span>' + A.esc(it.id) + '</span></div><div class="title">' + A.esc(it.title) + '</div>' +
+        '<div class="foot"><span class="dot ' + (dot[it.tone] || '') + '" aria-hidden="true"></span>' + A.esc(it.reason) + '</div></a></li>';
+    }).join('') : '<li class="empty">Nothing needs you right now. Switch roles in the header to see the other side.</li>';
+  }
+
+  function renderScenarios() {
+    A.$('#scenarios').innerHTML = A.SCENARIOS.map(function (s) {
+      return '<div class="scenario"><span class="letter" aria-hidden="true">' + s.key + '</span><div><div class="strong">' + A.esc(s.title) + '</div><div class="small muted">' + A.esc(s.desc) + '</div>' +
+        '<div class="small muted">Starts as <strong>' + A.esc(A.roleDef(s.role).label) + '</strong></div></div>' +
+        '<button type="button" class="btn btn-sm btn-ink" data-scenario="' + s.key + '" aria-label="Start scenario ' + s.key + ': ' + A.esc(s.title) + '">Start ' + s.key + '</button></div>';
+    }).join('');
+  }
+
+  function renderExpiring() {
+    var envs = A.state.environments.filter(function (e) { var d = A.daysUntil(e.expiresAt); return !e.deleted && d !== null && d <= 14; })
+      .sort(function (a, b) { return Date.parse(a.expiresAt) - Date.parse(b.expiresAt); });
+    A.$('#expiring').innerHTML = envs.length ? envs.map(function (e) {
+      var d = A.daysUntil(e.expiresAt);
+      return '<li><a class="item" href="inventory.html?env=' + e.id + '#lifecycle"><div class="top"><span>' + A.esc(A.project(e.projectId).name) + ' · ' + A.esc(e.name) + '</span><span class="' + (d <= 7 ? 'age-old' : '') + '">in ' + d + ' days</span></div>' +
+        '<div class="title"><code>' + A.esc(e.resourceGroup) + '</code></div><div class="foot">Expires ' + A.fmtDate(e.expiresAt) + ' · Extend or delete</div></a></li>';
+    }).join('') : '<li class="empty">No environment expires in the next 14 days.</li>';
+  }
+
+  function renderRecent() {
+    var evs = A.state.events.slice().sort(function (a, b) { return Date.parse(b.at) - Date.parse(a.at); }).slice(0, 7);
+    A.$('#recent').innerHTML = evs.map(function (e) {
+      var link = e.requestId ? ' <a href="my-requests.html?id=' + e.requestId + '">' + e.requestId + '</a>' : '';
+      return '<li><span class="tl-dot" aria-hidden="true"></span><div><strong>' + A.esc(A.EVENT_TYPES[e.type] || e.type) + '</strong> · ' + A.esc(e.summary) + link + '</div>' +
+        '<div class="tl-meta">' + A.esc(A.user(e.actorId).name) + ' · ' + A.fmtDateTime(e.at) + '</div></li>';
+    }).join('');
+  }
+
+  A.mount({
+    page: 'home',
+    render: function () {
+      var u = A.me();
+      A.$('#greeting').textContent = 'Good morning, ' + u.name.split(' ')[0];
+      A.$('#greeting-sub').textContent = A.role().label + ' · ' + (u.title || '');
+      renderStats(); renderPending(); renderScenarios(); renderExpiring(); renderRecent();
+      A.on(document, 'click', '[data-scenario]', function (e, b) { A.startScenario(b.getAttribute('data-scenario')); });
+    }
+  });
+})();
+</script>
+<link rel="stylesheet" href="tour/tour.css">
+<script src="tour/tour.js"></script>
+</body>
+</html>

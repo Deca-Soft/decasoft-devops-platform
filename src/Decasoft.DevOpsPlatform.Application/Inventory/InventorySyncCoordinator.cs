@@ -12,6 +12,17 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
 {
     public const int BatchSize = 500;
 
+    /// <summary>
+    /// Removal comes after the scans so a group that replaced another already has its rows when the guard counts what stays.
+    /// </summary>
+    public async Task<IReadOnlyList<InventoryScanOutcome>> RunAsync(IReadOnlyList<ResourceGroupScope> scopes, CancellationToken cancellationToken)
+    {
+        var outcomes = await SyncAsync(scopes, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        await RemoveUnconfiguredGroupsAsync(scopes, cancellationToken).ConfigureAwait(false);
+        return outcomes;
+    }
+
     public async Task<IReadOnlyList<InventoryScanOutcome>> SyncAsync(IReadOnlyList<ResourceGroupScope> scopes, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(scopes);
@@ -64,6 +75,27 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
         }
     }
 
+    private async Task RemoveUnconfiguredGroupsAsync(IReadOnlyList<ResourceGroupScope> scopes, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var removals = await runner.RunAsync<InventorySync, IReadOnlyList<UnconfiguredGroupRemoval>>(
+                (sync, ct) => sync.RemoveUnconfiguredGroupsAsync(scopes, ct), cancellationToken).ConfigureAwait(false);
+            foreach (var removal in removals)
+            {
+                LogUnconfiguredGroupRemoved(logger, removal.ResourceGroup, removal.ItemsRemoved);
+            }
+        }
+        catch (DomainException error) when (error.Kind == DomainErrorKind.Rule && !cancellationToken.IsCancellationRequested)
+        {
+            LogUnconfiguredRemovalRefused(logger, error.Code);
+        }
+        catch (Exception error) when (!cancellationToken.IsCancellationRequested)
+        {
+            LogUnconfiguredRemovalFailed(logger, error.GetType().Name);
+        }
+    }
+
     private async Task<int> WriteBatchesAsync(InventoryScanner scanner, int scanId, ResourceGroupScope scope, CancellationToken cancellationToken)
     {
         var seen = 0;
@@ -112,6 +144,15 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Inventory of resource group {ResourceGroup}: {Count} resources had values the table can't hold and were skipped.")]
     private static partial void LogSkipped(ILogger logger, string resourceGroup, int count);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Inventory of resource group {ResourceGroup} removed: it is no longer in Inventory:ResourceGroups; {Count} rows deleted.")]
+    private static partial void LogUnconfiguredGroupRemoved(ILogger logger, string resourceGroup, int count);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Removing resource groups no longer in Inventory:ResourceGroups was refused with {ErrorCode}; nothing was deleted.")]
+    private static partial void LogUnconfiguredRemovalRefused(ILogger logger, string errorCode);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Removing resource groups no longer in Inventory:ResourceGroups failed with {ErrorType}; nothing was deleted.")]
+    private static partial void LogUnconfiguredRemovalFailed(ILogger logger, string errorType);
 }
 
 public sealed record InventoryScanOutcome(ResourceGroupScope Scope, int ScanId, bool Succeeded, int ItemsSeen, int ItemsRemoved);

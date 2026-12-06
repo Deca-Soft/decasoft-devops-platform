@@ -129,7 +129,7 @@ Links are relative to `https://learn.microsoft.com/`.
 | With `ExecuteUpdate`, put `Version == expected` in the `Where` and check rows affected | No concurrency token applied | execute-insert-update-delete#concurrency-control-and-rows-affected |
 | Don't mix `ExecuteUpdate` and tracked changes on the same rows | `SaveChanges` overwrites | same #change-tracking |
 | `Property(x => x.Version).IsConcurrencyToken()`, incremented in code | EF puts the original in the `WHERE` | ef/core/saving/concurrency#application-managed-concurrency-tokens |
-| `DbUpdateConcurrencyException` → Conflict, no automatic retry (team choice: approvals must see fresh data) | Learn allows retry after re-querying for automated updates | ef/core/saving/concurrency#resolving-concurrency-conflicts |
+| `DbUpdateConcurrencyException` → Conflict (`persistence.concurrency_conflict`, change tracker cleared), no automatic retry (team choice: approvals must see fresh data). One exception (DOP-44): `UserSessions.RevokeAllAsync` re-reads the user and retries, up to five attempts, because a sign-out only moves a stamp forward and needs no person's decision | Learn allows retry after re-querying for automated updates | ef/core/saving/concurrency#resolving-concurrency-conflicts |
 | Interceptors: one stateless reused instance; singleton interceptors thread-safe | New instances rebuild EF's provider | ef/core/logging-events-diagnostics/interceptors#registering-interceptors |
 | A SaveChanges interceptor is not the audit mechanism | Learn: "not intended to be a robust auditing solution" | interceptors#savechanges-interception |
 | Compiled queries only for proven hot paths | Small gain | advanced-performance-topics#compiled-queries |

@@ -8,6 +8,7 @@ internal sealed class InMemoryUserRepository : IUserRepository
 {
     private readonly Lock _gate = new();
     private readonly List<User> _users = [];
+    private int _readsById;
 
     public int Count
     {
@@ -30,11 +31,24 @@ internal sealed class InMemoryUserRepository : IUserRepository
         }
     }
 
+    /// <summary>Every lookup by platform user id, which is what a session check costs.</summary>
+    public int ReadsById
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _readsById;
+            }
+        }
+    }
+
     public Task<TResult?> FindByIdAsync<TResult>(int userId, Expression<Func<User, TResult>> selector, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(selector);
         lock (_gate)
         {
+            _readsById++;
             var user = _users.FirstOrDefault(u => u.Id == userId);
             return Task.FromResult(user is null ? default : selector.Compile()(user));
         }

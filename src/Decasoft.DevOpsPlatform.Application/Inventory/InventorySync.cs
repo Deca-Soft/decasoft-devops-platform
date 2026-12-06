@@ -9,7 +9,8 @@ namespace Decasoft.DevOpsPlatform.Application.Inventory;
 
 /// <summary>
 /// <see cref="ApplyBatchAsync"/> and <see cref="CompleteAsync"/> are safe to repeat: rows are upserted by resource ID
-/// hash, and deletions happen only when a scan completes. <see cref="StartAsync"/> is not: each call inserts a scan.
+/// hash, and deletions happen only when a scan completes or a group leaves the configuration. <see cref="StartAsync"/> is
+/// not: each call inserts a scan.
 /// </summary>
 public sealed class InventorySync(
     IInventoryItemRepository items,
@@ -116,6 +117,66 @@ public sealed class InventorySync(
         return removed;
     }
 
+    /// <summary>
+    /// Each removed group gets a removal record, so its last failed scan no longer shows.
+    /// Repeating it finds nothing left to do.
+    /// </summary>
+    public async Task<IReadOnlyList<UnconfiguredGroupRemoval>> RemoveUnconfiguredGroupsAsync(IReadOnlyList<ResourceGroupScope> configured, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(configured);
+        if (configured.Count == 0)
+        {
+            throw new DomainException(InventoryScan.UnconfiguredRemovalRefusedCode, DomainErrorKind.Rule, "No resource group is configured, so nothing was deleted.");
+        }
+
+        var removals = new List<UnconfiguredGroupRemoval>();
+        await unitOfWork.ExecuteInTransactionAsync(
+            async ct =>
+            {
+                removals.Clear();
+                var groups = await items.CountPerGroupAsync(ct).ConfigureAwait(false);
+                if (groups.Count >= InventoryItem.GroupsMaxCount)
+                {
+                    throw new DomainException(InventoryScan.UnconfiguredRemovalRefusedCode, DomainErrorKind.Rule, "Too many resource groups to judge a removal, so nothing was deleted.");
+                }
+
+                var latestScans = await scans.ListLatestPerGroupAsync(s => new { s.SubscriptionId, s.ResourceGroup, s.Status }, ct).ConfigureAwait(false);
+
+                var withRows = groups.Where(g => !IsConfigured(configured, g.SubscriptionId, g.ResourceGroup)).ToList();
+                InventoryScan.EnsurePlausibleUnconfiguredRemoval(groups.Sum(g => g.Rows), withRows.Sum(g => g.Rows));
+
+                var now = time.GetUtcNow();
+                foreach (var group in withRows)
+                {
+                    var removed = await items.DeleteGroupAsync(group.SubscriptionId, group.ResourceGroup, ct).ConfigureAwait(false);
+                    Record(group.SubscriptionId, group.ResourceGroup, removed, now);
+                }
+
+                foreach (var scan in latestScans.Where(s => s.Status != InventoryScanStatus.Completed
+                    && !IsConfigured(configured, s.SubscriptionId, s.ResourceGroup)
+                    && !withRows.Any(g => SameGroup(g.SubscriptionId, g.ResourceGroup, s.SubscriptionId, s.ResourceGroup))))
+                {
+                    Record(scan.SubscriptionId, scan.ResourceGroup, 0, now);
+                }
+            },
+            cancellationToken).ConfigureAwait(false);
+
+        return removals;
+
+        void Record(Guid subscriptionId, string resourceGroup, int removed, DateTimeOffset now)
+        {
+            scans.Add(InventoryScan.RecordRemoval(subscriptionId, resourceGroup, removed, now));
+            removals.Add(new UnconfiguredGroupRemoval(subscriptionId, resourceGroup, removed));
+        }
+    }
+
+    private static bool IsConfigured(IReadOnlyList<ResourceGroupScope> configured, Guid subscriptionId, string resourceGroup) =>
+        configured.Any(c => SameGroup(c.SubscriptionId, c.ResourceGroupName, subscriptionId, resourceGroup));
+
+    // Azure resource group names ignore case, and so does the database collation the scans delete with.
+    private static bool SameGroup(Guid subscriptionA, string groupA, Guid subscriptionB, string groupB) =>
+        subscriptionA == subscriptionB && string.Equals(groupA, groupB, StringComparison.OrdinalIgnoreCase);
+
     public async Task FailAsync(int inventoryScanId, int itemsSeen, string failureCode, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(failureCode);
@@ -155,3 +216,5 @@ public sealed class InventorySync(
 
 /// <summary><see cref="Skipped"/>: resources Azure reported with values the table can't hold.</summary>
 public sealed record InventoryBatchResult(int Added, int Updated, int Skipped);
+
+public sealed record UnconfiguredGroupRemoval(Guid SubscriptionId, string ResourceGroup, int ItemsRemoved);

@@ -1,14 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Live tests against the Azure test resource group. Local only: CI skips them (docs/18, "Local-only tests"). -->
+  <!-- Live tests against the Azure test resource group. Local only: CI skips them (docs/18, "Local-only tests"),
+       and runs only the check that their container builds. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
-  </PropertyGroup>
-
-  <!-- All tests are LocalOnly, so CI's filter leaves none (exit code 8); a live run with the variable set must run
-       some, so there a filter that matches none fails (https://learn.microsoft.com/dotnet/core/testing/microsoft-testing-platform-exit-codes). -->
-  <PropertyGroup Condition="'$(DEVOPSAPP_AZURE_TESTS)' != '1' Or '$(TF_BUILD)' != ''">
-    <TestingPlatformCommandLineArguments>$(TestingPlatformCommandLineArguments) --ignore-exit-code 8</TestingPlatformCommandLineArguments>
   </PropertyGroup>
 
   <ItemGroup>

@@ -4,8 +4,8 @@ using Microsoft.Extensions.Options;
 
 namespace Decasoft.DevOpsPlatform.Hosts.Web.Inventory;
 
-// Assumes a single Web instance: with more, this job moves to its own host with a lease
-// (docs/17, "Background jobs restarting or overlapping").
+// Single Web instance only (docs/17, "Background jobs restarting or overlapping"): two instances or a slot with
+// different Inventory:ResourceGroups on one database would delete each other's groups.
 internal sealed partial class InventorySyncJob(
     InventorySyncCoordinator coordinator,
     IOptions<InventorySyncOptions> options,
@@ -79,7 +79,7 @@ internal sealed partial class InventorySyncJob(
     {
         try
         {
-            var outcomes = await coordinator.SyncAsync(scopes, stoppingToken).ConfigureAwait(false);
+            var outcomes = await coordinator.RunAsync(scopes, stoppingToken).ConfigureAwait(false);
             var succeeded = outcomes.Count(o => o.Succeeded);
             LogScanFinished(logger, succeeded, outcomes.Count);
         }

@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My requests · Decasoft Agentic DevOps Platform</title>
+<link rel="stylesheet" href="assets/styles.css">
+<script src="assets/data.js"></script>
+<script src="assets/app.js"></script>
+<script src="assets/editor.js"></script>
+</head>
+<body>
+<!--
+  Page: My requests (list by status + detail with timeline; requester creates and resubmits new versions)
+  Components: MainLayout, AppHeader, NavMenu, AppFooter, RequestList, StatusFilter, ScopeToggle, RequestListItem,
+              RequestDetailHeader, ApproverFeedback, RequesterActions, VersionSelector, VersionDiff, WhatIfSummary,
+              ScriptSteps, CostCard, ApprovalRequirements, Timeline, BicepViewer (modal)
+-->
+<div class="shell" data-component="MainLayout">
+  <header id="app-header" data-component="AppHeader"></header>
+  <div class="shell-body">
+    <nav id="app-nav" data-component="NavMenu"></nav>
+    <main class="page" id="main">
+      <div class="page-head" data-component="PageHeader">
+        <div><h1>My requests</h1><div class="sub" id="sub"></div></div>
+        <div class="actions"><a class="btn btn-primary" href="new-request.html">New request</a></div>
+      </div>
+      <div class="cols">
+        <aside class="card col-list" data-component="RequestList" aria-label="Requests" style="max-width:340px">
+          <div class="card-h" style="display:block">
+            <div class="row-between"><h2>Requests</h2>
+              <div class="seg-group" role="group" aria-label="Scope" data-component="ScopeToggle" id="scope"></div>
+            </div>
+            <div class="tabs" id="status-filter" data-component="StatusFilter" role="group" aria-label="Filter by status" style="margin-top:8px"></div>
+          </div>
+          <ul class="item-list" id="list"></ul>
+        </aside>
+        <div class="col-main stack" id="detail" aria-live="polite"></div>
+      </div>
+    </main>
+  </div>
+  <footer id="app-footer" data-component="AppFooter"></footer>
+</div>
+
+<script>
+(function () {
+  var A = window.App, esc = A.esc;
+  var V = { id: null, filter: 'all', scope: 'mine', viewVersion: null, justCreated: null };
+  var FILTERS = [
+    [ 'all', 'All', null ], [ 'draft', 'Draft', [ 'Draft' ] ], [ 'review', 'In review', [ 'InReview' ] ], [ 'changes', 'Changes requested', [ 'ChangesRequested' ] ],
+    [ 'run', 'Approved / running', [ 'Approved', 'Running', 'Failed', 'Executed' ] ], [ 'done', 'Verified', [ 'Verified' ] ], [ 'rejected', 'Rejected', [ 'Rejected', 'Withdrawn' ] ]
+  ];
+  function scoped() {
+    var uid = A.me().id;
+    return A.state.requests.filter(function (r) { return V.scope === 'all' || r.requesterId === uid; })
+      .sort(function (a, b) { return Date.parse(b.submittedAt || b.createdAt) - Date.parse(a.submittedAt || a.createdAt); });
+  }
+  function inFilter(r, key) { var f = FILTERS.filter(function (x) { return x[0] === key; })[0]; return !f[2] || f[2].indexOf(r.status) >= 0; }
+
+  function renderList() {
+    var all = scoped();
+    A.$('#scope').innerHTML = [ [ 'mine', 'Mine' ], [ 'all', 'Everyone' ] ].map(function (s) { return '<button type="button" class="seg" data-scope="' + s[0] + '" aria-pressed="' + (V.scope === s[0]) + '">' + s[1] + '</button>'; }).join('');
+    A.$('#status-filter').innerHTML = FILTERS.map(function (f) {
+      var n = all.filter(function (r) { return inFilter(r, f[0]); }).length;
+      return '<button type="button" class="tab" data-filter="' + f[0] + '" aria-pressed="' + (V.filter === f[0]) + '">' + esc(f[1]) + '<span class="n">' + n + '</span></button>';
+    }).join('');
+    var shown = all.filter(function (r) { return inFilter(r, V.filter); });
+    A.$('#list').innerHTML = shown.length ? shown.map(function (r) {
+      var needs = r.requesterId === A.me().id && (r.status === 'ChangesRequested' || r.status === 'Rejected' || r.status === 'Draft') && !r.closed;
+      return '<li data-component="RequestListItem"><a class="item" href="?id=' + esc(r.id) + '" data-id="' + esc(r.id) + '" aria-current="' + (r.id === V.id) + '">' +
+        '<div class="top"><span>' + esc(r.id) + ' · v' + r.currentVersion + ' · ' + esc(A.project(r.projectId).name) + '</span><span>' + A.age(r.submittedAt || r.createdAt) + '</span></div>' +
+        '<div class="title">' + esc(r.title) + '</div><div class="foot">' + A.ui.statusBadge(r.status) + ' ' + A.ui.reqEnvBadge(r) + (needs ? ' <span class="badge b-warn attn">Your move</span>' : '') +
+        (V.scope === 'all' ? ' <span class="muted">' + esc(A.user(r.requesterId).name) + '</span>' : '') + '</div></a></li>';
+    }).join('') : '<li class="empty">No requests here.</li>';
+  }
+
+  function lastDecision(req, kinds) {
+    var ds = (req.decisions || []).filter(function (d) { return kinds.indexOf(d.decision) >= 0; });
+    return ds.length ? ds[ds.length - 1] : null;
+  }
+  function versionDiff(prev, cur) {
+    var key = function (w) { return w.resource; };
+    var pm = {}, cm = {}, rows = [];
+    prev.whatIf.forEach(function (w) { pm[key(w)] = w; }); cur.whatIf.forEach(function (w) { cm[key(w)] = w; });
+    cur.whatIf.forEach(function (w) { var p = pm[key(w)]; if (!p) rows.push([ 'Added', w ]); else if (p.change !== w.change || p.detail !== w.detail) rows.push([ 'Changed', w, p ]); });
+    prev.whatIf.forEach(function (w) { if (!cm[key(w)]) rows.push([ 'Removed', w ]); });
+    var stepDelta = cur.steps.length - prev.steps.length;
+    var paramRows = Object.keys(cur.params || {}).filter(function (k) { return (prev.params || {})[k] !== cur.params[k]; });
+    return '<section class="card" data-component="VersionDiff"><div class="card-h"><h2>What changed from v' + prev.no + ' to v' + cur.no + '</h2><span class="meta">' + esc(cur.reason) + '</span></div><div class="card-b stack-sm">' +
+      (rows.length ? '<ul class="list-plain">' + rows.map(function (r) {
+        return '<li><strong>' + r[0] + '</strong> · <code>' + esc(r[1].resource) + '</code>: ' + (r[0] === 'Changed' ? esc(r[2].detail || r[2].change) + ' → <strong>' + esc(r[1].detail || r[1].change) + '</strong>' : esc(r[1].change + (r[1].detail ? ' · ' + r[1].detail : ''))) + '</li>';
+      }).join('') + '</ul>' : '<div class="small muted">No what-if differences.</div>') +
+      (paramRows.length ? '<div class="small">Parameters: ' + paramRows.map(function (k) { return '<code>' + esc(k) + '</code> ' + esc((prev.params || {})[k]) + ' → ' + esc(cur.params[k]); }).join(', ') + '</div>' : '') +
+      '<div class="small muted">Script: ' + prev.steps.length + ' → ' + cur.steps.length + ' steps' + (stepDelta ? ' (' + (stepDelta > 0 ? '+' : '') + stepDelta + ')' : '') + ' · Reviewer: ' + prev.reviewer.level + ' → ' + cur.reviewer.level + '</div></div></section>';
+  }
+
+  function renderDetail() {
+    var req = V.id && A.request(V.id), el = A.$('#detail');
+    if (!req) { el.innerHTML = '<div class="placeholder-box">Select a request on the left.</div>'; return; }
+    var mine = req.requesterId === A.me().id, vno = V.viewVersion || req.currentVersion, v = A.version(req, vno), cur = A.currentVersion(req);
+    var h = '';
+    h += '<section class="card' + (A.isProdReq(req) ? ' prod' : '') + '" data-component="RequestDetailHeader"><div class="card-b stack-sm">' +
+      '<div class="row-between" style="align-items:flex-start"><div style="min-width:0"><div class="small muted">' + esc(req.id) + ' · ' + esc(A.typeLabel(req.type)) + ' · ' + esc(A.project(req.projectId).name) + ' project · requested by ' + esc(A.user(req.requesterId).name) + ' · ' + A.fmtDateTime(req.createdAt) + '</div>' +
+      '<h2 style="font-size:20px;margin-top:2px">' + esc(req.title) + ' ' + A.ui.reqEnvBadge(req) + ' ' + A.ui.statusBadge(req.status) + '</h2>' +
+      '<div class="small muted break">Target <code>' + esc(A.targetLabel(req)) + '</code> · template <code>' + esc(v.template) + '</code></div></div>' + A.ui.counts(v) + '</div>' +
+      A.ui.versionChips(req, vno) + '</div></section>';
+
+    // ApproverFeedback + RequesterActions
+    var fb = '', acts = '';
+    if (req.status === 'ChangesRequested' || req.status === 'Rejected') {
+      var d = lastDecision(req, [ 'ChangesRequested', 'Rejected' ]);
+      fb = '<div class="callout ' + (req.status === 'Rejected' ? 'callout-danger' : 'callout-warn') + '" data-component="ApproverFeedback">' + A.icon(req.status === 'Rejected' ? 'x' : 'alert') + '<div><strong>' + esc(A.user(d.userId).name) + (req.status === 'Rejected' ? ' rejected v' : ' asked for changes on v') + d.versionNo + '</strong> · ' + A.fmtDateTime(d.at) + '<div style="margin-top:4px">“' + esc(d.comment) + '”</div></div></div>';
+      if (mine && !req.closed) acts = '<button type="button" class="btn btn-primary" id="new-version">Create v' + (req.currentVersion + 1) + ' with the assistant</button>' + (req.status === 'Rejected' ? '<button type="button" class="btn" id="close-req">Close request</button>' : '');
+    } else if (req.status === 'Draft') {
+      var reason = cur.no > 1 ? 'v' + cur.no + ' is ready. The assistant applied the feedback; review it below and resubmit.' : 'This draft has not been submitted yet.';
+      fb = '<div class="callout callout-info" data-component="ApproverFeedback">' + A.icon('info') + '<div>' + esc(reason) + (V.justCreated === req.id ? ' <strong>Assistant:</strong> ' + esc(cur.reason) + '.' : '') + '</div></div>';
+      if (mine) acts = '<button type="button" class="btn btn-primary" id="submit-version">' + (cur.no > 1 ? 'Resubmit v' + cur.no : 'Submit for approval') + '</button>';
+    } else if (req.status === 'InReview') {
+      fb = '<div class="callout" data-component="ApproverFeedback">' + A.icon('clock') + '<div>Waiting for approval since ' + A.fmtDateTime(req.submittedAt) + ' (' + A.age(req.submittedAt) + ').</div></div>';
+    } else if ([ 'Approved', 'Running', 'Failed', 'Executed', 'Verified' ].indexOf(req.status) >= 0) {
+      var run = A.lastRun(req);
+      fb = '<div class="callout ' + (req.status === 'Verified' ? 'callout-ok' : req.status === 'Failed' ? 'callout-danger' : 'callout-info') + '" data-component="ApproverFeedback">' + A.icon(req.status === 'Failed' ? 'alert' : 'check') + '<div>' +
+        (req.status === 'Verified' ? '<strong>Verified.</strong> The verification what-if came back empty: Azure matches what was approved.' : req.status === 'Failed' ? '<strong>Run failed at step ' + run.failedStep + ' of ' + run.steps.length + '.</strong> DevOps chooses how to recover.' : '<strong>' + A.STATUS[req.status][0] + '.</strong> DevOps runs it manually in Azure CLI.') + '</div></div>';
+      acts = '<a class="btn" href="execution.html?id=' + esc(req.id) + '">View execution</a>';
+    }
+    if (mine && !req.closed && (req.status === 'Draft' || req.status === 'ChangesRequested')) acts += '<button type="button" class="btn" id="edit-version">Edit by hand</button>';
+    if (fb || acts) h += '<section class="card" data-component="RequesterActions"><div class="card-b stack-sm">' + fb + (acts ? '<div class="row">' + acts + '<button type="button" class="btn" id="view-bicep">' + A.icon('code') + 'View Bicep</button></div>' : '') + '</div></section>';
+
+    if (vno === req.currentVersion) h += A.editor.compare(req);
+    if (vno > 1) h += versionDiff(A.version(req, vno - 1), v);
+    h += A.ui.whatIfCard(v);
+    h += '<div class="grid-2">' + A.ui.cost(v, req) + '<section class="card" data-component="ApprovalStatus"><div class="card-h"><h2>Approvals</h2></div><div class="card-b">' + A.ui.approvals(req) + '</div></section></div>';
+    h += '<details class="card"><summary class="card-h" style="cursor:pointer"><h2>Script (' + v.steps.length + ' steps)</h2><span class="meta">v' + v.no + '</span></summary>' + A.ui.steps(v).replace('<section class="card" data-component="ScriptSteps">', '<div data-component="ScriptSteps">').replace(/<\/section>$/, '</div>') + '</details>';
+    h += '<section class="card" data-component="Timeline"><div class="card-h"><h2>Timeline</h2><span class="meta">Approver comments are highlighted</span></div><div class="card-b">' + A.ui.timeline(req) + '</div></section>';
+    el.innerHTML = h;
+  }
+
+  function render() { renderList(); renderDetail(); }
+
+  A.mount({
+    page: 'my-requests',
+    render: function () {
+      var rk = A.role().key;
+      A.$('#sub').textContent = rk === 'requester' ? 'Everything you asked for, by status, with the approver\'s comments.' : 'Requests made by ' + A.me().name + '. Switch to "Everyone" to see all requests (read-only).';
+      V.id = A.qs('id');
+      if (V.id && A.request(V.id) && A.request(V.id).requesterId !== A.me().id) V.scope = 'all';
+      if (!V.id) { var f = A.state.requests.filter(function (r) { return r.requesterId === A.me().id; }).sort(function (a, b) { return Date.parse(b.createdAt) - Date.parse(a.createdAt); })[0]; V.id = f ? f.id : null; }
+      render();
+      var main = A.$('#main');
+      A.on(main, 'click', '[data-filter]', function (e, b) { V.filter = b.getAttribute('data-filter'); renderList(); });
+      A.on(main, 'click', '[data-scope]', function (e, b) { V.scope = b.getAttribute('data-scope'); renderList(); });
+      A.on(main, 'click', '[data-id]', function (e, a) {
+        e.preventDefault(); V.id = a.getAttribute('data-id'); V.viewVersion = null;
+        try { history.replaceState(null, '', '?id=' + encodeURIComponent(V.id)); } catch (err) { /* ignore */ }
+        render();
+      });
+      A.on(main, 'click', '[data-version]', function (e, b) { V.viewVersion = +b.getAttribute('data-version'); renderDetail(); });
+      A.on(main, 'click', '#new-version', function () {
+        var req = A.request(V.id), nv = A.createNextVersion(req);
+        V.viewVersion = null; V.justCreated = req.id;
+        A.toast({ title: 'v' + nv.no + ' created', body: 'The assistant applied the feedback. Review it and resubmit.' });
+        A.refreshShell(); render();
+      });
+      A.on(main, 'click', '#submit-version', function () {
+        var req = A.request(V.id), who = A.submit(req);
+        A.toast({ title: req.id + ' v' + req.currentVersion + ' submitted', body: who.map(function (u) { return A.user(u).name; }).join(' and ') + ' notified in Teams.' });
+        A.refreshShell(); render();
+      });
+      A.on(main, 'click', '#close-req', function () {
+        var req = A.request(V.id); req.closed = true; req.status = 'Withdrawn'; A.tick(1);
+        A.addEvent({ type: 'Comment', projectId: req.projectId, requestId: req.id, summary: 'Request closed by the requester after rejection' });
+        A.save(); A.refreshShell(); render();
+      });
+      A.on(main, 'click', '#edit-version', function () { A.editor.open(A.request(V.id), function () { V.viewVersion = null; A.refreshShell(); render(); }); });
+      A.on(main, 'click', '#view-bicep', function () { var req = A.request(V.id); A.showBicep(A.version(req, V.viewVersion || req.currentVersion)); });
+    }
+  });
+})();
+</script>
+<link rel="stylesheet" href="tour/tour.css">
+<script src="tour/tour.js"></script>
+</body>
+</html>

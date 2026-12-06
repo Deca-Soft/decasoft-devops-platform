@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>New request · Decasoft Agentic DevOps Platform</title>
+<link rel="stylesheet" href="assets/styles.css">
+<script src="assets/data.js"></script>
+<script src="assets/app.js"></script>
+</head>
+<body>
+<!--
+  Page: New request (scripted chat with the assistant agent; the proposal builds as you answer)
+  Components: MainLayout, AppHeader, NavMenu, AppFooter, PageHeader, AssistantChat, ChatMessage, ChoiceChips,
+              ProposalHeader, WhatIfCounts, EnvironmentComparison, WhatIfSummary, ParameterEditor, ClonePlan,
+              ScriptSteps, CostCard, SubmitBar, SubmittedPanel, BicepViewer (modal)
+-->
+<div class="shell" data-component="MainLayout">
+  <header id="app-header" data-component="AppHeader"></header>
+  <div class="shell-body">
+    <nav id="app-nav" data-component="NavMenu"></nav>
+    <main class="page" id="main">
+      <div class="page-head" data-component="PageHeader">
+        <div>
+          <h1>New request</h1>
+          <div class="sub" id="draft-sub">Describe what you need. The assistant reads Azure (read-only) and drafts the proposal.</div>
+        </div>
+      </div>
+
+      <div class="cols">
+        <section class="card chat" data-component="AssistantChat" style="flex:1 1 360px;max-width:460px">
+          <div class="card-h" style="justify-content:flex-start;gap:10px">
+            <span class="accent" style="color:var(--colorBrandForeground1)" id="chat-icon"></span>
+            <div>
+              <h2>Assistant agent</h2>
+              <div class="small muted">Read-only in Azure · drafts the proposal, never runs anything</div>
+            </div>
+          </div>
+          <div class="chat-log" id="chat-log" aria-live="polite" aria-label="Conversation with the assistant"></div>
+          <div class="msg-note" style="padding:0 16px 10px" id="principle"></div>
+          <form class="chat-input" id="chat-form" autocomplete="off">
+            <label for="chat-text" class="visually-hidden">Message to the assistant</label>
+            <input id="chat-text" class="input" placeholder="Describe your request or adjust the proposal…">
+            <button type="submit" class="btn btn-ink">Send</button>
+          </form>
+        </section>
+
+        <section class="col-main stack" id="proposal" aria-label="Generated proposal">
+          <div class="placeholder-box" id="proposal-empty" data-component="ProposalPlaceholder">
+            <div class="strong" style="color:var(--colorNeutralForeground1)">The proposal builds here as you answer</div>
+            <div style="margin-top:4px">What-if preview, parameters, clone plan, script and cost vs budget. Nothing is created until DevOps approves it.</div>
+          </div>
+          <div id="proposal-body" class="stack" hidden></div>
+        </section>
+      </div>
+    </main>
+  </div>
+  <footer id="app-footer" data-component="AppFooter"></footer>
+</div>
+
+<script>
+(function () {
+  var A = window.App, esc = A.esc;
+  var LEVELS = ['whatIf', 'params', 'clonePlan', 'cost'];
+  var S = { flowKey: null, flow: null, bpKey: null, params: null, turn: -1, revealed: -1, waiting: null, done: false, edited: [], transcript: [], submitted: null, editing: false };
+
+  /* ---------- Chat ---------- */
+  var log;
+  function addMsg(who, html, opts) {
+    opts = opts || {};
+    var d = document.createElement('div');
+    d.className = 'msg' + (who === 'user' ? ' msg-user' : '');
+    d.setAttribute('data-component', 'ChatMessage');
+    d.innerHTML = html;
+    if (opts.choices && opts.choices.length) {
+      var c = document.createElement('div');
+      c.className = 'chips'; c.setAttribute('data-component', 'ChoiceChips'); c.setAttribute('role', 'group'); c.setAttribute('aria-label', 'Suggested answers');
+      c.innerHTML = opts.choices.map(function (ch, i) { return '<button type="button" class="chip" data-choice="' + i + '" data-turn="' + opts.turn + '">' + esc(ch.label) + '</button>'; }).join('');
+      d.appendChild(c);
+    }
+    log.appendChild(d);
+    log.scrollTop = log.scrollHeight;
+    S.transcript.push({ who: who, text: d.textContent });
+    return d;
+  }
+  function botSay(html, opts, cb) {
+    var t = document.createElement('div');
+    t.className = 'msg'; t.innerHTML = '<span class="typing" aria-label="Assistant is typing"><i></i><i></i><i></i></span>';
+    log.appendChild(t); log.scrollTop = log.scrollHeight;
+    setTimeout(function () { t.remove(); var m = addMsg('bot', html, opts); if (cb) cb(m); }, 420);
+  }
+  function greet() {
+    var flows = A.state.assistantFlows;
+    botSay('Hi ' + esc(A.me().name.split(' ')[0]) + '. What do you need? In this prototype I can handle three scripted requests, and check requests to delete a database:', {
+      choices: Object.keys(flows).map(function (k) { return { label: flows[k].label + ' (' + flows[k].hint + ')', flow: k }; }).concat({ label: 'Delete a database (with a wrong project)' }), turn: 'start'
+    });
+  }
+
+  function startFlow(key) {
+    var f = A.state.assistantFlows[key];
+    if (!f || S.flow) return;
+    S.flowKey = key; S.flow = f; S.bpKey = f.blueprint; S.params = A.clone(A.state.blueprints[f.blueprint].defaultParams);
+    disableAllChips();
+    addMsg('user', esc(f.userOpening));
+    var bp = A.state.blueprints[S.bpKey];
+    A.$('#draft-sub').innerHTML = 'Draft · ' + esc(A.project(bp.projectId).name) + ' project · target <code>' + esc(A.env(bp.targetEnvironmentId).resourceGroup) + '</code> ' + A.ui.envBadge(A.env(bp.targetEnvironmentId));
+    runTurn(0);
+  }
+  function runTurn(i) {
+    var t = S.flow.turns[i];
+    if (!t) return;
+    S.turn = i;
+    botSay(t.say, { choices: t.choices, turn: i }, function () {
+      reveal(t.reveal);
+      if (t.choices && t.choices.length) { S.waiting = i; }
+      else if (t.ready) { S.done = true; S.waiting = null; renderProposal(); }
+      else { S.waiting = null; setTimeout(function () { runTurn(i + 1); }, 250); }
+    });
+  }
+  function choose(turnIdx, choiceIdx) {
+    if (turnIdx === 'start') {
+      var keys = Object.keys(A.state.assistantFlows);
+      if (choiceIdx === keys.length) { disableAllChips(); addMsg('user', esc(CHECK_EXAMPLE)); checkRequest(CHECK_EXAMPLE); }
+      else startFlow(keys[choiceIdx]);
+      return;
+    }
+    if (turnIdx === 'check') { var picked = S.checkChoices[choiceIdx]; disableAllChips(); addMsg('user', esc(picked.label)); picked.run(); return; }
+    turnIdx = +turnIdx;
+    if (S.waiting !== turnIdx) return;
+    var ch = S.flow.turns[turnIdx].choices[choiceIdx];
+    S.waiting = null; disableAllChips();
+    addMsg('user', esc(ch.user || ch.label));
+    if (ch.set) { Object.keys(ch.set).forEach(function (k) { S.params[k] = ch.set[k]; }); renderProposal(); }
+    if (ch.reply) botSay(esc(ch.reply), {}, function () { runTurn(turnIdx + 1); });
+    else runTurn(turnIdx + 1);
+  }
+  function disableAllChips() { A.$all('#chat-log .chip').forEach(function (b) { b.disabled = true; }); }
+
+  function onText(text) {
+    var t = text.trim(); if (!t) return;
+    addMsg('user', esc(t));
+    var low = t.toLowerCase();
+    if (S.submitted) { botSay('This request is already submitted as <strong>' + esc(S.submitted) + '</strong>. Start a new one from the menu.'); return; }
+    if (!S.flow && isDeleteDatabase(low)) { disableAllChips(); checkRequest(t); return; }
+    if (!S.flow && isEditResource(low)) { disableAllChips(); checkEdit(t); return; }
+    if (!S.flow) {
+      var flows = A.state.assistantFlows, pick = null;
+      if (/prod/.test(low)) pick = 'prod-match-test'; else if (/func/.test(low)) pick = 'add-function'; else if (/test|dev|match|clone/.test(low)) pick = 'test-match-dev';
+      if (pick && flows[pick]) { S.transcript.pop(); log.lastChild.remove(); startFlowTyped(pick, t); return; }
+      botSay('I can only follow scripted requests in this prototype. Pick one of the options above.');
+      return;
+    }
+    if (S.waiting !== null) {
+      var choices = S.flow.turns[S.waiting].choices, hit = -1;
+      choices.forEach(function (c, i) { if (hit < 0 && low.indexOf(c.label.toLowerCase().split(/[ ,(]/)[0]) >= 0) hit = i; });
+      if (hit >= 0) { S.transcript.pop(); log.lastChild.remove(); choose(S.waiting, hit); return; }
+      botSay('For this prototype, pick one of the options above. You can also change any value with <em>Edit parameters</em>.');
+      return;
+    }
+    botSay('Noted. Use <em>Edit parameters</em> on the right to change values; I update the what-if, script and cost as you go. Submit when you are ready.');
+  }
+  function startFlowTyped(key, text) {
+    var f = A.state.assistantFlows[key];
+    S.flowKey = key; S.flow = f; S.bpKey = f.blueprint; S.params = A.clone(A.state.blueprints[f.blueprint].defaultParams);
+    disableAllChips();
+    addMsg('user', esc(text));
+    var bp = A.state.blueprints[S.bpKey];
+    A.$('#draft-sub').innerHTML = 'Draft · ' + esc(A.project(bp.projectId).name) + ' project · target <code>' + esc(A.env(bp.targetEnvironmentId).resourceGroup) + '</code> ' + A.ui.envBadge(A.env(bp.targetEnvironmentId));
+    runTurn(0);
+  }
+
+  /* ---------- Request check: delete a database, or edit a named resource ----------
+     Deterministic: every name is looked up in the inventory. On a mismatch, several matches or no match
+     the assistant asks; it never guesses. No proposal or request is created here. */
+  var CHECK_EXAMPLE = 'Delete the database sqldb-customers from Billing dev.';
+  function databases() { return A.state.resources.filter(function (r) { return /SQL database/i.test(r.type); }); }
+  function shortName(r) { return r.name.split('/').pop(); }
+  function projectOf(r) { return A.project(A.env(r.environmentId).projectId); }
+  function describe(r) { return '<code>' + esc(r.name) + '</code> (' + esc(projectOf(r).name) + ' · ' + esc(A.env(r.environmentId).name) + ')'; }
+  function dependents(r) {
+    var linked = A.state.resources.filter(function (x) { return (x.connections || []).some(function (c) { return c.to === r.id; }); }).map(function (x) { return x.name; });
+    // The sample data records no app-to-plan link: list the web apps of the environment as possibly hosted.
+    if (r.type === 'App Service plan') A.state.resources.forEach(function (x) { if (x.environmentId === r.environmentId && /^App Service(?! plan)/.test(x.type)) linked.push(x.name + ' (may run on it)'); });
+    return linked;
+  }
+  function isDeleteDatabase(low) { return /delete|remove|drop/.test(low) && /database|sqldb/.test(low); }
+  // Editing: the text has an edit verb and names a resource that exists in the inventory.
+  function namedResources(low) {
+    var words = low.split(/[^a-z0-9\/-]+/);
+    return A.state.resources.filter(function (r) { return words.indexOf(r.name.toLowerCase()) >= 0 || words.indexOf(shortName(r).toLowerCase()) >= 0; });
+  }
+  function isEditResource(low) { return /\b(edit|change|modify|update|scale|resize|rename)\b/.test(low) && namedResources(low).length > 0; }
+  function usage(r) {
+    var used = dependents(r);
+    return (used.length ? 'Used by: ' + used.map(esc).join(', ') + '.' : 'I found no recorded dependency, which does not mean nothing uses it.') + ' Connections are inferred, so this list may be incomplete.';
+  }
+  function confirmEdit(r) {
+    var e = A.env(r.environmentId);
+    offer('Before changing ' + describe(r) + ' in <code>' + esc(e.resourceGroup) + '</code>' + (e.isProduction ? ' <strong>PRODUCTION</strong>' : '') + ': ' + usage(r) + ' A change here can affect them.',
+      [ { label: 'Confirm this resource', run: function () { botSay('Confirmed: ' + describe(r) + '. In this prototype the check ends here; no request is created.'); } }, cancelChoice() ]);
+  }
+  function checkEdit(text) {
+    var low = text.toLowerCase(), matches = namedResources(low), rest = low;
+    matches.forEach(function (r) { rest = rest.split(r.name.toLowerCase()).join(' ').split(shortName(r).toLowerCase()).join(' '); });
+    var project = A.state.projects.filter(function (p) { return rest.indexOf(p.name.toLowerCase()) >= 0; })[0];
+    var envName = (rest.match(/\b(dev|test|prod)\b/) || [])[1];
+    var scoped = matches.filter(function (r) { return r.environmentId && (!project || projectOf(r).id === project.id) && (!envName || A.env(r.environmentId).name === envName); });
+    var pick = function (r) { return { label: r.name, run: function () { confirmEdit(r); } }; };
+    var owned = matches.filter(function (r) { return r.environmentId; });
+    if (scoped.length === 1) confirmEdit(scoped[0]);
+    else if (!scoped.length) offer('That doesn\'t add up: the resource you named is ' + (owned.map(describe).join(', ') || 'not linked to a project') + ', not in <strong>' + esc(((project ? project.name : '') + ' ' + (envName || '')).trim()) + '</strong>. Which one do you mean?', owned.slice(0, 4).map(pick).concat(cancelChoice()));
+    else offer('More than one resource matches, and I won\'t pick for you. Which one?', scoped.slice(0, 6).map(pick).concat(cancelChoice()));
+  }
+  function offer(html, choices) {
+    S.checkChoices = choices;
+    botSay(html, { choices: choices, turn: 'check' });
+  }
+  function cancelChoice() { return { label: 'Cancel', run: function () { botSay('Cancelled. Nothing was created or changed.'); } }; }
+  function pickChoice(r, label) { return { label: label, run: function () { confirmDatabase(r); } }; }
+  function confirmDatabase(r) {
+    var e = A.env(r.environmentId);
+    offer('Please confirm. Database ' + describe(r) + ' in <code>' + esc(e.resourceGroup) + '</code>' + (e.isProduction ? ' <strong>PRODUCTION</strong>' : '') + (r.lock ? ', with a ' + esc(r.lock.level || r.lock) + ' lock' : '') + '. ' +
+      usage(r) + ' Deleting a database loses data.',
+      [ { label: 'Confirm this database', run: function () { botSay('Confirmed: ' + describe(r) + '. In this prototype the check ends here; no request is created.'); } }, cancelChoice() ]);
+  }
+  function checkRequest(text) {
+    var low = text.toLowerCase(), all = databases();
+    var named = (low.match(/sqldb-[a-z0-9-]+/g) || [])[0];
+    var server = (low.match(/sql-[a-z0-9-]+(?=\/)/g) || [])[0];
+    var rest = low.replace(/sql(db)?-[a-z0-9\/-]+/g, ' ');
+    var project = A.state.projects.filter(function (p) { return rest.indexOf(p.name.toLowerCase()) >= 0; })[0];
+    var envName = (rest.match(/\b(dev|test|prod)\b/) || [])[1];
+    function inScope(r) { return (!project || projectOf(r).id === project.id) && (!envName || A.env(r.environmentId).name === envName); }
+    var matches = all.filter(function (r) { return !named || (shortName(r) === named && (!server || r.name.indexOf(server + '/') === 0)); });
+    var scoped = matches.filter(inScope);
+    var wanted = (project ? project.name : '') + (envName ? ' ' + envName : '');
+    if (named && !matches.length) {
+      offer('I can\'t find a database called <code>' + esc(named) + '</code> in the inventory, so I won\'t guess.' + (all.filter(inScope).length ? ' Did you mean one of these?' : ''),
+        all.filter(inScope).slice(0, 3).map(function (r) { return pickChoice(r, r.name); }).concat(cancelChoice()));
+    } else if (named && !scoped.length) {
+      var theirs = all.filter(inScope);
+      offer('That doesn\'t add up: <code>' + esc(named) + '</code> belongs to ' + matches.map(describe).join(', ') + ', not to <strong>' + esc(wanted.trim()) + '</strong>. Which one do you mean?',
+        theirs.slice(0, 3).map(function (r) { return pickChoice(r, 'The ' + wanted.trim() + ' one: ' + shortName(r)); })
+          .concat(matches.slice(0, 3).map(function (r) { return pickChoice(r, 'I really mean ' + r.name); }), cancelChoice()));
+    } else if (scoped.length === 1 && (named || project)) {
+      confirmDatabase(scoped[0]);
+    } else {
+      var list = scoped.length ? scoped : all;
+      offer('More than one database matches, and I won\'t pick for you. Which one?', list.map(function (r) { return pickChoice(r, r.name); }).concat(cancelChoice()));
+    }
+  }
+
+  /* ---------- Proposal ---------- */
+  function reveal(level) { var i = LEVELS.indexOf(level); if (i > S.revealed) S.revealed = i; renderProposal(); }
+  function lvl(name) { return LEVELS.indexOf(name) <= S.revealed; }
+
+  function renderProposal() {
+    if (!S.flow || S.revealed < 0) return;
+    A.$('#proposal-empty').hidden = true;
+    var body = A.$('#proposal-body'); body.hidden = false;
+    var bp = A.state.blueprints[S.bpKey], v = A.previewVersion(S.bpKey, S.params);
+    var tgt = A.env(bp.targetEnvironmentId), src = A.env(bp.sourceEnvironmentId);
+    var fakeReq = { projectId: bp.projectId, type: bp.type, targetEnvironmentId: bp.targetEnvironmentId, requesterId: A.me().id, id: 'draft' };
+    var html = '';
+
+    // ProposalHeader
+    html += '<section class="card' + (tgt.isProduction ? ' prod' : '') + '" data-component="ProposalHeader"><div class="card-b row-between" style="align-items:center;gap:12px 24px">' +
+      '<div style="flex:1 1 260px;min-width:0"><div class="eyebrow">Generated proposal · draft v1</div><div style="font-size:17px;font-weight:600;margin-top:2px">' + esc(bp.title) + ' ' + A.ui.envBadge(tgt) + '</div>' +
+      '<div class="small muted break" style="margin-top:2px">Template <code>' + esc(bp.template) + '</code> · ' + v.steps.length + ' steps' + (src ? ' · source <code>' + esc(src.resourceGroup) + '</code>' : '') + ' · target <code>' + esc(tgt.resourceGroup) + '</code></div></div>' +
+      A.ui.counts(v) + '</div>';
+    if (tgt.isProduction) {
+      html += '<div class="card-b" style="padding-top:0"><div class="callout callout-danger">' + A.icon('lock') + '<div><strong>Production.</strong> Locks: ' + tgt.locks.map(function (l) { return esc(l.name) + ' (' + esc(l.level) + ')'; }).join(', ') +
+        '. Needs two approvals: Sebastián Rojo (DevOps) and a second production approver.' + (A.isDestructive(v) ? ' <strong>This proposal deletes or replaces resources.</strong>' : '') + '</div></div></div>';
+    }
+    html += '</section>';
+
+    // EnvironmentComparison
+    if (bp.comparison && bp.comparison.length && src) {
+      html += '<section class="card" data-component="EnvironmentComparison"><div class="card-h"><h2>' + esc(src.name) + ' vs ' + esc(tgt.name) + ' comparison</h2><span class="meta">Read from Azure Resource Graph and the settings reader 2 min ago</span></div>' +
+        '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Resource</th><th>' + esc(src.name) + ' (source)</th><th>' + esc(tgt.name) + ' (today)</th></tr></thead><tbody>' +
+        bp.comparison.map(function (c) { return '<tr><td>' + esc(c.resource) + '</td><td>' + esc(c.source) + '</td><td>' + esc(c.target) + '</td></tr>'; }).join('') + '</tbody></table></div></section>';
+    }
+    if (lvl('whatIf')) html += A.ui.whatIfCard(v);
+
+    // ParameterEditor
+    if (lvl('params')) {
+      var eps = bp.editableParams;
+      html += '<section class="card" data-component="ParameterEditor"><div class="card-h"><h2>Auto-filled parameters</h2>' +
+        '<button type="button" class="btn btn-sm" id="edit-params" aria-expanded="' + S.editing + '"' + (S.submitted ? ' disabled' : '') + '>' + (S.editing ? 'Close editor' : 'Edit parameters') + '</button></div><div class="card-b">';
+      if (S.editing) {
+        html += '<form id="param-form" class="stack-sm"><div class="form-grid">' + eps.map(function (p) {
+          var id = 'p-' + p.key, val = S.params[p.key];
+          if (p.options) return '<div class="field"><label for="' + id + '">' + esc(p.label) + '</label><select class="select" id="' + id + '" name="' + p.key + '">' + p.options.map(function (o) { return '<option' + (o === val ? ' selected' : '') + '>' + esc(o) + '</option>'; }).join('') + '</select></div>';
+          return '<div class="field"><label for="' + id + '">' + esc(p.label) + '</label><input class="input" id="' + id + '" name="' + p.key + '" type="' + (p.input === 'date' ? 'date' : 'text') + '" value="' + esc(val) + '"' + (p.key === 'purpose' ? ' pattern="[a-z0-9]{3,12}"' : '') + '></div>';
+        }).join('') + '</div><div class="row"><button type="submit" class="btn btn-primary btn-sm">Apply changes</button><span class="hint">The assistant regenerates the what-if, script and cost.</span></div></form>';
+      } else {
+        html += '<dl class="kv">' + '<div><dt>Target resource group</dt><dd><code>' + esc(tgt.resourceGroup) + '</code></dd></div><div><dt>Region</dt><dd>' + esc(tgt.region) + ' <span class="ok-text">· allowed</span></dd></div>' +
+          eps.map(function (p) { var edited = S.edited.indexOf(p.key) >= 0; return '<div><dt>' + esc(p.label) + '</dt><dd>' + esc(S.params[p.key]) + (edited ? ' <span class="badge b-info">edited by you</span>' : '') + '</dd></div>'; }).join('') + '</dl>';
+        if (S.params.expires || S.params.owner) {
+          html += '<div class="chips" style="margin-top:12px">' + [ 'owner: ' + (S.params.owner || 'm.rios'), 'cost-center: ' + A.project(bp.projectId).costCenter, S.params.expires ? 'expires: ' + S.params.expires : null, 'environment: ' + tgt.name ]
+            .filter(Boolean).map(function (t) { return '<span class="tag">' + esc(t) + '</span>'; }).join('') + '</div>';
+        }
+      }
+      html += '</div></section>';
+    }
+    if (lvl('clonePlan')) html += A.ui.clonePlan(v.clonePlan, { title: bp.sourceEnvironmentId ? 'Clone plan' : 'Identities and secrets' });
+    if (lvl('clonePlan')) html += '<details class="card" data-component="ScriptPreview"><summary class="card-h" style="cursor:pointer"><h2>Script preview (' + v.steps.length + ' steps)</h2><span class="meta">What DevOps will run after approval</span></summary>' + A.ui.steps(v).replace('<section class="card" data-component="ScriptSteps">', '<div data-component="ScriptSteps">').replace(/<\/section>$/, '</div>') + '</details>';
+    if (lvl('cost')) html += A.ui.cost(v, fakeReq);
+
+    // SubmitBar / SubmittedPanel
+    if (S.submitted) {
+      var r = A.request(S.submitted), rv = A.currentVersion(r);
+      html += '<section class="card" data-component="SubmittedPanel"><div class="card-b stack-sm"><div class="callout callout-ok">' + A.icon('check') + '<div><strong>Submitted ' + esc(r.id) + ' · v1.</strong> The reviewer agent analyzed it: <strong>' + esc(rv.reviewer.level) + '</strong>. ' +
+        esc(A.approvalPlan(r).slots.map(function (s) { return s.allowed.map(function (u) { return A.user(u).name; })[0]; }).join(' and ')) + (A.approvalPlan(r).slots.length > 1 ? ' were' : ' was') + ' notified in Teams.</div></div>' +
+        '<div class="row"><a class="btn btn-primary" href="my-requests.html?id=' + esc(r.id) + '">Open in My requests</a><a class="btn" href="new-request.html">Start another request</a></div></div></section>';
+    } else {
+      var c = A.costOf(v, fakeReq);
+      html += '<section class="card" data-component="SubmitBar"><div class="card-b row-between" style="gap:12px 20px">' +
+        '<div class="small text-2" style="flex:1 1 300px">' + (S.done ? 'Estimated cost after the change: <strong style="color:var(--colorNeutralForeground1)">' + A.money(c.next) + '/mo</strong> (project forecast ' + c.pct + '% of budget). Once submitted, the reviewer agent analyzes risks and DevOps decides.' : 'Answer the assistant to complete the proposal.') +
+          '<label class="check muted" style="margin-top:8px" title="Available in Phase 3"><input type="checkbox" id="run-when-approved" disabled> Run when approved: the approver can approve and run it in one step <span class="badge b-phase">Phase 3</span></label></div>' +
+        '<div class="row"><button type="button" class="btn" id="view-bicep">' + A.icon('code') + 'View Bicep</button><button type="button" class="btn" id="save-draft"' + (S.done ? '' : ' disabled') + '>Save draft</button>' +
+        '<button type="button" class="btn btn-primary" id="submit"' + (S.done ? '' : ' disabled') + '>Submit for approval</button></div></div></section>';
+    }
+    body.innerHTML = html;
+  }
+
+  function applyParams(form) {
+    var bp = A.state.blueprints[S.bpKey], changes = [];
+    bp.editableParams.forEach(function (p) {
+      var el = form.elements[p.key]; if (!el) return;
+      var val = el.value.trim();
+      if (p.key === 'purpose') val = val.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12) || S.params[p.key];
+      if (val && val !== S.params[p.key]) { changes.push(p.label + ': ' + S.params[p.key] + ' → ' + val); S.params[p.key] = val; if (S.edited.indexOf(p.key) < 0) S.edited.push(p.key); }
+    });
+    S.editing = false;
+    renderProposal();
+    if (changes.length) botSay('Updated. ' + esc(changes.join('; ')) + '. I regenerated the what-if, the script and the cost.');
+  }
+
+  function doSubmit(asDraft) {
+    if (S.submitted) return;
+    var req = A.createRequestFromBlueprint(S.bpKey, S.params, { chat: S.transcript.slice(), editedParams: S.edited.slice() });
+    if (asDraft) {
+      A.addEvent({ type: 'DraftSaved', projectId: req.projectId, requestId: req.id, summary: 'Draft saved: ' + req.title });
+      A.save();
+      A.toast({ title: req.id + ' saved as draft', body: 'Find it in My requests.', href: 'my-requests.html?id=' + req.id });
+      S.submitted = req.id;
+    } else {
+      var who = A.submit(req);
+      S.submitted = req.id;
+      A.toast({ title: req.id + ' submitted', body: who.map(function (u) { return A.user(u).name; }).join(' and ') + ' notified in Teams.' });
+    }
+    A.$('#chat-text').disabled = true;
+    A.refreshShell();
+    renderProposal();
+  }
+
+  A.mount({
+    page: 'new-request',
+    render: function () {
+      log = A.$('#chat-log');
+      A.$('#chat-icon').innerHTML = A.icon('chat', 18);
+      A.$('#principle').innerHTML = A.icon('info', 14) + 'AI proposes; DevOps decides; the platform executes.';
+      if (A.role().key !== 'requester') {
+        var n = document.createElement('div'); n.className = 'callout callout-info'; n.style.marginBottom = '16px';
+        n.innerHTML = A.icon('info') + '<div>You are acting as <strong>' + esc(A.role().label) + '</strong>. Anyone can request; you just can\'t approve your own request.</div>';
+        A.$('.page-head').after(n);
+      }
+      A.on(log, 'click', '[data-choice]', function (e, b) {
+        var t = b.getAttribute('data-turn');
+        choose(t === 'start' || t === 'check' ? t : +t, +b.getAttribute('data-choice'));
+      });
+      A.$('#chat-form').addEventListener('submit', function (e) { e.preventDefault(); var i = A.$('#chat-text'); var v = i.value; i.value = ''; onText(v); });
+      var prop = A.$('#proposal');
+      A.on(prop, 'click', '#edit-params', function () { S.editing = !S.editing; renderProposal(); var f = A.$('#param-form select, #param-form input'); if (f) f.focus(); });
+      prop.addEventListener('submit', function (e) { if (e.target.id === 'param-form') { e.preventDefault(); applyParams(e.target); } });
+      A.on(prop, 'click', '#view-bicep', function () { A.showBicep(A.previewVersion(S.bpKey, S.params), 'Bicep template · ' + A.state.blueprints[S.bpKey].template); });
+      A.on(prop, 'click', '#submit', function () { doSubmit(false); });
+      A.on(prop, 'click', '#save-draft', function () { doSubmit(true); });
+
+      var flow = A.qs('flow');
+      if (flow && A.state.assistantFlows[flow]) startFlow(flow);
+      else if (flow === 'delete-check') { addMsg('user', esc(CHECK_EXAMPLE)); checkRequest(CHECK_EXAMPLE); }
+      else greet();
+    }
+  });
+})();
+</script>
+<link rel="stylesheet" href="tour/tour.css">
+<script src="tour/tour.js"></script>
+</body>
+</html>

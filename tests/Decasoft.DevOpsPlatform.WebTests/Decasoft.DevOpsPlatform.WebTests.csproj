@@ -18,6 +18,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Decasoft.DevOpsPlatform.UnitTests\Inventory\InventoryFakes.cs" Link="Inventory\InventoryFakes.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\hosts\Decasoft.DevOpsPlatform.Hosts.Web\Decasoft.DevOpsPlatform.Hosts.Web.csproj" />
     <ProjectReference Include="..\Decasoft.DevOpsPlatform.TestAuth\Decasoft.DevOpsPlatform.TestAuth.csproj" />
     <ProjectReference Include="..\..\tools\LocalOidc\Decasoft.DevOpsPlatform.Tools.LocalOidc.csproj" />

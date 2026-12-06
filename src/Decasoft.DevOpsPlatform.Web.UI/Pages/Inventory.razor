@@ -32,6 +32,10 @@ else
                 <p class="sub" data-testid="@TestIds.InventoryFailedScanLine">@line</p>
             }
             <p class="sub" data-testid="@TestIds.InventoryScanLine">@scanLine</p>
+            @if (removalLine is not null)
+            {
+                <p class="sub" data-testid="@TestIds.InventoryRemovalLine">@removalLine</p>
+            }
         </div>
         <div class="actions">
             <button type="button" class="btn" @onclick="RefreshAsync" disabled="@busy">Refresh</button>
@@ -90,6 +94,7 @@ else
     private string? typeText;
     private string scanLine = string.Empty;
     private IReadOnlyList<string> failedScanLines = [];
+    private string? removalLine;
     private InventoryScanAccess access = new(IsConfigured: false, CanRequest: false);
     private string? error;
     private UserMessage? blocked;
@@ -178,6 +183,7 @@ else
         blocked = message;
         scanLine = string.Empty;
         failedScanLines = [];
+        removalLine = null;
         access = new InventoryScanAccess(IsConfigured: false, CanRequest: false);
         countedFilter = null;
         total = 0;
@@ -263,6 +269,7 @@ else
             access = scanAccess;
             scanLine = InventoryViewModelMapper.DescribeScan(scan, scanAccess.IsConfigured);
             failedScanLines = InventoryViewModelMapper.DescribeOtherFailedGroups(scan, perGroup, scanAccess.IsConfigured);
+            removalLine = InventoryViewModelMapper.DescribeLatestRemoval(perGroup, scanAccess.IsConfigured);
         }
         catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
         {
@@ -276,6 +283,7 @@ else
             LogLoadFailed(Logger, exception.GetType().Name);
             scanLine = "The scan status couldn't be loaded.";
             failedScanLines = [];
+            removalLine = null;
         }
     }
 }

@@ -4,6 +4,8 @@ using Decasoft.DevOpsPlatform.Application.Users;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.StaticAssets;
 
 namespace Decasoft.DevOpsPlatform.Hosts.Web;
 
@@ -28,8 +30,9 @@ internal static class PlatformSignIn
     }
 
     /// <summary>
-    /// Every request with the cookie is checked like an operation, so a session that expired, was signed out, or comes
-    /// from before platform users is challenged again instead of opening a circuit that can run nothing.
+    /// Every request with the cookie to an endpoint that needs a session is checked like an operation, so a session that
+    /// expired, was signed out, or comes from before platform users is challenged again instead of opening a circuit that
+    /// can run nothing.
     /// </summary>
     public static void RejectEndedSessionsOnValidatePrincipal(CookieAuthenticationOptions options, TimeProvider time)
     {
@@ -56,18 +59,33 @@ internal static class PlatformSignIn
             return PlatformSession.Read(principal, now) is not null;
         }
 
+        // Only anonymous static assets skip the read: every page renders the layout's signed-in user and sign-out form.
         return SignedInUser.FromPrincipal(principal, now) is { } user
-            && await httpContext.RequestServices.GetRequiredService<UserSessions>()
-                .IsOpenAsync(user.UserId, user.SessionIssuedAtUtc, httpContext.RequestAborted).ConfigureAwait(false);
+            && (IsAnonymousStaticAsset(httpContext.GetEndpoint())
+                || await httpContext.RequestServices.GetRequiredService<UserSessions>()
+                    .IsOpenAsync(user.UserId, user.SessionIssuedAtUtc, httpContext.RequestAborted).ConfigureAwait(false));
     }
+
+    private static bool IsAnonymousStaticAsset(Endpoint? endpoint) =>
+        endpoint?.Metadata.GetMetadata<StaticAssetDescriptor>() is not null
+            && endpoint.Metadata.GetMetadata<IAllowAnonymous>() is not null;
 
     private static async Task AddPlatformSessionAsync(TokenValidatedContext context, SignInSessionOptions session, TimeProvider time)
     {
+        // The token's identity matches claim types exactly and the cookie's ignores case, so such a token would carry one
+        // set of roles or object IDs at sign-in and another in the session.
+        if (context.Principal is { } token && PlatformClaims.HasTypesDifferingOnlyInCase(token))
+        {
+            context.Fail("The token carries claim types that differ only in case.");
+            return;
+        }
+
+        // The same Single rule the session applies: registering under one of two object IDs would add a row no session can use.
         if (context.Principal?.Identity is not ClaimsIdentity identity
-            || !Guid.TryParse(identity.FindFirst(PlatformClaims.ObjectId)?.Value, out var objectId)
+            || !Guid.TryParse(PlatformClaims.Single(context.Principal, PlatformClaims.ObjectId), out var objectId)
             || objectId == Guid.Empty)
         {
-            context.Fail("The token has no object ID.");
+            context.Fail("The token has no single object ID.");
             return;
         }
 
@@ -89,7 +107,7 @@ internal static class PlatformSignIn
         // The user ID comes from the database; the session times from TimeProvider and Session:Lifetime.
         var now = time.GetUtcNow();
         var expires = now + session.Lifetime;
-        identity.AddClaim(new Claim(PlatformClaims.SessionIssued, now.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture), ClaimValueTypes.Integer64));
+        identity.AddClaim(new Claim(PlatformClaims.SessionIssued, PlatformSession.FormatIssued(now), ClaimValueTypes.Double));
         identity.AddClaim(new Claim(PlatformClaims.SessionExpires, expires.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture), ClaimValueTypes.Integer64));
 
         // The cookie ends when the claim does; AllowRefresh off so the cookie handler never slides it past.

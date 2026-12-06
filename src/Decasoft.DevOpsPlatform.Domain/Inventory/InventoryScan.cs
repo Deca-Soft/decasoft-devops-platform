@@ -9,6 +9,14 @@ public enum InventoryScanStatus
     Failed = 3,
 }
 
+public enum InventoryScanKind
+{
+    Scan = 1,
+
+    /// <summary>Not a read of Azure: records that a group left the configuration and its rows were deleted.</summary>
+    Removal = 2,
+}
+
 /// <summary>Written only by the sync job, so it has no user audit columns.</summary>
 public sealed class InventoryScan
 {
@@ -22,6 +30,8 @@ public sealed class InventoryScan
 
     public const string ScanErrorCode = "inventory.scan_error";
 
+    public const string UnconfiguredRemovalRefusedCode = "inventory.unconfigured_removal_refused";
+
     private InventoryScan()
     {
     }
@@ -31,6 +41,8 @@ public sealed class InventoryScan
     public Guid SubscriptionId { get; private set; }
 
     public string ResourceGroup { get; private set; } = string.Empty;
+
+    public InventoryScanKind Kind { get; private set; }
 
     public InventoryScanStatus Status { get; private set; }
 
@@ -55,9 +67,19 @@ public sealed class InventoryScan
         {
             SubscriptionId = subscriptionId,
             ResourceGroup = resourceGroup,
+            Kind = InventoryScanKind.Scan,
             Status = InventoryScanStatus.Running,
             StartedAtUtc = startedAtUtc.ToUniversalTime(),
         };
+    }
+
+    /// <summary>Completed at once, so it supersedes the group's last failed or running scan.</summary>
+    public static InventoryScan RecordRemoval(Guid subscriptionId, string resourceGroup, int itemsRemoved, DateTimeOffset removedAtUtc)
+    {
+        var record = Start(subscriptionId, resourceGroup, removedAtUtc);
+        record.Kind = InventoryScanKind.Removal;
+        record.Complete(0, itemsRemoved, removedAtUtc);
+        return record;
     }
 
     /// <summary>
@@ -79,6 +101,23 @@ public sealed class InventoryScan
                 RemovalImplausibleCode,
                 DomainErrorKind.Rule,
                 $"The scan would delete {notSeen} of {total} rows; that looks like missing read access, so nothing was deleted.");
+        }
+    }
+
+    /// <summary>
+    /// The same thresholds over the whole inventory, for groups taken out of the configuration: a configuration that
+    /// keeps no rows (every group mistyped) or drops most of a large inventory is more likely a mistake than a decision.
+    /// </summary>
+    public static void EnsurePlausibleUnconfiguredRemoval(int total, int removing)
+    {
+        var keepsNothing = removing > 0 && removing >= total;
+        var tooMany = total >= MinRowsForShareCheck && removing > total * MaxRemovedShare;
+        if (keepsNothing || tooMany)
+        {
+            throw new DomainException(
+                UnconfiguredRemovalRefusedCode,
+                DomainErrorKind.Rule,
+                $"Removing the resource groups no longer configured would delete {removing} of {total} rows; that looks like a configuration mistake, so nothing was deleted.");
         }
     }
 

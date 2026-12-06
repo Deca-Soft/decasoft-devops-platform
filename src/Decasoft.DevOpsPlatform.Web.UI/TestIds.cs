@@ -7,6 +7,7 @@ public static class TestIds
     public const string InventoryTitle = "inventory-title";
     public const string InventoryScanLine = "inventory-scan-line";
     public const string InventoryFailedScanLine = "inventory-failed-scan-line";
+    public const string InventoryRemovalLine = "inventory-removal-line";
     public const string InventoryGrid = "inventory-grid";
     public const string InventoryScanNow = "inventory-scan-now";
     public const string InventoryError = "inventory-error";
