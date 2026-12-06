@@ -135,13 +135,15 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
 
     public Task<IReadOnlyList<TResult>> ListLatestRemovalRunAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
     {
-        var removals = Latest().Where(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0).ToList();
-        return LatestPerGroup(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0 && s.StartedAtUtc == removals.Max(r => r.StartedAtUtc), selector);
+        var runAt = Scans.Where(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0).MaxBy(s => s.Id)?.StartedAtUtc;
+        return LatestPerGroup(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0 && s.StartedAtUtc == runAt, selector);
     }
 
     // Grouped case-insensitively, like the database collation.
     private IEnumerable<InventoryScan> Latest() => Scans.GroupBy(s => (s.SubscriptionId, ResourceGroup: s.ResourceGroup.ToUpperInvariant())).Select(g => g.MaxBy(s => s.Id)!);
 
+    // OrdinalIgnoreCase differs from the SQL collation around punctuation (SQL puts "rg-b" after "rga", this puts it
+    // before), so no test may rely on the order of names that differ there.
     private Task<IReadOnlyList<TResult>> LatestPerGroup<TResult>(Func<InventoryScan, bool> filter, Expression<Func<InventoryScan, TResult>> selector) =>
         Task.FromResult<IReadOnlyList<TResult>>([.. Latest().Where(filter)
             .OrderBy(s => s.ResourceGroup, StringComparer.OrdinalIgnoreCase).ThenBy(s => s.SubscriptionId).ThenBy(s => s.Id)
