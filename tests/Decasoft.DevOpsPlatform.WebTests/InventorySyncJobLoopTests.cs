@@ -1,0 +1,352 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
+using Decasoft.DevOpsPlatform.Application.Inventory;
+using Decasoft.DevOpsPlatform.Application.Operations;
+using Decasoft.DevOpsPlatform.Domain.Abstractions;
+using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.UnitTests.Inventory;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
+
+namespace Decasoft.DevOpsPlatform.WebTests;
+
+// The job's loop as the host registers it. Time moves only when a test advances the clock, and every wait is on a signal from the job.
+[TestClass]
+public sealed class InventorySyncJobLoopTests
+{
+    private const string Finished = "Inventory sync finished: 1 of 1 resource groups scanned.";
+    private static readonly TimeSpan Interval = TimeSpan.FromMinutes(15);
+    private const int TestTimeout = 60_000;
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
+
+    public TestContext TestContext { get; set; } = null!;
+
+    [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
+    public async Task EachIntervalRunsOneScan()
+    {
+        var ct = TestContext.CancellationToken;
+        await using var job = new JobUnderTest(scanOnStart: true);
+        await job.StartAsync(ct);
+        await job.Log.WaitForLinesAsync(1, ct);
+
+        job.Time.Advance(Interval);
+        await job.Log.WaitForLinesAsync(2, ct);
+        job.Time.Advance(Interval);
+        await job.Log.WaitForLinesAsync(3, ct);
+        await job.StopAsync(ct);
+
+        Assert.AreEqual(3, job.Runner.Runs);
+        CollectionAssert.AreEqual(new[] { Finished, Finished, Finished }, job.Log.Lines.ToArray());
+    }
+
+    [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
+    public async Task ScanNowRunsAScanWithoutWaitingForTheInterval()
+    {
+        var ct = TestContext.CancellationToken;
+        await using var job = new JobUnderTest(scanOnStart: false);
+        await job.StartAsync(ct);
+
+        job.Trigger.RequestScan();
+        await job.Log.WaitForLinesAsync(1, ct);
+        await job.StopAsync(ct);
+
+        Assert.AreEqual(1, job.Runner.Runs);
+    }
+
+    [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
+    public async Task RequestsWhileAScanRunsAddOneMoreScanNotOnePerRequest()
+    {
+        var ct = TestContext.CancellationToken;
+        await using var job = new JobUnderTest(scanOnStart: false);
+        job.Runner.Hold(1);
+        job.Runner.Hold(3);
+        await job.StartAsync(ct);
+        job.Trigger.RequestScan();
+        await job.Runner.StartedAsync(1).WaitAsync(Patience, ct);
+
+        job.Trigger.RequestScan();
+        job.Trigger.RequestScan();
+        job.Trigger.RequestScan();
+        job.Runner.Release(1);
+        await job.Log.WaitForLinesAsync(2, ct);
+        job.Time.Advance(Interval);
+        var third = await job.Runner.StartedAsync(3).WaitAsync(Patience, ct);
+        await job.StopAsync(ct);
+
+        Assert.AreEqual(JobUnderTest.Start + Interval, third, "The third scan is the tick's: a request left over from the first scan would have started it before the clock moved.");
+        Assert.AreEqual(3, job.Runner.Runs);
+    }
+
+    [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
+    public async Task StoppingTheHostDuringAScanCancelsItAndEndsTheLoopWithoutAnError()
+    {
+        var ct = TestContext.CancellationToken;
+        await using var job = new JobUnderTest(scanOnStart: true);
+        job.Runner.Hold(2);
+        await job.StartAsync(ct);
+        await job.Log.WaitForLinesAsync(1, ct);
+        job.Trigger.RequestScan();
+        await job.Runner.StartedAsync(2).WaitAsync(Patience, ct);
+
+        await job.StopAsync(ct);
+
+        Assert.IsTrue(job.Loop.IsCompletedSuccessfully, $"The loop ended as {job.Loop.Status}.");
+        CollectionAssert.AreEqual(new[] { Finished }, job.Log.Lines.ToArray(), "The cancelled scan is neither reported as finished nor as crashed.");
+        var cutOff = job.Store.Scans.MaxBy(s => s.Id)!;
+        Assert.AreEqual(InventoryScanStatus.Running, cutOff.Status, "A scan cut off midway stays Running.");
+        Assert.DoesNotContain(cutOff.Id, job.Store.DeletedForScans, "A scan cut off midway deletes nothing.");
+        Assert.HasCount(2, job.Store.Items);
+    }
+
+    [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
+    public async Task StoppingTheHostWhileTheJobWaitsEndsTheLoopWithoutAnError()
+    {
+        var ct = TestContext.CancellationToken;
+        await using var job = new JobUnderTest(scanOnStart: false);
+        await job.StartAsync(ct);
+
+        await job.StopAsync(ct);
+
+        Assert.IsTrue(job.Loop.IsCompleted);
+        Assert.IsFalse(job.Loop.IsFaulted, "BackgroundService treats a cancellation on stop as a clean end; a fault would be logged as a crash.");
+        Assert.IsEmpty(job.Log.Lines);
+        Assert.AreEqual(0, job.Runner.Runs);
+    }
+
+    [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
+    public async Task ARunThatCrashesIsLoggedAndTheNextTickScansAgain()
+    {
+        var ct = TestContext.CancellationToken;
+        await using var job = new JobUnderTest(scanOnStart: true);
+        // The coordinator catches a failed scan; its log line throwing is a failure it doesn't catch.
+        job.Runner.Fail(1, new InvalidOperationException("Resource Graph throttled the request."));
+        job.Log.FailNextCoordinatorLine(new IOException("The log sink is unreachable."));
+        await job.StartAsync(ct);
+        await job.Log.WaitForLinesAsync(1, ct);
+
+        job.Time.Advance(Interval);
+        await job.Log.WaitForLinesAsync(2, ct);
+        await job.StopAsync(ct);
+
+        var lines = job.Log.Lines;
+        Assert.HasCount(2, lines);
+        Assert.StartsWith("Inventory sync stopped with ", lines[0]);
+        Assert.AreEqual(Finished, lines[1]);
+        Assert.AreEqual(2, job.Runner.Runs);
+    }
+
+    private sealed class JobUnderTest : IAsyncDisposable
+    {
+        private const string Subscription = "00000000-0000-0000-0000-0000000000a1";
+
+        private readonly WebHostFactory _factory;
+
+        public JobUnderTest(bool scanOnStart)
+        {
+            Runner = new ScriptedRunner(Time);
+            var azure = new FakeGroupsInventoryReader(new Dictionary<string, int> { ["rg-a"] = 2 });
+            _factory = new WebHostFactory(
+                timeProvider: Time,
+                settings: new Dictionary<string, string>
+                {
+                    ["Inventory:ResourceGroups:0:SubscriptionId"] = Subscription,
+                    ["Inventory:ResourceGroups:0:ResourceGroup"] = "rg-a",
+                    ["Inventory:Interval"] = Interval.ToString("c", CultureInfo.InvariantCulture),
+                    ["Inventory:ScanOnStart"] = scanOnStart ? "true" : "false",
+                },
+                configureServices: services =>
+                {
+                    services.RemoveAll<IInventoryItemRepository>();
+                    services.RemoveAll<IInventoryScanRepository>();
+                    services.RemoveAll<IUnitOfWork>();
+                    services.RemoveAll<IInventoryReader>();
+                    services.AddSingleton<IInventoryItemRepository>(Store);
+                    services.AddSingleton<IInventoryScanRepository>(Store);
+                    services.AddSingleton<IUnitOfWork>(Store);
+                    services.AddSingleton<IInventoryReader>(azure);
+                    services.AddSingleton<ILoggerProvider>(Log);
+                    var hostRunner = services.Single(d => d.ServiceType == typeof(IBackgroundOperationRunner));
+                    services.Remove(hostRunner);
+                    services.AddSingleton<IBackgroundOperationRunner>(sp =>
+                        Runner.Around((IBackgroundOperationRunner)ActivatorUtilities.CreateInstance(sp, hostRunner.ImplementationType!)));
+                });
+        }
+
+        public static DateTimeOffset Start { get; } = DateTimeOffset.Parse("2026-12-05T08:00:00Z", CultureInfo.InvariantCulture);
+
+        public FakeTimeProvider Time { get; } = new(Start);
+
+        public FakeInventoryStore Store { get; } = new();
+
+        public JobLog Log { get; } = new();
+
+        public ScriptedRunner Runner { get; }
+
+        public IInventorySyncTrigger Trigger => _factory.Services.GetRequiredService<IInventorySyncTrigger>();
+
+        public Task Loop => ((BackgroundService)Trigger).ExecuteTask ?? throw new InvalidOperationException("The job has not started.");
+
+        public Task StartAsync(CancellationToken cancellationToken) => ((IHostedService)Trigger).StartAsync(cancellationToken);
+
+        // Bounded, so a loop that ignores the stop fails the test instead of hanging the run.
+        public async Task StopAsync(CancellationToken cancellationToken)
+        {
+            using var patience = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            patience.CancelAfter(Patience);
+            await ((IHostedService)Trigger).StopAsync(patience.Token);
+            Assert.IsTrue(Loop.IsCompleted, "The job's loop didn't end when the host stopped.");
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            using var patience = new CancellationTokenSource(Patience);
+            await ((IHostedService)Trigger).StopAsync(patience.Token);
+            await _factory.DisposeAsync();
+        }
+    }
+
+    // The host's runner with each run counted when it reaches Azure, where a test can hold it or make it fail.
+    private sealed class ScriptedRunner(TimeProvider time) : IBackgroundOperationRunner
+    {
+        private readonly ConcurrentDictionary<int, TaskCompletionSource<DateTimeOffset>> _started = new();
+        private readonly ConcurrentDictionary<int, TaskCompletionSource> _holds = new();
+        private readonly ConcurrentDictionary<int, Exception> _failures = new();
+        private IBackgroundOperationRunner? _inner;
+        private int _runs;
+
+        public int Runs => Volatile.Read(ref _runs);
+
+        public ScriptedRunner Around(IBackgroundOperationRunner inner)
+        {
+            _inner = inner;
+            return this;
+        }
+
+        public Task<DateTimeOffset> StartedAsync(int run) => _started.GetOrAdd(run, _ => new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+
+        public void Hold(int run) => Signal(_holds, run);
+
+        public void Release(int run) => Signal(_holds, run).TrySetResult();
+
+        public void Fail(int run, Exception failure) => _failures[run] = failure;
+
+        public async Task<TResult> RunAsync<TService, TResult>(Func<TService, CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken)
+            where TService : notnull
+        {
+            if (typeof(TService) == typeof(InventoryScanner))
+            {
+                var run = Interlocked.Increment(ref _runs);
+                _started.GetOrAdd(run, _ => new(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult(time.GetUtcNow());
+                if (_holds.TryGetValue(run, out var hold))
+                {
+                    await hold.Task.WaitAsync(cancellationToken);
+                }
+
+                if (_failures.TryGetValue(run, out var failure))
+                {
+                    throw failure;
+                }
+            }
+
+            return await Inner.RunAsync(operation, cancellationToken);
+        }
+
+        public Task RunAsync<TService>(Func<TService, CancellationToken, Task> operation, CancellationToken cancellationToken)
+            where TService : notnull => Inner.RunAsync(operation, cancellationToken);
+
+        private IBackgroundOperationRunner Inner => _inner ?? throw new InvalidOperationException("The host has not built the runner yet.");
+
+        private static TaskCompletionSource Signal(ConcurrentDictionary<int, TaskCompletionSource> signals, int run) =>
+            signals.GetOrAdd(run, _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+    }
+
+    private sealed class JobLog : ILoggerProvider
+    {
+        private readonly Lock _lock = new();
+        private readonly List<string> _lines = [];
+        private readonly List<(int Count, TaskCompletionSource Reached)> _waits = [];
+        private Exception? _coordinatorFailure;
+
+        public IReadOnlyList<string> Lines
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return [.. _lines];
+                }
+            }
+        }
+
+        public void FailNextCoordinatorLine(Exception failure) => Volatile.Write(ref _coordinatorFailure, failure);
+
+        public Task WaitForLinesAsync(int count, CancellationToken cancellationToken)
+        {
+            lock (_lock)
+            {
+                if (_lines.Count >= count)
+                {
+                    return Task.CompletedTask;
+                }
+
+                var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _waits.Add((count, reached));
+                return reached.Task.WaitAsync(Patience, cancellationToken);
+            }
+        }
+
+        public ILogger CreateLogger(string categoryName) =>
+            categoryName.EndsWith(".InventorySyncJob", StringComparison.Ordinal) ? new Writer(Add)
+            : categoryName.EndsWith(".InventorySyncCoordinator", StringComparison.Ordinal) ? new Writer(_ => ThrowIfArmed())
+            : NullLogger.Instance;
+
+        public void Dispose()
+        {
+        }
+
+        private void Add(string line)
+        {
+            lock (_lock)
+            {
+                _lines.Add(line);
+                foreach (var wait in _waits.Where(w => w.Count <= _lines.Count))
+                {
+                    wait.Reached.TrySetResult();
+                }
+            }
+        }
+
+        private void ThrowIfArmed()
+        {
+            if (Interlocked.Exchange(ref _coordinatorFailure, null) is { } failure)
+            {
+                throw failure;
+            }
+        }
+
+        private sealed class Writer(Action<string> write) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            {
+                ArgumentNullException.ThrowIfNull(formatter);
+                write(formatter(state, exception));
+            }
+        }
+    }
+}
