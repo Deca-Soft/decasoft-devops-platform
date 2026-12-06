@@ -6,6 +6,13 @@ using Microsoft.Playwright;
 
 namespace Decasoft.DevOpsPlatform.EndToEndTests;
 
+public enum ShellState
+{
+    ProfileMenuOpen,
+    DrawerOpen,
+    DarkDs,
+}
+
 public enum Screen
 {
     InventoryAdmin,
@@ -32,12 +39,15 @@ public abstract class BrowserTest : IAsyncDisposable
     private IBrowserContext? _context;
     private LocalOidcServer? _provider;
     private PlatformHost? _host;
+    private InMemoryInventory? _inventory;
 
     public TestContext TestContext { get; set; } = null!;
 
     internal LocalOidcServer Provider => _provider ?? throw new InvalidOperationException("Call OpenAsync first.");
 
     internal PlatformHost Host => _host ?? throw new InvalidOperationException("Call OpenAsync first.");
+
+    internal InMemoryInventory Inventory => _inventory ?? throw new InvalidOperationException("Call OpenAsync first.");
 
     internal IBrowserContext Context => _context ?? throw new InvalidOperationException("Call OpenAsync first.");
 
@@ -130,7 +140,7 @@ public abstract class BrowserTest : IAsyncDisposable
 
     internal async Task<IPage> OpenAsync(int width, ColorScheme colorScheme = ColorScheme.Light)
     {
-        var inventory = new InMemoryInventory();
+        var inventory = _inventory = new InMemoryInventory();
         foreach (var name in SeededResources)
         {
             inventory.WithResource(name);

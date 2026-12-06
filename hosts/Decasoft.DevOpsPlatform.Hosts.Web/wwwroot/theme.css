@@ -1,6 +1,3 @@
-/* Theme values are copied from prototype/fluent/assets/styles.css (the approved design), never retyped.
-   Dark and Light keep the Fluent values the library writes; Dark DS overrides them. App tokens have a value in every theme. */
-
 :root {
   --navWidth: 260px;
   --appHeaderHeight: 48px;
@@ -23,6 +20,7 @@ html[data-app-theme="light"] {
   --attnIcon: #d13438;
 }
 
+/* Only Dark DS overrides Fluent tokens; Dark and Light keep the values the library writes. */
 html[data-app-theme="dark-ds"] {
   color-scheme: dark;
   --colorNeutralForeground1: #eae7e2; --colorNeutralForeground2: #cecac4; --colorNeutralForeground3: #a8a49e; --colorNeutralForeground4: #9c9792;

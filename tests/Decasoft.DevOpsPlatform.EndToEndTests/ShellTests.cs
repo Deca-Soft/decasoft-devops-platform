@@ -37,6 +37,57 @@ public sealed class ShellTests : BrowserTest
     }
 
     [TestMethod]
+    [DataRow(DesktopWidth)]
+    [DataRow(PhoneWidth)]
+    public async Task HomeInTheNavOpensTheHomePage(int width)
+    {
+        var page = await OpenScreenAsync(Screen.InventoryViewer, width);
+        if (IsPhone(page))
+        {
+            await page.GetByTestId(TestIds.LayoutMenuButton).GetByRole(AriaRole.Button).ClickAsync();
+        }
+
+        await page.GetByRole(AriaRole.Link, new() { Name = "Home", Exact = true }).Locator("visible=true").ClickAsync();
+
+        await WaitForPathAsync(page, "/");
+        await Expect(page.GetByTestId(TestIds.HomeTitle)).ToBeVisibleAsync();
+    }
+
+    [TestMethod]
+    [DataRow(Screen.SignedOut)]
+    [DataRow(Screen.AccessDenied)]
+    public async Task APageWithoutTheSignedInShellNamesNoEnvironment(Screen screen)
+    {
+        var page = await OpenScreenAsync(screen, DesktopWidth);
+
+        await Expect(page.GetByTestId(TestIds.LayoutEnvironment)).ToHaveCountAsync(0);
+        await Expect(page.Locator("body")).Not.ToContainTextAsync("Development", new() { IgnoreCase = true });
+    }
+
+    [TestMethod]
+    public async Task TheResourcesRegionAndItsCardListHaveDifferentNames()
+    {
+        var page = await OpenScreenAsync(Screen.InventoryViewer, PhoneWidth);
+
+        await Expect(page.GetByRole(AriaRole.Region, new() { Name = "Resources", Exact = true })).ToHaveCountAsync(1);
+        await Expect(page.GetByRole(AriaRole.List, new() { Name = "Resources", Exact = true })).ToHaveCountAsync(0);
+        await Expect(page.GetByTestId(TestIds.InventoryCards)).ToHaveAttributeAsync("aria-label", "Resource cards");
+    }
+
+    [TestMethod]
+    public async Task AFailedLoadIsAnnouncedAsAnAlert()
+    {
+        var page = await OpenScreenAsync(Screen.InventoryViewer, DesktopWidth);
+        Inventory.ListFailure = new TimeoutException("The database did not answer.");
+
+        await page.Locator("fluent-button").Filter(new() { HasText = "Refresh" }).ClickAsync();
+
+        var error = page.GetByTestId(TestIds.InventoryError);
+        await Expect(error).ToHaveAttributeAsync("role", "alert");
+        await Expect(page.GetByRole(AriaRole.Alert).Filter(new() { HasText = "The inventory couldn't be loaded." })).ToHaveCountAsync(1);
+    }
+
+    [TestMethod]
     [DataRow("dark", "rgb(220, 98, 109)")]
     [DataRow("dark-ds", "rgb(220, 98, 109)")]
     [DataRow("light", "rgb(209, 52, 56)")]

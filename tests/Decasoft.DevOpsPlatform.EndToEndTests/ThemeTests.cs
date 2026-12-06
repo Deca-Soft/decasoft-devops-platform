@@ -59,6 +59,24 @@ public sealed class ThemeTests : BrowserTest
     }
 
     [TestMethod]
+    public async Task AThemeChosenInOneTabReachesTheOtherTabAndItsOpenMenu()
+    {
+        var page = await OpenScreenAsync(Screen.InventoryViewer, DesktopWidth);
+        var otherTab = await NewTabAsync();
+        await otherTab.GotoAsync(new Uri(Host.Root, "inventory").AbsoluteUri);
+        await WaitForInventoryRowsAsync(otherTab);
+        await OpenProfileMenuAsync(otherTab);
+        await Expect(otherTab.GetByTestId(TestIds.ThemeChoice).GetByLabel("Dark", new() { Exact = true })).ToBeCheckedAsync();
+
+        await OpenProfileMenuAsync(page);
+        await page.GetByTestId(TestIds.ThemeChoice).GetByLabel("Dark DS").CheckAsync();
+
+        await Expect(otherTab.Locator("html")).ToHaveAttributeAsync("data-app-theme", "dark-ds");
+        await Expect(otherTab.GetByTestId(TestIds.ThemeChoice).GetByLabel("Dark DS")).ToBeCheckedAsync();
+        Assert.AreEqual(DarkDsSurface, await SurfaceAsync(otherTab));
+    }
+
+    [TestMethod]
     public async Task ADarkUserOnALightOperatingSystemGetsDarkTokens()
     {
         var page = await OpenAsync(DesktopWidth, ColorScheme.Light);

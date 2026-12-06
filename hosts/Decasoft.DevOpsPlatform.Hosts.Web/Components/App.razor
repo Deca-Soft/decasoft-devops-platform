@@ -61,9 +61,14 @@
             // itself is left alone: it has already changed the radio when this listener runs.
             document.addEventListener('click', event => {
                 if (!(event.target instanceof Element && event.target.closest('.theme-choice'))) {
-                    syncChoices(read());
+                    syncChoices(document.documentElement.dataset.appTheme);
                 }
             }, true);
+            window.addEventListener('storage', event => {
+                if (event.key === appKey || event.key === null) {
+                    apply();
+                }
+            });
         })();
     </script>
     <ResourcePreloader />

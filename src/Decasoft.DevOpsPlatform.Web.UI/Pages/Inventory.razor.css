@@ -70,7 +70,6 @@
     overflow-x: auto;
 }
 
-/* QuickGrid renders its own table, so styles reach it only through ::deep. */
 .grid ::deep table {
     width: 100%;
     border-collapse: separate;

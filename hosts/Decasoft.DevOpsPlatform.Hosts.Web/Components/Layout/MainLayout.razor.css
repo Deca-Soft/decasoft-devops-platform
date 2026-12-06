@@ -72,24 +72,12 @@
     white-space: nowrap;
 }
 
-.app-shell ::deep .env-badge,
-.plain-env {
+.app-shell ::deep .env-badge {
     flex: none;
     text-transform: uppercase;
     background-color: var(--colorPaletteYellowBackground2);
     color: var(--colorNeutralForeground1);
     border-color: var(--colorPaletteYellowBorder1);
-}
-
-.plain-env {
-    display: inline-flex;
-    align-items: center;
-    padding: 0 var(--spacingHorizontalSNudge);
-    border: var(--strokeWidthThin) solid var(--colorPaletteYellowBorder1);
-    border-radius: var(--borderRadiusCircular);
-    font-size: var(--fontSizeBase200);
-    line-height: var(--lineHeightBase200);
-    font-weight: var(--fontWeightSemibold);
 }
 
 .profile-trigger {

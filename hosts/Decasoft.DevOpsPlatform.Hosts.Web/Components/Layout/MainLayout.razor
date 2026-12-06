@@ -9,11 +9,12 @@
     <div class="app-shell">
         <FluentLayout MobileBreakdownWidth="640">
             <FluentLayoutItem Area="LayoutArea.Header" Class="app-header" Height="var(--appHeaderHeight)">
-                <FluentLayoutHamburger IconTitle="Navigation menu" PanelHeader="@ProductName" data-testid="@TestIds.LayoutMenuButton" />
+                @* The library toggles aria-expanded on this wrapper, not on its button; a plain div may not carry it (axe aria-allowed-attr). *@
+                <FluentLayoutHamburger IconTitle="Navigation menu" PanelHeader="@ProductName" role="group" data-testid="@TestIds.LayoutMenuButton" />
                 @Brand
-                <FluentBadge Class="env-badge" Appearance="BadgeAppearance.Tint" Content="@Environment.Name" data-testid="@TestIds.LayoutEnvironment" />
                 <AuthorizeView Policy="@AuthorizationPolicies.SignedIn">
                     <Authorized>
+                        <FluentBadge Class="env-badge" Appearance="BadgeAppearance.Tint" Content="@Environment.Name" data-testid="@TestIds.LayoutEnvironment" />
                         @* A native popover, not FluentProfileMenu: its trigger pairs aria-haspopup with aria-controls, which axe can
                            never decide and the suite fails on. *@
                         <button type="button" class="profile-trigger" popovertarget="profile-panel" data-testid="@TestIds.ProfileMenu">
@@ -36,7 +37,7 @@
             </FluentLayoutItem>
             <FluentLayoutItem Area="LayoutArea.Navigation" Class="app-nav" Width="var(--navWidth)" data-testid="@TestIds.LayoutNav">
                 <FluentNav>
-                    <FluentNavItem Href="" Match="NavLinkMatch.All" IconRest="@(new Icons.Regular.Size20.Home())" IconActive="@(new Icons.Filled.Size20.Home())">Home</FluentNavItem>
+                    <FluentNavItem Href="/" Match="NavLinkMatch.All" IconRest="@(new Icons.Regular.Size20.Home())" IconActive="@(new Icons.Filled.Size20.Home())">Home</FluentNavItem>
                     <FluentNavItem Href="inventory" IconRest="@(new Icons.Regular.Size20.Box())" IconActive="@(new Icons.Filled.Size20.Box())">Inventory</FluentNavItem>
                 </FluentNav>
             </FluentLayoutItem>
@@ -55,7 +56,6 @@ else
     <div class="plain-shell">
         <header class="plain-header">
             @Brand
-            <span class="plain-env" data-testid="@TestIds.LayoutEnvironment">@Environment.Name</span>
             <AuthorizeView Policy="@AuthorizationPolicies.SignedIn">
                 <Authorized>
                     <span class="user-name" title="@context.User.Identity?.Name" data-testid="@TestIds.LayoutUserName">@context.User.Identity?.Name</span>

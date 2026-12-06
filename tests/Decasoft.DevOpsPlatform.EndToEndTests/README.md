@@ -57,10 +57,12 @@ Nothing leaves the machine, and each test checks it:
 | Check | Pass when | Proven able to fail by |
 | --- | --- | --- |
 | Layout (`LayoutTests`) | No horizontal page scroll; key elements present, visible, inside the page width and not overlapping; user name and Sign out (with the profile menu open on interactive screens) inside the first screen and not covered | `TheLayoutCheckFindsAHiddenSignOutAndACoveredUserName` |
-| Shell (`ShellTests`) | Under 640 px the nav is a drawer behind the menu button and the inventory is a card list; at 1280 px the nav and the grid show; the "needs attention" badge is a warning badge whose icon alone takes `--attnIcon` | (the screens differ by width; the icon colour is compared per theme) |
-| Theme (`ThemeTests`) | Dark DS chosen in the profile menu holds from the first frame after a reload; a Dark user keeps the dark tokens on a light operating system and when it switches to light | `TheTokenCheckSeesTheLightTokensWhenTheLibraryIsLeftToFollowTheOperatingSystem` |
+| Shell (`ShellTests`) | Under 640 px the nav is a drawer behind the menu button and the inventory is a card list; at 1280 px the nav and the grid show; Home in the nav navigates at both widths; the plain shell names no environment; a failed load is an `alert`; the "needs attention" badge is a warning badge whose icon alone takes `--attnIcon` | (the screens differ by width; the icon colour is compared per theme) |
+| Theme (`ThemeTests`) | Dark DS chosen in the profile menu holds from the first frame after a reload; a Dark user keeps the dark tokens on a light operating system and when it switches to light; a choice made in one tab reaches another tab and its open menu | `TheTokenCheckSeesTheLightTokensWhenTheLibraryIsLeftToFollowTheOperatingSystem` |
 | Accessibility (`AccessibilityTests`) | axe-core reports no violation and nothing undecided ("incomplete", such as contrast over a gradient or image) for the `wcag2a`, `wcag2aa`, `wcag21a` and `wcag21aa` rules; no rule is disabled. Automated rules cover part of WCAG 2.1 AA, not all of it. | `TheAccessibilityCheckFindsAFieldWithoutALabel`, `TheAccessibilityCheckFailsOnAContrastAxeCannotDecide` |
 | Visual (`VisualTests`) | The full-page screenshot matches the approved image for the screen, width and operating system | `TheVisualCheckFindsAMovedButton` |
+
+axe also runs on shell states: profile menu open (both widths), drawer open (390 px) and Dark DS (both widths).
 
 Screens: inventory as Admin and as Viewer, access denied, signed out; each at 1280 and 390 CSS pixels wide
 (viewport only: no mobile emulation, device scale factor 1).
