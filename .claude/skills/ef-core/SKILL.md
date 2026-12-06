@@ -46,7 +46,7 @@ runs is the whole boundary gone. `PlatformDbContext` is `internal`; the compiler
   needs the whole collection. Never return single children of a tracked collection: EF fills the
   navigation with what it loaded and the aggregate believes it has fewer children than it does.
 - Entity methods never read collections that may not be loaded; facts come as parameters or root counters.
-- Every aggregate method, including adding a child, increments the app-managed `int Version`, configured
+- Every aggregate method (exceptions: docs/17 "Concurrency"), including adding a child, increments the app-managed `int Version`, configured
   as the concurrency token; commands carry `ExpectedVersion` and the entity compares it. A plain
   `RowVersion` is not enough: adding a child does not touch the root row.
 - Repositories add and remove but never save; the Application service owns the unit of work.
