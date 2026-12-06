@@ -14,14 +14,15 @@ installed package and fix this file.
 | Packages `Microsoft.FluentUI.AspNetCore.Components` and `Microsoft.FluentUI.AspNetCore.Components.Icons` | Versions in `Directory.Packages.props`; commit the rewritten `packages.lock.json` files (CLAUDE.md "Traps") |
 | `AddFluentUIComponents()` | `Program.cs` of the Web host |
 | `@using Microsoft.FluentUI.AspNetCore.Components` and `@using Icons = Microsoft.FluentUI.AspNetCore.Components.Icons` | `_Imports.razor` of Web.UI and the host |
-| Library stylesheet `_content/Microsoft.FluentUI.AspNetCore.Components/Microsoft.FluentUI.AspNetCore.Components.bundle.scp.css`, then the app's theme stylesheet | `App.razor` `<head>` |
+| Library stylesheet | No link of its own: the host's `Decasoft.DevOpsPlatform.Hosts.Web.styles.css` (the scoped-CSS bundle) `@import`s the library's `bundle.scp.css`. `App.razor` links that bundle, then `theme.css` |
 | `<FluentProviders />` (dialogs, tooltips, toasts) | Once, at the end of the interactive shell layout |
-| `<FluentMessageBarProvider Section="..." />` | Placed explicitly where service-shown bars appear (under the command bar); `FluentProviders` does not include it |
+| `<FluentMessageBarProvider Section="page" />` | Once, at the top of the shell's content area above `@Body` (`MainLayout.MessageBarSection`); `FluentProviders` does not include it. A page that needs service bars under its own command bar places a second provider with its own `Section` there |
 
-Static SSR pages (AccessDenied, SignedOut, Error, NotFound) must never render the Fluent shell. Today
-`Routes.razor` makes `MainLayout` the default layout and `NotFound` declares `@layout MainLayout`, so the
-shell ticket gives these pages their own plain layout (HTML and token classes only), or makes the shell
-branch on render mode so no interactive Fluent component renders there.
+`MainLayout` branches on render mode (`RendererInfo.IsInteractive`). Rendered statically (AccessDenied,
+SignedOut, Error, NotFound requested directly) it is a plain shell: HTML and token classes, brand, the
+signed-in user's name and the sign-out form, no Fluent component. It stays one file because the `SignedIn`
+policy may live only in `MainLayout.razor`. NotFound is also the interactive router's not-found page, so
+after a client-side navigation it renders inside the Fluent shell.
 
 The library's default styles set `body { height: 100dvh; overflow: hidden }`
 ([styles](https://github.com/microsoft/fluentui-blazor/blob/dev/examples/Demo/FluentUI.Demo.Client/Documentation/General/Styles.md)):
@@ -41,7 +42,7 @@ the one place a Fluent base class appears.
 | App shell | `FluentLayout` + `FluentLayoutItem Area="LayoutArea.Header/Navigation/Content"` | Its mobile switch defaults to 768 px (`DEFAULT_MOBILE_BREAKDOWN_WIDTH`): set `MobileBreakdownWidth="640"` to match the app's breakpoint |
 | Menu button | `FluentLayoutHamburger` | `Display` defaults to `HamburgerDisplay.MobileOnly`; change it if the nav also collapses on desktop |
 | Nav | `FluentNav`, `FluentNavSectionHeader`, `FluentNavItem` (`Href`, `Match`, `IconRest`/`IconActive`), `FluentNavCategory` for groups | Regular icon at rest, filled when active |
-| Profile menu | `FluentProfileMenu` (5.1) | Sign out stays a form POST (`patterns.md`) |
+| Profile menu | A native `<button popovertarget>` and `<div popover>` styled with tokens, **not** `FluentProfileMenu` | `FluentProfileMenu`'s trigger pairs `aria-haspopup` with `aria-controls`, which axe always reports as undecided, and the suite fails on undecided results. Sign out stays a form POST (`patterns.md`) |
 | Environment badge | `FluentBadge` | Palette yellow via the app's class |
 | Page title | `<h1>` with token classes, or `FluentText As="TextTag.H1"` | One per page |
 | Command bar | **No `FluentToolbar` in v5**: a horizontal `FluentStack` of `FluentButton Appearance="ButtonAppearance.Subtle"`, `FluentDivider` between groups | The v5 replacement has no arrow-key navigation; Tab through the buttons |

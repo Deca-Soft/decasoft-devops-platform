@@ -227,7 +227,29 @@ public sealed class InventoryPageTests
 
         Assert.Contains("Read from Azure Resource Graph · last scan Dec 5, 16:01 UTC", html);
         Assert.Contains($"data-testid=\"{TestIds.InventoryFailedScanLine}\"", html);
-        Assert.Contains(">rg-a couldn't be scanned in the latest run; the list shows its data from Dec 5, 10:00 UTC.</p>", html);
+        Assert.Contains(">rg-a couldn't be scanned in the latest run; the list shows its data from Dec 5, 10:00 UTC.</span>", html);
+        Assert.Contains("intent=\"warning\"", html);
+        Assert.DoesNotContain("intent=\"error\"", html);
+    }
+
+    [TestMethod]
+    public async Task AConfiguredGroupNeverScannedIsInformationNotAnError()
+    {
+        var subscription = Guid.Parse("00000000-0000-0000-0000-0000000000a1");
+        var inventory = new InMemoryInventory().WithResource(Resource)
+            .WithRun(Run("2026-12-05T16:00:00Z", finished: true))
+            .WithScan(Completed(subscription, "rg-b", "2026-12-05T16:01:00Z", inventoryRunId: 1));
+        using var entra = new LocalEntra { Roles = ["Viewer"] };
+        await using var factory = CreateFactory(entra, settings: Configured("rg-new"), inventory: inventory);
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+
+        await using var page = await RenderedPage.RenderAsync<Inventory>(circuit, "/inventory");
+        var html = WebUtility.HtmlDecode(await page.HtmlAsync());
+
+        Assert.Contains(">rg-new hasn't been scanned yet; the list has no data for it.</span>", html);
+        Assert.Contains("intent=\"info\"", html);
+        Assert.DoesNotContain("intent=\"error\"", html);
+        Assert.DoesNotContain("intent=\"warning\"", html);
     }
 
     [TestMethod]

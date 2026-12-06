@@ -1,3 +1,7 @@
+using Decasoft.DevOpsPlatform.Web.UI;
+using Microsoft.Playwright;
+using static Microsoft.Playwright.Assertions;
+
 namespace Decasoft.DevOpsPlatform.EndToEndTests;
 
 [TestClass]
@@ -17,6 +21,38 @@ public sealed class AccessibilityTests : BrowserTest
     public async Task EachScreenHasNoWcag21AaViolations(Screen screen, int width)
     {
         var page = await OpenScreenAsync(screen, width);
+
+        var problems = await ScreenChecks.AccessibilityProblemsAsync(page);
+
+        Assert.IsEmpty(problems, string.Join(Environment.NewLine, problems));
+    }
+
+    [TestMethod]
+    [DataRow(ShellState.ProfileMenuOpen, DesktopWidth)]
+    [DataRow(ShellState.ProfileMenuOpen, PhoneWidth)]
+    [DataRow(ShellState.DrawerOpen, PhoneWidth)]
+    [DataRow(ShellState.DarkDs, DesktopWidth)]
+    [DataRow(ShellState.DarkDs, PhoneWidth)]
+    public async Task EachShellStateHasNoWcag21AaViolations(ShellState state, int width)
+    {
+        var page = await OpenScreenAsync(Screen.InventoryAdmin, width);
+        switch (state)
+        {
+            case ShellState.ProfileMenuOpen:
+                await OpenProfileMenuAsync(page);
+                break;
+            case ShellState.DrawerOpen:
+                await page.GetByTestId(TestIds.LayoutMenuButton).GetByRole(AriaRole.Button).ClickAsync();
+                await Expect(page.GetByRole(AriaRole.Link, new() { Name = "Inventory", Exact = true }).Locator("visible=true")).ToHaveCountAsync(1);
+                break;
+            case ShellState.DarkDs:
+                await page.EvaluateAsync("() => localStorage.setItem('devopsapp:theme', 'dark-ds')");
+                await page.ReloadAsync();
+                await WaitForInventoryRowsAsync(page);
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(state), state, null);
+        }
 
         var problems = await ScreenChecks.AccessibilityProblemsAsync(page);
 

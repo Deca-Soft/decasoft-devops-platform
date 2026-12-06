@@ -13,16 +13,16 @@ Breakpoint: **640 px**, Fluent's boundary between the medium and large size clas
   product name, environment badge, search (hidden under 640 px), profile menu. `FluentLayoutHamburger`
   shows only on mobile by default (`HamburgerDisplay.MobileOnly`); change its `Display` for the desktop
   collapse.
-- Profile menu: name, role, theme choice (Dark, Dark DS), Sign out. **Sign out stays a real form POST with
-  antiforgery**; if the library's button inside the menu does not submit the form, use a native
-  `<button type="submit">` styled with tokens. Keep `TestIds.SignOut` and `TestIds.LayoutUserName` on it.
+- Profile menu (a native popover, see `component-map.md`): name, role, theme choice (Dark, Dark DS), Sign
+  out. **Sign out is a real form POST with antiforgery** through a native `<button type="submit">` styled
+  with tokens. `TestIds.LayoutUserName` is on the name in the trigger, `TestIds.SignOut` on the button.
+- The environment badge shows only in the signed-in interactive shell, never on the plain shell.
 - The layout is the only place that uses the `SignedIn` policy (docs/17 "Enforced by architecture tests").
-- `<FluentProviders />` sits once, in the interactive shell layout; never per page. A
-  `FluentMessageBarProvider Section` is placed explicitly where service-shown bars appear: `FluentProviders`
-  does not include it.
-- Static SSR pages must not render the shell. Today `Routes.razor` sets `MainLayout` as the default and
-  `NotFound` declares it, so the shell ticket gives them a plain layout (or makes the shell branch on
-  render mode); see "Static SSR pages" below.
+- `<FluentProviders />` sits once, in the interactive shell layout; never per page. One
+  `FluentMessageBarProvider Section="page"` sits at the top of the shell's content area (`FluentProviders`
+  does not include it); a page that wants service bars under its command bar adds its own section there.
+- `MainLayout` branches on render mode: statically rendered pages get the plain shell; see "Static SSR
+  pages" below.
 - After navigation, focus moves to the page's `<h1>`: keep the `FocusOnNavigate` already in `Routes.razor`
   so screen readers announce the new page
   ([focus on navigation](https://learn.microsoft.com/aspnet/core/blazor/fundamentals/routing?view=aspnetcore-10.0#focus-an-element-on-navigation)).
@@ -135,8 +135,8 @@ escapes `@value`, so build lines from strings, never from HTML. Long lines wrap 
 
 #### Static SSR pages
 
-AccessDenied, SignedOut, Error and NotFound render without a circuit. They use their own plain layout
-(no `FluentLayout`, nav, profile menu or `FluentProviders`), or a shell that branches on render mode and
-renders none of those statically. Inside: the same theme stylesheet and theme attributes, plain HTML with
+AccessDenied, SignedOut, Error and NotFound render without a circuit, through the static branch of
+`MainLayout` (no `FluentLayout`, nav, profile menu, environment badge or `FluentProviders`). NotFound also
+renders inside the Fluent shell when the interactive router shows it after a client-side navigation. Inside: the same theme stylesheet and theme attributes, plain HTML with
 token classes (a card, a title, a link back), and no library component that needs interactivity. The
 plain layout scrolls on a phone despite the library's `body { overflow: hidden }`.

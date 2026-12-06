@@ -14,6 +14,10 @@ public sealed class LayoutTests : BrowserTest
     public async Task AtPhoneWidthTheUserNameAndSignOutAreOnTheFirstScreenAndUncovered(Screen screen)
     {
         var page = await OpenScreenAsync(screen, PhoneWidth);
+        if (ScreenChecks.HasProfileMenu(screen))
+        {
+            await OpenProfileMenuAsync(page);
+        }
 
         var problems = await ScreenChecks.LayoutProblemsAsync(page, [TestIds.LayoutUserName, TestIds.SignOut]);
 
@@ -33,7 +37,7 @@ public sealed class LayoutTests : BrowserTest
     {
         var page = await OpenScreenAsync(screen, width);
 
-        var problems = await ScreenChecks.LayoutProblemsAsync(page, ScreenChecks.KeyElements(screen));
+        var problems = await ScreenChecks.LayoutProblemsAsync(page, ScreenChecks.KeyElements(screen, width));
 
         Assert.IsEmpty(problems, string.Join(Environment.NewLine, problems));
     }
@@ -42,16 +46,17 @@ public sealed class LayoutTests : BrowserTest
     public async Task TheLayoutCheckFindsAHiddenSignOutAndACoveredUserName()
     {
         var page = await OpenScreenAsync(Screen.InventoryViewer, PhoneWidth);
+        await OpenProfileMenuAsync(page);
         await page.AddStyleTagAsync(new() { Content = $"[data-testid=\"{TestIds.SignOut}\"] {{ visibility: hidden; }}" });
         await page.EvaluateAsync("""
             () => {
                 const cover = document.createElement('div');
-                cover.style.cssText = 'position: fixed; top: 0; left: 0; right: 0; height: 120px; background: #fff;';
+                cover.style.cssText = 'position: fixed; top: 0; left: 0; right: 0; height: 120px; background: #fff; z-index: 1000;';
                 document.body.append(cover);
             }
             """);
 
-        var problems = await ScreenChecks.LayoutProblemsAsync(page, ScreenChecks.KeyElements(Screen.InventoryViewer));
+        var problems = await ScreenChecks.LayoutProblemsAsync(page, [TestIds.LayoutUserName, TestIds.SignOut]);
 
         Assert.Contains($"{TestIds.SignOut} is not visible.", problems);
         Assert.Contains($"{TestIds.LayoutUserName} is outside the first screen or covered by another element.", problems);

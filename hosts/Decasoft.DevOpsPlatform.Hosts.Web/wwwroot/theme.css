@@ -1,0 +1,54 @@
+:root {
+  --navWidth: 260px;
+  --appHeaderHeight: 48px;
+  --appBrandMarkSize: 28px;
+  --appControlHeight: 32px;
+  --appTouchTarget: 44px;
+  --appProfilePanelWidth: 240px;
+}
+
+/* html[...] outranks the html { } rule the library adopts at run time, whatever the load order. */
+html[data-app-theme="dark"] {
+  color-scheme: dark;
+  --colorDiffAdd: #0b2e0b; --colorDiffDel: #3e1014;
+  --attnIcon: #dc626d;
+}
+
+html[data-app-theme="light"] {
+  color-scheme: light;
+  --colorDiffAdd: #e9f7e9; --colorDiffDel: #fdecee;
+  --attnIcon: #d13438;
+}
+
+/* Only Dark DS overrides Fluent tokens; Dark and Light keep the values the library writes. */
+html[data-app-theme="dark-ds"] {
+  color-scheme: dark;
+  --colorNeutralForeground1: #eae7e2; --colorNeutralForeground2: #cecac4; --colorNeutralForeground3: #a8a49e; --colorNeutralForeground4: #9c9792;
+  --colorNeutralForegroundDisabled: #56524d; --colorNeutralForegroundOnBrand: #181613; --colorNeutralForegroundInverted: #181613;
+  --colorNeutralBackground1: #211f1c; --colorNeutralBackground1Hover: #312d29; --colorNeutralBackground1Pressed: #1d1a17; --colorNeutralBackground1Selected: #2b2825;
+  --colorNeutralBackground2: #181613; --colorNeutralBackground3: #13110f; --colorNeutralBackground4: #100e0c; --colorNeutralBackground5: #0a0907;
+  --colorNeutralBackground6: #36322d; --colorNeutralBackgroundInverted: #eae7e2;
+  --colorSubtleBackgroundHover: #2b2825; --colorSubtleBackgroundPressed: #272320; --colorSubtleBackgroundSelected: #312d29;
+  --colorNeutralStroke1: #67625d; --colorNeutralStroke1Hover: #75716b; --colorNeutralStroke2: #3b3732; --colorNeutralStroke3: #36322d;
+  --colorNeutralStrokeAccessible: #a8a49e; --colorStrokeFocus2: #eae7e2;
+  --colorBrandBackground: #e8d2a6; --colorBrandBackgroundHover: #f0e2c5; --colorBrandBackgroundPressed: #ccb992; --colorBrandBackgroundSelected: #ccb992;
+  --colorBrandBackground2: #3d382f; --colorBrandBackground2Hover: #4a4438;
+  --colorBrandForeground1: #e8d2a6; --colorBrandForeground2: #f0e2c5; --colorBrandForegroundLink: #e8d2a6; --colorBrandForegroundLinkHover: #f0e2c5;
+  --colorBrandStroke1: #e8d2a6; --colorBrandStroke2: #5c5243; --colorCompoundBrandStroke: #e8d2a6;
+  --colorStatusSuccessBackground1: #273228; --colorStatusSuccessBackground3: #1f6b3d; --colorStatusSuccessForeground1: #57bc80; --colorStatusSuccessBorder1: #3f7553;
+  --colorStatusWarningBackground1: #3a2e21; --colorStatusWarningBackground3: #e09247; --colorStatusWarningForeground1: #e09247; --colorStatusWarningForeground3: #e09247; --colorStatusWarningBorder1: #855a2f;
+  --colorStatusDangerBackground1: #372622; --colorStatusDangerBackground3: #b3261e; --colorStatusDangerForeground1: #fe7d6f; --colorStatusDangerBorder1: #843e37;
+  --colorPaletteYellowBackground2: #463100; --colorPaletteYellowForeground2: #feee66; --colorPaletteYellowBorder1: #817400;
+  --colorBackgroundOverlay: rgba(0, 0, 0, .5);
+  --colorDiffAdd: #273228; --colorDiffDel: #3a2723;
+  --attnIcon: #dc626d;
+}
+
+html {
+  background-color: var(--colorNeutralBackground2);
+}
+
+/* FluentIcon writes its fill as an inline style, which beats any selector; !important is the only stylesheet rule that wins over it. */
+.attn svg {
+  fill: var(--attnIcon) !important;
+}

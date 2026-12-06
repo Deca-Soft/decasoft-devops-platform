@@ -8,6 +8,7 @@
 @using Microsoft.AspNetCore.Authorization
 @using Microsoft.AspNetCore.Components.QuickGrid
 @using Microsoft.Extensions.Logging
+@using QuickGrids = Microsoft.AspNetCore.Components.QuickGrid
 @inject IOperationRunner Runner
 @inject ILogger<Inventory> Logger
 
@@ -25,65 +26,96 @@
 else
 {
     <header class="page-head">
-        <div>
+        <div class="title-line">
             <h1 data-testid="@TestIds.InventoryTitle">Inventory</h1>
-            @foreach (var line in failedScanLines)
+            @if (accessLoaded && !access.IsConfigured)
             {
-                <p class="sub" data-testid="@TestIds.InventoryFailedScanLine">@line</p>
-            }
-            <p class="sub" data-testid="@TestIds.InventoryScanLine">@scanLine</p>
-            @if (removalLine is not null)
-            {
-                <p class="sub" data-testid="@TestIds.InventoryRemovalLine">@removalLine</p>
+                <FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Warning" Class="attn"
+                             IconStart="@(new Icons.Regular.Size16.Warning())" Content="Not configured"
+                             data-testid="@TestIds.InventoryNotConfigured" />
             }
         </div>
-        <div class="actions">
-            <button type="button" class="btn" @onclick="RefreshAsync" disabled="@busy">Refresh</button>
-            @if (access.CanRequest)
-            {
-                <button type="button" class="btn primary" data-testid="@TestIds.InventoryScanNow"
-                        @onclick="ScanNowAsync" disabled="@(!access.IsConfigured || scanRequested)">
-                    @(scanRequested ? "Scan requested" : "Scan now")
-                </button>
-            }
-        </div>
+        <p class="sub" data-testid="@TestIds.InventoryScanLine">@scanLine</p>
+        @if (removalLine is not null)
+        {
+            <p class="sub" data-testid="@TestIds.InventoryRemovalLine">@removalLine</p>
+        }
     </header>
 
-    <form class="filters" @onsubmit="ApplyFilterAsync" @onsubmit:preventDefault>
-        <label>Name contains <input @bind="nameText" maxlength="100" /></label>
-        <label>Resource group <input @bind="resourceGroupText" maxlength="90" /></label>
-        <label>Type <input @bind="typeText" maxlength="256" placeholder="Microsoft.Web/sites" /></label>
-        <button type="submit" class="btn">Apply</button>
-        <button type="button" class="btn" @onclick="ClearFilterAsync">Clear</button>
+    @* aria-disabled as well: the web component keeps its disabled state inside, where axe and some readers don't look. *@
+    <div class="command-bar">
+        <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Subtle" IconStart="@(new Icons.Regular.Size20.ArrowSync())"
+                      OnClick="RefreshAsync" Disabled="@busy" aria-disabled="@AriaDisabled(busy)">Refresh</FluentButton>
+        @if (access.CanRequest)
+        {
+            var scanDisabled = !access.IsConfigured || scanRequested;
+            <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Primary" data-testid="@TestIds.InventoryScanNow"
+                          OnClick="ScanNowAsync" Disabled="@scanDisabled" aria-disabled="@AriaDisabled(scanDisabled)">
+                @(scanRequested ? "Scan requested" : "Scan now")
+            </FluentButton>
+        }
+    </div>
+
+    <div class="messages">
+        @if (error is not null)
+        {
+            @* The web component's own role is status, which a screen reader announces only when idle. *@
+            <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" role="alert" data-testid="@TestIds.InventoryError">@error</FluentMessageBar>
+        }
+        @foreach (var line in groupLines.OrderBy(line => line.Kind))
+        {
+            <FluentMessageBar Intent="@IntentOf(line.Kind)" AllowDismiss="false" Class="@(line.Kind == InventoryStatusKind.Missed ? "attn" : null)"
+                              data-testid="@TestIds.InventoryFailedScanLine">@line.Text</FluentMessageBar>
+        }
+    </div>
+
+    <form class="filters" @onsubmit="ApplyFilterAsync" @onsubmit:preventDefault aria-label="Filter resources">
+        <FluentTextInput Label="Name contains" @bind-Value="nameText" MaxLength="100" />
+        <FluentTextInput Label="Resource group" @bind-Value="resourceGroupText" MaxLength="90" />
+        <FluentTextInput Label="Type" @bind-Value="typeText" MaxLength="256" Placeholder="Microsoft.Web/sites" />
+        <div class="filter-actions">
+            <FluentButton Type="ButtonType.Submit">Apply</FluentButton>
+            <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Subtle" OnClick="ClearFilterAsync">Clear</FluentButton>
+        </div>
     </form>
 
-    @if (error is not null)
-    {
-        <p class="error" role="alert" data-testid="@TestIds.InventoryError">@error</p>
-    }
-
-    <div class="grid" data-testid="@TestIds.InventoryGrid">
-        <QuickGrid @ref="grid" TGridItem="InventoryRowViewModel" ItemsProvider="itemsProvider" Pagination="pagination">
-            <PropertyColumn @ref="nameColumn" Title="Name" Property="r => r.Name" Sortable="true" IsDefaultSortColumn="true" InitialSortDirection="SortDirection.Ascending" />
-            <PropertyColumn @ref="typeColumn" Title="Type" Property="r => r.Type" Sortable="true" />
-            <PropertyColumn @ref="resourceGroupColumn" Title="Resource group" Property="r => r.ResourceGroup" Sortable="true" />
-            <PropertyColumn Title="Location" Property="r => r.Location" Sortable="false" />
-            <PropertyColumn @ref="lastSeenColumn" Title="Last seen" Property="r => r.LastSeen" Sortable="true" />
-        </QuickGrid>
-    </div>
-    <Paginator State="pagination" />
+    <section class="results" aria-label="Resources">
+        <div class="grid" data-testid="@TestIds.InventoryGrid">
+            <QuickGrid @ref="grid" TGridItem="InventoryRowViewModel" ItemsProvider="itemsProvider" Pagination="pagination" Class="inventory-table">
+                <Microsoft.AspNetCore.Components.QuickGrid.PropertyColumn @ref="nameColumn" Title="Name" Property="r => r.Name" Sortable="true" IsDefaultSortColumn="true" InitialSortDirection="QuickGrids.SortDirection.Ascending" />
+                <Microsoft.AspNetCore.Components.QuickGrid.PropertyColumn @ref="typeColumn" Title="Type" Property="r => r.Type" Sortable="true" />
+                <Microsoft.AspNetCore.Components.QuickGrid.PropertyColumn @ref="resourceGroupColumn" Title="Resource group" Property="r => r.ResourceGroup" Sortable="true" />
+                <Microsoft.AspNetCore.Components.QuickGrid.PropertyColumn Title="Location" Property="r => r.Location" Sortable="false" />
+                <Microsoft.AspNetCore.Components.QuickGrid.PropertyColumn @ref="lastSeenColumn" Title="Last seen" Property="r => r.LastSeen" Sortable="true" />
+            </QuickGrid>
+        </div>
+        <ul class="cards" aria-label="Resource cards" data-testid="@TestIds.InventoryCards">
+            @foreach (var row in pageRows)
+            {
+                <li class="card">
+                    <span class="card-name" title="@row.Name">@row.Name</span>
+                    <span class="card-meta" title="@row.Type">@row.Type</span>
+                    <span class="card-meta">@row.ResourceGroup · @row.Location · @row.LastSeen</span>
+                </li>
+            }
+        </ul>
+        <div class="pager">
+            <Paginator State="pagination" />
+        </div>
+    </section>
 }
 
 @code {
     private QuickGrid<InventoryRowViewModel>? grid;
-    private PropertyColumn<InventoryRowViewModel, string>? nameColumn;
-    private PropertyColumn<InventoryRowViewModel, string>? typeColumn;
-    private PropertyColumn<InventoryRowViewModel, string>? resourceGroupColumn;
-    private PropertyColumn<InventoryRowViewModel, string>? lastSeenColumn;
+    private QuickGrids.PropertyColumn<InventoryRowViewModel, string>? nameColumn;
+    private QuickGrids.PropertyColumn<InventoryRowViewModel, string>? typeColumn;
+    private QuickGrids.PropertyColumn<InventoryRowViewModel, string>? resourceGroupColumn;
+    private QuickGrids.PropertyColumn<InventoryRowViewModel, string>? lastSeenColumn;
 
     // Page size stays under the repository cap (PageRequest.MaxCount), so the page never shows fewer rows than promised.
-    private readonly PaginationState pagination = new() { ItemsPerPage = 50 };
-    private GridItemsProvider<InventoryRowViewModel> itemsProvider = default!;
+    private readonly QuickGrids.PaginationState pagination = new() { ItemsPerPage = 50 };
+    private QuickGrids.GridItemsProvider<InventoryRowViewModel> itemsProvider = default!;
+    private IReadOnlyList<InventoryRowViewModel> pageRows = [];
 
     private InventoryGridSource gridSource = default!;
     private InventoryItemFilter appliedFilter = new();
@@ -92,9 +124,10 @@ else
     private string? resourceGroupText;
     private string? typeText;
     private string scanLine = string.Empty;
-    private IReadOnlyList<string> failedScanLines = [];
+    private IReadOnlyList<InventoryStatusLine> groupLines = [];
     private string? removalLine;
     private InventoryScanAccess access = new(IsConfigured: false, CanRequest: false);
+    private bool accessLoaded;
     private string? error;
     private UserMessage? blocked;
     private bool busy;
@@ -107,7 +140,7 @@ else
         await LoadScanLineAsync();
     }
 
-    private async ValueTask<GridItemsProviderResult<InventoryRowViewModel>> LoadPageAsync(GridItemsProviderRequest<InventoryRowViewModel> request)
+    private async ValueTask<QuickGrids.GridItemsProviderResult<InventoryRowViewModel>> LoadPageAsync(QuickGrids.GridItemsProviderRequest<InventoryRowViewModel> request)
     {
         var page = new PageRequest<InventoryItemSort>(request.StartIndex, request.Count, MapSort(request.SortByColumn), !request.SortByAscending);
         var result = await gridSource.LoadAsync(appliedFilter, page, request.CancellationToken);
@@ -125,7 +158,14 @@ else
                 break;
         }
 
-        return GridItemsProviderResult.From<InventoryRowViewModel>([.. result.Rows], result.Total);
+        // A superseded call's empty rows would blank the cards while the grid keeps the newer page.
+        if (result.Outcome != InventoryGridOutcome.Superseded)
+        {
+            pageRows = result.Rows;
+            await InvokeAsync(StateHasChanged);
+        }
+
+        return QuickGrids.GridItemsProviderResult.From<InventoryRowViewModel>([.. result.Rows], result.Total);
     }
 
     // The provider re-renders only the grid, so the page must re-render itself when the message changes.
@@ -143,14 +183,26 @@ else
     {
         blocked = message;
         scanLine = string.Empty;
-        failedScanLines = [];
+        groupLines = [];
         removalLine = null;
         access = new InventoryScanAccess(IsConfigured: false, CanRequest: false);
+        accessLoaded = false;
+        pageRows = [];
         gridSource.ForgetCount();
         error = null;
     }
 
-    private InventoryItemSort MapSort(ColumnBase<InventoryRowViewModel>? column) =>
+    private static string? AriaDisabled(bool disabled) => disabled ? "true" : null;
+
+    // Red only for what went wrong; a missed scan waits for someone and a group not scanned yet is information.
+    private static MessageBarIntent IntentOf(InventoryStatusKind kind) => kind switch
+    {
+        InventoryStatusKind.Failed => MessageBarIntent.Error,
+        InventoryStatusKind.Missed => MessageBarIntent.Warning,
+        _ => MessageBarIntent.Info,
+    };
+
+    private InventoryItemSort MapSort(QuickGrids.ColumnBase<InventoryRowViewModel>? column) =>
         column == typeColumn ? InventoryItemSort.Type
         : column == resourceGroupColumn ? InventoryItemSort.ResourceGroup
         : column == lastSeenColumn ? InventoryItemSort.LastSeen
@@ -229,8 +281,9 @@ else
             var removalRun = await Runner.RunAsync<InventoryQueries, IReadOnlyList<InventoryScanDto>>((q, ct) => q.ListLatestRemovalRunAsync(ct), CancellationToken.None);
             var unscanned = await Runner.RunAsync<InventoryScanRequests, InventoryUnscannedGroupsDto>((s, ct) => s.ListUnscannedGroupsAsync(ct), CancellationToken.None);
             access = scanAccess;
+            accessLoaded = true;
             scanLine = InventoryViewModelMapper.DescribeScan(scan, unscanned, scanAccess.IsConfigured);
-            failedScanLines = InventoryViewModelMapper.DescribeOtherFailedGroups(scan, failed, unscanned, scanAccess.IsConfigured);
+            groupLines = InventoryViewModelMapper.DescribeOtherGroups(scan, failed, unscanned, scanAccess.IsConfigured);
             removalLine = InventoryViewModelMapper.DescribeLatestRemoval(removalRun, scanAccess.IsConfigured);
         }
         catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
@@ -244,7 +297,7 @@ else
         {
             InventoryLog.LoadFailed(Logger, exception.GetType().Name);
             scanLine = "The scan status couldn't be loaded.";
-            failedScanLines = [];
+            groupLines = [];
             removalLine = null;
         }
     }

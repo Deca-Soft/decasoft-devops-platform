@@ -1,72 +1,79 @@
 .page-head {
+    margin-bottom: var(--spacingVerticalM);
+}
+
+.title-line {
     display: flex;
     flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: flex-end;
-    gap: 12px;
-    margin-bottom: 16px;
+    align-items: center;
+    gap: var(--spacingHorizontalS) var(--spacingHorizontalM);
 }
 
 .page-head h1 {
     margin: 0;
+    font-size: var(--fontSizeBase600);
+    line-height: var(--lineHeightBase600);
+    font-weight: var(--fontWeightSemibold);
+    color: var(--colorNeutralForeground1);
 }
 
 .sub {
-    margin: 4px 0 0;
-    color: #5b6270;
+    margin: var(--spacingVerticalXS) 0 0;
+    color: var(--colorNeutralForeground3);
 }
 
-.actions {
+.command-bar {
     display: flex;
-    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--spacingHorizontalS);
+    margin-bottom: var(--spacingVerticalM);
+    padding: var(--spacingVerticalXS) var(--spacingHorizontalS);
+    background-color: var(--colorNeutralBackground1);
+    border-radius: var(--borderRadiusMedium);
+    box-shadow: var(--shadow2);
+}
+
+.messages {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacingVerticalS);
+    margin-bottom: var(--spacingVerticalM);
+}
+
+.messages:empty {
+    display: none;
 }
 
 .filters {
     display: flex;
     flex-wrap: wrap;
     align-items: flex-end;
-    gap: 12px;
-    margin-bottom: 12px;
+    gap: var(--spacingVerticalM) var(--spacingHorizontalM);
+    margin-bottom: var(--spacingVerticalM);
 }
 
-.filters label {
+.filter-actions {
     display: flex;
-    flex-direction: column;
-    font-size: 13px;
-    gap: 4px;
+    gap: var(--spacingHorizontalS);
 }
 
-.btn {
-    padding: 6px 12px;
-    border: 1px solid #c4c9d4;
-    border-radius: 6px;
-    background: #fff;
-    cursor: pointer;
-}
-
-.btn.primary {
-    background: #1f5fbf;
-    border-color: #1f5fbf;
-    color: #fff;
-}
-
-.btn:disabled {
-    opacity: 0.6;
-    cursor: default;
-}
-
-.error {
-    color: #b32121;
+.results {
+    background-color: var(--colorNeutralBackground1);
+    border: var(--strokeWidthThin) solid var(--colorNeutralStroke3);
+    border-radius: var(--borderRadiusXLarge);
+    box-shadow: var(--shadow4);
+    min-width: 0;
 }
 
 .grid {
     overflow-x: auto;
 }
 
-/* QuickGrid renders its own table, so styles reach it only through ::deep. */
 .grid ::deep table {
     width: 100%;
-    border-collapse: collapse;
+    border-collapse: separate;
+    border-spacing: 0;
 }
 
 /* With a Paginator, QuickGrid fills a short page with empty placeholder rows (no aria-rowindex): hide them. */
@@ -77,13 +84,148 @@
 /* Sortable headers are buttons and the others are divs: give both the same font. */
 .grid ::deep .col-title {
     font: inherit;
-    font-weight: 600;
+    font-weight: var(--fontWeightSemibold);
+    color: var(--colorNeutralForeground1);
+}
+
+.grid ::deep .col-title-text {
+    font-weight: var(--fontWeightSemibold);
+}
+
+.grid ::deep button.col-title {
+    background-color: transparent;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+}
+
+.grid ::deep button.col-title:focus-visible,
+.grid ::deep .col-options-button:focus-visible {
+    outline: var(--strokeWidthThick) solid var(--colorStrokeFocus2);
+    outline-offset: var(--strokeWidthThin);
 }
 
 .grid ::deep th,
 .grid ::deep td {
-    padding: 6px 8px;
-    border-bottom: 1px solid #e3e6ec;
+    padding: var(--spacingVerticalMNudge) var(--spacingHorizontalM);
+    border-bottom: var(--strokeWidthThin) solid var(--colorNeutralStroke3);
+    color: var(--colorNeutralForeground1);
     text-align: left;
     white-space: nowrap;
+}
+
+.grid ::deep th {
+    border-bottom-color: var(--colorNeutralStroke2);
+}
+
+.grid ::deep tbody tr:hover td {
+    background-color: var(--colorSubtleBackgroundHover);
+}
+
+.grid ::deep .sort-indicator {
+    color: var(--colorNeutralForeground3);
+}
+
+.cards {
+    display: none;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacingVerticalXXS);
+    padding: var(--spacingVerticalM) var(--spacingHorizontalL);
+    border-bottom: var(--strokeWidthThin) solid var(--colorNeutralStroke3);
+    min-width: 0;
+}
+
+.card-name {
+    font-weight: var(--fontWeightSemibold);
+    color: var(--colorNeutralForeground1);
+}
+
+.card-name,
+.card-meta {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.card-meta {
+    font-size: var(--fontSizeBase200);
+    line-height: var(--lineHeightBase200);
+    color: var(--colorNeutralForeground3);
+}
+
+.pager {
+    padding: var(--spacingVerticalS) var(--spacingHorizontalM);
+    border-top: var(--strokeWidthThin) solid var(--colorNeutralStroke2);
+    color: var(--colorNeutralForeground2);
+}
+
+.pager ::deep .paginator {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--spacingHorizontalS);
+}
+
+.pager ::deep .paginator-nav {
+    display: flex;
+    align-items: center;
+    gap: var(--spacingHorizontalXS);
+    margin-left: auto;
+}
+
+.pager ::deep .paginator-nav button {
+    min-width: var(--appControlHeight);
+    min-height: var(--appControlHeight);
+    border-radius: var(--borderRadiusMedium);
+    cursor: pointer;
+}
+
+.pager ::deep .paginator-nav button:focus-visible {
+    outline: var(--strokeWidthThick) solid var(--colorStrokeFocus2);
+}
+
+/* QuickGrid draws its sort and pager arrows as black SVG backgrounds, which no token reaches; the dark themes invert them. */
+html[data-app-theme="dark"] .grid ::deep .sort-indicator,
+html[data-app-theme="dark-ds"] .grid ::deep .sort-indicator,
+html[data-app-theme="dark"] .pager ::deep .paginator-nav button,
+html[data-app-theme="dark-ds"] .pager ::deep .paginator-nav button {
+    filter: invert(1);
+}
+
+/* Inverted too, so the focus ring starts from the inverted ink to come out light. */
+html[data-app-theme="dark"] .pager ::deep .paginator-nav button:focus-visible,
+html[data-app-theme="dark-ds"] .pager ::deep .paginator-nav button:focus-visible {
+    outline-color: var(--colorNeutralForegroundInverted);
+}
+
+@media (max-width: 639.98px) {
+    .page-head h1 {
+        font-size: var(--fontSizeBase500);
+        line-height: var(--lineHeightBase500);
+    }
+
+    .grid {
+        display: none;
+    }
+
+    .cards {
+        display: block;
+    }
+
+    .filters {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .pager ::deep .paginator-nav button {
+        min-width: var(--appTouchTarget);
+        min-height: var(--appTouchTarget);
+    }
 }

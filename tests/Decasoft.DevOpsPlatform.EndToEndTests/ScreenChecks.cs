@@ -15,7 +15,7 @@ internal static class ScreenChecks
     // A pixel counts as changed when a channel moves by more than this, so faint anti-aliasing drift does not count.
     private const int ChannelTolerance = 32;
 
-    // Repeated runs on one machine change 0 pixels; moving the Sign out button 48 px changes 0.033 % (342 pixels at 1280 px).
+    // Repeated runs on one machine change 0 pixels; moving the profile menu button 48 px changes 0.034 % (351 pixels at 1280 px).
     private const double ChangedPixelTolerance = 0.0001;
 
     private const string MeasureScript = """
@@ -41,14 +41,19 @@ internal static class ScreenChecks
         }
         """;
 
-    public static string[] KeyElements(Screen screen) => screen switch
+    // In the interactive shell Sign out sits in the profile menu, so LayoutTests checks it with the menu open.
+    public static string[] KeyElements(Screen screen, int width) => screen switch
     {
-        Screen.InventoryAdmin => [TestIds.LayoutUserName, TestIds.SignOut, TestIds.InventoryTitle, TestIds.InventoryScanNow, TestIds.InventoryGrid],
-        Screen.InventoryViewer => [TestIds.LayoutUserName, TestIds.SignOut, TestIds.InventoryTitle, TestIds.InventoryGrid],
+        Screen.InventoryAdmin => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.InventoryTitle, TestIds.InventoryScanNow, InventoryList(width)],
+        Screen.InventoryViewer => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.InventoryTitle, InventoryList(width)],
         Screen.AccessDenied => [TestIds.LayoutUserName, TestIds.SignOut, TestIds.AccessDeniedTitle],
         Screen.SignedOut => [TestIds.SignedOutTitle],
         _ => throw new ArgumentOutOfRangeException(nameof(screen), screen, null),
     };
+
+    public static bool HasProfileMenu(Screen screen) => screen is Screen.InventoryAdmin or Screen.InventoryViewer;
+
+    private static string InventoryList(int width) => width < BrowserTest.ShellBreakpoint ? TestIds.InventoryCards : TestIds.InventoryGrid;
 
     public static async Task<IReadOnlyList<string>> LayoutProblemsAsync(IPage page, IReadOnlyList<string> keyElements)
     {
