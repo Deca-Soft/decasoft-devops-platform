@@ -90,7 +90,8 @@ fluent-badge[appearance="tint"] {
   height: var(--appBadgeHeight);
   min-width: 0;
   padding: 0 var(--spacingHorizontalSNudge);
-  border: var(--strokeWidthThin) solid transparent;
+  border-width: var(--strokeWidthThin);
+  border-style: solid;
   border-radius: var(--borderRadiusCircular);
   font-size: var(--fontSizeBase200);
   line-height: var(--lineHeightBase200);
@@ -98,7 +99,7 @@ fluent-badge[appearance="tint"] {
   white-space: nowrap;
 }
 
-/* Only the colours the mockup defines; any other library colour keeps its own paint. */
+/* Only the colours the mockup defines; any other library colour keeps its own background, text and border colour. */
 fluent-badge[appearance="tint"]:not([color]),
 fluent-badge[appearance="tint"][color="informative"] {
   background-color: var(--colorNeutralBackground4);

@@ -144,7 +144,7 @@ The library's tint badges take the yellow palette for `BadgeColor.Warning` and d
 in `theme.css` gives every tint badge the mockup's shape (20 px, 1 px border, 12/16 semibold, 4 px gap);
 its colours apply only to the ones the mockup defines: the status tokens for `warning`, `success` and
 `danger`, and `colorNeutralBackground4`, `colorNeutralForeground3`, `colorNeutralStroke2` for `informative` and
-for a badge with no `Color`. Any other `BadgeColor` keeps the library's paint, with a transparent border of the same 1 px. Warning, success and error
+for a badge with no `Color`. Any other `BadgeColor` keeps the library's background, text and border colour; the shared rule sets only the border's width and style. Warning, success and error
 message bars take the same status background and border. The library's `colorPaletteYellow*` tokens are not
 overridden in any theme.
 
