@@ -74,6 +74,26 @@ else
             <FluentMessageBar Intent="@IntentOf(line.Kind)" AllowDismiss="false" Class="@(line.Kind == InventoryStatusKind.Missed ? "attn" : null)"
                               data-testid="@TestIds.InventoryFailedScanLine">@line.Text</FluentMessageBar>
         }
+        @foreach (var refusal in refusals)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" Layout="MessageBarLayout.MultiLine"
+                              data-testid="@TestIds.InventoryRemovalRefusal">
+                <ChildContent>
+                    @refusal.Text
+                    @if (refusal.ApprovalText is not null)
+                    {
+                        <br />@refusal.ApprovalText
+                    }
+                </ChildContent>
+                <ActionsTemplate>
+                    @if (refusal.CanApprove)
+                    {
+                        <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Primary" data-testid="@TestIds.InventoryApproveRemoval"
+                                      OnClick="() => ApproveAsync(refusal)" Disabled="@busy" aria-disabled="@AriaDisabled(busy)">Approve removal</FluentButton>
+                    }
+                </ActionsTemplate>
+            </FluentMessageBar>
+        }
     </div>
 
     <form class="filters" @onsubmit="ApplyFilterAsync" @onsubmit:preventDefault aria-label="Filter resources" data-testid="@TestIds.InventoryFilters">
@@ -165,6 +185,7 @@ else
     private string scanLine = string.Empty;
     private IReadOnlyList<InventoryStatusLine> groupLines = [];
     private string? removalLine;
+    private IReadOnlyList<InventoryRemovalRefusalViewModel> refusals = [];
     private InventoryScanAccess access = new(IsConfigured: false, CanRequest: false);
     private bool accessLoaded;
     private string? error;
@@ -225,6 +246,7 @@ else
         groupLines = [];
         removalLine = null;
         typeOptions = [AllTypes];
+        refusals = [];
         access = new InventoryScanAccess(IsConfigured: false, CanRequest: false);
         accessLoaded = false;
         pageRows = [];
@@ -321,8 +343,10 @@ else
             var removalRun = await Runner.RunAsync<InventoryQueries, IReadOnlyList<InventoryScanDto>>((q, ct) => q.ListLatestRemovalRunAsync(ct), CancellationToken.None);
             var unscanned = await Runner.RunAsync<InventoryScanRequests, InventoryUnscannedGroupsDto>((s, ct) => s.ListUnscannedGroupsAsync(ct), CancellationToken.None);
             var types = await Runner.RunAsync<InventoryQueries, IReadOnlyList<string>>((q, ct) => q.ListTypesAsync(ct), CancellationToken.None);
+            var open = await Runner.RunAsync<InventoryRemovalApprovals, InventoryRemovalRefusalsDto>((s, ct) => s.ListOpenAsync(ct), CancellationToken.None);
             access = scanAccess;
             typeOptions = [AllTypes, .. ResourceTypeLooks.FilterOptionsFor(types)];
+            refusals = [.. open.Refusals.Select(r => r.ToViewModel(open.CanApprove, open.AsOfUtc))];
             accessLoaded = true;
             scanLine = InventoryViewModelMapper.DescribeScan(scan, unscanned, scanAccess.IsConfigured);
             groupLines = InventoryViewModelMapper.DescribeOtherGroups(scan, failed, unscanned, scanAccess.IsConfigured);
@@ -341,6 +365,43 @@ else
             scanLine = "The scan status couldn't be loaded.";
             groupLines = [];
             removalLine = null;
+            refusals = [];
+        }
+    }
+
+    private async Task ApproveAsync(InventoryRemovalRefusalViewModel refusal)
+    {
+        busy = true;
+        try
+        {
+            // New per click: a retry of this approval is recognised as the same one; another click is another approval.
+            var approvalKey = Guid.NewGuid();
+            await Runner.RunAsync<InventoryRemovalApprovals>(
+                (s, ct) => s.ApproveAsync(refusal.InventoryRemovalRefusalId, refusal.Version, approvalKey, ct), CancellationToken.None);
+            error = null;
+            await LoadScanLineAsync();
+        }
+        catch (DomainException exception) when (InventoryRemovalRefusalMapper.DescribeApprovalConflict(exception.Code) is { } conflict)
+        {
+            InventoryLog.Refused(Logger, exception.Code);
+            error = conflict;
+            await LoadScanLineAsync();
+        }
+        catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
+        {
+            InventoryLog.Refused(Logger, exception.Code);
+            Block(message);
+        }
+#pragma warning disable CA1031 // An exception escaping an event handler would end the user's circuit.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            InventoryLog.ApprovalFailed(Logger, exception.GetType().Name);
+            error = "The approval couldn't be saved. Try again in a moment.";
+        }
+        finally
+        {
+            busy = false;
         }
     }
 }

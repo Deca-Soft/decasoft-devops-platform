@@ -1,6 +1,7 @@
 using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Users;
 using Decasoft.DevOpsPlatform.TestAuth;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
@@ -29,12 +30,14 @@ internal sealed class WebHostFactory(
     IReadOnlyDictionary<string, string>? settings = null,
     ISignInAuthority? signInAuthority = null,
     Action<IServiceCollection>? configureServices = null,
-    IServiceProviderFactory<IServiceCollection>? serviceProviderFactory = null) : WebApplicationFactory<Program>
+    IServiceProviderFactory<IServiceCollection>? serviceProviderFactory = null,
+    bool useGraphDirectory = false) : WebApplicationFactory<Program>
 {
     public const string TestingEnvironment = "Testing";
     public const string TenantId = "11111111-2222-3333-4444-555555555555";
     public const string ClientId = "66666666-7777-8888-9999-aaaaaaaaaaaa";
     public const string LoginHost = "https://login.microsoftonline.com/";
+    public const string ServicePrincipalId = "5a1f0c3e-7b2d-4e8f-9a6c-1d2e3f4a5b6c";
 
     public HttpClient CreateHttpsClient() => CreateClient(new WebApplicationFactoryClientOptions
     {
@@ -50,6 +53,12 @@ internal sealed class WebHostFactory(
         // is disposed, its Windows event log provider throws inside another test's sign-in.
         builder.ConfigureLogging(logging => logging.ClearProviders());
         builder.UseSetting("ConnectionStrings:platformdb", sqlConnectionString ?? "Server=unused.invalid;Database=unused;Integrated Security=true");
+        builder.UseSetting("EntraCheck:ServicePrincipalId", ServicePrincipalId);
+        // The check needs a credential in the sign-in tenant; no certificate has this thumbprint, so building it fails and no call reaches Azure.
+        builder.UseSetting("Azure:Credential", "CertificateFromUserStore");
+        builder.UseSetting("Azure:TenantId", TenantId);
+        builder.UseSetting("Azure:ClientId", "00000000-0000-0000-0000-0000000000c1");
+        builder.UseSetting("Azure:CertificateThumbprint", "0000000000000000000000000000000000000000");
         foreach (var (key, value) in settings ?? new Dictionary<string, string>())
         {
             builder.UseSetting(key, value);
@@ -86,6 +95,13 @@ internal sealed class WebHostFactory(
             }
 
             services.AddTransient<IStartupFilter, ClaimsEchoStartupFilter>();
+
+            if (!useGraphDirectory)
+            {
+                // No call leaves for Microsoft Graph; tests of the check replace this through configureServices.
+                services.RemoveAll<IEntraDirectory>();
+                services.AddSingleton<IEntraDirectory>(new EntitledEntraDirectory());
+            }
 
             if (sqlConnectionString is null)
             {
@@ -180,6 +196,13 @@ internal sealed class WebHostFactory(
                 ? Task.FromResult(document)
                 : throw new InvalidOperationException($"The test host asked for {address}, which it does not serve.");
     }
+}
+
+/// <summary>Every account exists, is enabled and holds every app role.</summary>
+internal sealed class EntitledEntraDirectory : IEntraDirectory
+{
+    public Task<EntraAccount?> FindAccountAsync(Guid objectId, EntraApplication application, CancellationToken cancellationToken) =>
+        Task.FromResult<EntraAccount?>(new EntraAccount(AccountEnabled: true, AppRoles.All));
 }
 
 internal interface ISignInAuthority

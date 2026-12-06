@@ -5,7 +5,9 @@ using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Jobs;
 using Decasoft.DevOpsPlatform.Application.Operations;
+using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
+using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Jobs;
@@ -13,14 +15,48 @@ using Microsoft.Extensions.Logging;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Inventory;
 
-internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryScanRepository, IInventoryRunRepository, IUnitOfWork
+internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryScanRepository, IInventoryRunRepository, IInventoryRemovalRefusalRepository, IAuditEntryRepository, IUnitOfWork
 {
     private readonly List<InventoryItem> _pendingItems = [];
     private readonly List<InventoryScan> _pendingScans = [];
     private readonly List<InventoryRun> _pendingRuns = [];
+    private readonly List<InventoryRemovalRefusal> _pendingRefusals = [];
+    private readonly List<AuditEntry> _pendingAudit = [];
     private readonly List<(object Live, object Saved)> _loaded = [];
     private int _nextScanId = 1;
     private int _nextRunId = 1;
+    private int _nextRefusalId = 1;
+    private int _nextAuditId = 1;
+
+    public List<InventoryRemovalRefusal> Refusals { get; } = [];
+
+    public List<AuditEntry> Audit { get; } = [];
+
+    /// <summary>Plays the IDENTITY gap a server restart leaves: the next run's id jumps by this much.</summary>
+    public void SkipRunIds(int count) => _nextRunId += count;
+
+    public void Add(InventoryRemovalRefusal refusal) => _pendingRefusals.Add(refusal);
+
+    Task<InventoryRemovalRefusal?> IInventoryRemovalRefusalRepository.GetForUpdateAsync(int inventoryRemovalRefusalId, CancellationToken cancellationToken) =>
+        Task.FromResult(Refusals.FirstOrDefault(r => r.Id == inventoryRemovalRefusalId) is { } refusal ? Track(refusal) : null);
+
+    // Case-insensitive, like the database collation.
+    public Task<InventoryRemovalRefusal?> GetForUpdateByTargetAsync(InventoryRemovalGuard guard, Guid? subscriptionId, string? resourceGroup, CancellationToken cancellationToken) =>
+        Task.FromResult(Refusals.FirstOrDefault(r => r.Guard == guard && r.SubscriptionId == subscriptionId
+            && string.Equals(r.ResourceGroup, resourceGroup, StringComparison.OrdinalIgnoreCase)) is { } refusal ? Track(refusal) : null);
+
+    public Task<IReadOnlyList<TResult>> ListOpenAsync<TResult>(Expression<Func<InventoryRemovalRefusal, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>([.. Refusals
+            .Where(r => r.Status is InventoryRemovalRefusalStatus.Refused or InventoryRemovalRefusalStatus.Approved)
+            .OrderBy(r => r.Guard).ThenBy(r => r.ResourceGroup, StringComparer.OrdinalIgnoreCase).ThenBy(r => r.SubscriptionId).ThenBy(r => r.Id)
+            .Take(InventoryScan.LatestPerGroupMaxCount + 1).AsQueryable().Select(selector)]);
+
+    public void Add(AuditEntry entry) => _pendingAudit.Add(entry);
+
+    public Task<int> GetLatestIdAsync(CancellationToken cancellationToken) => Task.FromResult(Runs.Count == 0 ? 0 : Runs.Max(r => r.Id));
+
+    public Task<bool> AnyBetweenAsync(int afterInventoryRunId, int beforeInventoryRunId, CancellationToken cancellationToken) =>
+        Task.FromResult(Runs.Any(r => r.Id > afterInventoryRunId && r.Id < beforeInventoryRunId));
 
     public List<InventoryItem> Items { get; } = [];
 
@@ -72,10 +108,16 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
     /// <summary>Plays DBCC CHECKIDENT RESEED on a table that keeps its rows: the next scan gets <paramref name="nextScanId"/>.</summary>
     public void ReseedScans(int nextScanId) => _nextScanId = nextScanId;
 
-    /// <summary>Plays the transaction: if the operation or the save throws, the rows deleted inside it come back.</summary>
+    /// <summary>
+    /// Plays the transaction: if the operation or the save throws, the rows deleted inside it come back, and so do the
+    /// refusals and ledger rows as they were before it, even those an inner save already wrote.
+    /// </summary>
     public async Task ExecuteInTransactionAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken)
     {
         var before = Items.ToList();
+        var refusalsBefore = Refusals.Select(r => (Live: r, Saved: Snapshot(r))).ToList();
+        var auditBefore = Audit.ToList();
+        var (nextRefusalId, nextAuditId) = (_nextRefusalId, _nextAuditId);
         try
         {
             await operation(cancellationToken);
@@ -86,8 +128,30 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
             Items.Clear();
             Items.AddRange(before);
             _pendingItems.Clear();
+            Refusals.Clear();
+            foreach (var (live, saved) in refusalsBefore)
+            {
+                CopyFields(saved, live);
+                Refusals.Add(live);
+            }
+
+            Audit.Clear();
+            Audit.AddRange(auditBefore);
+            _pendingRefusals.Clear();
+            _pendingAudit.Clear();
+            (_nextRefusalId, _nextAuditId) = (nextRefusalId, nextAuditId);
             throw;
         }
+    }
+
+    /// <summary>Runs just before the rows a completed scan didn't see are deleted, with that scan's id.</summary>
+    public Action<int>? BeforeDeleteNotSeen { get; set; }
+
+    private static object Snapshot(object entity)
+    {
+        var copy = RuntimeHelpers.GetUninitializedObject(entity.GetType());
+        CopyFields(entity, copy);
+        return copy;
     }
 
     private IEnumerable<InventoryItem> Filter(InventoryItemFilter filter) => Items.Where(i =>
@@ -100,9 +164,17 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
 
     public void Add(InventoryItem item) => _pendingItems.Add(item);
 
+    public Task<IReadOnlyList<byte[]>> ListNotSeenHashesAsync(Guid subscriptionId, string resourceGroup, int scanId, int maxCount, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<byte[]>>([.. Items
+            .Where(i => i.SubscriptionId == subscriptionId && string.Equals(i.ResourceGroup, resourceGroup, StringComparison.OrdinalIgnoreCase) && i.LastScanId < scanId)
+            .Select(i => i.ResourceIdHash)
+            .Order(Comparer<byte[]>.Create((a, b) => a.AsSpan().SequenceCompareTo(b)))
+            .Take(maxCount)]);
+
     public Task<int> DeleteNotSeenAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken)
     {
         DeletedForScans.Add(scanId);
+        BeforeDeleteNotSeen?.Invoke(scanId);
         var removed = Items.RemoveAll(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup && i.LastScanId < scanId);
         return Task.FromResult(removed);
     }
@@ -243,6 +315,8 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
             _pendingScans.Clear();
             _pendingItems.Clear();
             _pendingRuns.Clear();
+            _pendingRefusals.Clear();
+            _pendingAudit.Clear();
             for (var i = _loaded.Count - 1; i >= 0; i--)
             {
                 CopyFields(_loaded[i].Saved, _loaded[i].Live);
@@ -268,10 +342,24 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
             Runs.Add(run);
         }
 
+        foreach (var refusal in _pendingRefusals)
+        {
+            typeof(InventoryRemovalRefusal).GetProperty(nameof(InventoryRemovalRefusal.Id))!.SetValue(refusal, _nextRefusalId++);
+            Refusals.Add(refusal);
+        }
+
+        foreach (var entry in _pendingAudit)
+        {
+            typeof(AuditEntry).GetProperty(nameof(AuditEntry.Id))!.SetValue(entry, _nextAuditId++);
+            Audit.Add(entry);
+        }
+
         Items.AddRange(_pendingItems);
         _pendingScans.Clear();
         _pendingItems.Clear();
         _pendingRuns.Clear();
+        _pendingRefusals.Clear();
+        _pendingAudit.Clear();
         return Task.CompletedTask;
     }
 
@@ -489,4 +577,11 @@ internal static class TestLeases
         store ??= new FakeJobLeaseStore();
         return new JobLeases(store, store, time);
     }
+}
+
+/// <summary>The guard with the Entra check off: the token's roles decide, as in Development.</summary>
+internal sealed class TokenRoleGuard(IAuthorizer authorizer) : IActionGuard
+{
+    public Task DemandAsync(AppAction action, CancellationToken cancellationToken) =>
+        authorizer.IsAllowed(action) ? Task.CompletedTask : Task.FromException(RoleAuthorizer.Forbidden());
 }

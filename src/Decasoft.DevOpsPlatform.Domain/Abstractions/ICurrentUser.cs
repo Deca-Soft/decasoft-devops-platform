@@ -14,7 +14,7 @@ public interface ICurrentUser
 
     /// <summary>
     /// App roles from the sign-in token, fixed until the session ends: a role removed in Entra stays here until then;
-    /// nothing re-reads them.
+    /// nothing re-reads them. Write actions ask Entra ID itself first (IActionGuard in Application).
     /// </summary>
     IReadOnlyList<string> Roles { get; }
 }

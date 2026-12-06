@@ -13,12 +13,14 @@ public static class DependencyInjection
         services.AddSingleton(TimeProvider.System);
 
         services.AddScoped<Security.IAuthorizer, Security.RoleAuthorizer>();
+        services.AddScoped<Security.IActionGuard, Security.EntraActionGuard>();
 
         services.AddScoped<Azure.Inventory.InventoryScanner>();
         services.AddScoped<Azure.Changes.ChangeFeedIngestion>();
 
         services.AddScoped<Inventory.InventoryQueries>();
         services.AddScoped<Inventory.InventoryScanRequests>();
+        services.AddScoped<Inventory.InventoryRemovalApprovals>();
         services.AddScoped<Inventory.InventorySync>();
         services.AddScoped<Inventory.InventoryRuns>();
         services.AddScoped<Inventory.InventoryRetention>();

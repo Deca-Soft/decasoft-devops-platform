@@ -5,6 +5,7 @@ using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Jobs;
 using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
+using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.UnitTests.Inventory;
 using Microsoft.Extensions.DependencyInjection;
@@ -250,6 +251,10 @@ public sealed class InventorySyncJobLoopTests
                     services.AddSingleton<IInventoryItemRepository>(Store);
                     services.AddSingleton<IInventoryScanRepository>(Store);
                     services.AddSingleton<IInventoryRunRepository>(Store);
+                    services.RemoveAll<IInventoryRemovalRefusalRepository>();
+                    services.RemoveAll<IAuditEntryRepository>();
+                    services.AddSingleton<IInventoryRemovalRefusalRepository>(Store);
+                    services.AddSingleton<IAuditEntryRepository>(Store);
                     services.AddSingleton<IUnitOfWork>(Store);
                     services.AddSingleton<IInventoryReader>(azure);
                     services.RemoveAll<JobLeases>();

@@ -11,11 +11,14 @@ public static class DomainErrorTranslator
 
     public static UserMessage Forbidden { get; } = new("You don't have permission to do this.", OffersSignIn: false);
 
+    public static UserMessage AccountChanged { get; } = new("Your account or role changed in Microsoft Entra ID, so your session is being ended. Sign in again.", OffersSignIn: true);
+
     /// <returns>Null for kinds the page words itself.</returns>
     public static UserMessage? Translate(DomainException error)
     {
         ArgumentNullException.ThrowIfNull(error);
         return error.Code == AuthErrorCodes.SessionEnded ? SessionEnded
+            : error.Code == AuthErrorCodes.AccountRevoked ? AccountChanged
             : error.Kind == DomainErrorKind.Forbidden ? Forbidden
             : null;
     }

@@ -1,4 +1,5 @@
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
+using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Changes;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Jobs;
@@ -27,6 +28,8 @@ public static class DependencyInjection
         services.AddScoped<IInventoryItemRepository, Inventory.InventoryItemRepository>();
         services.AddScoped<IInventoryScanRepository, Inventory.InventoryScanRepository>();
         services.AddScoped<IInventoryRunRepository, Inventory.InventoryRunRepository>();
+        services.AddScoped<IInventoryRemovalRefusalRepository, Inventory.InventoryRemovalRefusalRepository>();
+        services.AddScoped<IAuditEntryRepository, Audit.AuditEntryRepository>();
         services.AddScoped<IJobLeaseRepository, Jobs.JobLeaseRepository>();
         services.AddScoped<IUserRepository, Users.UserRepository>();
         return services;

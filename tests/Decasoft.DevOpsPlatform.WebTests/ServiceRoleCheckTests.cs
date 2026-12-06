@@ -3,6 +3,8 @@ using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Application.Security;
+using Decasoft.DevOpsPlatform.Domain.Abstractions;
+using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Microsoft.Extensions.DependencyInjection;
@@ -19,6 +21,8 @@ public sealed class ServiceRoleCheckTests
     {
         [typeof(InventoryItemFilter)] = new InventoryItemFilter(),
         [typeof(PageRequest<InventoryItemSort>)] = new PageRequest<InventoryItemSort>(0, null, InventoryItemSort.Name, Descending: false),
+        [typeof(int)] = 1,
+        [typeof(Guid)] = Guid.Parse("00000000-0000-0000-0000-0000000000b1"),
     };
 
     // "Touches nothing" holds only for ports this test replaces with a counting fake.
@@ -28,8 +32,15 @@ public sealed class ServiceRoleCheckTests
         typeof(IInventoryItemRepository),
         typeof(IInventoryScanRepository),
         typeof(IInventoryRunRepository),
+        typeof(IInventoryRemovalRefusalRepository),
+        typeof(IAuditEntryRepository),
+        typeof(IUnitOfWork),
         typeof(IInventorySyncTrigger),
+        typeof(IActionGuard),
     ];
+
+    // Hold no data a role check protects: the signed-in user the authorizer itself reads, and the clock.
+    private static readonly HashSet<Type> AmbientConstructorParameters = [typeof(ICurrentUser), typeof(TimeProvider)];
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -56,13 +67,19 @@ public sealed class ServiceRoleCheckTests
         var arguments = ArgumentsFor(methodInfo, TestContext.CancellationToken);
         var inventory = new InMemoryInventory().WithResource("app-one");
         var trigger = new TouchCountingSyncTrigger();
+        var directory = new CountingEntraDirectory();
+        var unitOfWork = new TouchCountingUnitOfWork();
         using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
         await using var factory = new WebHostFactory(localEntra: entra, configureServices: services =>
         {
             inventory.ReplaceRepositories(services);
             trigger.Replace(services);
+            services.RemoveAll<IEntraDirectory>();
+            services.AddSingleton<IEntraDirectory>(directory);
+            unitOfWork.Wrap(services);
         });
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken, withoutRoles: true);
+        var unitOfWorkTouchesBefore = unitOfWork.Touches;
 
         var error = await Assert.ThrowsExactlyAsync<DomainException>(() =>
             RunAsync(circuit.Runner, serviceType, service => awaitResult(methodInfo.Invoke(service, BindingFlags.DoNotWrapExceptions, null, arguments, null)), TestContext.CancellationToken));
@@ -71,6 +88,8 @@ public sealed class ServiceRoleCheckTests
         Assert.AreEqual(AuthErrorCodes.Forbidden, error.Code);
         Assert.AreEqual(0, inventory.Reads);
         Assert.AreEqual(0, trigger.Touches);
+        Assert.AreEqual(0, directory.Calls, "The guard checks the token's roles before asking Entra ID.");
+        Assert.AreEqual(unitOfWorkTouchesBefore, unitOfWork.Touches, "Signing in saves the user; the refused call must save nothing.");
     }
 
     private static IEnumerable<Type> ServicesTakingTheAuthorizer() =>
@@ -103,7 +122,7 @@ public sealed class ServiceRoleCheckTests
         var uncounted = service.GetConstructors()
             .SelectMany(constructor => constructor.GetParameters())
             .Select(parameter => parameter.ParameterType)
-            .Where(type => !CountedConstructorParameters.Contains(type))
+            .Where(type => !CountedConstructorParameters.Contains(type) && !AmbientConstructorParameters.Contains(type))
             .Select(TypeName)
             .Distinct(StringComparer.Ordinal)
             .ToList();
@@ -161,6 +180,19 @@ public sealed class ServiceRoleCheckTests
         return sample;
     }
 
+    private sealed class CountingEntraDirectory : IEntraDirectory
+    {
+        private int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public Task<EntraAccount?> FindAccountAsync(Guid objectId, EntraApplication application, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _calls);
+            return Task.FromResult<EntraAccount?>(new EntraAccount(AccountEnabled: true, AppRoles.All));
+        }
+    }
+
     private sealed class TouchCountingSyncTrigger : IInventorySyncTrigger
     {
         private int _touches;
@@ -191,6 +223,37 @@ public sealed class ServiceRoleCheckTests
         {
             services.RemoveAll<IInventorySyncTrigger>();
             services.AddSingleton<IInventorySyncTrigger>(this);
+        }
+    }
+
+    // Wraps the host's own unit of work: sign-in still saves its user through it.
+    private sealed class TouchCountingUnitOfWork
+    {
+        private int _touches;
+
+        public int Touches => Volatile.Read(ref _touches);
+
+        public void Wrap(IServiceCollection services)
+        {
+            var host = services.Single(d => d.ServiceType == typeof(IUnitOfWork));
+            var implementation = host.ImplementationType ?? throw new InvalidOperationException("The host's IUnitOfWork is no longer registered by type; teach this test its shape.");
+            services.Remove(host);
+            services.AddScoped<IUnitOfWork>(sp => new Counting((IUnitOfWork)ActivatorUtilities.CreateInstance(sp, implementation), this));
+        }
+
+        private sealed class Counting(IUnitOfWork inner, TouchCountingUnitOfWork counter) : IUnitOfWork
+        {
+            public Task SaveAsync(CancellationToken cancellationToken)
+            {
+                Interlocked.Increment(ref counter._touches);
+                return inner.SaveAsync(cancellationToken);
+            }
+
+            public Task ExecuteInTransactionAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken)
+            {
+                Interlocked.Increment(ref counter._touches);
+                return inner.ExecuteInTransactionAsync(operation, cancellationToken);
+            }
         }
     }
 }

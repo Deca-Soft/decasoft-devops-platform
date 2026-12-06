@@ -283,7 +283,7 @@ public sealed class UnscannedGroupsTests
         }
 
         var coordinator = new InventorySyncCoordinator(
-            new FakeOperationRunner(new InventorySync(store, store, store, _time), new InventoryScanner(reader), new InventoryRuns(store, store, _time), new InventoryRetention(store, store, _time), TestLeases.For(_time)),
+            new FakeOperationRunner(new InventorySync(store, store, store, store, store, store, _time), new InventoryScanner(reader), new InventoryRuns(store, store, _time), new InventoryRetention(store, store, _time), TestLeases.For(_time)),
             _time,
             NullLogger<InventorySyncCoordinator>.Instance);
         await coordinator.RunAsync(groups, TimeSpan.FromDays(30), TestLeases.Timing, CancellationToken.None);
@@ -298,7 +298,7 @@ public sealed class UnscannedGroupsTests
         }
 
         var run = await new InventoryRuns(store, store, _time).StartAsync(Guid.NewGuid(), CancellationToken.None);
-        var sync = new InventorySync(store, store, store, _time);
+        var sync = new InventorySync(store, store, store, store, store, store, _time);
         foreach (var group in scanning)
         {
             await sync.StartAsync(group, run.InventoryRunId, CancellationToken.None);
@@ -311,7 +311,7 @@ public sealed class UnscannedGroupsTests
     {
         var authorizer = new RoleAuthorizer(new FakeCurrentUser(AppRoles.Viewer));
         var queries = new InventoryQueries(store, store, authorizer);
-        var requests = new InventoryScanRequests(new ConfiguredTrigger(configured), store, store, authorizer);
+        var requests = new InventoryScanRequests(new ConfiguredTrigger(configured), store, store, authorizer, new ReadsOnlyGuard());
         var latest = await queries.GetLatestScanAsync(CancellationToken.None);
         var failed = await queries.ListLatestFailedScanPerGroupAsync(CancellationToken.None);
         var unscanned = await requests.ListUnscannedGroupsAsync(CancellationToken.None);
@@ -326,5 +326,10 @@ public sealed class UnscannedGroupsTests
         public IReadOnlyList<ResourceGroupScope> ConfiguredGroups => configured;
 
         public void RequestScan() => throw new NotSupportedException();
+    }
+
+    private sealed class ReadsOnlyGuard : IActionGuard
+    {
+        public Task DemandAsync(AppAction action, CancellationToken cancellationToken) => throw new NotSupportedException("These tests only read.");
     }
 }

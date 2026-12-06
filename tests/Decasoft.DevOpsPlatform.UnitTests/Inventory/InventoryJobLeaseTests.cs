@@ -236,7 +236,7 @@ public sealed class InventoryJobLeaseTests
     }
 
     private FakeOperationRunner Runner(IInventoryReader reader) => new(
-        new InventorySync(_store, _store, _store, _time),
+        new InventorySync(_store, _store, _store, _store, _store, _store, _time),
         new InventoryScanner(reader),
         new InventoryRuns(_store, _store, _time),
         new InventoryRetention(_store, _store, _time),
