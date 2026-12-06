@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- Database integration tests. For now local only, against the developer's SQL Server (docs/17);
-       CI will run them on Testcontainers once the agent has Docker set up (docs/18). MigrationTests needs no
-       database and runs in CI. -->
+       CI will run them on Testcontainers once the agent has Docker set up (docs/18). MigrationTests and
+       ReadSelectorGuardTests need no database and run in CI. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
