@@ -87,6 +87,8 @@ public sealed class RemovalApprovalPersistenceTests
         Assert.AreEqual(
             $"{AuditEntry.InventoryRemovalApproved}|{adminId}|GroupScan|rg-a|10|6;{AuditEntry.InventoryRemovalApprovalUsed}|{adminId}|GroupScan|rg-a|10|6",
             string.Join(';', ledger.Select(a => $"{a.Action}|{a.ActorUserId}|{a.RemovalGuard}|{a.ResourceGroup}|{a.Total}|{a.Removing}")));
+        Assert.IsTrue(ledger.All(a => a.RemovalHash is { Length: InventoryRemovalRefusal.RemovalHashLength }), "Both rows record which rows the approval covered.");
+        CollectionAssert.AreEqual(ledger[0].RemovalHash, ledger[1].RemovalHash);
     }
 
     [TestMethod]
@@ -107,7 +109,9 @@ public sealed class RemovalApprovalPersistenceTests
 
         Assert.AreEqual("rg-b:10", string.Join(';', removals.Select(r => $"{r.ResourceGroup}:{r.ItemsRemoved}")));
         Assert.AreEqual(1, await RowsAsync());
-        Assert.HasCount(2, await LedgerAsync());
+        var ledger = await LedgerAsync();
+        Assert.HasCount(2, ledger);
+        Assert.IsTrue(ledger.All(a => a.RemovedGroups == $"{Subscription:D}/rg-b:10"), "Both rows name the groups the approval covered.");
     }
 
     [TestMethod]
@@ -130,10 +134,10 @@ public sealed class RemovalApprovalPersistenceTests
     [TestMethod]
     public async Task TheUnconfiguredGroupsHaveOneRefusalRowAtMost()
     {
-        await AddRefusalAsync(InventoryRemovalRefusal.ForUnconfiguredGroups(Guid.NewGuid(), 11, 10, inventoryRunId: null, RefusedAt));
+        await AddRefusalAsync(InventoryRemovalRefusal.ForUnconfiguredGroups(Guid.NewGuid(), InventoryRemovalRefusalReason.Implausible, 11, 10, null, null, inventoryRunId: null, RefusedAt));
 
         var error = await Assert.ThrowsExactlyAsync<DomainException>(
-            () => AddRefusalAsync(InventoryRemovalRefusal.ForUnconfiguredGroups(Guid.NewGuid(), 12, 10, inventoryRunId: null, RefusedAt)));
+            () => AddRefusalAsync(InventoryRemovalRefusal.ForUnconfiguredGroups(Guid.NewGuid(), InventoryRemovalRefusalReason.Implausible, 12, 10, null, null, inventoryRunId: null, RefusedAt)));
 
         Assert.AreEqual(PersistenceErrorCodes.DuplicateKey, error.Code, "Both target columns are NULL; the unique index must still match them.");
     }
@@ -152,6 +156,48 @@ public sealed class RemovalApprovalPersistenceTests
 
         Assert.AreEqual(InventoryRemovalRefusal.VersionConflictCode, error.Code);
         Assert.IsEmpty(await LedgerAsync());
+    }
+
+    [TestMethod]
+    public async Task TwoUsesOfOneApprovalCollideOnItsVersion()
+    {
+        var ct = TestContext.CancellationToken;
+        var adminId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), ct));
+        await RunScanAsync(GroupA, 10);
+        await Assert.ThrowsExactlyAsync<DomainException>(() => RunScanAsync(GroupA, 4));
+        var refusalId = (await ListAsync()).Refusals.Single().InventoryRemovalRefusalId;
+        await ApproveAsync(adminId, (await ListAsync()).Refusals.Single());
+        var services = _services!;
+        await using var first = services.CreateAsyncScope();
+        await using var second = services.CreateAsyncScope();
+        var firstCopy = (await first.ServiceProvider.GetRequiredService<IInventoryRemovalRefusalRepository>().GetForUpdateAsync(refusalId, ct))!;
+        var secondCopy = (await second.ServiceProvider.GetRequiredService<IInventoryRemovalRefusalRepository>().GetForUpdateAsync(refusalId, ct))!;
+        var runId = firstCopy.LatestRunIdAtApproval!.Value;
+        firstCopy.Use(firstCopy.RemovalHash!, runId, anotherRunSinceApproval: false, firstCopy.ApprovedAtUtc!.Value);
+        secondCopy.Use(secondCopy.RemovalHash!, runId, anotherRunSinceApproval: false, secondCopy.ApprovedAtUtc!.Value);
+        await first.ServiceProvider.GetRequiredService<IUnitOfWork>().SaveAsync(ct);
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => second.ServiceProvider.GetRequiredService<IUnitOfWork>().SaveAsync(ct));
+
+        Assert.AreEqual(PersistenceErrorCodes.ConcurrencyConflict, error.Code);
+    }
+
+    [TestMethod]
+    public async Task ADeleteThatFailsAfterTheUseIsAuditedLeavesNoLedgerRowAndTheApprovalStanding()
+    {
+        var ct = TestContext.CancellationToken;
+        var adminId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), ct));
+        await RunScanAsync(GroupA, 10);
+        await Assert.ThrowsExactlyAsync<DomainException>(() => RunScanAsync(GroupA, 4));
+        await ApproveAsync(adminId, (await ListAsync()).Refusals.Single());
+        // Test database only: stands in for any failure of the delete statement after the ledger row was saved.
+        await SqlAsync("CREATE TRIGGER [TR_Test_FailDelete] ON [InventoryItems] INSTEAD OF DELETE AS THROW 50001, N'The delete failed.', 1;");
+
+        await Assert.ThrowsAsync<Exception>(() => RunScanAsync(GroupA, 4));
+
+        Assert.AreEqual(AuditEntry.InventoryRemovalApproved, Assert.ContainsSingle(await LedgerAsync()).Action);
+        Assert.AreEqual(InventoryRemovalRefusalStatus.Approved, (await ListAsync()).Refusals.Single().Status);
+        Assert.AreEqual(10, await RowsAsync());
     }
 
     private async Task<int> RunScanAsync(ResourceGroupScope scope, int count) => await ScanAsync(scope, count, await StartRunAsync());

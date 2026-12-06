@@ -33,7 +33,7 @@ public sealed class RemovalRefusalViewModelTests
 
         Assert.IsFalse(model.CanApprove);
         Assert.AreEqual(
-            "An Admin approved this removal at Dec 6, 09:00 UTC. The next run deletes these 6 resources if it finds the same counts; the approval ends with that run or at Dec 7, 09:00 UTC.",
+            "An Admin approved this removal at Dec 6, 09:00 UTC. The next run deletes exactly these 6 resources if they are still the ones to go; the approval ends with that run or at Dec 7, 09:00 UTC.",
             model.ApprovalText);
     }
 
@@ -51,29 +51,60 @@ public sealed class RemovalRefusalViewModelTests
     [TestMethod]
     public void TheUnconfiguredGroupsRefusalSaysWhatWasRefused()
     {
-        var refusal = new InventoryRemovalRefusalDto(3, 0, InventoryRemovalGuard.UnconfiguredGroups, null, null, 11, 10, InventoryRemovalRefusalStatus.Refused, RefusedAt, null, null);
+        var refusal = new InventoryRemovalRefusalDto(3, 0, InventoryRemovalGuard.UnconfiguredGroups, InventoryRemovalRefusalReason.Implausible, null, null, 11, 10, $"{Subscription}/rg-b:10", true, InventoryRemovalRefusalStatus.Refused, RefusedAt, null, null);
 
         var model = refusal.ToViewModel(canApprove: false, RefusedAt);
 
         Assert.AreEqual(
-            "Removing the resource groups no longer configured in Inventory:ResourceGroups was refused at Dec 6, 08:00 UTC: it would delete 10 of 11 resources, which looks like a configuration mistake. Nothing was deleted.",
+            "Removing the resource groups no longer configured in Inventory:ResourceGroups (rg-b) was refused at Dec 6, 08:00 UTC: it would delete 10 of 11 resources, which looks like a configuration mistake. Nothing was deleted.",
             model.Text);
     }
 
     [TestMethod]
-    public void AFailedLineFindsItsRefusalOnlyWhenTheScanWasRefusedForItsRemovals()
+    [DataRow(InventoryRemovalRefusalReason.NoGroupConfigured, "no resource group is configured in Inventory:ResourceGroups.")]
+    [DataRow(InventoryRemovalRefusalReason.TooManyGroups, "there are too many resource groups to judge it.")]
+    public void AnUnconfiguredRefusalThatCantBeApprovedSaysWhyAndOffersNoButton(InventoryRemovalRefusalReason reason, string why)
     {
-        var models = new[] { Refusal(InventoryRemovalRefusalStatus.Refused).ToViewModel(canApprove: true, RefusedAt) };
-        var refusedScan = Scan("RG-A", InventoryScan.RemovalImplausibleCode);
+        var refusal = new InventoryRemovalRefusalDto(3, 0, InventoryRemovalGuard.UnconfiguredGroups, reason, null, null, 5, 0, null, false, InventoryRemovalRefusalStatus.Refused, RefusedAt, null, null);
 
-        Assert.AreEqual(1, InventoryRemovalRefusalMapper.ForScan(models, refusedScan)?.InventoryRemovalRefusalId, "Group names ignore case.");
-        Assert.IsNull(InventoryRemovalRefusalMapper.ForScan(models, Scan("rg-a", InventoryScan.ScanErrorCode)), "A scan that failed for another reason has no removal to approve.");
-        Assert.IsNull(InventoryRemovalRefusalMapper.ForScan(models, Scan("rg-b", InventoryScan.RemovalImplausibleCode)));
+        var model = refusal.ToViewModel(canApprove: true, RefusedAt);
+
+        Assert.AreEqual($"Removing the resource groups no longer configured was refused at Dec 6, 08:00 UTC: {why} Nothing was deleted.", model.Text);
+        Assert.IsFalse(model.CanApprove);
     }
 
-    private static InventoryRemovalRefusalDto Refusal(InventoryRemovalRefusalStatus status, DateTimeOffset? approvedAt = null) =>
-        new(1, 0, InventoryRemovalGuard.GroupScan, Subscription, "rg-a", 10, 6, status, RefusedAt, approvedAt, approvedAt + InventoryRemovalRefusal.ApprovalLifetime);
+    [TestMethod]
+    public void ARemovalTooLargeToHashOffersNoButtonEvenToAnAdmin()
+    {
+        var model = (Refusal(InventoryRemovalRefusalStatus.Refused) with { IsApprovable = false }).ToViewModel(canApprove: true, RefusedAt);
 
-    private static InventoryScanDto Scan(string group, string failureCode) =>
-        new(Subscription, group, InventoryScanStatus.Failed, RefusedAt, RefusedAt, 4, 0, failureCode, InventoryScanKind.Scan);
+        Assert.IsFalse(model.CanApprove);
+    }
+
+    [TestMethod]
+    public void TheUnconfiguredGroupsAreNamedUpToFive()
+    {
+        var groups = string.Join('\n', Enumerable.Range(1, 7).Select(n => $"{Subscription:D}/rg-{n}:1"));
+        var refusal = new InventoryRemovalRefusalDto(3, 0, InventoryRemovalGuard.UnconfiguredGroups, InventoryRemovalRefusalReason.Implausible, null, null, 8, 7, groups, true, InventoryRemovalRefusalStatus.Refused, RefusedAt, null, null);
+
+        var model = refusal.ToViewModel(canApprove: false, RefusedAt);
+
+        Assert.Contains("(rg-1, rg-2, rg-3, rg-4, rg-5 and 2 more)", model.Text);
+    }
+
+    [TestMethod]
+    [DataRow(InventoryRemovalRefusal.VersionConflictCode)]
+    [DataRow(InventoryRemovalRefusal.NotRefusedCode)]
+    [DataRow(InventoryRemovalRefusal.NotApprovableCode)]
+    public void AnApprovalRefusedBecauseTheRefusalChangedHasItsOwnMessage(string code) =>
+        Assert.AreEqual(
+            "This refused removal changed after the page loaded it, so it wasn't approved. Check it again; the page now shows its latest state.",
+            InventoryRemovalRefusalMapper.DescribeApprovalConflict(code));
+
+    [TestMethod]
+    public void OtherCodesAreLeftToTheTranslator() =>
+        Assert.IsNull(InventoryRemovalRefusalMapper.DescribeApprovalConflict("auth.forbidden"));
+
+    private static InventoryRemovalRefusalDto Refusal(InventoryRemovalRefusalStatus status, DateTimeOffset? approvedAt = null) =>
+        new(1, 0, InventoryRemovalGuard.GroupScan, InventoryRemovalRefusalReason.Implausible, Subscription, "rg-a", 10, 6, null, true, status, RefusedAt, approvedAt, approvedAt + InventoryRemovalRefusal.ApprovalLifetime);
 }

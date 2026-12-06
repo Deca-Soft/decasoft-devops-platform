@@ -13,4 +13,7 @@ internal static partial class InventoryLog
 
     [LoggerMessage(EventId = 3, EventName = "InventoryScanRequestFailed", Level = LogLevel.Warning, Message = "Inventory scan request failed with {ErrorType}.")]
     public static partial void ScanRequestFailed(ILogger logger, string errorType);
+
+    [LoggerMessage(EventId = 4, EventName = "InventoryRemovalApprovalFailed", Level = LogLevel.Warning, Message = "Inventory removal approval failed with {ErrorType}.")]
+    public static partial void ApprovalFailed(ILogger logger, string errorType);
 }

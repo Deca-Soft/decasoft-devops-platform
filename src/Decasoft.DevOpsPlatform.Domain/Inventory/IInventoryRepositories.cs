@@ -38,6 +38,9 @@ public interface IInventoryItemRepository
 
     Task<bool> AnySeenByScanOrLaterAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken);
 
+    /// <summary>The resource ID hashes of the rows <see cref="DeleteNotSeenAsync"/> would delete, in hash order; at most <paramref name="maxCount"/>.</summary>
+    Task<IReadOnlyList<byte[]>> ListNotSeenHashesAsync(Guid subscriptionId, string resourceGroup, int scanId, int maxCount, CancellationToken cancellationToken);
+
     /// <summary>Deletes at once, not on save: call it inside <c>IUnitOfWork.ExecuteInTransactionAsync</c>.</summary>
     Task<int> DeleteNotSeenAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken);
 

@@ -60,6 +60,18 @@ internal sealed class InventoryItemRepository(PlatformDbContext db) : IInventory
         db.Set<InventoryItem>()
             .AnyAsync(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup && i.LastScanId >= scanId, cancellationToken);
 
+    public async Task<IReadOnlyList<byte[]>> ListNotSeenHashesAsync(Guid subscriptionId, string resourceGroup, int scanId, int maxCount, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCount);
+        return await db.Set<InventoryItem>()
+            .Where(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup && i.LastScanId < scanId)
+            .OrderBy(i => i.ResourceIdHash)
+            .Take(maxCount)
+            .Select(i => i.ResourceIdHash)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
     public Task<int> DeleteNotSeenAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken) =>
         db.Set<InventoryItem>()
             .Where(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup && i.LastScanId < scanId)

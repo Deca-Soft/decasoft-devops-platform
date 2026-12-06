@@ -17,6 +17,8 @@ internal sealed class InventoryRemovalRefusalConfiguration : IEntityTypeConfigur
         // Stored as text so the table reads without the enum's source (docs/20).
         builder.Property(r => r.Guard).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.Property(r => r.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(r => r.Reason).HasConversion<string>().HasMaxLength(32).IsRequired();
+        builder.Property(r => r.RemovalHash).HasMaxLength(InventoryRemovalRefusal.RemovalHashLength).IsFixedLength();
         builder.Property(r => r.ResourceGroup).HasMaxLength(InventoryItem.ResourceGroupMaxLength);
 
         builder.HasIndex(r => r.CreationKey)

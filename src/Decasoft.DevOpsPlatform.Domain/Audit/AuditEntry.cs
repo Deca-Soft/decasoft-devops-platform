@@ -39,6 +39,10 @@ public sealed class AuditEntry
 
     public int? Removing { get; private set; }
 
+    public byte[]? RemovalHash { get; private set; }
+
+    public string? RemovedGroups { get; private set; }
+
     public int? InventoryRunId { get; private set; }
 
     public static AuditEntry RemovalApproved(Guid creationKey, InventoryRemovalRefusal refusal, DateTimeOffset occurredAtUtc)
@@ -77,6 +81,8 @@ public sealed class AuditEntry
             ResourceGroup = refusal.ResourceGroup,
             Total = refusal.Total,
             Removing = refusal.Removing,
+            RemovalHash = refusal.RemovalHash,
+            RemovedGroups = refusal.RemovedGroups,
             InventoryRunId = inventoryRunId,
         };
     }

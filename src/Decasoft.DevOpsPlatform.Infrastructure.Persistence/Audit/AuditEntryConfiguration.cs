@@ -17,6 +17,7 @@ internal sealed class AuditEntryConfiguration : IEntityTypeConfiguration<AuditEn
         builder.Property(a => a.Action).HasMaxLength(AuditEntry.ActionMaxLength).IsRequired();
         builder.Property(a => a.RemovalGuard).HasConversion<string>().HasMaxLength(32);
         builder.Property(a => a.ResourceGroup).HasMaxLength(InventoryItem.ResourceGroupMaxLength);
+        builder.Property(a => a.RemovalHash).HasMaxLength(InventoryRemovalRefusal.RemovalHashLength).IsFixedLength();
 
         builder.HasIndex(a => a.CreationKey)
             .IsUnique()

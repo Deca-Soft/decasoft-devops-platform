@@ -8,14 +8,18 @@ using Decasoft.DevOpsPlatform.Domain.Inventory;
 namespace Decasoft.DevOpsPlatform.Application.Inventory;
 
 /// <param name="ResourceGroup">Null, as <see cref="SubscriptionId"/>, for the unconfigured groups; otherwise from Azure: untrusted text.</param>
+/// <param name="RemovedGroups">For the unconfigured groups, one "subscription/group:rows" line per group; group names come from Azure.</param>
 public sealed record InventoryRemovalRefusalDto(
     int InventoryRemovalRefusalId,
     int Version,
     InventoryRemovalGuard Guard,
+    InventoryRemovalRefusalReason Reason,
     Guid? SubscriptionId,
     string? ResourceGroup,
     int Total,
     int Removing,
+    string? RemovedGroups,
+    bool IsApprovable,
     InventoryRemovalRefusalStatus Status,
     DateTimeOffset RefusedAtUtc,
     DateTimeOffset? ApprovedAtUtc,
@@ -23,7 +27,8 @@ public sealed record InventoryRemovalRefusalDto(
 
 /// <param name="CanApprove">Whether the current user may approve; the approval is checked again when made.</param>
 /// <param name="MoreThanListed">Only the first <see cref="InventoryScan.LatestPerGroupMaxCount"/> are listed.</param>
-public sealed record InventoryRemovalRefusalsDto(IReadOnlyList<InventoryRemovalRefusalDto> Refusals, bool CanApprove, bool MoreThanListed);
+/// <param name="AsOfUtc">When the list was read, to judge an approval's expiry by the server's clock.</param>
+public sealed record InventoryRemovalRefusalsDto(IReadOnlyList<InventoryRemovalRefusalDto> Refusals, bool CanApprove, bool MoreThanListed, DateTimeOffset AsOfUtc);
 
 public sealed class InventoryRemovalApprovals(
     IInventoryRemovalRefusalRepository refusals,
@@ -41,7 +46,8 @@ public sealed class InventoryRemovalApprovals(
         return new InventoryRemovalRefusalsDto(
             [.. open.Take(InventoryScan.LatestPerGroupMaxCount)],
             authorizer.IsAllowed(AppAction.ApproveInventoryRemoval),
-            MoreThanListed: open.Count > InventoryScan.LatestPerGroupMaxCount);
+            MoreThanListed: open.Count > InventoryScan.LatestPerGroupMaxCount,
+            time.GetUtcNow());
     }
 
     /// <param name="approvalKey">Created by the page once per click, so a retried approval is recognised as the same one.</param>
@@ -70,9 +76,11 @@ public sealed class InventoryRemovalApprovals(
     }
 }
 
-// Property access and constructors only: the repository translates it to SQL.
+// No method calls: the repository translates it to SQL.
 internal static class InventoryRemovalProjections
 {
     public static readonly Expression<Func<InventoryRemovalRefusal, InventoryRemovalRefusalDto>> Refusal = r =>
-        new InventoryRemovalRefusalDto(r.Id, r.Version, r.Guard, r.SubscriptionId, r.ResourceGroup, r.Total, r.Removing, r.Status, r.RefusedAtUtc, r.ApprovedAtUtc, r.ApprovalExpiresAtUtc);
+        new InventoryRemovalRefusalDto(
+            r.Id, r.Version, r.Guard, r.Reason, r.SubscriptionId, r.ResourceGroup, r.Total, r.Removing, r.RemovedGroups,
+            r.Reason == InventoryRemovalRefusalReason.Implausible && r.RemovalHash != null, r.Status, r.RefusedAtUtc, r.ApprovedAtUtc, r.ApprovalExpiresAtUtc);
 }

@@ -12,7 +12,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 {
     [DbContext(typeof(PlatformDbContext))]
-    [Migration("20261206151628_RemovalApprovalsAndAuditLedger")]
+    [Migration("20261206154405_RemovalApprovalsAndAuditLedger")]
     partial class RemovalApprovalsAndAuditLedger
     {
         /// <inheritdoc />
@@ -56,6 +56,14 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.Property<string>("RemovalGuard")
                         .HasMaxLength(32)
                         .HasColumnType("nvarchar(32)");
+
+                    b.Property<byte[]>("RemovalHash")
+                        .HasMaxLength(32)
+                        .HasColumnType("binary(32)")
+                        .IsFixedLength();
+
+                    b.Property<string>("RemovedGroups")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<int?>("Removing")
                         .HasColumnType("int");
@@ -263,11 +271,24 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.Property<int?>("LatestRunIdAtApproval")
                         .HasColumnType("int");
 
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
                     b.Property<DateTimeOffset>("RefusedAtUtc")
                         .HasColumnType("datetimeoffset");
 
                     b.Property<int?>("RefusedInRunId")
                         .HasColumnType("int");
+
+                    b.Property<byte[]>("RemovalHash")
+                        .HasMaxLength(32)
+                        .HasColumnType("binary(32)")
+                        .IsFixedLength();
+
+                    b.Property<string>("RemovedGroups")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<int>("Removing")
                         .HasColumnType("int");

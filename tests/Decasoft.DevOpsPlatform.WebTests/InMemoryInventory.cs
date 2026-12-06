@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
@@ -7,12 +8,14 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Decasoft.DevOpsPlatform.WebTests;
 
-// The page's reads only; the web tests never scan, so the writes are refused.
+// The page's reads, and an Admin's approval of a refused removal; the web tests never scan, so the job's writes are refused.
 internal sealed class InMemoryInventory : IInventoryItemRepository, IInventoryScanRepository, IInventoryRunRepository, IInventoryRemovalRefusalRepository, IAuditEntryRepository
 {
     private readonly List<InventoryItem> _items = [];
     private readonly List<InventoryScan> _scans = [];
     private readonly List<InventoryRun> _runs = [];
+    private readonly List<InventoryRemovalRefusal> _refusals = [];
+    private readonly List<AuditEntry> _audit = [];
 
     public int Reads { get; private set; }
 
@@ -124,14 +127,34 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
         return Task.FromResult(_runs.Where(r => r.FinishedAtUtc is not null).AsQueryable().Select(selector).LastOrDefault());
     }
 
-    public Task<int> GetLatestIdAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+    public Task<int> GetLatestIdAsync(CancellationToken cancellationToken)
+    {
+        Reads++;
+        return Task.FromResult(_runs.Count);
+    }
 
     public Task<bool> AnyBetweenAsync(int afterInventoryRunId, int beforeInventoryRunId, CancellationToken cancellationToken) => throw new NotSupportedException();
 
+    /// <summary>Gets the next id, as the IDENTITY column would.</summary>
+    public InMemoryInventory WithRefusal(InventoryRemovalRefusal refusal)
+    {
+        typeof(InventoryRemovalRefusal).GetProperty(nameof(InventoryRemovalRefusal.Id))!.SetValue(refusal, _refusals.Count + 1);
+        _refusals.Add(refusal);
+        return this;
+    }
+
+    public IReadOnlyList<InventoryRemovalRefusal> Refusals => _refusals;
+
+    /// <summary>An Admin's approval is the one write a page makes here.</summary>
+    public IReadOnlyList<AuditEntry> Audit => _audit;
+
     public void Add(InventoryRemovalRefusal refusal) => throw new NotSupportedException();
 
-    Task<InventoryRemovalRefusal?> IInventoryRemovalRefusalRepository.GetForUpdateAsync(int inventoryRemovalRefusalId, CancellationToken cancellationToken) =>
-        throw new NotSupportedException();
+    Task<InventoryRemovalRefusal?> IInventoryRemovalRefusalRepository.GetForUpdateAsync(int inventoryRemovalRefusalId, CancellationToken cancellationToken)
+    {
+        Reads++;
+        return Task.FromResult(_refusals.FirstOrDefault(r => r.Id == inventoryRemovalRefusalId));
+    }
 
     public Task<InventoryRemovalRefusal?> GetForUpdateByTargetAsync(InventoryRemovalGuard guard, Guid? subscriptionId, string? resourceGroup, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
@@ -139,13 +162,32 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
     public Task<IReadOnlyList<TResult>> ListOpenAsync<TResult>(Expression<Func<InventoryRemovalRefusal, TResult>> selector, CancellationToken cancellationToken)
     {
         Reads++;
-        return Task.FromResult<IReadOnlyList<TResult>>([]);
+        return Task.FromResult<IReadOnlyList<TResult>>([.. _refusals
+            .Where(r => r.Status is InventoryRemovalRefusalStatus.Refused or InventoryRemovalRefusalStatus.Approved)
+            .AsQueryable().Select(selector)]);
     }
 
     public void Add(AuditEntry entry)
     {
         Reads++;
-        throw new NotSupportedException();
+        _audit.Add(entry);
+    }
+
+    /// <summary>
+    /// For the approval's transaction: runs the operation with no database, as the sign-in's save already does with nothing
+    /// tracked. Changes made to these lists are kept, as a commit would.
+    /// </summary>
+    public static void ReplaceUnitOfWork(IServiceCollection services)
+    {
+        services.RemoveAll<IUnitOfWork>();
+        services.AddSingleton<IUnitOfWork>(new ImmediateUnitOfWork());
+    }
+
+    private sealed class ImmediateUnitOfWork : IUnitOfWork
+    {
+        public Task SaveAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task ExecuteInTransactionAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken) => operation(cancellationToken);
     }
 
     public void Add(InventoryRun run) => throw new NotSupportedException();
@@ -184,6 +226,9 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
         throw new NotSupportedException();
 
     public Task<bool> AnySeenByScanOrLaterAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<IReadOnlyList<byte[]>> ListNotSeenHashesAsync(Guid subscriptionId, string resourceGroup, int scanId, int maxCount, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
     public Task<int> DeleteNotSeenAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken) =>

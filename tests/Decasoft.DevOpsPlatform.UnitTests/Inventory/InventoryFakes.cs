@@ -107,10 +107,16 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
     /// <summary>Plays DBCC CHECKIDENT RESEED on a table that keeps its rows: the next scan gets <paramref name="nextScanId"/>.</summary>
     public void ReseedScans(int nextScanId) => _nextScanId = nextScanId;
 
-    /// <summary>Plays the transaction: if the operation or the save throws, the rows deleted inside it come back.</summary>
+    /// <summary>
+    /// Plays the transaction: if the operation or the save throws, the rows deleted inside it come back, and so do the
+    /// refusals and ledger rows as they were before it, even those an inner save already wrote.
+    /// </summary>
     public async Task ExecuteInTransactionAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken)
     {
         var before = Items.ToList();
+        var refusalsBefore = Refusals.Select(r => (Live: r, Saved: Snapshot(r))).ToList();
+        var auditBefore = Audit.ToList();
+        var (nextRefusalId, nextAuditId) = (_nextRefusalId, _nextAuditId);
         try
         {
             await operation(cancellationToken);
@@ -121,8 +127,30 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
             Items.Clear();
             Items.AddRange(before);
             _pendingItems.Clear();
+            Refusals.Clear();
+            foreach (var (live, saved) in refusalsBefore)
+            {
+                CopyFields(saved, live);
+                Refusals.Add(live);
+            }
+
+            Audit.Clear();
+            Audit.AddRange(auditBefore);
+            _pendingRefusals.Clear();
+            _pendingAudit.Clear();
+            (_nextRefusalId, _nextAuditId) = (nextRefusalId, nextAuditId);
             throw;
         }
+    }
+
+    /// <summary>Runs just before the rows a completed scan didn't see are deleted, with that scan's id.</summary>
+    public Action<int>? BeforeDeleteNotSeen { get; set; }
+
+    private static object Snapshot(object entity)
+    {
+        var copy = RuntimeHelpers.GetUninitializedObject(entity.GetType());
+        CopyFields(entity, copy);
+        return copy;
     }
 
     private IEnumerable<InventoryItem> Filter(InventoryItemFilter filter) => Items.Where(i =>
@@ -135,9 +163,17 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
 
     public void Add(InventoryItem item) => _pendingItems.Add(item);
 
+    public Task<IReadOnlyList<byte[]>> ListNotSeenHashesAsync(Guid subscriptionId, string resourceGroup, int scanId, int maxCount, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<byte[]>>([.. Items
+            .Where(i => i.SubscriptionId == subscriptionId && string.Equals(i.ResourceGroup, resourceGroup, StringComparison.OrdinalIgnoreCase) && i.LastScanId < scanId)
+            .Select(i => i.ResourceIdHash)
+            .Order(Comparer<byte[]>.Create((a, b) => a.AsSpan().SequenceCompareTo(b)))
+            .Take(maxCount)]);
+
     public Task<int> DeleteNotSeenAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken)
     {
         DeletedForScans.Add(scanId);
+        BeforeDeleteNotSeen?.Invoke(scanId);
         var removed = Items.RemoveAll(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup && i.LastScanId < scanId);
         return Task.FromResult(removed);
     }
