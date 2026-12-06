@@ -3,7 +3,7 @@
 Playwright for .NET drives headless Chromium through the platform's real sign-in and pages. The commands are in
 `CLAUDE.md` ("Build and test"). The tests are local only: every class carries `[TestCategory("LocalOnly")]` and
 `[CICondition(ConditionMode.Exclude)]`, and each test is inconclusive unless `DEVOPSAPP_E2E_TESTS=1`.
-Run the CI test command with `DEVOPSAPP_E2E_TESTS` unset: set, a run that matches no test here exits 8 (outside CI).
+Run the CI test command with `DEVOPSAPP_E2E_TESTS` unset: set, a run that matches no test here exits 8.
 
 ## What runs
 
