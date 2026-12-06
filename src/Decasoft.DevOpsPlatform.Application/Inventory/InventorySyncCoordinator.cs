@@ -14,8 +14,7 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
 
     /// <summary>
     /// Removal comes after the scans so a group that replaced another already has its rows when the guard counts what stays.
-    /// Retention comes last and runs even when the run couldn't be marked finished: it keeps every record of runs after the
-    /// latest finished one.
+    /// Retention runs last, even if the run wasn't marked finished: it keeps all records of runs after the latest finished.
     /// </summary>
     public async Task<IReadOnlyList<InventoryScanOutcome>> RunAsync(IReadOnlyList<ResourceGroupScope> scopes, TimeSpan scanRetention, CancellationToken cancellationToken)
     {
