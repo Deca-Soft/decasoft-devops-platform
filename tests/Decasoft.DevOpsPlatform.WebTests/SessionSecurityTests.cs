@@ -20,6 +20,21 @@ public sealed class SessionSecurityTests
     public TestContext TestContext { get; set; } = null!;
 
     [TestMethod]
+    public async Task ATokenWhoseNonceMatchesNoNonceCookieSignsNobodyInAndAddsNoUser()
+    {
+        using var entra = new LocalEntra { Roles = ["Admin"] };
+        await using var factory = new WebHostFactory(localEntra: entra);
+        using var client = factory.CreateHttpsClient();
+
+        using var callback = await EntraSignIn.PostCallbackAsync(client, TestContext.CancellationToken, tokenNonce: "nonce-of-no-sign-in");
+        using var session = await client.GetAsync(new Uri(ClaimsEchoStartupFilter.Path, UriKind.Relative), TestContext.CancellationToken);
+
+        Assert.AreNotEqual("/inventory", callback.Headers.Location?.OriginalString);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, session.StatusCode, "No session cookie was issued.");
+        Assert.AreEqual(0, ((InMemoryUserRepository)factory.Services.GetRequiredService<IUserRepository>()).Count);
+    }
+
+    [TestMethod]
     [DataRow("platform_user_id")]
     [DataRow("platform_session_expires")]
     [DataRow("Platform_User_Id")]

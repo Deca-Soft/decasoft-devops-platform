@@ -1,3 +1,5 @@
+using System.Buffers.Text;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Decasoft.DevOpsPlatform.Domain.Users;
 using Decasoft.DevOpsPlatform.TestAuth;
@@ -148,11 +150,14 @@ internal sealed class WebHostFactory(
             // The Entra issuer validator reads the issuer from live metadata; the local issuer is pinned instead.
             options.TokenValidationParameters.IssuerValidator = null;
             options.TokenValidationParameters.ValidIssuer = LocalEntra.Issuer;
-            // Stands in for MSAL's code redemption at Entra's token endpoint; everything after it is the real handler.
-            // The sign-in posts its nonce as the code, so simultaneous sign-ins each get their own token.
+            // Stands in for MSAL's code redemption at Entra's token endpoint, handing over both tokens as Microsoft.Identity.Web
+            // does; everything after it is the real handler. The sign-in posts its nonce as the code, so simultaneous sign-ins
+            // each get their own token.
             options.Events.OnAuthorizationCodeReceived = context =>
             {
-                context.HandleCodeRedemption(new OpenIdConnectMessage { IdToken = localEntra.CreateIdToken(context.ProtocolMessage.Code) });
+                context.HandleCodeRedemption(
+                    Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32)),
+                    localEntra.CreateIdToken(context.ProtocolMessage.Code));
                 return Task.CompletedTask;
             };
         }

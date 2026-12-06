@@ -102,6 +102,8 @@ builder.Services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.Authentic
 builder.Services.AddOptions<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme)
     .PostConfigure<IOptions<SignInSessionOptions>, TimeProvider>((options, session, time) =>
         PlatformSignIn.AddPlatformSessionOnTokenValidated(options, session.Value, time));
+// After the session's, so the nonce is checked before Microsoft.Identity.Web's handler or any user is registered.
+builder.Services.PostConfigure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, PlatformSignIn.CheckNonceOnTokenValidated);
 // Microsoft.Identity.Web adds offline_access to get a refresh token; nothing here uses one, so sign-in does not ask for it.
 builder.Services.PostConfigure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, options =>
     options.Scope.Remove("offline_access"));

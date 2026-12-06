@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.StaticAssets;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 
 namespace Decasoft.DevOpsPlatform.Hosts.Web;
 
@@ -27,6 +28,14 @@ internal static class PlatformSignIn
                 await AddPlatformSessionAsync(context, session, time).ConfigureAwait(false);
             }
         };
+    }
+
+    /// <summary>Wraps the token-validated handlers so the nonce check runs before any of them.</summary>
+    public static void CheckNonceOnTokenValidated(OpenIdConnectOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        options.Events.OnTokenValidated = new RedeemedTokenNonceCheck(options.Events.OnTokenValidated).RunAsync;
     }
 
     /// <summary>
@@ -115,5 +124,29 @@ internal static class PlatformSignIn
         properties.IssuedUtc = now;
         properties.ExpiresUtc = expires;
         properties.AllowRefresh = false;
+    }
+
+    // Once Microsoft.Identity.Web redeems the code (HandleCodeRedemption), the handler skips ValidateTokenResponse, its only
+    // nonce check on the code flow, so the host runs it with what the handler would pass. A failure throws, as there.
+    internal sealed class RedeemedTokenNonceCheck(Func<TokenValidatedContext, Task> next)
+    {
+        public Task RunAsync(TokenValidatedContext context)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+
+            // Null only for an id_token in the authorization response, whose nonce the handler checks itself.
+            if (context.TokenEndpointResponse is { } tokenResponse)
+            {
+                context.Options.ProtocolValidator.ValidateTokenResponse(new OpenIdConnectProtocolValidationContext
+                {
+                    ClientId = context.Options.ClientId,
+                    ProtocolMessage = tokenResponse,
+                    ValidatedIdToken = context.SecurityToken,
+                    Nonce = context.Nonce,
+                });
+            }
+
+            return next(context);
+        }
     }
 }

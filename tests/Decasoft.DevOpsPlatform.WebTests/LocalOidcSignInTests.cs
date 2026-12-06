@@ -99,6 +99,63 @@ public sealed partial class LocalOidcSignInTests
     }
 
     [TestMethod]
+    [DataRow("nonce-of-no-sign-in")]
+    [DataRow(null)]
+    public async Task AnIdTokenWhoseNonceMatchesNoNonceCookieSignsNobodyIn(string? providerNonce)
+    {
+        await using var provider = new LocalOidcFactory();
+        await using var factory = new WebHostFactory("Development", signInAuthority: provider);
+        using var client = factory.CreateHttpsClient();
+
+        using var callback = await PostSignInCallbackAsync(client, provider, "admin", new Dictionary<string, string?> { ["nonce"] = providerNonce });
+
+        await AssertNobodySignedInAsync(client, provider, callback);
+    }
+
+    [TestMethod]
+    public async Task AnIdTokenCarryingTheNonceOfAnotherBrowsersSignInSignsNobodyIn()
+    {
+        await using var provider = new LocalOidcFactory();
+        await using var factory = new WebHostFactory("Development", signInAuthority: provider);
+        using var client = factory.CreateHttpsClient();
+        using var otherBrowser = factory.CreateHttpsClient();
+        using var otherChallenge = await otherBrowser.GetAsync(new Uri("/inventory", UriKind.Relative), TestContext.CancellationToken);
+        var otherNonce = QueryHelpers.ParseQuery(otherChallenge.Headers.Location!.Query)["nonce"].ToString();
+        Assert.IsFalse(string.IsNullOrEmpty(otherNonce), "The other browser's challenge carried no nonce.");
+
+        using var callback = await PostSignInCallbackAsync(client, provider, "admin", new Dictionary<string, string?> { ["nonce"] = otherNonce });
+
+        await AssertNobodySignedInAsync(client, provider, callback);
+    }
+
+    [TestMethod]
+    public async Task TheNonceTheHostSentSignsInThroughTheLocalProvider()
+    {
+        await using var provider = new LocalOidcFactory();
+        await using var factory = new WebHostFactory("Development", signInAuthority: provider);
+        using var client = factory.CreateHttpsClient();
+
+        await SignInAsync(client, provider, "admin");
+        using var inventory = await client.GetAsync(new Uri("/inventory", UriKind.Relative), TestContext.CancellationToken);
+
+        Assert.AreEqual(HttpStatusCode.OK, inventory.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task TheSignInChallengeSendsAnS256CodeChallenge()
+    {
+        await using var provider = new LocalOidcFactory();
+        await using var factory = new WebHostFactory("Development", signInAuthority: provider);
+        using var client = factory.CreateHttpsClient();
+
+        using var challenge = await client.GetAsync(new Uri("/inventory", UriKind.Relative), TestContext.CancellationToken);
+        var query = QueryHelpers.ParseQuery(challenge.Headers.Location!.Query);
+
+        Assert.AreEqual("S256", query["code_challenge_method"].ToString());
+        Assert.AreEqual(43, query["code_challenge"].ToString().Length, "A base64url SHA-256 hash is 43 characters.");
+    }
+
+    [TestMethod]
     public async Task TheLocalProviderRedeemsACodeOnlyOnce()
     {
         await using var provider = new LocalOidcFactory();
@@ -229,7 +286,20 @@ public sealed partial class LocalOidcSignInTests
         Assert.IsEmpty(provider.RefusedCalls, "The sign-in called a host other than the local provider: " + string.Join(", ", provider.RefusedCalls));
     }
 
-    private async Task<HttpResponseMessage> PostSignInCallbackAsync(HttpClient client, LocalOidcFactory provider, string user)
+    private async Task AssertNobodySignedInAsync(HttpClient client, LocalOidcFactory provider, HttpResponseMessage callback)
+    {
+        using var session = await client.GetAsync(new Uri(ClaimsEchoStartupFilter.Path, UriKind.Relative), TestContext.CancellationToken);
+        using var inventory = await client.GetAsync(new Uri("/inventory", UriKind.Relative), TestContext.CancellationToken);
+
+        Assert.Contains(HttpMethod.Post, provider.TokenRequests, "The code was never redeemed, so the refusal says nothing about the redeemed token.");
+        Assert.AreNotEqual("/inventory", callback.Headers.Location?.OriginalString);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, session.StatusCode, "No session cookie was issued.");
+        Assert.AreEqual(HttpStatusCode.Redirect, inventory.StatusCode);
+        Assert.StartsWith(provider.TenantRoot + "/oauth2/v2.0/authorize?", inventory.Headers.Location!.AbsoluteUri);
+    }
+
+    private async Task<HttpResponseMessage> PostSignInCallbackAsync(
+        HttpClient client, LocalOidcFactory provider, string user, IReadOnlyDictionary<string, string?>? authorizationChanges = null)
     {
         var cancellationToken = TestContext.CancellationToken;
         using var providerClient = provider.CreateProviderClient();
@@ -241,6 +311,18 @@ public sealed partial class LocalOidcSignInTests
         var picker = await providerClient.GetStringAsync(challenge.Headers.Location, cancellationToken);
         var (pickerAction, pickerFields) = ReadForm(picker);
         pickerFields["user"] = user;
+        foreach (var (name, value) in authorizationChanges ?? new Dictionary<string, string?>())
+        {
+            if (value is null)
+            {
+                pickerFields.Remove(name);
+            }
+            else
+            {
+                pickerFields[name] = value;
+            }
+        }
+
         using var pickerForm = new FormUrlEncodedContent(pickerFields);
         using var picked = await providerClient.PostAsync(new Uri(pickerAction, UriKind.Relative), pickerForm, cancellationToken);
         var formPost = await picked.Content.ReadAsStringAsync(cancellationToken);

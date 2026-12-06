@@ -53,6 +53,7 @@ internal sealed class OpenIdConnectOptionsValidator(
         ValidateTokenChecksAreNotWidened(failures, options, parameters, authority);
         AddIfOff(failures, options.ProtocolValidator.RequireNonce, "ProtocolValidator.RequireNonce");
         AddIfOff(failures, options.ProtocolValidator.RequireState, "ProtocolValidator.RequireState");
+        ValidateNonceCheckIsInPlace(failures, options);
         AddIfOff(failures, options.RequireHttpsMetadata, "RequireHttpsMetadata");
 
         if (!(options.ResponseType ?? string.Empty).Split(' ').Contains("code", StringComparer.Ordinal))
@@ -89,6 +90,30 @@ internal sealed class OpenIdConnectOptionsValidator(
             || !string.Equals(manager.MetadataAddress, discoveryDocument, StringComparison.OrdinalIgnoreCase))
         {
             failures.Add("OpenIdConnect ConfigurationManager must be the handler's own, reading the authority's discovery document.");
+        }
+    }
+
+    // A subclass can override ValidateNonce or TokenValidated, and an EventsType replaces Events, so each would skip the
+    // host's nonce check on a redeemed code; only the outermost token-validated handler runs it first.
+    private static void ValidateNonceCheckIsInPlace(List<string> failures, OpenIdConnectOptions options)
+    {
+        if (options.ProtocolValidator.GetType() != typeof(OpenIdConnectProtocolValidator))
+        {
+            failures.Add("OpenIdConnect ProtocolValidator must be OpenIdConnectProtocolValidator itself.");
+        }
+
+        if (options.EventsType is not null)
+        {
+            failures.Add("OpenIdConnect EventsType must stay unset.");
+        }
+
+        if (options.Events.GetType() != typeof(OpenIdConnectEvents))
+        {
+            failures.Add("OpenIdConnect Events must be OpenIdConnectEvents itself.");
+        }
+        else if (options.Events.OnTokenValidated.Target is not PlatformSignIn.RedeemedTokenNonceCheck)
+        {
+            failures.Add("OpenIdConnect Events.OnTokenValidated must be the host's nonce check, wrapping every other handler.");
         }
     }
 

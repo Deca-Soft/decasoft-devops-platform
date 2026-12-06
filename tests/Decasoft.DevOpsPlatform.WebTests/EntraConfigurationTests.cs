@@ -274,6 +274,10 @@ public sealed class EntraConfigurationTests
     [DataRow("ResponseType")]
     [DataRow("RequireNonce")]
     [DataRow("RequireState")]
+    [DataRow("ProtocolValidator")]
+    [DataRow("OnTokenValidated")]
+    [DataRow("Events")]
+    [DataRow("EventsType")]
     [DataRow("RequireHttpsMetadata")]
     [DataRow("Configuration")]
     [DataRow("IssuerValidator")]
@@ -348,6 +352,19 @@ public sealed class EntraConfigurationTests
                         break;
                     case "RequireState":
                         options.ProtocolValidator.RequireState = false;
+                        break;
+                    case "ProtocolValidator":
+                        options.ProtocolValidator = new NonceIgnoringValidator();
+                        break;
+                    case "OnTokenValidated":
+                        var nonceChecked = options.Events.OnTokenValidated;
+                        options.Events.OnTokenValidated = context => nonceChecked(context);
+                        break;
+                    case "Events":
+                        options.Events = new TokenValidatedSkippingEvents { OnTokenValidated = options.Events.OnTokenValidated };
+                        break;
+                    case "EventsType":
+                        options.EventsType = typeof(OpenIdConnectEvents);
                         break;
                     case "RequireHttpsMetadata":
                         options.RequireHttpsMetadata = false;
@@ -454,5 +471,17 @@ public sealed class EntraConfigurationTests
             Task.FromResult(new ConfigurationEventHandlerResult<OpenIdConnectConfiguration>(handedOver, DateTimeOffset.UnixEpoch));
 
         public Task AfterUpdateAsync(string metadataAddress, OpenIdConnectConfiguration configuration, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private sealed class NonceIgnoringValidator : OpenIdConnectProtocolValidator
+    {
+        protected override void ValidateNonce(OpenIdConnectProtocolValidationContext validationContext)
+        {
+        }
+    }
+
+    private sealed class TokenValidatedSkippingEvents : OpenIdConnectEvents
+    {
+        public override Task TokenValidated(TokenValidatedContext context) => Task.CompletedTask;
     }
 }
