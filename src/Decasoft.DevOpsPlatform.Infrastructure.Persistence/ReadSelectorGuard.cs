@@ -8,6 +8,9 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence;
 
 // Reads run with NoTracking, so a returned entity would silently lose every later change. Navigations read
 // inside the selector are fine; only what the selector can put into its result is checked.
+// Not covered: an entity read back through a member of a values-only type (a GCHandle encoded in a long field, say), and anything
+// read from static state, a captured variable or a constant whose own declared type does not show the entity (object, List<object>,
+// an unrelated interface, an unsealed holder, a native-integer handle).
 internal static class ReadSelectorGuard
 {
     private static readonly ConditionalWeakTable<IModel, ModelEntities> Models = new();
@@ -121,12 +124,19 @@ internal static class ReadSelectorGuard
 
         public bool ContainsEntity(Type type) => _containsEntity.GetOrAdd(type, t => Search(t, IsEntityOrEntityBase, []));
 
-        // Fail closed: only plain values, and the app's own sealed non-entity types made of them, are known not to hold a reference.
-        // Object, interfaces, unsealed classes, delegates, and framework or third-party types can hold an entity.
+        // Fail closed: only plain values, and the app's own sealed non-entity types made of them, are trusted by type not to hold a
+        // reference (limits in the class comment). Object, interfaces, unsealed classes, delegates, and framework or third-party types can.
         public bool CanHide(Type type) => _canHide.GetOrAdd(type, t => !HoldsOnlyValues(t, []));
 
         private bool HoldsOnlyValues(Type type, HashSet<Type> visited)
         {
+            // nint and nuint are pointer-sized handles by type, and a pointer can address anything; a handle read from static
+            // or captured state is not covered (class comment).
+            if (type == typeof(nint) || type == typeof(nuint) || type.IsPointer || type.IsFunctionPointer)
+            {
+                return false;
+            }
+
             if (type.IsPrimitive || type.IsEnum || PlainValues.Contains(type))
             {
                 return true;
