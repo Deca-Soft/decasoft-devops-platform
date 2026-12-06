@@ -31,8 +31,8 @@ Defaults (organization, project, repository and its id, CI pipeline definition) 
 the three is given; otherwise the repository is looked up by name (the configured name unless `--repo` is given) and
 the pipeline commands need `--pipeline`.
 
-On Windows `az` runs through `%SystemRoot%\System32\cmd.exe` (or a local, absolute `ComSpec` when `SystemRoot` is
-missing) with `NoDefaultCurrentDirectoryInExePath=1`, so an `az.cmd` in the current directory is not picked up through
+On Windows `az` runs through `%SystemRoot%\System32\cmd.exe` (or a local, drive-letter `ComSpec` when `SystemRoot` is
+missing or not a local drive-letter path) with `NoDefaultCurrentDirectoryInExePath=1`, so an `az.cmd` in the current directory is not picked up through
 the implicit current-directory search (an explicit `.` in `PATH` still is).
 
 Output is compact JSON on stdout. Errors are JSON on stderr with the HTTP status and the Azure DevOps message.
@@ -43,7 +43,7 @@ Exit codes:
 | 1 | Failure |
 | 2 | Usage |
 | 3 | `pr complete` refused; nothing was sent |
-| 4 | `pr complete` requested the merge but could not confirm it (`requested`, `status`, `mergeStatus`); check with `pr show` |
+| 4 | `pr complete` requested the merge but could not confirm it (`requested`, `status`, `mergeStatus`, and `checkError` when a re-read failed); check with `pr show` |
 | 5 | `pr complete` requested the merge and it failed, the PR ended other than completed, or it merged another commit |
 
 ## Tests
