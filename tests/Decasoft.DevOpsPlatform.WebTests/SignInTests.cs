@@ -13,6 +13,8 @@ namespace Decasoft.DevOpsPlatform.WebTests;
 [TestClass]
 public sealed partial class SignInTests
 {
+    internal const string MsalTokenCacheKey = "msal-token-cache";
+
     private const string AuthorizeEndpoint =
         WebHostFactory.LoginHost + WebHostFactory.TenantId + "/oauth2/v2.0/authorize";
 
@@ -49,16 +51,17 @@ public sealed partial class SignInTests
     }
 
     [TestMethod]
-    public void TheTokensMsalKeepsAfterSignInAreBoundedInSizeAndTime()
+    public void TheTokensMsalKeepsAfterSignInAreBoundedInSizeAndTimeInACacheOfTheirOwn()
     {
         using var factory = new WebHostFactory();
 
         var tokenCache = factory.Services.GetRequiredService<IOptions<MsalMemoryTokenCacheOptions>>().Value;
-        var memoryCache = factory.Services.GetRequiredService<IOptions<MemoryCacheOptions>>().Value;
+        var sharedCache = factory.Services.GetRequiredService<IOptions<MemoryCacheOptions>>().Value;
+        var msalCache = factory.Services.GetRequiredKeyedService<IMemoryCache>(MsalTokenCacheKey);
 
         Assert.IsLessThanOrEqualTo(TimeSpan.FromHours(1), tokenCache.AbsoluteExpirationRelativeToNow, "Entra access tokens live about an hour; nothing reads them after sign-in.");
-        Assert.IsNotNull(memoryCache.SizeLimit);
-        Assert.IsGreaterThan(0, memoryCache.SizeLimit.Value);
+        Assert.IsNull(sharedCache.SizeLimit, "A size limit on the app-wide cache makes every later entry without a size throw.");
+        Assert.Throws<InvalidOperationException>(() => msalCache.Set("unsized", new object()), "Only a size-limited cache refuses an entry without a size.");
     }
 
     [TestMethod]

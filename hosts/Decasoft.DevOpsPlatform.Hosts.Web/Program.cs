@@ -13,10 +13,13 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.Identity.Client;
 using Microsoft.Identity.Web;
+using Microsoft.Identity.Web.TokenCacheProviders;
+using Microsoft.Identity.Web.TokenCacheProviders.InMemory;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -70,9 +73,14 @@ builder.Services.AddAuthentication(OpenIdConnectDefaults.AuthenticationScheme)
     // flow, redeemed by MSAL with the configured client credential. No downstream API is called.
     .EnableTokenAcquisitionToCallDownstreamApi()
     // MSAL stores each user's tokens on redemption, and nothing reads them afterwards: kept short and capped.
-    .AddInMemoryTokenCaches(
-        tokenCache => tokenCache.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(5),
-        memoryCache => memoryCache.SizeLimit = 16 * 1024 * 1024);
+    .AddInMemoryTokenCaches(tokenCache => tokenCache.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(5));
+// Singleton: MSAL's own capped cache; a size limit on the app-wide IMemoryCache would make every unsized entry elsewhere throw.
+const string msalTokenCacheKey = "msal-token-cache";
+builder.Services.AddKeyedSingleton<IMemoryCache>(msalTokenCacheKey, (_, _) => new MemoryCache(new MemoryCacheOptions { SizeLimit = 16 * 1024 * 1024 }));
+// Singleton: as Microsoft.Identity.Web registers it, over the cache above instead of the shared one.
+builder.Services.Replace(ServiceDescriptor.Singleton<IMsalTokenCacheProvider>(sp => new MsalMemoryTokenCacheProvider(
+    sp.GetRequiredKeyedService<IMemoryCache>(msalTokenCacheKey),
+    sp.GetRequiredService<IOptions<MsalMemoryTokenCacheOptions>>())));
 // A resilience retry or attempt timeout re-posts the one-time code: invalid_grant. MSAL retries 5xx once itself (docs/17 "HTTP clients").
 #pragma warning disable EXTEXP0001 // Experimental, but the documented way to take ServiceDefaults' handler off one client.
 builder.Services.AddHttpClient(MsalHttpClientFactory.HttpClientName).RemoveAllResilienceHandlers();
@@ -94,7 +102,7 @@ builder.Services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.Authentic
 builder.Services.AddOptions<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme)
     .PostConfigure<IOptions<SignInSessionOptions>, TimeProvider>((options, session, time) =>
         PlatformSignIn.AddPlatformSessionOnTokenValidated(options, session.Value, time));
-// Microsoft.Identity.Web adds offline_access for a refresh token; no downstream API needs one, so consent never asks for it.
+// Microsoft.Identity.Web adds offline_access to get a refresh token; nothing here uses one, so sign-in does not ask for it.
 builder.Services.PostConfigure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, options =>
     options.Scope.Remove("offline_access"));
 builder.Services.AddOptions<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme)
@@ -125,7 +133,7 @@ builder.Services.AddScoped<AuthenticationStateProvider, SessionAuthenticationSta
 
 var app = builder.Build();
 
-await TestAuthenticationGuard.ThrowIfTestSchemeOutsideTestingAsync(app.Services, app.Environment);
+await TestAuthenticationGuard.ThrowIfTestSchemeOutsideTestingAsync(app.Services, builder.Services, app.Environment);
 // Entra settings first, here rather than ValidateOnStart: with them invalid, building the handler options throws inside
 // Microsoft.Identity.Web, and that exception would hide the validator's message.
 _ = app.Services.GetRequiredService<IOptions<EntraSignInOptions>>().Value;

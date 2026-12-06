@@ -8,6 +8,9 @@ namespace Decasoft.DevOpsPlatform.ArchitectureTests;
 public sealed class HostDependencyTests
 {
     private static readonly string[] ProductionFolders = ["src", "hosts"];
+    private static readonly string[] TestPackageNameParts = ["Tests", ".Testing", "TestHost", "TestPlatform", ".Test.Sdk"];
+    private static readonly string[] TestPackagePrefixes =
+        ["MSTest", "Microsoft.Testing.", "Microsoft.Playwright", "Moq", "NSubstitute", "FakeItEasy", "xunit", "NUnit", "coverlet"];
 
     [TestMethod]
     public void NoHostThatShipsLoadsATestOrToolAssemblyEvenIndirectly()
@@ -37,7 +40,7 @@ public sealed class HostDependencyTests
                 var isProject = library.Value.GetProperty("type").GetString() == "project";
                 if (IsTestOrTool(name) || (isProject && !productionNames.Contains(name)))
                 {
-                    offenders.Add($"{host}: depends on {library.Name}, which is not in src/ or hosts/: tools and tests never ship with the app.");
+                    offenders.Add($"{host}: depends on {library.Name}, a test or tool library or a project outside src/ and hosts/: tools and tests never ship with the app.");
                 }
             }
 
@@ -70,8 +73,9 @@ public sealed class HostDependencyTests
 
     private static bool IsTestOrTool(string name) =>
         name.EndsWith(".TestAuth", StringComparison.OrdinalIgnoreCase)
-        || name.Contains("Tests", StringComparison.OrdinalIgnoreCase)
-        || name.StartsWith("Decasoft.DevOpsPlatform.Tools.", StringComparison.OrdinalIgnoreCase);
+        || name.StartsWith("Decasoft.DevOpsPlatform.Tools.", StringComparison.OrdinalIgnoreCase)
+        || TestPackageNameParts.Any(part => name.Contains(part, StringComparison.OrdinalIgnoreCase))
+        || TestPackagePrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
 
     private static string RepositoryRoot()
     {
