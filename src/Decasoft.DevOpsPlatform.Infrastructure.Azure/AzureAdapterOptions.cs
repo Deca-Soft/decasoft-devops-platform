@@ -37,4 +37,10 @@ public sealed class AzureAdapterOptions
 
     /// <summary>Queue that receives change messages that can't be read, so they are kept and not lost.</summary>
     public Uri? ChangePoisonQueueUri { get; set; }
+
+    /// <summary>
+    /// Object ID of the identity Event Grid delivers with; its <c>listAccountSas</c> calls are discarded as noise.
+    /// Unset: nothing is discarded.
+    /// </summary>
+    public Guid? ChangeFeedDeliveryPrincipalId { get; set; }
 }

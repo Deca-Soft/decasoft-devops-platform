@@ -39,6 +39,10 @@ public static class DependencyInjection
         // Singleton: holds thread-safe queue clients, created on first use.
         services.AddSingleton<IChangeFeed, StorageQueueChangeFeed>();
 
+        // Singleton: immutable, built once from the validated options.
+        services.AddSingleton(sp => new ChangeNoiseRule(
+            sp.GetRequiredService<IOptions<AzureAdapterOptions>>().Value.ChangeFeedDeliveryPrincipalId));
+
         // Singleton: stateless wrapper over the Singleton ArmClient.
         services.AddSingleton<IPreviewService, ArmWhatIfPreviewService>();
 

@@ -19,6 +19,8 @@ namespace Decasoft.DevOpsPlatform.IntegrationTests;
 [CICondition(ConditionMode.Exclude)]
 public sealed class ChangeRecordPersistenceTests
 {
+    private static readonly Guid DeliveryPrincipal = Guid.Parse("11111111-1111-1111-1111-111111111111");
+
     private static ServiceProvider? s_services;
 
     public TestContext TestContext { get; set; } = null!;
@@ -41,6 +43,7 @@ public sealed class ChangeRecordPersistenceTests
         services.AddPersistence(connectionString);
         services.AddScoped<ICurrentUser, TestUser>();
         services.AddSingleton<IChangeFeed>(new ListFeed());
+        services.AddSingleton(new ChangeNoiseRule(DeliveryPrincipal));
         s_services = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
 
         // A test database only: production migrations run from a script or bundle, never from code (docs/18).
@@ -106,11 +109,65 @@ public sealed class ChangeRecordPersistenceTests
         Assert.AreEqual(1, second.Duplicates);
     }
 
+    [TestMethod]
+    public async Task DeliveryNoiseLeavesNoRowWhileTheSameCallsOtherOperationsAndOtherCallersAreStored()
+    {
+        var services = RequireDatabase();
+        var feed = (ListFeed)services.GetRequiredService<IChangeFeed>();
+        feed.Enqueue(Message("noise-1", Change("noise-1", ChangeNoiseRule.ListAccountSasOperation, DeliveryPrincipal)));
+        feed.Enqueue(Message("noise-2", Change("noise-2", "microsoft.storage/storageaccounts/LISTACCOUNTSAS/action", DeliveryPrincipal)));
+        feed.Enqueue(Message("other-caller", Change("other-caller", ChangeNoiseRule.ListAccountSasOperation, Guid.NewGuid())));
+        feed.Enqueue(Message("config-list", Change("config-list", "Microsoft.Web/sites/config/list/action", DeliveryPrincipal)));
+        feed.Enqueue(Message("write", Change("write", "Microsoft.Storage/storageAccounts/write", DeliveryPrincipal, "Microsoft.Resources.ResourceWriteSuccess")));
+        feed.Enqueue(Message("delete", Change("delete", "Microsoft.Storage/storageAccounts/delete", DeliveryPrincipal, "Microsoft.Resources.ResourceDeleteSuccess")));
+
+        var result = await IngestInNewScopeAsync(services);
+
+        Assert.AreEqual(new ChangeIngestionResult(6, 4, 0, 0, 2), result);
+        Assert.IsFalse(await ExistsAsync(services, "noise-1"));
+        Assert.IsFalse(await ExistsAsync(services, "noise-2"));
+        Assert.IsTrue(await ExistsAsync(services, "other-caller"));
+        Assert.IsTrue(await ExistsAsync(services, "config-list"));
+        Assert.IsTrue(await ExistsAsync(services, "write"));
+        Assert.IsTrue(await ExistsAsync(services, "delete"));
+        Assert.AreEqual("noise-1,noise-2,other-caller,config-list,write,delete", string.Join(',', feed.Completed.TakeLast(6)));
+    }
+
+    [TestMethod]
+    public async Task WithNoDeliveryPrincipalConfiguredTheSasListingIsStored()
+    {
+        var services = RequireDatabase();
+        var feed = (ListFeed)services.GetRequiredService<IChangeFeed>();
+        feed.Enqueue(Message("unfiltered", Change("unfiltered", ChangeNoiseRule.ListAccountSasOperation, DeliveryPrincipal)));
+
+        ChangeIngestionResult result;
+        await using (var scope = services.CreateAsyncScope())
+        {
+            var ingestion = ActivatorUtilities.CreateInstance<ChangeFeedIngestion>(scope.ServiceProvider, new ChangeNoiseRule(deliveryPrincipalId: null));
+            result = await ingestion.IngestBatchAsync(32, TestContext.CancellationToken);
+        }
+
+        Assert.AreEqual(new ChangeIngestionResult(1, 1, 0, 0, 0), result);
+        Assert.IsTrue(await ExistsAsync(services, "unfiltered"));
+    }
+
     private async Task<ChangeIngestionResult> IngestInNewScopeAsync(ServiceProvider services)
     {
         await using var scope = services.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<ChangeFeedIngestion>().IngestBatchAsync(32, TestContext.CancellationToken);
     }
+
+    private async Task<bool> ExistsAsync(ServiceProvider services, string eventId)
+    {
+        await using var scope = services.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<IResourceChangeRecordRepository>().ExistsAsync("topic-noise", eventId, TestContext.CancellationToken);
+    }
+
+    private static ResourceChange Change(string eventId, string operationName, Guid callerPrincipalId, string eventType = "Microsoft.Resources.ResourceActionSuccess") =>
+        new("topic-noise", eventId, eventType, operationName, "/subscriptions/s/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/st",
+            "Succeeded", DateTimeOffset.UtcNow, callerPrincipalId, "ServicePrincipal");
+
+    private static ChangeFeedMessage Message(string id, ResourceChange change) => new(id, $"r-{id}", 1, change, ReadOnlyMemory<byte>.Empty);
 
     private static ServiceProvider RequireDatabase()
     {
@@ -152,7 +209,13 @@ public sealed class ChangeRecordPersistenceTests
             return Task.FromResult<IReadOnlyList<ChangeFeedMessage>>(batch);
         }
 
-        public Task CompleteAsync(ChangeFeedMessage message, CancellationToken cancellationToken) => Task.CompletedTask;
+        public List<string> Completed { get; } = [];
+
+        public Task CompleteAsync(ChangeFeedMessage message, CancellationToken cancellationToken)
+        {
+            Completed.Add(message.MessageId);
+            return Task.CompletedTask;
+        }
 
         public Task MoveToPoisonAsync(ChangeFeedMessage message, CancellationToken cancellationToken) => Task.CompletedTask;
     }

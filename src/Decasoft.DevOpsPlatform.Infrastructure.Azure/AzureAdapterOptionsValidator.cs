@@ -10,9 +10,14 @@ internal sealed class AzureAdapterOptionsValidator : IValidateOptions<AzureAdapt
         ArgumentNullException.ThrowIfNull(options);
         var failures = new List<string>();
 
+        if (options.ChangeFeedDeliveryPrincipalId == Guid.Empty)
+        {
+            failures.Add("Azure:ChangeFeedDeliveryPrincipalId must be the object ID of Event Grid's delivery identity, or unset.");
+        }
+
         if (options.Credential == AzureCredentialKind.None)
         {
-            return ValidateOptionsResult.Success;
+            return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
         }
 
         if (options.TenantId == Guid.Empty)
