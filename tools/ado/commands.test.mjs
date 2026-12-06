@@ -418,6 +418,16 @@ describe('pipeline create', () => {
     });
   });
 
+  it('creates in the root folder when the same name exists only in another folder', async () => {
+    const server = fakeServer([
+      { method: 'GET', path: '/pipelines', body: { value: [{ id: 30, name: 'Nightly', folder: '\\archive' }] } },
+      { method: 'POST', path: '/pipelines', body: nightly() },
+    ]);
+    const result = await run(server);
+    assert.equal(result.action, 'created');
+    assert.deepEqual(server.calls.map((c) => c.method), ['GET', 'POST']);
+  });
+
   it('reports the existing pipeline instead of creating a second one for the same file', async () => {
     const server = fakeServer([
       { method: 'GET', path: '/pipelines', body: { value: [{ id: 12, name: 'nightly' }] } },
@@ -481,5 +491,22 @@ describe('pipeline run', () => {
 
   it('needs the pipeline on the command line instead of falling back to CI', () => {
     assert.throws(() => lib.parseCommandLine(['pipeline', 'run']), (e) => e instanceof lib.UsageError && /--pipeline/.test(e.message));
+  });
+});
+
+describe('pipeline list', () => {
+  it('lists every pipeline with its id, name and folder across pages', async () => {
+    const pages = [
+      { body: { value: [{ id: 8, name: 'CI', folder: '\\', revision: 3 }] }, headers: new Headers({ 'x-ms-continuationtoken': 'next' }) },
+      { body: { value: [{ id: 12, name: 'Nightly', folder: '\\'}] }, headers: new Headers() },
+    ];
+    const urls = [];
+    const request = async (method, url) => {
+      urls.push(url);
+      return pages.shift();
+    };
+    const result = await handlers['pipeline list'](request, target, { args: {}, values: {} });
+    assert.deepEqual(result, [{ id: 8, name: 'CI', folder: '\\'}, { id: 12, name: 'Nightly', folder: '\\'}]);
+    assert.equal(new URL(urls[1]).searchParams.get('continuationToken'), 'next');
   });
 });

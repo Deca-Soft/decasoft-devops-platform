@@ -4,8 +4,8 @@ Playwright for .NET drives headless Chromium through the platform's real sign-in
 `CLAUDE.md` ("Build and test"). They run locally and in the nightly pipeline (`azure-pipelines-nightly.yml`), never on
 a PR: every class carries `[TestCategory("LocalOnly")]` and `[CIOptInCondition(EndToEnd.EnabledVariable)]` (skipped on
 a CI agent unless the run sets `DEVOPSAPP_E2E_TESTS=1`, as only the nightly does), and each test is inconclusive
-unless `DEVOPSAPP_E2E_TESTS=1`.
-Run the CI test command with `DEVOPSAPP_E2E_TESTS` unset: set, a run that matches no test here exits 8.
+unless `DEVOPSAPP_E2E_TESTS=1`. One test is not local-only and runs on every PR: `CIOptInConditionGuardTests` fails if
+a local-only class lacks that attribute or also keeps `[CICondition]`.
 
 ## What runs
 
@@ -72,7 +72,9 @@ Screens: inventory as Admin and as Viewer, access denied, signed out; each at 12
 nightly pipeline runs on Linux (Ubuntu 24.04), so it fails its visual tests until `Baselines/linux` exists: an
 approval run copies into the folder of the system it runs on, so Linux images come from the nightly's
 `e2e-results-attempt-<n>` artifact instead. Check its `screens/*.png`, copy the eight `<screen>-<width>.png` files (not
-the `.diff.png` ones) into `Baselines/linux/`, and commit them for review.
+the `.diff.png` ones) into `Baselines/linux/`, and commit them for review. Until then the nightly runs `VisualTests` in a
+step of its own with `continueOnError: true`, so the job ends partially succeeded and still caches Chromium; in the same
+change that adds `Baselines/linux`, delete that `continueOnError` line from `azure-pipelines-nightly.yml`.
 
 - A pixel counts as changed when a colour channel moves by more than 32 of 255. A screen passes with at most
   0.01 % of its pixels changed. Three repeated runs on one machine changed 0 pixels; moving the Sign out button by

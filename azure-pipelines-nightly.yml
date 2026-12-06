@@ -1,8 +1,5 @@
-# Nightly for Decasoft Agentic DevOps Platform: the SQL integration tests on a SQL Server container and the end-to-end
-# browser tests, which the CI pipeline (azure-pipelines.yml) skips. Runs on schedule or by hand, never on a push or PR.
-# Live Azure and Claude tests never run here: their project is not run and their variables are never set.
-# Free tier: 1,800 Microsoft-hosted minutes a month, shared with CI; one job at a time, 60 minutes per job.
-# https://learn.microsoft.com/azure/devops/pipelines/process/scheduled-triggers?view=azure-devops
+# Runs what PR CI skips (SQL tests on a container, end-to-end browser tests) only on schedule or by hand, because it
+# shares CI's 1,800 free hosted minutes a month. Live Azure and Claude tests never run here.
 trigger: none
 pr: none
 
@@ -36,46 +33,59 @@ jobs:
       - script: dotnet restore Decasoft.DevOpsPlatform.slnx --locked-mode
         displayName: Restore (locked)
 
-      - script: dotnet build Decasoft.DevOpsPlatform.slnx -c $(configuration) --no-restore
+      - script: dotnet build Decasoft.DevOpsPlatform.slnx -c $(configuration) --no-restore && echo "##vso[task.setvariable variable=built]true"
         displayName: Build (warnings as errors)
+
+      # LocalOnly only: if every SQL test is skipped, none ran and the run exits 8 instead of passing on the other tests.
+      - script: dotnet test --project tests/Decasoft.DevOpsPlatform.IntegrationTests -c $(configuration) --no-build --filter "TestCategory=LocalOnly" --report-trx --results-directory $(testResults)/sql
+        displayName: SQL integration tests (SQL Server container)
+        env:
+          DEVOPSAPP_SQL_TESTS: 1
+          DEVOPSAPP_SQL_CONTAINER: 1
 
       # The E2E lock file pins the Playwright version, and with it the Chromium build it needs.
       - task: Cache@2
         displayName: Cache Chromium for Playwright
+        condition: and(succeededOrFailed(), eq(variables.built, 'true'))
         inputs:
           key: 'playwright | "$(Agent.OS)" | tests/Decasoft.DevOpsPlatform.EndToEndTests/packages.lock.json'
           path: $(PLAYWRIGHT_BROWSERS_PATH)
 
-      - script: pwsh tests/Decasoft.DevOpsPlatform.EndToEndTests/bin/$(configuration)/net10.0/playwright.ps1 install --with-deps chromium
-        displayName: Install Chromium (skipped when cached) and its system libraries
-
       - script: |
           set -euo pipefail
+          pwsh tests/Decasoft.DevOpsPlatform.EndToEndTests/bin/$(configuration)/net10.0/playwright.ps1 install --with-deps chromium
           command -v certutil >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends libnss3-tools; }
           mkdir -p "$HOME/.pki/nssdb"
           if [ ! -f "$HOME/.pki/nssdb/cert9.db" ]; then certutil -d "sql:$HOME/.pki/nssdb" -N --empty-password; fi
           # Without the folder in SSL_CERT_DIR the trust is only partial and the command exits 4.
           export SSL_CERT_DIR="$HOME/.aspnet/dev-certs/trust:/usr/lib/ssl/certs"
           dotnet dev-certs https --trust
-        displayName: Trust the ASP.NET Core development certificate
-
-      - script: dotnet test --project tests/Decasoft.DevOpsPlatform.IntegrationTests -c $(configuration) --no-build --report-trx --results-directory $(testResults)/sql
-        displayName: SQL integration tests (SQL Server container)
-        env:
-          DEVOPSAPP_SQL_TESTS: 1
-          DEVOPSAPP_SQL_CONTAINER: 1
+          echo "##vso[task.setvariable variable=browserReady]true"
+        displayName: Install Chromium (skipped when cached) and trust the development certificate
+        condition: and(succeededOrFailed(), eq(variables.built, 'true'))
 
       - script: |
           export SSL_CERT_DIR="$HOME/.aspnet/dev-certs/trust:/usr/lib/ssl/certs"
-          dotnet test --project tests/Decasoft.DevOpsPlatform.EndToEndTests -c $(configuration) --no-build --report-trx --results-directory $(testResults)/e2e
+          dotnet test --project tests/Decasoft.DevOpsPlatform.EndToEndTests -c $(configuration) --no-build --filter "FullyQualifiedName!~.VisualTests." --report-trx --results-directory $(testResults)/e2e
         displayName: End-to-end browser tests
-        condition: succeededOrFailed()
+        condition: and(succeededOrFailed(), eq(variables.browserReady, 'true'))
+        env:
+          DEVOPSAPP_E2E_TESTS: 1
+
+      # Fails until Baselines/linux is committed (tests/Decasoft.DevOpsPlatform.EndToEndTests/README.md); delete
+      # continueOnError then. Until then it leaves the job partially succeeded, which still saves the cache.
+      - script: |
+          export SSL_CERT_DIR="$HOME/.aspnet/dev-certs/trust:/usr/lib/ssl/certs"
+          dotnet test --project tests/Decasoft.DevOpsPlatform.EndToEndTests -c $(configuration) --no-build --filter "FullyQualifiedName~.VisualTests." --report-trx --results-directory $(testResults)/visual
+        displayName: Visual tests against the approved Linux images
+        condition: and(succeededOrFailed(), eq(variables.browserReady, 'true'))
+        continueOnError: true
         env:
           DEVOPSAPP_E2E_TESTS: 1
 
       - task: PublishTestResults@2
         displayName: Publish test results
-        condition: succeededOrFailed()
+        condition: and(succeededOrFailed(), eq(variables.built, 'true'))
         inputs:
           testResultsFormat: VSTest
           testResultsFiles: '**/*.trx'
@@ -84,7 +94,7 @@ jobs:
 
       - task: PublishPipelineArtifact@1
         displayName: Publish screenshots and failure traces
-        condition: succeededOrFailed()
+        condition: and(succeededOrFailed(), eq(variables.browserReady, 'true'))
         inputs:
           targetPath: tests/Decasoft.DevOpsPlatform.EndToEndTests/bin/$(configuration)/net10.0/e2e-results
           artifact: e2e-results-attempt-$(System.JobAttempt)

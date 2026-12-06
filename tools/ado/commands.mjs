@@ -15,6 +15,7 @@ import {
   findBuildValidationPolicies,
   findOverlappingBuildValidationPolicies,
   httpErrorMessage,
+  inPipelineFolder,
   normaliseDescription,
   parseCommitSha,
   parsePathFilter,
@@ -263,12 +264,16 @@ export const handlers = {
     return summariseBuilds(body.value ?? []);
   },
 
+  async 'pipeline list'(request, target) {
+    return (await listPipelines(request, target)).map((p) => ({ id: p.id, name: p.name, folder: p.folder }));
+  },
+
   async 'pipeline create'(request, target, { values }) {
     const name = parsePipelineName(values.name);
     const yamlPath = parseYamlPath(values.yaml);
     const repositoryId = await resolveRepositoryId(request, target);
     // Creating is not idempotent, so a name already taken is resolved first: the same file is reported, another refused.
-    const sameName = (await listPipelines(request, target)).filter((p) => p.name?.toLowerCase() === name.toLowerCase());
+    const sameName = (await listPipelines(request, target)).filter((p) => inPipelineFolder(p) && p.name?.toLowerCase() === name.toLowerCase());
     if (sameName.length > 1) {
       throw new Error(`Found ${sameName.length} pipelines named ${name} (ids ${sameName.map((p) => p.id).join(', ')}); resolve them by hand.`);
     }

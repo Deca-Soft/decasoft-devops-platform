@@ -358,7 +358,7 @@ describe('pipeline parameters', () => {
   });
 
   it('refuses a path that is not a YAML file or climbs out of the repository', () => {
-    for (const path of ['azure-pipelines.json', '../x.yml', 'a/./b.yml', 'a/../../b.yml']) {
+    for (const path of ['azure-pipelines.json', '../x.yml', 'a/./b.yml', 'a/../../b.yml', 'a//b.yml', '', '/']) {
       assert.throws(() => parseYamlPath(path), UsageError, path);
     }
   });

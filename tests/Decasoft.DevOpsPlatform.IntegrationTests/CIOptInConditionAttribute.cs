@@ -1,10 +1,9 @@
+using System.Reflection;
+
 namespace Decasoft.DevOpsPlatform.IntegrationTests;
 
-/// <summary>
-/// Runs a local-only class on a developer machine, and on a CI agent only when the run sets the variable to 1.
-/// The nightly pipeline sets it; the PR pipeline never does, so there the class stays skipped as under
-/// <c>[CICondition(ConditionMode.Exclude)]</c>.
-/// </summary>
+// Unlike CICondition(Exclude), lets the nightly pipeline run a local-only class by setting its variable to 1;
+// the PR pipeline never sets it, so there the class is still skipped.
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = false, Inherited = false)]
 public sealed class CIOptInConditionAttribute : ConditionBaseAttribute
 {
@@ -24,4 +23,15 @@ public sealed class CIOptInConditionAttribute : ConditionBaseAttribute
     public override bool IsConditionMet => Runs(InCI, Environment.GetEnvironmentVariable(Variable));
 
     public static bool Runs(bool inCI, string? optIn) => !inCI || optIn == "1";
+
+    // A CICondition(Exclude) left beside it is ANDed with it and would skip the class in the nightly too.
+    public static string? GuardProblem(Type type, string variable) =>
+        type.GetCustomAttribute<CIOptInConditionAttribute>()?.Variable != variable
+            ? $"{type.Name} needs [CIOptInCondition({variable})]."
+            : type.GetCustomAttributes<CIConditionAttribute>().Any()
+                ? $"{type.Name} also carries [CICondition], which skips it in the nightly pipeline."
+                : null;
+
+    public static IReadOnlyList<Type> LocalOnlyClasses(Assembly assembly) =>
+        [.. assembly.GetTypes().Where(type => type.GetCustomAttributes<TestCategoryAttribute>().Any(category => category.TestCategories.Contains("LocalOnly")))];
 }

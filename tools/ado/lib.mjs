@@ -54,6 +54,12 @@ export const COMMANDS = {
     required: [],
     positionals: [],
   },
+  'pipeline list': {
+    usage: 'pipeline list',
+    options: {},
+    required: [],
+    positionals: [],
+  },
   'pipeline create': {
     usage: 'pipeline create --name <name> --yaml <path of the YAML file in the repository>',
     options: { name: { type: 'string' }, yaml: { type: 'string' } },
@@ -336,7 +342,7 @@ export function buildBuildValidationPolicy({ repositoryId, refName, buildDefinit
 
 export function parseYamlPath(value) {
   const path = `/${value.trim().replace(/\\/g, '/').replace(/^\/+/, '')}`;
-  if (!/\.ya?ml$/i.test(path) || path.split('/').some((segment) => segment === '..' || segment === '.')) {
+  if (!/\.ya?ml$/i.test(path) || path.split('/').slice(1).some((segment) => segment === '' || segment === '..' || segment === '.')) {
     throw new UsageError('--yaml must be the path of a .yml or .yaml file inside the repository, such as azure-pipelines-nightly.yml.');
   }
   return path;
@@ -350,10 +356,16 @@ export function parsePipelineName(value) {
   return name;
 }
 
+export const PIPELINE_FOLDER = '\\';
+
+export function inPipelineFolder(pipeline) {
+  return (pipeline.folder ?? PIPELINE_FOLDER) === PIPELINE_FOLDER;
+}
+
 export function buildCreatePipelineBody({ name, yamlPath, repositoryId }) {
   return {
     name,
-    folder: '\\',
+    folder: PIPELINE_FOLDER,
     configuration: { type: 'yaml', path: yamlPath, repository: { id: repositoryId, type: 'azureReposGit' } },
   };
 }

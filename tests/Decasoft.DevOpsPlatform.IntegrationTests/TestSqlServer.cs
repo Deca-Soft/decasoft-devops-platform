@@ -4,17 +4,15 @@ using Testcontainers.MsSql;
 
 namespace Decasoft.DevOpsPlatform.IntegrationTests;
 
-/// <summary>
-/// The SQL Server the integration tests create their throwaway databases on: a SQL Server 2022 container for this run
-/// when <see cref="ContainerVariable"/> is 1 (the nightly pipeline), otherwise DEVOPSAPP_TEST_SQL or <c>.\LOCALHOST</c>.
-/// </summary>
+// The nightly pipeline's agent has no SQL Server, so there the run starts one in a container (DEVOPSAPP_SQL_CONTAINER=1);
+// locally the tests keep DEVOPSAPP_TEST_SQL or .\LOCALHOST.
 [TestClass]
 public sealed class TestSqlServer
 {
     public const string EnabledVariable = "DEVOPSAPP_SQL_TESTS";
     public const string ContainerVariable = "DEVOPSAPP_SQL_CONTAINER";
 
-    private const string Image = "mcr.microsoft.com/mssql/server:2022-latest";
+    private const string Image = "mcr.microsoft.com/mssql/server:2022-CU27-GDR2-ubuntu-22.04";
     private const string LocalServer = @"Server=.\LOCALHOST;Trusted_Connection=True;TrustServerCertificate=True;Encrypt=True";
 
     private static MsSqlContainer? s_container;
@@ -48,7 +46,7 @@ public sealed class TestSqlServer
         }
     }
 
-    // Made here and kept in memory only, so no pipeline variable, log or file ever holds it. The fixed tail meets
-    // SQL Server's rule of three character classes whatever the random part turns out to be.
+    // New per run and in no pipeline variable, log or file of ours; Docker keeps it in the container's settings until
+    // the container is removed. The fixed tail meets SQL Server's three-character-class rule whatever the random part is.
     private static string NewPassword() => Convert.ToHexString(RandomNumberGenerator.GetBytes(24)) + "a!";
 }

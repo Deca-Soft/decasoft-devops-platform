@@ -24,14 +24,38 @@ public sealed class CIOptInConditionTests
     [TestMethod]
     public void EveryLocalOnlyClassHereRunsInCIOnlyWhenTheSqlTestsAreAskedFor()
     {
-        var localOnly = typeof(CIOptInConditionTests).Assembly.GetTypes()
-            .Where(type => type.GetCustomAttributes<TestCategoryAttribute>().Any(category => category.TestCategories.Contains("LocalOnly")))
-            .ToList();
+        var localOnly = CIOptInConditionAttribute.LocalOnlyClasses(typeof(CIOptInConditionTests).Assembly);
 
         Assert.IsNotEmpty(localOnly);
-        foreach (var type in localOnly)
-        {
-            Assert.AreEqual(TestSqlServer.EnabledVariable, type.GetCustomAttribute<CIOptInConditionAttribute>()?.Variable, type.Name);
-        }
+        Assert.IsEmpty(localOnly.Select(type => CIOptInConditionAttribute.GuardProblem(type, TestSqlServer.EnabledVariable)).OfType<string>());
     }
+
+    [TestMethod]
+    public void TheGuardAcceptsAClassWithOnlyTheOptInForItsVariable() =>
+        Assert.IsNull(CIOptInConditionAttribute.GuardProblem(typeof(OptInOnly), "X"));
+
+    [TestMethod]
+    public void TheGuardRefusesAClassThatAlsoKeepsCIConditionExclude() =>
+        Assert.Contains("also carries [CICondition]", CIOptInConditionAttribute.GuardProblem(typeof(OptInAndExclude), "X") ?? string.Empty);
+
+    [TestMethod]
+    public void TheGuardRefusesAClassWithoutTheOptIn() =>
+        Assert.Contains("needs [CIOptInCondition(X)]", CIOptInConditionAttribute.GuardProblem(typeof(ExcludeOnly), "X") ?? string.Empty);
+
+    [TestMethod]
+    public void TheGuardRefusesAnOptInForAnotherVariable() =>
+        Assert.IsNotNull(CIOptInConditionAttribute.GuardProblem(typeof(OptInOnly), "Y"));
+
+    // Shapes for the guard to read, never run, so they are not test classes.
+#pragma warning disable MSTEST0041
+    [CIOptInCondition("X")]
+    private sealed class OptInOnly;
+
+    [CIOptInCondition("X")]
+    [CICondition(ConditionMode.Exclude)]
+    private sealed class OptInAndExclude;
+
+    [CICondition(ConditionMode.Exclude)]
+    private sealed class ExcludeOnly;
+#pragma warning restore MSTEST0041
 }

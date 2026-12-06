@@ -1,8 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Database integration tests: locally against the developer's SQL Server (docs/17), and in the nightly pipeline
-       against a SQL Server container (Testcontainers, docs/18). The PR pipeline skips them. MigrationTests and
-       ReadSelectorGuardTests need no database and run in every CI run. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
