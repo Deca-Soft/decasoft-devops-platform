@@ -37,10 +37,17 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
         services.AddSingleton<IInventoryScanRepository>(this);
     }
 
+    public Exception? ListFailure { get; set; }
+
     public Task<IReadOnlyList<TResult>> ListPageAsync<TResult>(InventoryItemFilter filter, PageRequest<InventoryItemSort> page, Expression<Func<InventoryItem, TResult>> selector, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(page);
         Reads++;
+        if (ListFailure is { } failure)
+        {
+            throw failure;
+        }
+
         return Task.FromResult<IReadOnlyList<TResult>>([.. _items.OrderBy(i => i.Name, StringComparer.Ordinal)
             .Skip(page.EffectiveStartIndex).Take(page.EffectiveCount).AsQueryable().Select(selector)]);
     }
@@ -81,13 +88,15 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
 
     public Task<IReadOnlyList<TResult>> ListLatestRemovalRunAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
     {
-        var removals = Latest().Where(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0).ToList();
-        return LatestPerGroup(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0 && s.StartedAtUtc == removals.Max(r => r.StartedAtUtc), selector);
+        var runAt = _scans.LastOrDefault(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0)?.StartedAtUtc;
+        return LatestPerGroup(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0 && s.StartedAtUtc == runAt, selector);
     }
 
     // Grouped case-insensitively, like the database collation.
     private IEnumerable<InventoryScan> Latest() => _scans.GroupBy(s => (s.SubscriptionId, s.ResourceGroup.ToUpperInvariant())).Select(g => g.Last());
 
+    // OrdinalIgnoreCase differs from the SQL collation around punctuation (SQL puts "rg-b" after "rga", this puts it
+    // before), so no test may rely on the order of names that differ there.
     private Task<IReadOnlyList<TResult>> LatestPerGroup<TResult>(Func<InventoryScan, bool> filter, Expression<Func<InventoryScan, TResult>> selector)
     {
         Reads++;

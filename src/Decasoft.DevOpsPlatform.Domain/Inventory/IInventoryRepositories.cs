@@ -71,8 +71,9 @@ public interface IInventoryScanRepository
     Task<IReadOnlyList<TResult>> ListLatestNotCompletedPerGroupAsync<TResult>(int afterInventoryScanId, Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken);
 
     /// <summary>
-    /// The removal records, still the newest of their group, that deleted rows at the latest time any such record was
-    /// written, in group order; at most one more than <see cref="InventoryScan.LatestPerGroupMaxCount"/>.
+    /// The records of the latest removal run that are still the newest of their group, in group order. The run is the
+    /// time of the removal record with the highest id that deleted rows, newest of its group or not; the result is empty
+    /// once every group of that run was scanned again. At most one more than <see cref="InventoryScan.LatestPerGroupMaxCount"/>.
     /// </summary>
     Task<IReadOnlyList<TResult>> ListLatestRemovalRunAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken);
 }

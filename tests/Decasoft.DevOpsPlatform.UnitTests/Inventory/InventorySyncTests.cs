@@ -8,6 +8,7 @@ using Decasoft.DevOpsPlatform.UnitTests.Security;
 using Decasoft.DevOpsPlatform.Web.UI.Inventory;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Inventory;
 
@@ -485,7 +486,7 @@ public sealed class InventorySyncTests
 
     private static InventorySyncCoordinator Coordinator(FakeInventoryStore store, IInventoryReader reader, ILogger<InventorySyncCoordinator>? logger = null)
     {
-        var sync = new InventorySync(store, store, store, new FixedTime(Now));
+        var sync = new InventorySync(store, store, store, new FakeTimeProvider(Now));
         var runner = new FakeOperationRunner(sync, new InventoryScanner(reader));
         return new InventorySyncCoordinator(runner, logger ?? NullLogger<InventorySyncCoordinator>.Instance);
     }

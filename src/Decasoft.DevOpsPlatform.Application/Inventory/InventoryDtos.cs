@@ -14,6 +14,7 @@ public sealed record InventoryItemDto(
     DateTimeOffset LastSeenAtUtc);
 
 public sealed record InventoryScanDto(
+    Guid SubscriptionId,
     string ResourceGroup,
     InventoryScanStatus Status,
     DateTimeOffset StartedAtUtc,
@@ -30,5 +31,5 @@ internal static class InventoryProjections
         new InventoryItemDto(i.Id, i.Name, i.Type, i.ResourceGroup, i.Location, i.ResourceId, i.LastSeenAtUtc);
 
     public static readonly Expression<Func<InventoryScan, InventoryScanDto>> Scan = s =>
-        new InventoryScanDto(s.ResourceGroup, s.Status, s.StartedAtUtc, s.FinishedAtUtc, s.ItemsSeen, s.ItemsRemoved, s.FailureCode, s.Kind);
+        new InventoryScanDto(s.SubscriptionId, s.ResourceGroup, s.Status, s.StartedAtUtc, s.FinishedAtUtc, s.ItemsSeen, s.ItemsRemoved, s.FailureCode, s.Kind);
 }

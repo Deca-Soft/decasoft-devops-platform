@@ -3,7 +3,7 @@ using Decasoft.DevOpsPlatform.Application.Users;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Users;
-using Decasoft.DevOpsPlatform.UnitTests.Inventory;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Users;
 
@@ -63,7 +63,7 @@ public sealed class UserRegistrationTests
         Assert.AreEqual(0, store.SaveCalls);
     }
 
-    private static UserRegistration Registration(FakeUserStore store) => new(store, store, new FixedTime(Now));
+    private static UserRegistration Registration(FakeUserStore store) => new(store, store, new FakeTimeProvider(Now));
 
     /// <summary>Honours the real contract: a pending row gets its key on save, and a second row with the same object ID is a duplicate key.</summary>
     private sealed class FakeUserStore : IUserRepository, IUnitOfWork

@@ -103,10 +103,9 @@ public sealed class LatestScanReadsTests
     {
         var removedThenScannedAgain = InventoryScan.Start(Subscription, "rg-zz-back", Start.AddHours(2));
         removedThenScannedAgain.Complete(1, 0, Start.AddHours(2));
+        await SeedAsync([.. CompletedGroups(), InventoryScan.RecordRemoval(Subscription, "rg-zz-earlier", 9, Start)]);
         await SeedAsync(
         [
-            .. CompletedGroups(),
-            InventoryScan.RecordRemoval(Subscription, "rg-zz-earlier", 9, Start),
             InventoryScan.RecordRemoval(Subscription, "rg-zz-back", 4, Start.AddHours(1)),
             InventoryScan.RecordRemoval(Subscription, "rg-zz-empty", 0, Start.AddHours(1)),
             InventoryScan.RecordRemoval(Subscription, "rg-zz-removed", 3, Start.AddHours(1)),
@@ -118,6 +117,36 @@ public sealed class LatestScanReadsTests
 
         Assert.AreEqual("rg-zz-removed", Assert.ContainsSingle(run).ResourceGroup, "Not the earlier run, nor an empty removal, nor a group scanned again since.");
         Assert.AreEqual("Removed 3 resources of rg-zz-removed at Dec 5, 09:00 UTC (no longer configured in Inventory:ResourceGroups).", line);
+    }
+
+    [TestMethod]
+    public async Task AnOlderRemovalRunDoesNotComeBackWhenEveryGroupOfTheLatestRunIsScannedAgain()
+    {
+        var latestRun = Start.AddHours(1);
+        await SeedAsync([InventoryScan.RecordRemoval(Subscription, "rg-older", 9, Start)]);
+        await SeedAsync(
+        [
+            InventoryScan.RecordRemoval(Subscription, "rg-back-a", 4, latestRun),
+            InventoryScan.RecordRemoval(Subscription, "rg-back-b", 2, latestRun),
+        ]);
+        await SeedAsync([Completed("rg-back-a", Start.AddHours(2)), Completed("rg-back-b", Start.AddHours(2))]);
+
+        var run = await ReadAsync(q => q.ListLatestRemovalRunAsync(TestContext.CancellationToken));
+
+        Assert.IsEmpty(run, "rg-older was removed by an earlier run; showing it as the latest would date it wrongly.");
+        Assert.IsNull(InventoryViewModelMapper.DescribeLatestRemoval(run, isConfigured: true));
+    }
+
+    [TestMethod]
+    public async Task TheNewestRemovalByIdIsTheLatestRunEvenWhenTheClockWentBack()
+    {
+        await SeedAsync([InventoryScan.RecordRemoval(Subscription, "rg-a", 4, Start.AddHours(2))]);
+        await SeedAsync([Completed("rg-a", Start.AddHours(3))]);
+        await SeedAsync([InventoryScan.RecordRemoval(Subscription, "rg-b", 2, Start.AddHours(1))]);
+
+        var run = await ReadAsync(q => q.ListLatestRemovalRunAsync(TestContext.CancellationToken));
+
+        Assert.AreEqual("rg-b", Assert.ContainsSingle(run).ResourceGroup, "rg-b's removal is the newest record; an earlier clock must not hide it.");
     }
 
     [TestMethod]
@@ -150,6 +179,13 @@ public sealed class LatestScanReadsTests
         scan.Complete(0, 0, Start);
         return scan;
     });
+
+    private static InventoryScan Completed(string group, DateTimeOffset at)
+    {
+        var scan = InventoryScan.Start(Subscription, group, at);
+        scan.Complete(1, 0, at);
+        return scan;
+    }
 
     private static InventoryScan Failed(string group)
     {
