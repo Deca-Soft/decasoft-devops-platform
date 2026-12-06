@@ -142,7 +142,7 @@ internal static class TestAuthenticationGuard
         }
     }
 
-    // The host's logging wrapper, alone, or only ASP.NET Core's handler; any other host type is refused like a foreign one.
+    // By exact type, not assembly: the result handler decides what a denied request gets, so a new host type has to be allowed on purpose.
     private static void ThrowIfResultHandlerReplaced(IServiceCollection registrations)
     {
         var handlers = registrations.Where(descriptor => !descriptor.IsKeyedService && descriptor.ServiceType == typeof(IAuthorizationMiddlewareResultHandler)).ToList();
