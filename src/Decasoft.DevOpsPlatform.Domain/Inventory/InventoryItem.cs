@@ -83,8 +83,8 @@ public sealed class InventoryItem
         var validType = Required(type, TypeMaxLength, nameof(type));
         var validLocation = Optional(location, LocationMaxLength, nameof(location));
 
-        // An older overlapping scan never takes the row back, so the newer scan's completion still sees it; two scans
-        // loading the row at once need the lease (single instance today).
+        // An older overlapping scan never takes the row back, so the newer scan's completion still sees it. Two scans load the
+        // row at once only within the job lease's limits (docs/17 "Job lease"): one run writes at a time, one group at a time.
         if (scanId < LastScanId)
         {
             return;

@@ -73,6 +73,36 @@ public sealed class InventoryConfigurationTests
         Assert.IsNotNull(client);
     }
 
+    [TestMethod]
+    [DataRow("00:00:59")]
+    [DataRow("1.00:00:01")]
+    public void TheHostRefusesToStartWhenTheLeaseDurationIsOutsideAMinuteToADay(string duration)
+    {
+        var settings = Groups((Subscription, "rg-a"));
+        settings["Inventory:LeaseDuration"] = duration;
+        settings["Inventory:LeaseRenewAfter"] = "00:00:05";
+        using var factory = new WebHostFactory(settings: settings);
+
+        var exception = Assert.Throws<OptionsValidationException>(() => factory.CreateHttpsClient());
+
+        Assert.Contains("Inventory:LeaseDuration must be from 1 minute to 1 day.", exception.Message);
+    }
+
+    [TestMethod]
+    [DataRow("00:00:04")]
+    [DataRow("00:02:31")]
+    public void TheHostRefusesToStartWhenTheLeaseRenewalIsUnderFiveSecondsOrOverHalfTheLease(string renewAfter)
+    {
+        var settings = Groups((Subscription, "rg-a"));
+        settings["Inventory:LeaseDuration"] = "00:05:00";
+        settings["Inventory:LeaseRenewAfter"] = renewAfter;
+        using var factory = new WebHostFactory(settings: settings);
+
+        var exception = Assert.Throws<OptionsValidationException>(() => factory.CreateHttpsClient());
+
+        Assert.Contains("Inventory:LeaseRenewAfter must be at least 5 seconds and at most half of Inventory:LeaseDuration.", exception.Message);
+    }
+
     private static Dictionary<string, string> Groups(params (string SubscriptionId, string ResourceGroup)[] groups)
     {
         var settings = new Dictionary<string, string>();

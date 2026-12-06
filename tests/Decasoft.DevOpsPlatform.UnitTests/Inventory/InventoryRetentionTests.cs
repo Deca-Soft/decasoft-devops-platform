@@ -89,7 +89,7 @@ public sealed class InventoryRetentionTests
     {
         var store = new FakeInventoryStore { ExpiredDeleteFailure = new TimeoutException("Server rg-secret did not answer.") };
         var logger = new RecordingLogger<InventorySyncCoordinator>();
-        var coordinator = new InventorySyncCoordinator(new FakeOperationRunner(new InventoryRetention(store, store, _time)), logger);
+        var coordinator = new InventorySyncCoordinator(new FakeOperationRunner(new InventoryRetention(store, store, _time)), _time, logger);
 
         await coordinator.DeleteExpiredAsync(Keep, CancellationToken.None);
 
@@ -107,7 +107,7 @@ public sealed class InventoryRetentionTests
         await SeedAsync(store, [Completed("rg-a", old), Completed("rg-a", old)]);
         var logger = new RecordingLogger<InventorySyncCoordinator>();
 
-        await new InventorySyncCoordinator(new FakeOperationRunner(new InventoryRetention(store, store, _time)), logger).DeleteExpiredAsync(Keep, CancellationToken.None);
+        await new InventorySyncCoordinator(new FakeOperationRunner(new InventoryRetention(store, store, _time)), _time, logger).DeleteExpiredAsync(Keep, CancellationToken.None);
 
         var entry = Assert.ContainsSingle(logger.Entries);
         Assert.AreEqual(LogLevel.Information, entry.Level);
@@ -121,7 +121,7 @@ public sealed class InventoryRetentionTests
         await SeedAsync(store, [Completed("rg-a", _time.GetUtcNow()), Completed("rg-a", _time.GetUtcNow())]);
         var logger = new RecordingLogger<InventorySyncCoordinator>();
 
-        await new InventorySyncCoordinator(new FakeOperationRunner(new InventoryRetention(store, store, _time)), logger).DeleteExpiredAsync(Keep, CancellationToken.None);
+        await new InventorySyncCoordinator(new FakeOperationRunner(new InventoryRetention(store, store, _time)), _time, logger).DeleteExpiredAsync(Keep, CancellationToken.None);
 
         Assert.IsEmpty(logger.Entries);
         Assert.HasCount(2, store.Scans, "Both records are inside the retention.");
@@ -136,7 +136,7 @@ public sealed class InventoryRetentionTests
         await stopping.CancelAsync();
 
         await Assert.ThrowsExactlyAsync<OperationCanceledException>(
-            () => new InventorySyncCoordinator(new FakeOperationRunner(new InventoryRetention(store, store, _time)), logger).DeleteExpiredAsync(Keep, stopping.Token));
+            () => new InventorySyncCoordinator(new FakeOperationRunner(new InventoryRetention(store, store, _time)), _time, logger).DeleteExpiredAsync(Keep, stopping.Token));
 
         Assert.IsEmpty(logger.Entries);
     }
@@ -149,7 +149,7 @@ public sealed class InventoryRetentionTests
         await SeedAsync(store, [Completed("rg-a", old), Completed("rg-a", old)]);
         var group = ResourceGroupScope.Create(Subscription, "rg-a");
 
-        await Coordinator(store).RunAsync([group], Keep, CancellationToken.None);
+        await Coordinator(store).RunAsync([group], Keep, TestLeases.Timing, CancellationToken.None);
 
         var run = Assert.ContainsSingle(store.Runs);
         Assert.IsNotNull(run.FinishedAtUtc);
@@ -162,7 +162,7 @@ public sealed class InventoryRetentionTests
         var store = new FakeInventoryStore();
 
         await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(
-            () => Coordinator(store).RunAsync([ResourceGroupScope.Create(Subscription, "rg-a")], TimeSpan.FromHours(23), CancellationToken.None));
+            () => Coordinator(store).RunAsync([ResourceGroupScope.Create(Subscription, "rg-a")], TimeSpan.FromHours(23), TestLeases.Timing, CancellationToken.None));
 
         Assert.IsEmpty(store.Runs);
         Assert.IsEmpty(store.Scans);
@@ -173,7 +173,9 @@ public sealed class InventoryRetentionTests
             new InventorySync(store, store, store, _time),
             new InventoryScanner(new FakeGroupsInventoryReader(new Dictionary<string, int> { ["rg-a"] = 1 })),
             new InventoryRuns(store, store, _time),
-            new InventoryRetention(store, store, _time)),
+            new InventoryRetention(store, store, _time),
+            TestLeases.For(_time)),
+        _time,
         new RecordingLogger<InventorySyncCoordinator>());
 
     private static InventoryScan Completed(string group, DateTimeOffset at, int? inventoryRunId = null)
