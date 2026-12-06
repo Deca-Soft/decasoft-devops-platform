@@ -83,7 +83,7 @@
     h += '<section class="card" data-component="RunControls"><div class="card-b stack-sm">' +
       '<fieldset class="plain" data-component="ExecutionModeSelector"><legend>Execution mode</legend><div class="row" style="gap:8px 12px">' +
       '<label class="radio-card on"><input type="radio" name="mode" checked> Manual: run the approved script in Azure CLI</label>' +
-      '<label class="radio-card disabled"><input type="radio" name="mode" disabled> Automatic: the platform runs it with its own identity <span class="badge b-phase">Phase 3</span></label></div></fieldset>' +
+      '<label class="radio-card disabled" title="Available in Phase 3"><input type="radio" name="mode" disabled> Run: the platform runs the approved script (fresh MFA, bound to the bundle hash) <span class="badge b-phase">Phase 3</span></label></div></fieldset>' +
       '<div class="row"><button type="button" class="btn" id="view-script">' + A.icon('code', 14) + 'View script</button><button type="button" class="btn" id="copy">' + A.icon('copy', 14) + 'Copy script</button>' +
       '<button type="button" class="btn btn-ink" id="simulate"' + (startable ? '' : ' disabled') + '>' + A.icon('play', 14) + 'Simulate run step by step</button>' +
       '<button type="button" class="btn btn-primary" id="mark-manual"' + (startable ? '' : ' disabled') + '>' + A.icon('check', 14) + 'Mark as run manually</button></div>' +

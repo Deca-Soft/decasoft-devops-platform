@@ -118,7 +118,8 @@
     if (isReq) {
       h += '<fieldset class="plain" data-component="ExecutionModeSelector"><legend>Execution mode</legend><div class="row" style="gap:8px 12px">' +
         '<label class="radio-card on"><input type="radio" name="mode" value="manual" checked> Manual: copy the script and run it in Azure CLI</label>' +
-        '<label class="radio-card disabled" title="Available in Phase 3"><input type="radio" name="mode" value="auto" disabled> Automatic: the platform runs it <span class="badge b-phase">Phase 3</span></label></div></fieldset>';
+        (item.runWhenApproved ? '<button type="button" class="btn" disabled title="Available in Phase 3">' + A.icon('play', 14) + 'Approve and run <span class="badge b-phase">Phase 3</span></button>' : '') + '</div>' +
+        (item.runWhenApproved ? '<div class="small muted" style="margin-top:6px">The requester ticked "Run when approved", so you can approve and run in one step. Approve alone never runs anything: you press Run later, when you choose.</div>' : '') + '</fieldset>';
     }
     h += '<div class="field"><label for="decision-comment">Comment for the requester <span class="muted">(required to reject or request changes)</span></label>' +
       '<textarea id="decision-comment" class="textarea" placeholder="e.g. Keep public blob access off in test: set storagePublicAccess to false."' + (V.error ? ' aria-invalid="true" aria-describedby="decision-error"' : '') + '></textarea>' +

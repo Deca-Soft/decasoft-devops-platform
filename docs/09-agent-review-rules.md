@@ -83,7 +83,7 @@ Proposed limits (not confirmed):
 
 - Syntax errors block sending; agent warnings do not.
 - Every edit is a new version, with who edited it, a diff, the reviews and a new approval.
-- Hand-written commands are highlighted for the approver: they run outside the single deployment, so a rollback does not cover them, and syntax checks cannot tell what they will do. In automatic execution they would run with the executor's identity.
+- Hand-written commands are highlighted for the approver: they run outside the single deployment, so a rollback does not cover them, and syntax checks cannot tell what they will do. When the platform runs the change (Phase 3, after an approver presses Run) they would run with the executor's identity.
 - A requester never approves their own request.
 - Compiling hand-written templates is isolated and restricted to allowed module sources.
 

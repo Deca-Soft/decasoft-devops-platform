@@ -36,7 +36,7 @@ replaceScene(5, `  <div class="kicker el" data-k="0">5 · Limits of each agent</
   <div class="card blue el" data-k="1" data-d="11.4" style="left:1000px; top:320px; width:800px; height:210px"><h3>Reviewer</h3><p style="font-size:40px; color:#fff; margin-top:16px">Explains the risks</p></div>
   <div class="abs el" data-k="2" style="left:120px; top:580px; width:1680px; display:flex; gap:80px; font-size:42px; font-weight:700"><div><span class="no">✕</span> Neither one approves</div><div><span class="no">✕</span> Neither one executes</div></div>
   <div class="card amber el" data-k="2" data-d="2.6" style="left:120px; top:690px; width:1680px; height:210px"><h3 style="color:var(--amber)">First stage</h3><p style="color:#fff">The platform changes nothing in Azure. A <b>DevOps person runs the approved script</b> in Azure CLI, <b>with their own Azure rights</b>.<br>The platform compares afterwards; it is not a gate.</p></div>
-  <div class="abs el label" data-k="2" data-d="5" style="left:120px; top:930px; font-size:24px">Automatic execution by a separate identity: later phase, after approval</div>`);
+  <div class="abs el label" data-k="2" data-d="5" style="left:120px; top:930px; font-size:24px">Later phase: a separate identity runs it, only when the approver presses Run</div>`);
 // Scene 6
 swap('<p style="margin-top:22px">Goal set. <span style="color:var(--amber)">How to enforce it: not decided yet.</span></p>', '<p style="margin-top:22px; color:var(--amber)">Check still being designed</p>');
 swap('<p style="color:#fff; font-size:32px">Removed by the platform</p>', '<p style="color:#fff; font-size:32px">The platform strips the secrets it finds</p>');
@@ -80,7 +80,7 @@ replaceScene(11, `  <div class="kicker el" data-k="0">11 · Before you decide</d
 // Scene 12
 replaceScene(12, `  <div class="abs el" data-k="0" style="left:120px; top:300px; width:1680px"><div style="color:var(--amber); font-weight:700; letter-spacing:.12em; font-size:24px; text-transform:uppercase">In one line</div>
     <div style="font-size:70px; font-weight:700; line-height:1.18; margin-top:26px">The agent proposes.<br>A person decides,<br>and runs the approved script.</div></div>
-  <div class="abs el" data-k="1" data-d="3" style="left:120px; top:760px; font-size:30px; color:var(--muted)">Automatic execution: a later phase, only after approval.</div>
+  <div class="abs el" data-k="1" data-d="3" style="left:120px; top:760px; font-size:30px; color:var(--muted)">Later: the platform runs it, only when a person presses Run.</div>
   <div class="abs el" data-k="1" data-d="4.2" style="left:120px; top:830px; font-size:30px; color:var(--soft)">A prototype: anything here can change when the team reviews it.</div>`);
 
 const scenes = [
