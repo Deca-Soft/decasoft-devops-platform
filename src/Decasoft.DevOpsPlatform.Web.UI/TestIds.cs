@@ -13,6 +13,8 @@ public static class TestIds
     public const string InventoryNotConfigured = "inventory-not-configured";
     public const string InventoryScanNow = "inventory-scan-now";
     public const string InventoryError = "inventory-error";
+    public const string InventoryFilters = "inventory-filters";
+    public const string InventoryBreadcrumb = "inventory-breadcrumb";
     public const string AccessMessage = "access-message";
     public const string LayoutUserName = "layout-user-name";
     public const string LayoutEnvironment = "layout-environment";

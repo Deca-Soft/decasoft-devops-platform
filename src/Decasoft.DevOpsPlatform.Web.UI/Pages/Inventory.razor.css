@@ -1,12 +1,43 @@
-.page-head {
-    margin-bottom: var(--spacingVerticalM);
+.breadcrumb ol {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--spacingHorizontalXS);
+    margin: 0 0 var(--spacingVerticalXS);
+    padding: 0;
+    list-style: none;
+    font-size: var(--fontSizeBase200);
+    line-height: var(--lineHeightBase200);
+    color: var(--colorNeutralForeground3);
+}
+
+.breadcrumb li {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacingHorizontalXS);
+}
+
+.breadcrumb a {
+    color: var(--colorNeutralForeground3);
+    text-decoration: none;
+}
+
+.breadcrumb a:hover {
+    color: var(--colorNeutralForeground2);
+    text-decoration: underline;
+}
+
+.breadcrumb a:focus-visible {
+    outline: var(--strokeWidthThick) solid var(--colorStrokeFocus2);
+    outline-offset: var(--strokeWidthThin);
+    border-radius: var(--borderRadiusMedium);
 }
 
 .title-line {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--spacingHorizontalS) var(--spacingHorizontalM);
+    gap: var(--spacingVerticalS) var(--spacingHorizontalM);
 }
 
 .page-head h1 {
@@ -18,7 +49,9 @@
 }
 
 .sub {
-    margin: var(--spacingVerticalXS) 0 0;
+    margin: var(--spacingVerticalXXS) 0 0;
+    font-size: var(--fontSizeBase300);
+    line-height: var(--lineHeightBase300);
     color: var(--colorNeutralForeground3);
 }
 
@@ -26,12 +59,17 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--spacingHorizontalS);
-    margin-bottom: var(--spacingVerticalM);
-    padding: var(--spacingVerticalXS) var(--spacingHorizontalS);
+    gap: var(--spacingHorizontalXS);
+    margin: var(--spacingVerticalL) 0 var(--spacingVerticalM);
+    padding: var(--spacingVerticalXS);
     background-color: var(--colorNeutralBackground1);
     border-radius: var(--borderRadiusMedium);
     box-shadow: var(--shadow2);
+}
+
+/* The icon's fill is inline currentColor, so the colour goes on the icon itself. */
+.command-bar ::deep fluent-button[appearance="subtle"]:not([disabled]) > svg {
+    color: var(--colorBrandForeground1);
 }
 
 .messages {
@@ -45,12 +83,33 @@
     display: none;
 }
 
+.messages ::deep fluent-message-bar {
+    color: var(--colorNeutralForeground1);
+    font-size: var(--fontSizeBase300);
+    line-height: var(--lineHeightBase300);
+}
+
 .filters {
     display: flex;
     flex-wrap: wrap;
     align-items: flex-end;
     gap: var(--spacingVerticalM) var(--spacingHorizontalM);
-    margin-bottom: var(--spacingVerticalM);
+    margin: var(--spacingVerticalL) 0 var(--spacingVerticalM);
+}
+
+/* The library gives every field a vertical margin and a gap before its empty message row; either would lift the
+   inputs above the buttons' bottom line. */
+.filters ::deep fluent-field {
+    margin: 0;
+    row-gap: 0;
+}
+
+.filters ::deep fluent-field > label {
+    margin-bottom: var(--spacingVerticalXS);
+}
+
+.filters ::deep fluent-text-input {
+    min-width: var(--appFilterMinWidth);
 }
 
 .filter-actions {
@@ -105,9 +164,12 @@
     outline-offset: var(--strokeWidthThin);
 }
 
-.grid ::deep th,
-.grid ::deep td {
-    padding: var(--spacingVerticalMNudge) var(--spacingHorizontalM);
+/* More specific than QuickGrid's own cell rule, whose rem padding otherwise wins on the body cells. */
+.grid ::deep table.inventory-table > thead > tr > th,
+.grid ::deep table.inventory-table > tbody > tr > td {
+    box-sizing: border-box;
+    height: var(--appGridRowHeight);
+    padding: 0 var(--spacingHorizontalM);
     border-bottom: var(--strokeWidthThin) solid var(--colorNeutralStroke3);
     color: var(--colorNeutralForeground1);
     text-align: left;
@@ -124,6 +186,59 @@
 
 .grid ::deep .sort-indicator {
     color: var(--colorNeutralForeground3);
+}
+
+.name-cell {
+    display: flex;
+    align-items: center;
+    gap: var(--spacingHorizontalS);
+    min-width: 0;
+}
+
+.name-cell .name,
+.name-cell .card-name {
+    min-width: 0;
+}
+
+.name-cell .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: var(--fontWeightSemibold);
+}
+
+.type-chip {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: var(--appTypeChipSize);
+    height: var(--appTypeChipSize);
+    border-radius: var(--borderRadiusMedium);
+    font-size: var(--fontSizeBase200);
+    line-height: var(--lineHeightBase200);
+    font-weight: var(--fontWeightBold);
+    background-color: var(--colorNeutralBackground5);
+    color: var(--colorNeutralForeground2);
+}
+
+.tone-web {
+    background-color: var(--appTypeWebBackground);
+    color: var(--appTypeWebForeground);
+}
+
+.tone-plan {
+    background-color: var(--appTypePlanBackground);
+    color: var(--appTypePlanForeground);
+}
+
+.tone-keyvault {
+    background-color: var(--appTypeKeyVaultBackground);
+    color: var(--appTypeKeyVaultForeground);
+}
+
+.tone-storage {
+    background-color: var(--appTypeStorageBackground);
+    color: var(--appTypeStorageForeground);
 }
 
 .cards {
@@ -164,13 +279,18 @@
     padding: var(--spacingVerticalS) var(--spacingHorizontalM);
     border-top: var(--strokeWidthThin) solid var(--colorNeutralStroke2);
     color: var(--colorNeutralForeground2);
+    font-size: var(--appFontSizeCompact);
 }
 
+/* QuickGrid's paginator draws its own top line and margin; the card's footer line replaces them. */
 .pager ::deep .paginator {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: var(--spacingHorizontalS);
+    margin: 0;
+    padding: 0;
+    border-top: 0;
 }
 
 .pager ::deep .paginator-nav {
@@ -220,8 +340,28 @@ html[data-app-theme="dark-ds"] .pager ::deep .paginator-nav button:focus-visible
     }
 
     .filters {
-        flex-direction: column;
-        align-items: stretch;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        align-items: end;
+    }
+
+    .filters ::deep fluent-field:first-of-type,
+    .filter-actions {
+        grid-column: 1 / -1;
+    }
+
+    .filters ::deep fluent-text-input {
+        width: 100%;
+        min-width: 0;
+    }
+
+    .filter-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .filter-actions ::deep fluent-button {
+        width: 100%;
     }
 
     .pager ::deep .paginator-nav button {

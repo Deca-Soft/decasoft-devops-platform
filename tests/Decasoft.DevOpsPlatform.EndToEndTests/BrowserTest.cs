@@ -230,6 +230,10 @@ public abstract class BrowserTest : IAsyncDisposable
             : page.GetByTestId(TestIds.InventoryGrid).GetByRole(AriaRole.Row))
         .Filter(new() { HasText = resource });
 
+    /// <summary>A link of the side nav or its drawer copy; the Inventory breadcrumb has a Home link too.</summary>
+    internal static ILocator NavLink(IPage page, string name) =>
+        page.Locator(".fluent-nav").GetByRole(AriaRole.Link, new() { Name = name, Exact = true });
+
     internal static async Task OpenProfileMenuAsync(IPage page)
     {
         await page.GetByTestId(TestIds.ProfileMenu).ClickAsync();

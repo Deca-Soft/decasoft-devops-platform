@@ -16,14 +16,53 @@
     border-radius: var(--borderRadiusMedium);
 }
 
+/* The drawer opens in the top layer; left in the header's flow, its empty host adds a gap before the brand. */
+.app-shell ::deep .fluent-layout-item.app-header[area="header"] > fluent-drawer {
+    position: absolute;
+}
+
 .app-shell ::deep .fluent-layout-item.app-header[area="header"] .fluent-layout-hamburger:hover {
     background-color: var(--colorSubtleBackgroundHover);
 }
 
 .app-shell ::deep .fluent-layout-item.app-nav[area="nav"] {
-    background-color: var(--colorNeutralBackground3);
+    background-color: var(--colorNeutralBackground4);
     border-right: var(--strokeWidthThin) solid var(--colorNeutralStroke3);
-    padding: var(--spacingVerticalS) var(--spacingHorizontalS);
+    padding: var(--spacingVerticalS) 0;
+}
+
+.app-shell ::deep .fluent-nav {
+    --nav-bg-color: var(--colorNeutralBackground4);
+    --nav-bg-color-hover: var(--colorSubtleBackgroundHover);
+    padding: 0 var(--spacingHorizontalS);
+}
+
+.app-shell ::deep .fluent-nav .fluent-navsectionheader {
+    margin: 0;
+    padding: calc(var(--spacingVerticalM) + var(--spacingVerticalXXS)) var(--spacingHorizontalMNudge) var(--spacingVerticalSNudge);
+    color: var(--colorNeutralForeground3);
+}
+
+.app-shell ::deep .fluent-nav .fluent-navitem {
+    gap: var(--spacingHorizontalMNudge);
+}
+
+/* The library writes each nav icon's fill inline from these two tokens, so the items re-point the tokens instead. */
+.app-shell ::deep .fluent-nav .fluent-navitem:not(.active) {
+    --colorNeutralForeground1: var(--colorNeutralForeground2);
+}
+
+.app-shell ::deep .fluent-nav .fluent-navitem.active {
+    --colorBrandForeground1: var(--colorBrandForeground2);
+    background-color: var(--colorSubtleBackgroundSelected);
+    color: var(--colorNeutralForeground1);
+}
+
+.app-shell ::deep .fluent-nav .fluent-navitem.active::after {
+    inset: var(--spacingVerticalM) auto var(--spacingVerticalM) 0;
+    height: auto;
+    margin: 0;
+    background-color: var(--colorCompoundBrandStroke);
 }
 
 .app-shell ::deep .fluent-layout-item.app-content[area="content"] {
@@ -36,7 +75,7 @@
 
 .page {
     min-width: 0;
-    padding: var(--spacingVerticalXL) var(--spacingHorizontalXXL) var(--spacingVerticalXXXL);
+    padding: var(--spacingVerticalXL) var(--spacingHorizontalXXL);
 }
 
 .brand {
@@ -75,19 +114,47 @@
 .app-shell ::deep .env-badge {
     flex: none;
     text-transform: uppercase;
-    background-color: var(--colorPaletteYellowBackground2);
-    color: var(--colorNeutralForeground1);
-    border-color: var(--colorPaletteYellowBorder1);
+    letter-spacing: var(--appEnvBadgeLetterSpacing);
+    font-size: var(--appEnvBadgeFontSize);
+    background-color: var(--appEnvBadgeBackground);
+    color: var(--appEnvBadgeForeground);
+    border-color: var(--appEnvBadgeBorder);
+}
+
+.persona {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    text-align: left;
+}
+
+.user-roles {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--fontSizeBase200);
+    line-height: var(--lineHeightBase200);
+    color: var(--colorNeutralForeground3);
+}
+
+.profile-trigger ::deep .persona-avatar {
+    flex: none;
+    width: var(--appAvatarSize);
+    height: var(--appAvatarSize);
+    background-color: var(--appAvatarBackground);
+    color: var(--appAvatarForeground);
+    font-size: var(--fontSizeBase200);
+    font-weight: var(--fontWeightSemibold);
 }
 
 .profile-trigger {
     display: inline-flex;
     align-items: center;
-    gap: var(--spacingHorizontalXS);
+    gap: var(--spacingHorizontalS);
     min-width: 0;
     min-height: var(--appControlHeight);
     margin-left: auto;
-    padding: 0 var(--spacingHorizontalS);
+    padding: var(--spacingVerticalXXS) var(--spacingHorizontalXS) var(--spacingVerticalXXS) var(--spacingHorizontalSNudge);
     border: 0;
     border-radius: var(--borderRadiusMedium);
     background-color: transparent;
@@ -127,6 +194,13 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--colorNeutralForeground2);
+}
+
+.profile-trigger .user-name {
+    font-size: var(--appFontSizeCompact);
+    line-height: var(--lineHeightBase200);
+    font-weight: var(--fontWeightSemibold);
+    color: var(--colorNeutralForeground1);
 }
 
 .profile-panel {
@@ -253,6 +327,10 @@
         overflow: hidden;
         clip-path: inset(50%);
         white-space: nowrap;
+    }
+
+    .user-roles {
+        display: none;
     }
 
     .page,

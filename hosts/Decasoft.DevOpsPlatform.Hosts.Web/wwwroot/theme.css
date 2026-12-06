@@ -1,26 +1,52 @@
 :root {
   --navWidth: 260px;
   --appHeaderHeight: 48px;
-  --appBrandMarkSize: 28px;
+  --appBrandMarkSize: 24px;
   --appControlHeight: 32px;
   --appTouchTarget: 44px;
   --appProfilePanelWidth: 240px;
+  --appBadgeHeight: 20px;
+  --appEnvBadgeFontSize: 11px;
+  --appEnvBadgeLetterSpacing: .4px;
+  --appFontSizeCompact: 13px;
+  --appGridRowHeight: 44px;
+  --appFilterMinWidth: 180px;
+  --appAvatarSize: 32px;
+  --appTypeChipSize: 20px;
+  /* Resource-type chips label a type that is also written out, so their colours are decorative and the same in every theme. */
+  --appTypeWebBackground: #0078d4; --appTypeWebForeground: #ffffff;
+  --appTypePlanBackground: #5c2d91; --appTypePlanForeground: #ffffff;
+  --appTypeKeyVaultBackground: #b78a00; --appTypeKeyVaultForeground: #211700;
+  --appTypeStorageBackground: #107c10; --appTypeStorageForeground: #ffffff;
 }
 
-/* html[...] outranks the html { } rule the library adopts at run time, whatever the load order. */
+/* The mockup's font list starts with the variable Segoe UI, which the library's list lacks. */
+html[data-app-theme] {
+  --fontFamilyBase: "Segoe UI Variable Text", "Segoe UI", "Segoe UI Web (West European)", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", sans-serif;
+}
+
+/* html[...] outranks the html { } rule the library adopts at run time, whatever the load order.
+   Dark's status colours are the mockup's (Sebs, DOP-71); the library's own dark warning is a lighter orange. */
 html[data-app-theme="dark"] {
   color-scheme: dark;
+  --colorStatusSuccessBackground1: #052505; --colorStatusSuccessForeground1: #54b054; --colorStatusSuccessBorder1: #107c10;
+  --colorStatusWarningBackground1: #411200; --colorStatusWarningForeground1: #faa06b; --colorStatusWarningForeground3: #faa06b; --colorStatusWarningBorder1: #da3b01;
+  --colorStatusDangerBackground1: #3b0509; --colorStatusDangerForeground1: #dc626d; --colorStatusDangerBorder1: #d13438;
   --colorDiffAdd: #0b2e0b; --colorDiffDel: #3e1014;
   --attnIcon: #dc626d;
+  --appEnvBadgeBackground: #463100; --appEnvBadgeForeground: #feee66; --appEnvBadgeBorder: #817400;
+  --appAvatarBackground: #2f2f4a; --appAvatarForeground: #c5c8f8;
 }
 
 html[data-app-theme="light"] {
   color-scheme: light;
   --colorDiffAdd: #e9f7e9; --colorDiffDel: #fdecee;
   --attnIcon: #d13438;
+  --appEnvBadgeBackground: #fef7b2; --appEnvBadgeForeground: var(--colorNeutralForeground1); --appEnvBadgeBorder: #fef7b2;
+  --appAvatarBackground: #e8ebfa; --appAvatarForeground: #3d3f99;
 }
 
-/* Only Dark DS overrides Fluent tokens; Dark and Light keep the values the library writes. */
+/* Dark DS overrides the neutral, brand and status tokens; Light keeps the colours the library writes. */
 html[data-app-theme="dark-ds"] {
   color-scheme: dark;
   --colorNeutralForeground1: #eae7e2; --colorNeutralForeground2: #cecac4; --colorNeutralForeground3: #a8a49e; --colorNeutralForeground4: #9c9792;
@@ -42,6 +68,8 @@ html[data-app-theme="dark-ds"] {
   --colorBackgroundOverlay: rgba(0, 0, 0, .5);
   --colorDiffAdd: #273228; --colorDiffDel: #3a2723;
   --attnIcon: #dc626d;
+  --appEnvBadgeBackground: #463100; --appEnvBadgeForeground: #feee66; --appEnvBadgeBorder: #817400;
+  --appAvatarBackground: #3d382f; --appAvatarForeground: #f0e2c5;
 }
 
 html {
@@ -51,4 +79,56 @@ html {
 /* FluentIcon writes its fill as an inline style, which beats any selector; !important is the only stylesheet rule that wins over it. */
 .attn svg {
   fill: var(--attnIcon) !important;
+}
+
+/* The library's tint badges take the yellow palette for warning; Fluent 2 status badges use the status tokens. */
+fluent-badge[appearance="tint"] {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacingHorizontalXS);
+  box-sizing: border-box;
+  height: var(--appBadgeHeight);
+  min-width: 0;
+  padding: 0 var(--spacingHorizontalSNudge);
+  border: var(--strokeWidthThin) solid var(--colorNeutralStroke2);
+  border-radius: var(--borderRadiusCircular);
+  background-color: var(--colorNeutralBackground4);
+  color: var(--colorNeutralForeground3);
+  font-size: var(--fontSizeBase200);
+  line-height: var(--lineHeightBase200);
+  font-weight: var(--fontWeightSemibold);
+  white-space: nowrap;
+}
+
+fluent-badge[appearance="tint"][color="warning"] {
+  background-color: var(--colorStatusWarningBackground1);
+  color: var(--colorStatusWarningForeground3);
+  border-color: var(--colorStatusWarningBorder1);
+}
+
+fluent-badge[appearance="tint"][color="success"] {
+  background-color: var(--colorStatusSuccessBackground1);
+  color: var(--colorStatusSuccessForeground1);
+  border-color: var(--colorStatusSuccessBorder1);
+}
+
+fluent-badge[appearance="tint"][color="danger"] {
+  background-color: var(--colorStatusDangerBackground1);
+  color: var(--colorStatusDangerForeground1);
+  border-color: var(--colorStatusDangerBorder1);
+}
+/* Message bars take the same status tokens as the badges, so a waiting bar and its badge match. */
+fluent-message-bar[intent="warning"] {
+  background-color: var(--colorStatusWarningBackground1);
+  border-color: var(--colorStatusWarningBorder1);
+}
+
+fluent-message-bar[intent="success"] {
+  background-color: var(--colorStatusSuccessBackground1);
+  border-color: var(--colorStatusSuccessBorder1);
+}
+
+fluent-message-bar[intent="error"] {
+  background-color: var(--colorStatusDangerBackground1);
+  border-color: var(--colorStatusDangerBorder1);
 }

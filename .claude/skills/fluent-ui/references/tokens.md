@@ -33,13 +33,13 @@ a value for every theme, never a literal in the component.
 | Focus | `colorStrokeFocus2` outer, `colorStrokeFocus1` inner | 2 px outline on `:focus-visible` |
 | Information (no `colorStatusInfo` family exists) | Neutral tokens (`colorNeutralBackground3`, `colorNeutralForeground3`) or brand | Fluent has status tokens only for success, warning, danger |
 | Status | `colorStatus{Success,Warning,Danger}{Background1,Foreground1,Border1}`, `Foreground3` for warning badge text | See "Status colours" |
-| Environment badge (TEST, PROD) | `colorPaletteYellowBackground2`/`Foreground2`/`Border1` | Not a status: it labels where you are |
+| Environment badge (TEST, PROD) | App tokens `--appEnvBadgeBackground`/`Foreground`/`Border` | Not a status: it labels where you are. The mockup's yellow (#463100 / #feee66 / #817400 in both dark themes) is not the library's `colorPaletteYellow*`, so the app keeps its own tokens |
 | Overlay behind dialogs and the phone drawer | `colorBackgroundOverlay` | |
 | Spacing | `spacingHorizontal*`, `spacingVertical*` (XXS 2, XS 4, SNudge 6, S 8, MNudge 10, M 12, L 16, XL 20, XXL 24, XXXL 32 px) | 4 px grid |
 | Radius | `borderRadiusMedium` (4) buttons, inputs, menu items; `borderRadiusXLarge` (8) cards, dialogs, menus; `borderRadiusCircular` pills, avatars; none on nav and tab bars | Token `borderRadiusLarge` is 6 px, while the site's "Large" shape is 8 px: use the token by name, never the site's px |
 | Stroke width | `strokeWidthThin` (1) borders; `strokeWidthThick` (2) focus, input underline; `strokeWidthThicker` (3) selected tab and nav indicator | |
 | Elevation | `shadow2` command bar, edgeless cards; `shadow4` cards; `shadow8` toasts, raised bars; `shadow16` menus, callouts, phone action bar; `shadow28` nav drawer, bottom sheets; `shadow64` dialogs | Higher shadow = more temporary and more on top ([elevation](https://fluent2.microsoft.design/elevation)); one light direction |
-| Type | `fontFamilyBase`, `fontFamilyMonospace`; `fontSizeBase200`/`lineHeightBase200` caption, `300` body, `400` card titles, `500` dialog titles and phone page titles, `600` page titles; `fontWeightSemibold` for emphasis | Pair each size with its line height |
+| Type | `fontFamilyBase` (the app sets the prototype's list, which starts with "Segoe UI Variable Text", in every theme), `fontFamilyMonospace`; `fontSizeBase200`/`lineHeightBase200` caption, `300` body, `400` card titles, `500` dialog titles and phone page titles, `600` page titles; `fontWeightSemibold` for emphasis | Pair each size with its line height |
 | Motion | `durationNormal` (200 ms) with `curveDecelerateMid` for drawers and collapses | Off under `prefers-reduced-motion` |
 
 #### The themes
@@ -81,6 +81,11 @@ How the app uses it:
 - Dark and Light are library modes with the Fluent brand. **Dark DS** is the library's dark mode plus
   the app's own block that overrides the neutral, brand and status tokens with the Decasoft values
   (graphite and sand; a generated brand ramp alone cannot give warm neutrals or dark ink on brand).
+- **Dark** overrides only the status tokens, with the mockup's values (Sebs, DOP-71): the library's dark
+  warning is a lighter orange (#4a1e04 / #f98845 / #f7630c). Warning #411200 background, #faa06b text
+  (`Foreground1` and `Foreground3`), #da3b01 border; success #052505 / #54b054 / #107c10; danger #3b0509 /
+  #dc626d / #d13438. `ShellTests.TheWarningBadgeTakesTheThemesWarningTokensAndOnlyTheEnvironmentBadgeIsYellow`
+  checks the warning values in Dark and Dark DS. Light keeps the library's values.
 - The approved values are in the Fluent copy of the prototype's `styles.css` (the mockup's source); copy
   them, never retype them.
 - Every token the app defines has a value for Dark, Dark DS **and** Light: a gap in Light is a defect
@@ -92,7 +97,7 @@ Mapping the app's three themes onto the library's attributes (the prototype's si
 
 | App theme | `<body data-theme>` (library) | App attribute on `<html>` | Override block |
 | --- | --- | --- | --- |
-| Dark | `dark` | `data-app-theme="dark"` | None: library values |
+| Dark | `dark` | `data-app-theme="dark"` | `[data-app-theme="dark"]` status tokens only |
 | Dark DS | `dark` | `data-app-theme="dark-ds"` | `[data-app-theme="dark-ds"]` neutrals, brand, status |
 | Light | `light` | `data-app-theme="light"` | None: library values |
 
@@ -133,7 +138,13 @@ Mapping the app's three themes onto the library's attributes (the prototype's si
 | Needs attention | Warning (yellow/orange) badge **with a red ⚠ icon** | Awaiting approval, pending change, medium risk |
 | Failed, denied, high risk | Danger (red) | Scan failed, rejected, denied, high risk, policy violation |
 | Neutral information | Informative (neutral grey) | Counts on tabs, "not scanned yet", type labels |
-| Where you are | Palette yellow (environment badge) | TEST, PROD |
+| Where you are | Yellow, environment badge only (`--appEnvBadge*`) | TEST, PROD |
+
+The library's tint badges take the yellow palette for `BadgeColor.Warning` and draw no border. A global rule
+in `theme.css` gives every tint badge the mockup's shape (20 px, 1 px border, 12/16 semibold, 4 px gap) and
+the status tokens for `warning`, `success` and `danger`; informative is `colorNeutralBackground4`,
+`colorNeutralForeground3`, `colorNeutralStroke2`. Warning, success and error message bars take the same
+status background and border.
 
 **The red-icon rule (Sebs, decided).** A "needs attention" state is the normal warning badge; only its ⚠
 icon is red, through the app token `--attnIcon`: #d13438 in Light, #dc626d in Dark and Dark DS (#d13438
@@ -144,7 +155,7 @@ keeps meaning "something went wrong".
 ```razor
 @* Good: warning badge, red icon via the app class (v5: the text goes in Content) *@
 <FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Warning" Class="attn"
-             IconStart="@(new Icons.Regular.Size16.Warning())" Content="Awaiting approval" />
+             IconStart="@(new Icons.Regular.Size12.Warning())" Content="Awaiting approval" />
 
 @* Bad: red badge for a state that is waiting, not failing *@
 <FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Danger" Content="Awaiting approval" />
@@ -161,7 +172,7 @@ the one place the app needs `!important`, and the comment above says why. The se
 first attention badge (Inventory's "Not configured", DOP-64): the icon is in the light DOM, and
 `ShellTests.TheNeedsAttentionBadgeKeepsTheWarningColourAndPaintsOnlyItsIconRed` checks its computed fill in
 Dark, Dark DS and Light. Warning message bars for waiting states (a missed scan) carry the same `attn`
-class. `Icons.Regular.Size16.Warning` exists; other warning icon sizes are unchecked.
+class. Badges use `Icons.Regular.Size12.Warning` (the mockup's 12 px badge icon); `Size16.Warning` exists too.
 
 Colour is never the only signal: every status badge carries a word, and the attention state also carries
 the ⚠ icon (WCAG 1.4.1).
@@ -175,4 +186,8 @@ from a removed one.
 #### Resource-type tiles
 
 Small tiles that mark an Azure resource type (web app, function, Key Vault) carry a text label and are
-decorative colour; their colours are app tokens per type in the theme blocks, not hex in the component.
+decorative colour; their colours are app tokens per type (`--appType{Web,Plan,KeyVault,Storage}{Background,Foreground}`)
+in `theme.css`'s `:root`, the same in every theme, not hex in the component. Types the map does not
+know use `colorNeutralBackground5` and `colorNeutralForeground2`. Letter, tone and friendly name come
+from `ResourceTypeLooks.Of` in Web.UI (unit-tested); the chip is `aria-hidden`, because the type is
+written out beside it.

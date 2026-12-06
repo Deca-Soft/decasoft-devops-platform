@@ -43,6 +43,53 @@ public sealed class LayoutTests : BrowserTest
     }
 
     [TestMethod]
+    [DataRow(DesktopWidth)]
+    [DataRow(PhoneWidth)]
+    public async Task TheInventoryTitleAndItsBadgeShareOneCentredLine(int width)
+    {
+        var page = await OpenScreenAsync(Screen.InventoryAdmin, width);
+
+        var problems = await ScreenChecks.TitleLineProblemsAsync(page);
+
+        Assert.IsEmpty(problems, string.Join(Environment.NewLine, problems));
+    }
+
+    [TestMethod]
+    [DataRow(DesktopWidth)]
+    [DataRow(PhoneWidth)]
+    public async Task TheFilterButtonsAreAsTallAsTheInputsAndEndOnTheirLine(int width)
+    {
+        var page = await OpenScreenAsync(Screen.InventoryViewer, width);
+
+        var problems = await ScreenChecks.FilterLineProblemsAsync(page, buttonsBesideInputs: width >= ShellBreakpoint);
+
+        Assert.IsEmpty(problems, string.Join(Environment.NewLine, problems));
+    }
+
+    [TestMethod]
+    public async Task TheFilterCheckFindsInputsLiftedAboveTheButtons()
+    {
+        var page = await OpenScreenAsync(Screen.InventoryViewer, DesktopWidth);
+        // The library's own field margin, which put Apply below the inputs before DOP-71.
+        await page.AddStyleTagAsync(new() { Content = $"[data-testid=\"{TestIds.InventoryFilters}\"] fluent-field {{ margin-bottom: 12px !important; }}" });
+
+        var problems = await ScreenChecks.FilterLineProblemsAsync(page, buttonsBesideInputs: true);
+
+        Assert.IsTrue(problems.Any(problem => problem.StartsWith("Apply ends at", StringComparison.Ordinal)), string.Join(Environment.NewLine, problems));
+    }
+
+    [TestMethod]
+    public async Task TheTitleLineCheckFindsABadgeOffTheTitlesMiddle()
+    {
+        var page = await OpenScreenAsync(Screen.InventoryAdmin, DesktopWidth);
+        await page.AddStyleTagAsync(new() { Content = $"[data-testid=\"{TestIds.InventoryNotConfigured}\"] {{ align-self: flex-end; }}" });
+
+        var problems = await ScreenChecks.TitleLineProblemsAsync(page);
+
+        Assert.IsTrue(problems.Any(problem => problem.StartsWith("The badge's middle is", StringComparison.Ordinal)), string.Join(Environment.NewLine, problems));
+    }
+
+    [TestMethod]
     public async Task TheLayoutCheckFindsAHiddenSignOutAndACoveredUserName()
     {
         var page = await OpenScreenAsync(Screen.InventoryViewer, PhoneWidth);

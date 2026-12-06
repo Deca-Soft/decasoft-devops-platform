@@ -108,6 +108,119 @@ internal static class ScreenChecks
         return problems;
     }
 
+    /// <summary>The Inventory title and its "Not configured" badge: one line, centred on each other, the icon centred in the badge.</summary>
+    public static async Task<IReadOnlyList<string>> TitleLineProblemsAsync(IPage page)
+    {
+        var title = await page.GetByTestId(TestIds.InventoryTitle).BoundingBoxAsync();
+        var badge = await page.GetByTestId(TestIds.InventoryNotConfigured).BoundingBoxAsync();
+        var icon = await page.GetByTestId(TestIds.InventoryNotConfigured).Locator("svg").BoundingBoxAsync();
+        if (title is null || badge is null || icon is null)
+        {
+            return ["The title, the badge or the badge's icon is not on the page."];
+        }
+
+        var problems = new List<string>();
+        if (badge.X < title.X + title.Width || badge.Y < title.Y - 0.5 || badge.Y + badge.Height > title.Y + title.Height + 0.5)
+        {
+            problems.Add(Invariant($"The badge ({Describe(badge)}) is not on the title's line ({Describe(title)})."));
+        }
+
+        var offset = Middle(badge) - Middle(title);
+        if (Math.Abs(offset) > 1)
+        {
+            problems.Add(Invariant($"The badge's middle is {offset:0.#} px from the title's."));
+        }
+
+        var iconOffset = Middle(icon) - Middle(badge);
+        if (Math.Abs(iconOffset) > 1)
+        {
+            problems.Add(Invariant($"The badge's icon sits {iconOffset:0.#} px from the badge's middle."));
+        }
+
+        return problems;
+    }
+
+    /// <summary>
+    /// The filter buttons match the inputs' height and share one bottom line; beside the inputs (desktop) that line is the
+    /// inputs' own bottom, under them (phone) the side-by-side inputs share a line and the buttons sit below.
+    /// </summary>
+    public static async Task<IReadOnlyList<string>> FilterLineProblemsAsync(IPage page, bool buttonsBesideInputs)
+    {
+        var form = page.GetByTestId(TestIds.InventoryFilters);
+        var inputs = await BoxesAsync(form.Locator("fluent-text-input"));
+        var buttons = await BoxesAsync(form.Locator("fluent-button"));
+        if (inputs.Count != 3 || buttons.Count != 2)
+        {
+            return [$"Expected 3 inputs and 2 buttons in the filters; found {inputs.Count} and {buttons.Count}."];
+        }
+
+        var problems = new List<string>();
+        var inputHeight = inputs[0].Box.Height;
+        foreach (var (name, box) in buttons)
+        {
+            if (Math.Abs(box.Height - inputHeight) > 0.5)
+            {
+                problems.Add(Invariant($"{name} is {box.Height:0.#} px tall; the inputs are {inputHeight:0.#} px."));
+            }
+        }
+
+        if (Math.Abs(Bottom(buttons[0].Box) - Bottom(buttons[1].Box)) > 0.5)
+        {
+            problems.Add(Invariant($"{buttons[0].Name} ends at {Bottom(buttons[0].Box):0.#} px and {buttons[1].Name} at {Bottom(buttons[1].Box):0.#} px."));
+        }
+
+        if (buttonsBesideInputs)
+        {
+            foreach (var (name, box) in buttons)
+            {
+                foreach (var (inputName, input) in inputs)
+                {
+                    if (Math.Abs(Bottom(box) - Bottom(input)) > 0.5)
+                    {
+                        problems.Add(Invariant($"{name} ends at {Bottom(box):0.#} px; the input {inputName} at {Bottom(input):0.#} px."));
+                    }
+                }
+            }
+        }
+        else
+        {
+            if (Math.Abs(Bottom(inputs[1].Box) - Bottom(inputs[2].Box)) > 0.5)
+            {
+                problems.Add(Invariant($"The inputs {inputs[1].Name} and {inputs[2].Name} end at {Bottom(inputs[1].Box):0.#} and {Bottom(inputs[2].Box):0.#} px."));
+            }
+
+            if (buttons.Any(button => button.Box.Y < Bottom(inputs[2].Box)))
+            {
+                problems.Add("The buttons are not below the inputs.");
+            }
+        }
+
+        return problems;
+    }
+
+    private static async Task<IReadOnlyList<(string Name, LocatorBoundingBoxResult Box)>> BoxesAsync(ILocator locator)
+    {
+        var boxes = new List<(string, LocatorBoundingBoxResult)>();
+        foreach (var element in await locator.AllAsync())
+        {
+            var name = (await element.GetAttributeAsync("aria-labelledby") is { } labelId
+                ? await element.Page.Locator($"[id='{labelId}']").TextContentAsync()
+                : await element.TextContentAsync())?.Trim() ?? "?";
+            if (await element.BoundingBoxAsync() is { } box)
+            {
+                boxes.Add((name, box));
+            }
+        }
+
+        return boxes;
+    }
+
+    private static double Middle(LocatorBoundingBoxResult box) => box.Y + (box.Height / 2);
+
+    private static double Bottom(LocatorBoundingBoxResult box) => box.Y + box.Height;
+
+    private static string Describe(LocatorBoundingBoxResult box) => Invariant($"{box.X:0.#},{box.Y:0.#} {box.Width:0.#}x{box.Height:0.#}");
+
     public static async Task<IReadOnlyList<string>> AccessibilityProblemsAsync(IPage page)
     {
         var result = await page.RunAxe(new AxeRunOptions

@@ -19,8 +19,12 @@
                         @* A native popover, not FluentProfileMenu: its trigger pairs aria-haspopup with aria-controls, which axe can
                            never decide and the suite fails on. *@
                         <button type="button" class="profile-trigger" popovertarget="profile-panel" data-testid="@TestIds.ProfileMenu">
-                            <span class="user-name" title="@context.User.Identity?.Name" data-testid="@TestIds.LayoutUserName">@context.User.Identity?.Name</span>
-                            <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" aria-hidden="true" />
+                            <span class="persona">
+                                <span class="user-name" title="@context.User.Identity?.Name" data-testid="@TestIds.LayoutUserName">@context.User.Identity?.Name</span>
+                                <span class="user-roles">@Roles(context.User)</span>
+                            </span>
+                            @* The name beside it already names the button; the initials would only repeat it. *@
+                            <FluentAvatar Class="persona-avatar" Initials="@Initials(context.User.Identity?.Name)" Size="AvatarSize.Size32" aria-hidden="true" />
                         </button>
                         <div id="profile-panel" class="profile-panel" popover role="group" aria-label="Profile">
                             <p class="profile-name">@context.User.Identity?.Name</p>
@@ -38,7 +42,9 @@
             </FluentLayoutItem>
             <FluentLayoutItem Area="LayoutArea.Navigation" Class="app-nav" Width="var(--navWidth)" data-testid="@TestIds.LayoutNav">
                 <FluentNav>
+                    <FluentNavSectionHeader Title="Overview" />
                     <FluentNavItem Href="/" Match="NavLinkMatch.All" IconRest="@(new Icons.Regular.Size20.Home())" IconActive="@(new Icons.Filled.Size20.Home())">Home</FluentNavItem>
+                    <FluentNavSectionHeader Title="Explore" />
                     <FluentNavItem Href="inventory" IconRest="@(new Icons.Regular.Size20.Box())" IconActive="@(new Icons.Filled.Size20.Box())">Inventory</FluentNavItem>
                 </FluentNav>
             </FluentLayoutItem>
@@ -85,6 +91,17 @@ else
     private ShellEnvironment Environment { get; set; } = default!;
 
     private static string Roles(ClaimsPrincipal user) => string.Join(", ", AppRoles.All.Where(user.IsInRole));
+
+    private static string Initials(string? name)
+    {
+        var words = (name ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return words.Length switch
+        {
+            0 => "?",
+            1 => char.ToUpperInvariant(words[0][0]).ToString(),
+            _ => string.Concat(char.ToUpperInvariant(words[0][0]), char.ToUpperInvariant(words[^1][0])),
+        };
+    }
 
     private static RenderFragment Brand => @<a class="brand" href="">
         <span class="brand-mark" aria-hidden="true">DS</span>
