@@ -30,7 +30,8 @@ internal sealed class WebHostFactory(
     IReadOnlyDictionary<string, string>? settings = null,
     ISignInAuthority? signInAuthority = null,
     Action<IServiceCollection>? configureServices = null,
-    IServiceProviderFactory<IServiceCollection>? serviceProviderFactory = null) : WebApplicationFactory<Program>
+    IServiceProviderFactory<IServiceCollection>? serviceProviderFactory = null,
+    bool useGraphDirectory = false) : WebApplicationFactory<Program>
 {
     public const string TestingEnvironment = "Testing";
     public const string TenantId = "11111111-2222-3333-4444-555555555555";
@@ -53,6 +54,11 @@ internal sealed class WebHostFactory(
         builder.ConfigureLogging(logging => logging.ClearProviders());
         builder.UseSetting("ConnectionStrings:platformdb", sqlConnectionString ?? "Server=unused.invalid;Database=unused;Integrated Security=true");
         builder.UseSetting("EntraCheck:ServicePrincipalId", ServicePrincipalId);
+        // The check needs a credential in the sign-in tenant; no certificate has this thumbprint, so building it fails and no call reaches Azure.
+        builder.UseSetting("Azure:Credential", "CertificateFromUserStore");
+        builder.UseSetting("Azure:TenantId", TenantId);
+        builder.UseSetting("Azure:ClientId", "00000000-0000-0000-0000-0000000000c1");
+        builder.UseSetting("Azure:CertificateThumbprint", "0000000000000000000000000000000000000000");
         foreach (var (key, value) in settings ?? new Dictionary<string, string>())
         {
             builder.UseSetting(key, value);
@@ -90,9 +96,12 @@ internal sealed class WebHostFactory(
 
             services.AddTransient<IStartupFilter, ClaimsEchoStartupFilter>();
 
-            // No call leaves for Microsoft Graph; tests of the check replace this through configureServices.
-            services.RemoveAll<IEntraDirectory>();
-            services.AddSingleton<IEntraDirectory>(new EntitledEntraDirectory());
+            if (!useGraphDirectory)
+            {
+                // No call leaves for Microsoft Graph; tests of the check replace this through configureServices.
+                services.RemoveAll<IEntraDirectory>();
+                services.AddSingleton<IEntraDirectory>(new EntitledEntraDirectory());
+            }
 
             if (sqlConnectionString is null)
             {
@@ -192,7 +201,7 @@ internal sealed class WebHostFactory(
 /// <summary>Every account exists, is enabled and holds every app role.</summary>
 internal sealed class EntitledEntraDirectory : IEntraDirectory
 {
-    public Task<EntraAccount?> FindAccountAsync(Guid objectId, Guid servicePrincipalId, CancellationToken cancellationToken) =>
+    public Task<EntraAccount?> FindAccountAsync(Guid objectId, EntraApplication application, CancellationToken cancellationToken) =>
         Task.FromResult<EntraAccount?>(new EntraAccount(AccountEnabled: true, AppRoles.All));
 }
 

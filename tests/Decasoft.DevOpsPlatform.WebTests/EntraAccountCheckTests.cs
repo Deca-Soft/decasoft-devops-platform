@@ -1,9 +1,11 @@
+using Azure.Core;
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Http.Resilience;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -32,7 +34,7 @@ public sealed class EntraAccountCheckTests
         Assert.AreEqual(AuthErrorCodes.AccountRevoked, refused.Code);
         Assert.AreEqual(0, trigger.Requests);
         Assert.AreEqual(Guid.Parse(LocalEntra.DefaultObjectId), Assert.ContainsSingle(directory.Calls).ObjectId);
-        Assert.AreEqual(Guid.Parse(WebHostFactory.ServicePrincipalId), directory.Calls[0].ServicePrincipalId);
+        Assert.AreEqual(new EntraApplication(Guid.Parse(WebHostFactory.ServicePrincipalId), Guid.Parse(WebHostFactory.ClientId)), directory.Calls[0].Application, "The service principal of the app people sign in to.");
         Assert.AreEqual(AuthErrorCodes.SessionEnded, afterwards.Code, "Every session of the user ended, this circuit's included.");
     }
 
@@ -40,7 +42,7 @@ public sealed class EntraAccountCheckTests
     public async Task WhenEntraCannotAnswerTheAdminIsRefusedAndStaysSignedIn()
     {
         var trigger = new CountingTrigger();
-        var directory = new ScriptedDirectory { Failure = new EntraDirectoryException(503) };
+        var directory = new ScriptedDirectory { Failure = new EntraDirectoryException(EntraDirectoryFailure.ErrorStatus, 503) };
         using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
         await using var factory = new WebHostFactory(localEntra: entra, configureServices: services => Replace(services, trigger, directory));
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
@@ -71,7 +73,7 @@ public sealed class EntraAccountCheckTests
     [TestMethod]
     public async Task ReadingTheInventoryNeverAsksEntra()
     {
-        var directory = new ScriptedDirectory { Failure = new EntraDirectoryException(503) };
+        var directory = new ScriptedDirectory { Failure = new EntraDirectoryException(EntraDirectoryFailure.ErrorStatus, 503) };
         using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
         await using var factory = new WebHostFactory(localEntra: entra, configureServices: services => Replace(services, new CountingTrigger(), directory));
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
@@ -119,7 +121,73 @@ public sealed class EntraAccountCheckTests
 
         var line = Assert.ContainsSingle(log.Lines.Where(l => l.Message.Contains("Entra ID account check", StringComparison.Ordinal)));
         Assert.AreEqual(LogLevel.Information, line.Level);
-        Assert.IsNull(factory.Services.GetRequiredService<EntraCheckSettings>().ServicePrincipalId);
+        Assert.IsNull(factory.Services.GetRequiredService<EntraCheckSettings>().Application);
+    }
+
+    [TestMethod]
+    public void WithTheCheckOnTheHostRefusesToStartWithoutAnAzureCredential()
+    {
+        using var factory = new WebHostFactory(settings: new Dictionary<string, string> { ["Azure:Credential"] = "None" });
+
+        var exception = Assert.Throws<OptionsValidationException>(() => factory.CreateHttpsClient());
+
+        Assert.Contains("EntraCheck:ServicePrincipalId needs Azure:Credential", exception.Message);
+    }
+
+    // A token from another tenant would find neither the app nor the account; the check would refuse every write there.
+    [TestMethod]
+    [DataRow("AzureCli")]
+    [DataRow("CertificateFromUserStore")]
+    public void WithTheCheckOnTheHostRefusesACredentialInAnotherTenant(string credential)
+    {
+        using var factory = new WebHostFactory(settings: new Dictionary<string, string>
+        {
+            ["Azure:Credential"] = credential,
+            ["Azure:TenantId"] = "11111111-2222-3333-4444-555555555555",
+        });
+
+        var exception = Assert.Throws<OptionsValidationException>(() => factory.CreateHttpsClient());
+
+        Assert.Contains("Azure:TenantId must be AzureAd:TenantId", exception.Message);
+    }
+
+    [TestMethod]
+    public void WithTheCheckOffInDevelopmentNoAzureCredentialIsNeeded()
+    {
+        using var factory = new WebHostFactory(
+            "Development",
+            settings: new Dictionary<string, string> { ["EntraCheck:ServicePrincipalId"] = string.Empty, ["Azure:Credential"] = "None" });
+
+        using var client = factory.CreateHttpsClient();
+
+        Assert.IsNull(factory.Services.GetRequiredService<EntraCheckSettings>().Application);
+    }
+
+    // The real adapter as Program.cs builds it, ServiceDefaults' resilience handler included, over a Graph that never answers.
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public async Task AGraphThatNeverAnswersIsNoAnswerOnceTheResilienceHandlerGivesUp()
+    {
+        await using var factory = new WebHostFactory(useGraphDirectory: true, configureServices: services =>
+        {
+            services.RemoveAll<TokenCredential>();
+            services.AddSingleton<TokenCredential>(new FixedCredential());
+            services.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(() => new NeverAnswers()));
+            services.ConfigureAll<HttpStandardResilienceOptions>(options =>
+            {
+                options.AttemptTimeout.Timeout = TimeSpan.FromMilliseconds(100);
+                options.TotalRequestTimeout.Timeout = TimeSpan.FromMilliseconds(300);
+            });
+        });
+        await using var scope = factory.Services.CreateAsyncScope();
+        var directory = scope.ServiceProvider.GetRequiredService<IEntraDirectory>();
+        var application = new EntraApplication(Guid.Parse(WebHostFactory.ServicePrincipalId), Guid.Parse(WebHostFactory.ClientId));
+
+        var error = await Assert.ThrowsExactlyAsync<EntraDirectoryException>(() =>
+            directory.FindAccountAsync(Guid.Parse(LocalEntra.DefaultObjectId), application, TestContext.CancellationToken));
+
+        Assert.AreEqual(EntraDirectoryFailure.NoAnswer, error.Failure);
+        Assert.IsInstanceOfType<Polly.Timeout.TimeoutRejectedException>(error.InnerException);
     }
 
     private static void Replace(IServiceCollection services, CountingTrigger trigger, ScriptedDirectory directory)
@@ -128,6 +196,24 @@ public sealed class EntraAccountCheckTests
         services.AddSingleton<IInventorySyncTrigger>(trigger);
         services.RemoveAll<IEntraDirectory>();
         services.AddSingleton<IEntraDirectory>(directory);
+    }
+
+    private sealed class FixedCredential : TokenCredential
+    {
+        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            new("graph-token", new DateTimeOffset(2100, 1, 1, 0, 0, 0, TimeSpan.Zero));
+
+        public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(GetToken(requestContext, cancellationToken));
+    }
+
+    private sealed class NeverAnswers : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException("Unreachable: the delay only ends by cancellation.");
+        }
     }
 
     private sealed class CountingTrigger : IInventorySyncTrigger
@@ -146,13 +232,13 @@ public sealed class EntraAccountCheckTests
     private sealed class ScriptedDirectory : IEntraDirectory
     {
         private readonly Lock _lock = new();
-        private readonly List<(Guid ObjectId, Guid ServicePrincipalId)> _calls = [];
+        private readonly List<(Guid ObjectId, EntraApplication Application)> _calls = [];
 
         public EntraAccount? Account { get; init; }
 
         public Exception? Failure { get; init; }
 
-        public IReadOnlyList<(Guid ObjectId, Guid ServicePrincipalId)> Calls
+        public IReadOnlyList<(Guid ObjectId, EntraApplication Application)> Calls
         {
             get
             {
@@ -163,11 +249,11 @@ public sealed class EntraAccountCheckTests
             }
         }
 
-        public Task<EntraAccount?> FindAccountAsync(Guid objectId, Guid servicePrincipalId, CancellationToken cancellationToken)
+        public Task<EntraAccount?> FindAccountAsync(Guid objectId, EntraApplication application, CancellationToken cancellationToken)
         {
             lock (_lock)
             {
-                _calls.Add((objectId, servicePrincipalId));
+                _calls.Add((objectId, application));
             }
 
             return Failure is { } failure ? Task.FromException<EntraAccount?>(failure) : Task.FromResult(Account);

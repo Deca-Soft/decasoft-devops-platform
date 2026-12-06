@@ -7,38 +7,45 @@ using global::Azure.Core;
 
 namespace Decasoft.DevOpsPlatform.Infrastructure.Azure.Entra;
 
-/// <summary>
-/// Three read-only Microsoft Graph calls, the later ones only when needed: the account
-/// (<see href="https://learn.microsoft.com/graph/api/user-get">user-get</see>, User.Read.All), its app role assignments on the
-/// service principal (<see href="https://learn.microsoft.com/graph/api/serviceprincipal-list-approleassignedto">appRoleAssignedTo</see>,
-/// Application.Read.All) and the service principal's role values
-/// (<see href="https://learn.microsoft.com/graph/api/serviceprincipal-get">servicePrincipal-get</see>, Application.Read.All).
-/// </summary>
+/// <summary>Any answer it can't fully read is a failure, never "no role": a lenient read would sign people out wrongly.</summary>
 internal sealed class GraphEntraDirectory(HttpClient http, Lazy<TokenCredential> credential) : IEntraDirectory
 {
     public static readonly Uri GraphRoot = new("https://graph.microsoft.com/v1.0/");
 
-    // An account has at most a handful of assignments on one app; more pages than this means an answer to distrust.
-    private const int MaxAssignmentPages = 10;
+    // appRoleAssignedTo lists every assignment on the app, 999 a page; more than this many pages is an answer to distrust.
+    internal const int MaxAssignmentPages = 10;
 
     private static readonly string[] Scopes = ["https://graph.microsoft.com/.default"];
 
-    public async Task<EntraAccount?> FindAccountAsync(Guid objectId, Guid servicePrincipalId, CancellationToken cancellationToken)
+    public async Task<EntraAccount?> FindAccountAsync(Guid objectId, EntraApplication application, CancellationToken cancellationToken)
     {
-        var token = await GetTokenAsync(cancellationToken).ConfigureAwait(false);
-        var account = Id(objectId);
-        var servicePrincipal = Id(servicePrincipalId);
+        ArgumentNullException.ThrowIfNull(application);
 
-        using (var user = await GetAsync(new Uri(GraphRoot, $"users/{account}?$select=id,accountEnabled"), token, allowNotFound: true, cancellationToken).ConfigureAwait(false))
+        var token = await GetTokenAsync(cancellationToken).ConfigureAwait(false);
+        var servicePrincipal = Id(application.ServicePrincipalId);
+
+        Dictionary<Guid, string?> roleValues;
+        using (var answer = await GetAsync(new Uri(GraphRoot, $"servicePrincipals/{servicePrincipal}?$select=appId,appRoles"), token, allowNotFound: false, cancellationToken).ConfigureAwait(false))
         {
-            if (user is null)
+            var root = Object(answer!.RootElement);
+            if (RequiredGuid(root, "appId") != application.AppId)
+            {
+                throw new EntraDirectoryException(EntraDirectoryFailure.OtherApplication);
+            }
+
+            roleValues = ReadEnabledRoles(root);
+        }
+
+        using (var answer = await GetAsync(new Uri(GraphRoot, $"users/{Id(objectId)}?$select=id,accountEnabled"), token, allowNotFound: true, cancellationToken).ConfigureAwait(false))
+        {
+            if (answer is null)
             {
                 return null;
             }
 
-            if (!user.RootElement.TryGetProperty("accountEnabled", out var enabled) || enabled.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            if (!Object(answer.RootElement).TryGetProperty("accountEnabled", out var enabled) || enabled.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
             {
-                throw new EntraDirectoryException((int)HttpStatusCode.OK);
+                throw Unreadable();
             }
 
             if (!enabled.GetBoolean())
@@ -47,51 +54,67 @@ internal sealed class GraphEntraDirectory(HttpClient http, Lazy<TokenCredential>
             }
         }
 
-        var assignedRoleIds = await ListAssignedRoleIdsAsync(objectId, account, servicePrincipal, token, cancellationToken).ConfigureAwait(false);
-        if (assignedRoleIds.Count == 0)
-        {
-            return new EntraAccount(AccountEnabled: true, []);
-        }
+        var roleIds = await ListAssignedRoleIdsAsync(objectId, servicePrincipal, token, cancellationToken).ConfigureAwait(false);
+        List<string> assigned = [.. roleIds.Select(id => roleValues.GetValueOrDefault(id)).OfType<string>()];
+        return new EntraAccount(AccountEnabled: true, assigned);
+    }
 
-        using var roles = await GetAsync(new Uri(GraphRoot, $"servicePrincipals/{servicePrincipal}?$select=appRoles"), token, allowNotFound: false, cancellationToken).ConfigureAwait(false);
-        var values = new List<string>();
-        foreach (var role in Items(roles!.RootElement, "appRoles"))
+    private static Dictionary<Guid, string?> ReadEnabledRoles(JsonElement servicePrincipal)
+    {
+        var values = new Dictionary<Guid, string?>();
+        foreach (var role in Items(servicePrincipal, "appRoles"))
         {
-            if (role.TryGetProperty("isEnabled", out var isEnabled) && isEnabled.ValueKind == JsonValueKind.True
-                && TryGuid(role, "id", out var roleId) && assignedRoleIds.Contains(roleId)
-                && role.TryGetProperty("value", out var value) && value.GetString() is { Length: > 0 } text)
+            var item = Object(role);
+            var id = RequiredGuid(item, "id");
+            if (!item.TryGetProperty("isEnabled", out var isEnabled) || isEnabled.ValueKind is not (JsonValueKind.True or JsonValueKind.False)
+                || !item.TryGetProperty("value", out var value) || value.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
             {
-                values.Add(text);
+                throw Unreadable();
+            }
+
+            if (isEnabled.GetBoolean())
+            {
+                values[id] = value.GetString();
             }
         }
 
-        return new EntraAccount(AccountEnabled: true, values);
+        return values;
     }
 
-    private async Task<HashSet<Guid>> ListAssignedRoleIdsAsync(Guid objectId, string account, string servicePrincipal, string token, CancellationToken cancellationToken)
+    private async Task<HashSet<Guid>> ListAssignedRoleIdsAsync(Guid objectId, string servicePrincipal, string token, CancellationToken cancellationToken)
     {
         var roleIds = new HashSet<Guid>();
-        Uri? next = new(GraphRoot, $"servicePrincipals/{servicePrincipal}/appRoleAssignedTo?$filter=principalId eq {account}&$select=appRoleId,principalId,principalType");
+        // Graph refuses $filter=principalId here (400 Request_UnsupportedQuery), so the whole list is read and matched.
+        Uri? next = new(GraphRoot, $"servicePrincipals/{servicePrincipal}/appRoleAssignedTo?$select=principalId,principalType,appRoleId&$top=999");
         for (var page = 0; next is not null; page++)
         {
             if (page == MaxAssignmentPages)
             {
-                throw new EntraDirectoryException((int)HttpStatusCode.OK);
+                throw new EntraDirectoryException(EntraDirectoryFailure.TooManyAssignments);
             }
 
             using var answer = await GetAsync(next, token, allowNotFound: false, cancellationToken).ConfigureAwait(false);
-            foreach (var assignment in Items(answer!.RootElement, "value"))
+            var root = Object(answer!.RootElement);
+            foreach (var assignment in Items(root, "value"))
             {
+                var item = Object(assignment);
+                var principalId = RequiredGuid(item, "principalId");
+                var roleId = RequiredGuid(item, "appRoleId");
+                if (!item.TryGetProperty("principalType", out var type) || type.ValueKind != JsonValueKind.String)
+                {
+                    throw Unreadable();
+                }
+
                 // Only the account's own assignments: a group's would need group membership, which this app can't read.
-                if (TryGuid(assignment, "principalId", out var principalId) && principalId == objectId
-                    && assignment.TryGetProperty("principalType", out var type) && type.GetString() == "User"
-                    && TryGuid(assignment, "appRoleId", out var roleId))
+                if (principalId == objectId && type.GetString() == "User")
                 {
                     roleIds.Add(roleId);
                 }
             }
 
-            next = answer.RootElement.TryGetProperty("@odata.nextLink", out var link) ? OnGraph(link.GetString()) : null;
+            next = root.TryGetProperty("@odata.nextLink", out var link)
+                ? link.ValueKind == JsonValueKind.String ? OnGraph(link.GetString()) : throw Unreadable()
+                : null;
         }
 
         return roleIds;
@@ -105,7 +128,7 @@ internal sealed class GraphEntraDirectory(HttpClient http, Lazy<TokenCredential>
             && uri.IsDefaultPort
             && uri.AbsolutePath.StartsWith(GraphRoot.AbsolutePath, StringComparison.Ordinal)
                 ? uri
-                : throw new EntraDirectoryException((int)HttpStatusCode.OK);
+                : throw Unreadable();
 
     private async Task<string> GetTokenAsync(CancellationToken cancellationToken)
     {
@@ -115,7 +138,7 @@ internal sealed class GraphEntraDirectory(HttpClient http, Lazy<TokenCredential>
         }
         catch (Exception error) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new EntraDirectoryException(statusCode: null, error);
+            throw new EntraDirectoryException(EntraDirectoryFailure.NoAnswer, innerException: error);
         }
     }
 
@@ -124,9 +147,19 @@ internal sealed class GraphEntraDirectory(HttpClient http, Lazy<TokenCredential>
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, uri);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        HttpResponseMessage response;
         try
         {
-            using var response = await http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            response = await http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception error) when (!cancellationToken.IsCancellationRequested)
+        {
+            // The resilience handler's timeout and circuit breaker throw their own types; the type is kept for the log.
+            throw new EntraDirectoryException(EntraDirectoryFailure.NoAnswer, innerException: error);
+        }
+
+        using (response)
+        {
             if (allowNotFound && response.StatusCode == HttpStatusCode.NotFound)
             {
                 return null;
@@ -135,31 +168,42 @@ internal sealed class GraphEntraDirectory(HttpClient http, Lazy<TokenCredential>
             if (!response.IsSuccessStatusCode)
             {
                 // Never the body: Graph's error text can name the account.
-                throw new EntraDirectoryException((int)response.StatusCode);
+                throw new EntraDirectoryException(EntraDirectoryFailure.ErrorStatus, (int)response.StatusCode);
             }
 
-            var body = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            await using (body.ConfigureAwait(false))
+            try
             {
-                return await JsonDocument.ParseAsync(body, cancellationToken: cancellationToken).ConfigureAwait(false);
+                var body = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+                await using (body.ConfigureAwait(false))
+                {
+                    return await JsonDocument.ParseAsync(body, cancellationToken: cancellationToken).ConfigureAwait(false);
+                }
+            }
+            catch (JsonException error)
+            {
+                throw new EntraDirectoryException(EntraDirectoryFailure.UnreadableAnswer, innerException: error);
+            }
+            catch (Exception error) when (error is not JsonException && !cancellationToken.IsCancellationRequested)
+            {
+                throw new EntraDirectoryException(EntraDirectoryFailure.NoAnswer, innerException: error);
             }
         }
-        catch (Exception error) when (error is HttpRequestException or JsonException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
-        {
-            throw new EntraDirectoryException(statusCode: null, error);
-        }
     }
+
+    private static JsonElement Object(JsonElement element) =>
+        element.ValueKind == JsonValueKind.Object ? element : throw Unreadable();
 
     private static JsonElement.ArrayEnumerator Items(JsonElement element, string property) =>
-        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(property, out var array) && array.ValueKind == JsonValueKind.Array
+        element.TryGetProperty(property, out var array) && array.ValueKind == JsonValueKind.Array
             ? array.EnumerateArray()
-            : throw new EntraDirectoryException((int)HttpStatusCode.OK);
+            : throw Unreadable();
 
-    private static bool TryGuid(JsonElement element, string property, out Guid value)
-    {
-        value = Guid.Empty;
-        return element.TryGetProperty(property, out var text) && text.ValueKind == JsonValueKind.String && Guid.TryParse(text.GetString(), out value);
-    }
+    private static Guid RequiredGuid(JsonElement element, string property) =>
+        element.TryGetProperty(property, out var text) && text.ValueKind == JsonValueKind.String && Guid.TryParse(text.GetString(), out var value)
+            ? value
+            : throw Unreadable();
+
+    private static EntraDirectoryException Unreadable() => new(EntraDirectoryFailure.UnreadableAnswer);
 
     private static string Id(Guid id) => id.ToString("D", CultureInfo.InvariantCulture);
 }

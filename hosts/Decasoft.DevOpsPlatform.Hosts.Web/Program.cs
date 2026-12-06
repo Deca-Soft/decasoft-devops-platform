@@ -67,7 +67,10 @@ builder.Services.AddOptions<EntraCheckOptions>()
 // Singleton: stateless, like the validators the options system registers itself.
 builder.Services.AddSingleton<IValidateOptions<EntraCheckOptions>, EntraCheckOptionsValidator>();
 // Singleton: immutable, built once from the validated options.
-builder.Services.AddSingleton(sp => new EntraCheckSettings(sp.GetRequiredService<IOptions<EntraCheckOptions>>().Value.ServicePrincipalId));
+builder.Services.AddSingleton(sp => new EntraCheckSettings(
+    sp.GetRequiredService<IOptions<EntraCheckOptions>>().Value.ServicePrincipalId is { } servicePrincipalId
+        ? new EntraApplication(servicePrincipalId, Guid.Parse(sp.GetRequiredService<IOptions<EntraSignInOptions>>().Value.ClientId!))
+        : null));
 
 builder.Services.AddOptions<SignInSessionOptions>()
     .BindConfiguration(SignInSessionOptions.SectionName)

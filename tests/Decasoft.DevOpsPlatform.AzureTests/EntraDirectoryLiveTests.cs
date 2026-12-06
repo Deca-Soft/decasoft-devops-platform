@@ -5,7 +5,7 @@ namespace Decasoft.DevOpsPlatform.AzureTests;
 
 /// <summary>
 /// The check before a write action against the real tenant: needs User.Read.All and Application.Read.All on the identity
-/// the tests sign in with, DEVOPSAPP_TEST_ENTRA_SERVICE_PRINCIPAL_ID (the app's service principal object ID) and
+/// the tests sign in with, DEVOPSAPP_TEST_ENTRA_SERVICE_PRINCIPAL_ID (the app's service principal object ID), DEVOPSAPP_TEST_ENTRA_APP_ID (its client ID) and
 /// DEVOPSAPP_TEST_ENTRA_OBJECT_ID (an account assigned an app role on it).
 /// </summary>
 [TestClass]
@@ -25,7 +25,7 @@ public sealed class EntraDirectoryLiveTests
 
         var account = await directory.FindAccountAsync(
             Guid.Parse(LiveAzure.Required("DEVOPSAPP_TEST_ENTRA_OBJECT_ID")),
-            Guid.Parse(LiveAzure.Required("DEVOPSAPP_TEST_ENTRA_SERVICE_PRINCIPAL_ID")),
+            Application(),
             TestContext.CancellationToken);
 
         Assert.IsNotNull(account, "The account should exist in the tenant.");
@@ -45,9 +45,13 @@ public sealed class EntraDirectoryLiveTests
 
         var account = await directory.FindAccountAsync(
             Guid.Parse("00000000-0000-0000-0000-00000000dead"),
-            Guid.Parse(LiveAzure.Required("DEVOPSAPP_TEST_ENTRA_SERVICE_PRINCIPAL_ID")),
+            Application(),
             TestContext.CancellationToken);
 
         Assert.IsNull(account);
     }
+
+    private static EntraApplication Application() => new(
+        Guid.Parse(LiveAzure.Required("DEVOPSAPP_TEST_ENTRA_SERVICE_PRINCIPAL_ID")),
+        Guid.Parse(LiveAzure.Required("DEVOPSAPP_TEST_ENTRA_APP_ID")));
 }

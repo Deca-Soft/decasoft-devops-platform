@@ -14,7 +14,7 @@ namespace Decasoft.DevOpsPlatform.UnitTests.Security;
 public sealed class EntraActionGuardTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 6, 8, 0, 0, TimeSpan.Zero);
-    private static readonly Guid ServicePrincipalId = Guid.Parse("5a1f0c3e-7b2d-4e8f-9a6c-1d2e3f4a5b6c");
+    private static readonly EntraApplication Application = new(Guid.Parse("5a1f0c3e-7b2d-4e8f-9a6c-1d2e3f4a5b6c"), Guid.Parse("66666666-7777-8888-9999-aaaaaaaaaaaa"));
 
     private readonly FakeCurrentUser _admin = new(AppRoles.Admin);
     private readonly SingleUserStore _store = new();
@@ -67,17 +67,16 @@ public sealed class EntraActionGuardTests
 
         await Guard(directory).DemandAsync(AppAction.RequestInventoryScan, CancellationToken.None);
 
-        Assert.AreEqual((_admin.ObjectId, ServicePrincipalId), Assert.ContainsSingle(directory.Calls));
+        Assert.AreEqual((_admin.ObjectId, Application), Assert.ContainsSingle(directory.Calls));
         Assert.IsNull(_store.Stored.SessionsRevokedAtUtc);
     }
 
     [TestMethod]
     [DataRow(429)]
     [DataRow(503)]
-    [DataRow(null)]
-    public async Task WhenEntraCannotAnswerTheActionIsRefusedAndNoSessionEnds(int? statusCode)
+    public async Task WhenEntraAnswersWithAnErrorTheActionIsRefusedAndNoSessionEnds(int statusCode)
     {
-        var directory = new ScriptedDirectory(failure: new EntraDirectoryException(statusCode, new HttpRequestException("user ana@contoso.example not reachable")));
+        var directory = new ScriptedDirectory(failure: new EntraDirectoryException(EntraDirectoryFailure.ErrorStatus, statusCode));
 
         var error = await Assert.ThrowsExactlyAsync<DomainException>(() => Guard(directory).DemandAsync(AppAction.RequestInventoryScan, CancellationToken.None));
 
@@ -86,9 +85,43 @@ public sealed class EntraActionGuardTests
         Assert.IsNull(_store.Stored.SessionsRevokedAtUtc, "Fails closed for the action only: an outage signs nobody out.");
         var entry = Assert.ContainsSingle(_logger.Entries);
         Assert.AreEqual(LogLevel.Warning, entry.Level);
-        Assert.IsNull(entry.Exception, "Invariant 11: the status, never the error's text.");
+        Assert.IsNull(entry.Exception, "Invariant 11: the kind and status, never the error's text.");
         Assert.AreEqual(statusCode, entry.State.Single(p => p.Key == "StatusCode").Value);
+        Assert.AreEqual(nameof(EntraDirectoryFailure.ErrorStatus), entry.State.Single(p => p.Key == "Failure").Value?.ToString());
+    }
+
+    // With no status the cause is the inner error's type: a timeout, a refused connection or a credential that can't be built.
+    [TestMethod]
+    public async Task WhenEntraGivesNoAnswerTheLogNamesTheCauseByTypeOnly()
+    {
+        var directory = new ScriptedDirectory(failure: new EntraDirectoryException(EntraDirectoryFailure.NoAnswer, innerException: new HttpRequestException("user ana@contoso.example not reachable")));
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => Guard(directory).DemandAsync(AppAction.RequestInventoryScan, CancellationToken.None));
+
+        Assert.AreEqual(AuthErrorCodes.AccountUnverified, error.Code);
+        Assert.IsNull(_store.Stored.SessionsRevokedAtUtc);
+        var entry = Assert.ContainsSingle(_logger.Entries);
+        Assert.AreEqual(LogLevel.Warning, entry.Level);
+        Assert.IsNull(entry.Exception);
+        Assert.AreEqual(nameof(HttpRequestException), entry.State.Single(p => p.Key == "ErrorType").Value);
         Assert.IsFalse(entry.State.Any(p => p.Value?.ToString()?.Contains("contoso", StringComparison.Ordinal) == true));
+    }
+
+    // Answers about another app or another tenant, or more assignments than read, can't prove anything; an operator must look.
+    [TestMethod]
+    [DataRow(EntraDirectoryFailure.OtherApplication)]
+    [DataRow(EntraDirectoryFailure.TooManyAssignments)]
+    public async Task AnAnswerThatCannotBeTrustedRefusesTheActionWithoutEndingSessionsAndLogsAnError(EntraDirectoryFailure failure)
+    {
+        var directory = new ScriptedDirectory(failure: new EntraDirectoryException(failure));
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => Guard(directory).DemandAsync(AppAction.RequestInventoryScan, CancellationToken.None));
+
+        Assert.AreEqual(AuthErrorCodes.AccountUnverified, error.Code);
+        Assert.IsNull(_store.Stored.SessionsRevokedAtUtc);
+        var entry = Assert.ContainsSingle(_logger.Entries);
+        Assert.AreEqual(LogLevel.Error, entry.Level);
+        Assert.AreEqual(failure.ToString(), entry.State.Single(p => p.Key == "Failure").Value?.ToString());
     }
 
     [TestMethod]
@@ -133,7 +166,7 @@ public sealed class EntraActionGuardTests
     {
         var directory = new ScriptedDirectory(account: null);
 
-        await Guard(directory, settings: new EntraCheckSettings(ServicePrincipalId: null)).DemandAsync(AppAction.RequestInventoryScan, CancellationToken.None);
+        await Guard(directory, settings: new EntraCheckSettings(Application: null)).DemandAsync(AppAction.RequestInventoryScan, CancellationToken.None);
 
         Assert.IsEmpty(directory.Calls);
     }
@@ -147,7 +180,9 @@ public sealed class EntraActionGuardTests
         var error = await Assert.ThrowsExactlyAsync<DomainException>(() => Guard(directory).DemandAsync(AppAction.RequestInventoryScan, CancellationToken.None));
 
         Assert.AreEqual(AuthErrorCodes.AccountRevoked, error.Code);
-        var warning = _logger.Entries.Single(e => e.Level == LogLevel.Warning);
+        Assert.IsNull(_store.Stored.SessionsRevokedAtUtc);
+        var warning = Assert.ContainsSingle(_logger.Entries);
+        Assert.AreEqual(LogLevel.Warning, warning.Level, "Nothing claims the sessions ended when the save failed.");
         Assert.AreEqual(nameof(TimeoutException), warning.State.Single(p => p.Key == "ErrorType").Value);
     }
 
@@ -167,17 +202,17 @@ public sealed class EntraActionGuardTests
             user,
             directory,
             new UserSessions(_store, _store, new FakeTimeProvider(Now)),
-            settings ?? new EntraCheckSettings(ServicePrincipalId),
+            settings ?? new EntraCheckSettings(Application),
             _logger);
     }
 
     private sealed class ScriptedDirectory(EntraAccount? account = null, Exception? failure = null) : IEntraDirectory
     {
-        public List<(Guid ObjectId, Guid ServicePrincipalId)> Calls { get; } = [];
+        public List<(Guid ObjectId, EntraApplication Application)> Calls { get; } = [];
 
-        public Task<EntraAccount?> FindAccountAsync(Guid objectId, Guid servicePrincipalId, CancellationToken cancellationToken)
+        public Task<EntraAccount?> FindAccountAsync(Guid objectId, EntraApplication application, CancellationToken cancellationToken)
         {
-            Calls.Add((objectId, servicePrincipalId));
+            Calls.Add((objectId, application));
             return failure is null ? Task.FromResult(account) : Task.FromException<EntraAccount?>(failure);
         }
     }

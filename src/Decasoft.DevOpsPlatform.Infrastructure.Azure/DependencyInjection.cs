@@ -52,8 +52,8 @@ public static class DependencyInjection
         services.AddSingleton<IPreviewService, ArmWhatIfPreviewService>();
 
         // Singleton: the same credential, built on the first Graph call; services that only construct the check (every page
-        // with a write button) must not need Azure:Credential.
-        services.AddSingleton(sp => new Lazy<TokenCredential>(sp.GetRequiredService<TokenCredential>));
+        // with a write button) must not need Azure:Credential. PublicationOnly: a failed build is retried, not cached.
+        services.AddSingleton(sp => new Lazy<TokenCredential>(sp.GetRequiredService<TokenCredential>, LazyThreadSafetyMode.PublicationOnly));
         // Transient, as IHttpClientFactory registers a typed client: Microsoft Graph has no Azure SDK client here (docs/17 "HTTP clients").
         services.AddHttpClient<IEntraDirectory, GraphEntraDirectory>(client => client.BaseAddress = GraphEntraDirectory.GraphRoot);
 

@@ -16,6 +16,16 @@ public sealed class DomainErrorTranslatorTests
         Assert.IsTrue(message?.OffersSignIn);
     }
 
+    // The guard ended every session: "no permission" would hide that signing in again is the way back.
+    [TestMethod]
+    public void AnAccountRefusedByEntraIsToldItsSessionIsEndingAndOfferedSignIn()
+    {
+        var message = DomainErrorTranslator.Translate(new DomainException(AuthErrorCodes.AccountRevoked, DomainErrorKind.Forbidden, "internal wording"));
+
+        Assert.AreEqual("Your account or role changed in Microsoft Entra ID, so your session is being ended. Sign in again.", message?.Text);
+        Assert.IsTrue(message?.OffersSignIn);
+    }
+
     [TestMethod]
     [DataRow(AuthErrorCodes.Forbidden)]
     [DataRow("some.future_refusal")]

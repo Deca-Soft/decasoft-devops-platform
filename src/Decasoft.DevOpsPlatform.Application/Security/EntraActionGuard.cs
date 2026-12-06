@@ -5,8 +5,8 @@ using Microsoft.Extensions.Logging;
 
 namespace Decasoft.DevOpsPlatform.Application.Security;
 
-/// <param name="ServicePrincipalId">The app's service principal in Entra ID; null only in Development, where the check is off.</param>
-public sealed record EntraCheckSettings(Guid? ServicePrincipalId);
+/// <param name="Application">Null only in Development, where the check is off.</param>
+public sealed record EntraCheckSettings(EntraApplication? Application);
 
 internal sealed partial class EntraActionGuard(
     IAuthorizer authorizer,
@@ -30,7 +30,7 @@ internal sealed partial class EntraActionGuard(
             throw RoleAuthorizer.Forbidden();
         }
 
-        if (!AuthorizationTable.IsWrite(action) || settings.ServicePrincipalId is not { } servicePrincipalId)
+        if (!AuthorizationTable.IsWrite(action) || settings.Application is not { } application)
         {
             return;
         }
@@ -38,20 +38,11 @@ internal sealed partial class EntraActionGuard(
         EntraAccount? account;
         try
         {
-            account = await directory.FindAccountAsync(user.ObjectId, servicePrincipalId, cancellationToken).ConfigureAwait(false);
+            account = await directory.FindAccountAsync(user.ObjectId, application, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error) when (!cancellationToken.IsCancellationRequested)
         {
-            // Fails closed for this action only: an outage refuses writes but signs nobody out.
-            if (error is EntraDirectoryException directoryError)
-            {
-                LogUnverified(logger, action, user.UserId, directoryError.StatusCode);
-            }
-            else
-            {
-                LogUnverifiedWithError(logger, action, user.UserId, error.GetType().Name);
-            }
-
+            LogUnverified(error, action);
             throw new DomainException(AuthErrorCodes.AccountUnverified, DomainErrorKind.Conflict, "The account couldn't be checked in Entra ID; nothing was done. Try again.");
         }
 
@@ -67,29 +58,44 @@ internal sealed partial class EntraActionGuard(
             return;
         }
 
-        LogRevoking(logger, action, user.UserId, reason);
         try
         {
             await sessions.RevokeAllAsync(user.UserId, cancellationToken).ConfigureAwait(false);
+            LogRevoked(logger, action, user.UserId, reason);
         }
         catch (Exception error) when (!cancellationToken.IsCancellationRequested)
         {
-            // The refusal stands; the session still ends at its lifetime, and the next write is checked again.
-            LogRevokeFailed(logger, user.UserId, error.GetType().Name);
+            LogRevokeFailed(logger, action, user.UserId, reason, error.GetType().Name);
         }
 
-        throw new DomainException(AuthErrorCodes.AccountRevoked, DomainErrorKind.Forbidden, "Entra ID no longer allows this account the action; its sessions were ended.");
+        throw new DomainException(AuthErrorCodes.AccountRevoked, DomainErrorKind.Forbidden, "Entra ID no longer allows this account the action; its sessions are being ended.");
     }
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "{Action} refused for user {UserId}: {Reason} in Entra ID; every session of the user is ended.")]
-    private static partial void LogRevoking(ILogger logger, AppAction action, int userId, Refusal reason);
+    private void LogUnverified(Exception error, AppAction action)
+    {
+        if (error is not EntraDirectoryException directoryError)
+        {
+            LogUnverifiedFailure(logger, action, user.UserId, "Unexpected", statusCode: null, error.GetType().Name);
+        }
+        else if (directoryError.Failure is EntraDirectoryFailure.OtherApplication or EntraDirectoryFailure.TooManyAssignments)
+        {
+            LogUnverifiedNeedsOperator(logger, action, user.UserId, directoryError.Failure.ToString());
+        }
+        else
+        {
+            LogUnverifiedFailure(logger, action, user.UserId, directoryError.Failure.ToString(), directoryError.StatusCode, directoryError.InnerException?.GetType().Name ?? "none");
+        }
+    }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "{Action} refused for user {UserId}: Entra ID couldn't be asked (status {StatusCode}); nobody was signed out.")]
-    private static partial void LogUnverified(ILogger logger, AppAction action, int userId, int? statusCode);
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Action} refused for user {UserId}: {Reason} in Entra ID; every session of the user was ended.")]
+    private static partial void LogRevoked(ILogger logger, AppAction action, int userId, Refusal reason);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "{Action} refused for user {UserId}: Entra ID couldn't be asked ({ErrorType}); nobody was signed out.")]
-    private static partial void LogUnverifiedWithError(ILogger logger, AppAction action, int userId, string errorType);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Action} refused for user {UserId}: {Reason} in Entra ID, but the sessions could not be ended: {ErrorType}; they end at their lifetime, and every write is checked again.")]
+    private static partial void LogRevokeFailed(ILogger logger, AppAction action, int userId, Refusal reason, string errorType);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "The sessions of user {UserId} could not be ended after Entra ID refused an action: {ErrorType}; they end at their lifetime, and every write is checked again.")]
-    private static partial void LogRevokeFailed(ILogger logger, int userId, string errorType);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Action} refused for user {UserId}: Entra ID couldn't be asked ({Failure}, status {StatusCode}, {ErrorType}); nobody was signed out.")]
+    private static partial void LogUnverifiedFailure(ILogger logger, AppAction action, int userId, string failure, int? statusCode, string errorType);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "{Action} refused for user {UserId}: Entra ID's answer can't be trusted ({Failure}); every write is refused until EntraCheck:ServicePrincipalId, AzureAd:ClientId and the Azure credential's tenant agree, or the assignments fit the page cap.")]
+    private static partial void LogUnverifiedNeedsOperator(ILogger logger, AppAction action, int userId, string failure);
 }

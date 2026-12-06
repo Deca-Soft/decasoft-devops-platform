@@ -18,15 +18,17 @@ public interface IAuthorizer
 }
 
 /// <summary>
-/// The only way to demand a write action: the token's roles first, then Entra ID is asked whether the account still exists,
-/// is enabled and holds a role the action needs. Reads never reach Entra ID.
+/// Demands a write action: the token's roles first, then Entra ID is asked whether the account still exists, is enabled and
+/// holds a role the action needs. Reads never reach Entra ID. Enforced: <see cref="IAuthorizer.Demand"/> throws for an allowed
+/// write, and WriteActionGuardTests checks the Application sources for writes named as AppAction literals.
 /// </summary>
 public interface IActionGuard
 {
+    /// <summary>Call it first, before anything the method reads or writes: a refusal saves the user's revocation.</summary>
     /// <exception cref="Domain.Common.DomainException">
     /// <see cref="AuthErrorCodes.Forbidden"/> when the token's roles don't allow it; <see cref="AuthErrorCodes.AccountRevoked"/>
-    /// (Forbidden, every session of the user ended) when Entra ID no longer does; <see cref="AuthErrorCodes.AccountUnverified"/>
-    /// (Conflict) when Entra ID couldn't be asked.
+    /// (Forbidden, every session of the user being ended) when Entra ID no longer does; <see cref="AuthErrorCodes.AccountUnverified"/>
+    /// (Conflict) when Entra ID couldn't be asked or its answer can't be trusted.
     /// </exception>
     Task DemandAsync(AppAction action, CancellationToken cancellationToken);
 }

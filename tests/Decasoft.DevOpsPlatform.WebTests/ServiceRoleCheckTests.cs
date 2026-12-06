@@ -172,7 +172,7 @@ public sealed class ServiceRoleCheckTests
 
         public int Calls => Volatile.Read(ref _calls);
 
-        public Task<EntraAccount?> FindAccountAsync(Guid objectId, Guid servicePrincipalId, CancellationToken cancellationToken)
+        public Task<EntraAccount?> FindAccountAsync(Guid objectId, EntraApplication application, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref _calls);
             return Task.FromResult<EntraAccount?>(new EntraAccount(AccountEnabled: true, AppRoles.All));
