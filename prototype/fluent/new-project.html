@@ -108,7 +108,8 @@
         '<div class="row"><a class="btn btn-primary" href="my-requests.html?id=' + esc(S.submitted) + '">Open in My requests</a></div></div></section>';
     } else {
       h += '<section class="card" data-component="SubmitBar"><div class="card-b row-between"><div class="small text-2" style="flex:1 1 280px">' + (S.error ? '<span class="error-text" role="alert">' + esc(S.error) + '</span>' : 'Creates a request of type <strong>New project</strong>. Nothing is created until DevOps approves it.') + '</div>' +
-        '<div class="row"><button type="button" class="btn" id="bicep">' + A.icon('code') + 'View Bicep</button><button type="button" class="btn btn-primary" id="submit">Submit for approval</button></div></div></section>';
+        '<div class="row"><button type="button" class="btn" id="bicep">' + A.icon('code') + 'View Bicep</button><button type="button" class="btn btn-primary" id="submit">Submit for approval</button></div>' +
+        '<label class="check muted" style="margin-top:8px" title="Available in Phase 3"><input type="checkbox" id="run-when-approved" disabled> Run when approved: the approver can approve and run it in one step <span class="badge b-phase">Phase 3</span></label></div></section>';
     }
     A.$('#preview').innerHTML = h;
   }
