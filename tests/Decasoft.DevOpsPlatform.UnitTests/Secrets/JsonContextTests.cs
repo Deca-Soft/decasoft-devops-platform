@@ -27,7 +27,21 @@ public sealed class JsonContextTests
         ["argument array with sqlcmd -P", "{\"command\":[\"sqlcmd\",\"-S\",\"db\",\"-U\",\"sa\",\"-P\",\"" + Pw + "\"]}", 7],
         ["argument array with curl -u", "[\"curl\",\"-u\",\"admin:" + Pw + "\",\"https://fake.invalid\"]", 2],
         ["a single word under a password name", "{\"password\":\"sunshine\"}", 1],
+        ["r5 a string in an array named passwords", "{\"passwords\":[\"" + Pw + "\"]}", 1],
+        ["r5 a value under a named parent", "{\"credentials\":{\"prod\":{\"value\":\"" + Pw + "\"}}}", 3],
+        ["r5 a value beside type password", "{\"type\":\"password\",\"value\":\"" + Pw + "\"}", 3],
+        ["r5 arm securestring default value", "{\"admin\":{\"type\":\"securestring\",\"defaultValue\":\"" + Pw + "\"}}", 4],
+        ["r5 arm password default value", "{\"adminPassword\":{\"type\":\"string\",\"defaultValue\":\"" + Pw + "\"}}", 4],
+        ["r5 functions default key", "{\"functionKeys\":{\"default\":\"" + Chars(Base64Url, 54, "json-function") + "==\"}}", 2],
     ];
+
+    [TestMethod]
+    public void NamesUnderASecretParentAreNotSecrets()
+    {
+        using var document = JsonDocument.Parse("{\"secrets\":{\"owner\":\"team-billing-01\",\"expires\":\"2027-01-01\"},\"credentials\":[\"kv-billing-01\"]}");
+
+        Assert.IsFalse(Scanner().ScanJson(document.RootElement).Found);
+    }
 
     [TestMethod]
     [DynamicData(nameof(Documents))]

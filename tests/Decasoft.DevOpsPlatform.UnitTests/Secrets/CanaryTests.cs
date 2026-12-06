@@ -224,6 +224,8 @@ public sealed class CanaryTests
         ["decimal character codes over lines", (Func<string, string>)(canary => string.Join(",\n", canary.Chunk(6).Select(chunk => string.Join(", ", chunk.Select(character => ((int)character).ToString(System.Globalization.CultureInfo.InvariantCulture))))))],
         ["decimal character codes separated by spaces", (Func<string, string>)(canary => string.Join(" ", canary.Select(character => ((int)character).ToString(System.Globalization.CultureInfo.InvariantCulture))))],
         ["octal escapes", (Func<string, string>)(canary => string.Concat(canary.Select(character => "\\" + Convert.ToString(character, 8))))],
+        ["decimal character codes one per line", (Func<string, string>)(canary => string.Join("\n", canary.Select(character => ((int)character).ToString(System.Globalization.CultureInfo.InvariantCulture))))],
+        ["hexadecimal character codes one per line", (Func<string, string>)(canary => string.Join("\n", canary.Select(character => "0x" + ((int)character).ToString("x2", System.Globalization.CultureInfo.InvariantCulture))))],
     ];
 
     [TestMethod]

@@ -17,6 +17,7 @@ public sealed class EvasionCorpusTests
     private static readonly string AccountKey = Chars(Base64, 86, "corpus-key") + "==";
     private static readonly string UrlPassword = "Fk9" + Chars(Alphanumeric, 16, "corpus-url") + "Xq7";
     private static readonly string Strict = "Tq7" + Chars(Alphanumeric, 6, "strict") + "x9";
+    private static readonly string Plain = "Fk9#" + Chars(Alphanumeric, 8, "plain") + "!qZ";
     private static readonly string ShortPw = "Fk9!" + Chars(Alphanumeric, 8, "corpus-short");
 
     public static IEnumerable<object[]> Rows =>
@@ -411,7 +412,182 @@ public sealed class EvasionCorpusTests
 
         // Item 15: more after an accepted match.
         ["r4 token after an accepted password", "user=admin password=" + Pw + " token=", Token, ""],
-        ["r4 prose then pwd", "the db is up; pwd=", Pw, ""],    ];
+        ["r4 prose then pwd", "the db is up; pwd=", Pw, ""],
+        // Round 5: spaced keywords everywhere.
+        ["r5 the api key is", "the API key is ", Token, ""],
+        ["r5 api key dash", "Api Key - ", Token, ""],
+        ["r5 api key arrow", "API key -> ", Token, ""],
+        ["r5 bold api key", "**API key**: ", Token, ""],
+        ["r5 api key next line", "API key:\n", Token, ""],
+        ["r5 access key for prod", "access key for prod: ", Token, ""],
+        ["r5 the api dot key is", "the api.key is ", Token, ""],
+        ["r5 storage access key is", "the storage access key is ", Token, ""],
+        ["r5 api key table cell", "| API key | ", Token, " |"],
+        ["r5 password used to log in is", "the password used to log in is ", Pw, ""],
+
+        // Quoted YAML arguments, HTML, cut-off JSON, Bearer.
+        ["r5 quoted yaml args", "args:\n  - \"--password\"\n  - '", Pw, "'"],
+        ["r5 html table row per line", "<table>\n  <tr><th>User</th><th>Password</th></tr>\n  <tr><td>admin</td><td>", Pw, "</td></tr>\n</table>"],
+        ["r5 html definition on separate lines", "<dl>\n  <dt>Password</dt>\n  <dd>", Pw, "</dd>\n</dl>"],
+        ["r5 json cut off", "{\"name\": \"DB_PASSWORD\", \"value\": \"", Pw, "\""],
+        ["r5 bearer without a digit", "curl -H 'X-Auth: Bearer ", Chars("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", 32, "bearer-letters"), "'"],
+
+        // T1 to T3: command lines and calls.
+        ["r5 plink -pw", "plink -ssh admin@host -pw ", Plain, ""],
+        ["r5 lftp -u", "lftp -u admin,", Plain, " ftp.fake.invalid"],
+        ["r5 sqlplus", "sqlplus system/", Plain, "@ORCL"],
+        ["r5 redis requirepass", "requirepass ", Plain, ""],
+        ["r5 redis config set", "CONFIG SET requirepass ", Plain, ""],
+        ["r5 sudo -S", "echo ", Plain, " | sudo -S apt update"],
+        ["r5 chpasswd", "echo 'root:", Plain, "' | chpasswd"],
+        ["r5 openssl passwd", "openssl passwd -6 ", Plain, ""],
+        ["r5 winrs -p", "winrs -r:host -u:admin -p:", Plain, " ipconfig"],
+        ["r5 rar -hp", "rar a -hp", Plain, " backup.rar data"],
+        ["r5 mongodump -p", "mongodump -u admin -p ", Plain, " --db app"],
+        ["r5 cqlsh -p", "cqlsh -u cassandra -p ", Plain, ""],
+        ["r5 twine -p", "twine upload -u __token__ -p ", Plain, " dist/*"],
+        ["r5 rabbitmqctl", "rabbitmqctl add_user svc ", Plain, ""],
+        ["r5 ssh-keygen -N", "ssh-keygen -t ed25519 -N \"", Plain, "\" -f key"],
+        ["r5 expect send", "send \"", Plain, "\\r\""],
+        ["r5 curl proxy user", "curl --proxy-user proxy:", Plain, " https://fake.invalid"],
+        ["r5 curl cert password", "curl -E client.pem:", Plain, " https://fake.invalid"],
+        ["r5 httpie -a", "http -a admin:", Plain, " GET fake.invalid"],
+        ["r5 gh secret set", "gh secret set DB_PASSWORD --body ", Plain, ""],
+        ["r5 securestring unquoted", "ConvertTo-SecureString ", Plain, " -AsPlainText -Force"],
+        ["r5 nuget push -k", "nuget push pkg.nupkg -k ", Token, " -s feed"],
+        ["r5 api-key flag", "dotnet nuget push pkg.nupkg --api-key ", Token, ""],
+        ["r5 npm authtoken", "npm config set //registry.fake.invalid/:_authToken ", Token, ""],
+        ["r5 aws configure set", "aws configure set aws_secret_access_key ", Chars(Base64, 40, "aws-configure"), ""],
+        ["r5 curl oauth2 bearer", "curl --oauth2-bearer ", Token, " https://fake.invalid"],
+        ["r5 python auth tuple", "requests.get(url, auth=(\"admin\", \"", Plain, "\"))"],
+        ["r5 http basic auth", "HTTPBasicAuth(\"admin\", \"", Plain, "\")"],
+        ["r5 smtp login", "server.login(\"user@fake.invalid\", \"", Plain, "\")"],
+        ["r5 php define", "define('DB_PASSWORD', '", Plain, "');"],
+        ["r5 setPassword call", "builder.setPassword(\"", Plain, "\")"],
+        ["r5 WithPassword call", "container.WithPassword(\"", Plain, "\")"],
+
+        // T4 and T5: configuration and SQL.
+        ["r5 dockerfile env space", "ENV DB_PASSWORD ", Plain, ""],
+        ["r5 unattend value", "<AdministratorPassword>\n  <Value>", Plain, "</Value>\n</AdministratorPassword>"],
+        ["r5 wpa psk", "psk=\"", Plain, "\""],
+        ["r5 wifi key material", "<keyMaterial>", Plain, "</keyMaterial>"],
+        ["r5 cisco password", "username admin privilege 15 password 0 ", Plain, ""],
+        ["r5 cisco isakmp key", "crypto isakmp key ", Plain, " address 0.0.0.0"],
+        ["r5 snmp community", "snmp-server community ", Plain, " RO"],
+        ["r5 postfix sasl", "[smtp.fake.invalid]:587 user@fake.invalid:", Plain, ""],
+        ["r5 pgpass", "db.fake.invalid:5432:app:admin:", Plain, ""],
+        ["r5 cloud-init chpasswd", "chpasswd:\n  list: |\n    root:", Plain, ""],
+        ["r5 arm securestring default", "\"adminPassword\": {\n  \"type\": \"securestring\",\n  \"defaultValue\": \"", Plain, "\"\n}"],
+        ["r5 sql insert values", "INSERT INTO Users (Name, Password) VALUES ('admin', '", Plain, "');"],
+        ["r5 sp_addlogin", "EXEC sp_addlogin 'app', '", Plain, "'"],
+        ["r5 set password for", "SET PASSWORD FOR 'app'@'%' = '", Plain, "';"],
+
+        // T6 to T8: printed secrets and HTTP.
+        ["r5 terraform output raw", "$ terraform output -raw db_password\n", Plain, ""],
+        ["r5 vault kv get field", "$ vault kv get -field=password secret/db\n", Plain, ""],
+        ["r5 cat run secrets", "$ cat /run/secrets/db_password\n", Plain, ""],
+        ["r5 op read", "$ op read op://vault/db/password\n", Plain, ""],
+        ["r5 tsv second key", "$ az cognitiveservices account keys list -n ai-fake -g rg -o tsv\n" + Chars(Hex, 32, "tsv-first") + "\t", Chars(Hex, 32, "tsv-second"), ""],
+        ["r5 tsv storage keys", "$ az storage account keys list -n stfake -o tsv\n2026-12-06T10:00:00+00:00\tkey1\tFULL\t", Chars(Base64, 52, "tsv-storage") + "==", ""],
+        ["r5 authorization any scheme", "Authorization: ApiKey ", Token, ""],
+        ["r5 cookie", "Cookie: session=", Token, ""],
+
+        // T9 and T10: vendors and key material.
+        ["r5 sonarqube token", "use ", "squ_" + Chars(Hex, 40, "sonar"), " now"],
+        ["r5 jfrog key", "use ", "AKCp" + Chars(Alphanumeric, 69, "jfrog"), " now"],
+        ["r5 google oauth secret", "use ", "GOCSPX-" + Chars(Base64Url, 28, "gocspx"), " now"],
+        ["r5 google access token", "use ", "ya29." + Chars(Base64Url, 60, "ya29"), " now"],
+        ["r5 slack app token", "use ", "xapp-1-A" + Chars("0123456789", 10, "xapp1") + "-" + Chars("0123456789", 13, "xapp2") + "-" + Chars(Hex, 64, "xapp3"), " now"],
+        ["r5 buildkite token", "use ", "bkua_" + Chars(Hex, 40, "buildkite"), " now"],
+        ["r5 bitbucket token", "use ", "ATBB" + Chars(Alphanumeric, 32, "bitbucket"), " now"],
+        ["r5 doppler token", "use ", "dp.pt." + Chars("abcdefghijklmnopqrstuvwxyz0123456789", 43, "doppler"), " now"],
+        ["r5 shopify token", "use ", "shpat_" + Chars(Hex, 32, "shopify"), " now"],
+        ["r5 digitalocean token", "use ", "dop_v1_" + Chars(Hex, 64, "digitalocean"), " now"],
+        ["r5 linear key", "use ", "lin_api_" + Chars(Alphanumeric, 40, "linear"), " now"],
+        ["r5 new relic key", "use ", "NRAK-" + Chars(UpperBase32, 27, "newrelic"), " now"],
+        ["r5 groq key", "use ", "gsk_" + Chars(Alphanumeric, 52, "groq"), " now"],
+        ["r5 rubygems key", "use ", "rubygems_" + Chars(Hex, 48, "rubygems"), " now"],
+        ["r5 telegram bot token", "use ", Chars("0123456789", 10, "telegram1") + ":AA" + Chars(Base64Url, 33, "telegram2"), " now"],
+        ["r5 age secret key", "use ", "AGE-SECRET-KEY-1" + Chars("QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L", 58, "age"), " now"],
+        ["r5 square secret", "use ", "sq0csp-" + Chars(Base64Url, 43, "square"), " now"],
+        ["r5 jwk private exponent", "{\"kty\":\"RSA\",\"n\":\"" + Chars(Base64Url, 40, "jwkn") + "\",\"e\":\"AQAB\",\"d\":\"", Chars(Base64Url, 86, "jwkd"), "\"}"],
+        ["r5 pkcs12 base64", "", "MIIJqAgEDMII" + Chars(Base64, 100, "pkcs12"), ""],
+
+        // T11 and P1 to P9: formatting and prose.
+        ["r5 leader dots", "Password.......... ", Plain, ""],
+        ["r5 code fence", "Password:\n```\n", Plain, "\n```"],
+        ["r5 leet keyword", "p@$$w0rd: ", Plain, ""],
+        ["r5 spaced letters", "p a s s w o r d: ", Plain, ""],
+        ["r5 la contra es", "la contra es ", Plain, ""],
+        ["r5 contra colon", "contra: ", Plain, ""],
+        ["r5 contra del server", "contra del server: ", Plain, ""],
+        ["r5 contra strict", "contra ", Strict, ""],
+        ["r5 typo pasword", "pasword: ", Plain, ""],
+        ["r5 typo passwrod", "passwrod: ", Plain, ""],
+        ["r5 typo contrasea", "contrasea: ", Plain, ""],
+        ["r5 pword", "pword: ", Plain, ""],
+        ["r5 p slash w", "p/w: ", Plain, ""],
+        ["r5 pw strict", "pw ", Strict, ""],
+        ["r5 pass after a word", "wifi pass ", Strict, ""],
+        ["r5 question separator", "password? ", Plain, ""],
+        ["r5 possessive", "password's ", Plain, ""],
+        ["r5 guillemet", "password\u00BB ", Plain, ""],
+        ["r5 double arrow", "password \u21D2 ", Plain, ""],
+        ["r5 emoji arrow", "password \u27A1\uFE0F ", Plain, ""],
+        ["r5 pointing finger", "password \uD83D\uDC49 ", Plain, ""],
+        ["r5 comma separator", "password, ", Plain, ""],
+        ["r5 bracket qualifier", "password [prod]: ", Plain, ""],
+        ["r5 arrow after words", "password for prod -> ", Plain, ""],
+        ["r5 remains", "the password remains ", Plain, ""],
+        ["r5 sigue siendo", "la clave sigue siendo ", Plain, ""],
+        ["r5 queda", "la contrase\u00F1a queda ", Plain, ""],
+        ["r5 used as", "I used ", Plain, " as the password"],
+        ["r5 proba con", "prob\u00E1 con ", Plain, " como contrase\u00F1a"],
+        ["r5 next line after prose", "here is the new password for the db\n\n", Strict, ""],
+        ["r5 value then keyword", "", Strict, " is what I set as the admin password"],
+        ["r5 creds slash", "creds: admin / ", Plain, ""],
+        ["r5 token without separator", "token ", Chars(Alphanumeric, 32, "machine"), ""],
+        ["r5 the key is", "the key is ", Token, ""],
+        ["r5 title case after is", "the password is ", "Tormenta", ""],
+
+        // Round 5 follow-up: one row for each rule first built without one.
+        ["r5 redis masterauth", "masterauth ", Plain, ""],
+        ["r5 redis auth alone", "AUTH ", Plain, ""],
+        ["r5 redis auth with a user", "AUTH default ", Plain, ""],
+        ["r5 redis auth after the prompt", "127.0.0.1:6379> auth ", Plain, ""],
+        ["r5 echo into passwd", "echo ", Plain, " | passwd --stdin svc"],
+        ["r5 expdp", "expdp system/", Plain, "@ORCL schemas=app"],
+        ["r5 impdp", "impdp system/", Plain, "@ORCL directory=dump"],
+        ["r5 rman target", "rman target sys/", Plain, "@ORCL"],
+        ["r5 mongorestore -p", "mongorestore -u admin -p ", Plain, " dump/"],
+        ["r5 racadm -p", "racadm -r 10.0.0.5 -u root -p ", Plain, " getsysinfo"],
+        ["r5 rdesktop -p", "rdesktop -u admin -p ", Plain, " host.fake.invalid"],
+        ["r5 yarn npmAuthToken", "yarn config set npmAuthToken ", Token, ""],
+        ["r5 pnpm authtoken", "pnpm config set //registry.fake.invalid/:_authToken ", Token, ""],
+        ["r5 mc alias set", "mc alias set minio https://minio.fake.invalid AKFAKEACCESS01 ", Token, ""],
+        ["r5 pulumi show secrets", "$ pulumi stack output db_password --show-secrets\n", Plain, ""],
+        ["r5 aws secretsmanager text", "$ aws secretsmanager get-secret-value --secret-id db --query SecretString --output text\n", Plain, ""],
+        ["r5 gcloud secrets access", "$ gcloud secrets versions access latest --secret=db\n", Plain, ""],
+        ["r5 radius key", "radius-server host 10.0.0.5 auth-port 1812 key ", Plain, ""],
+        ["r5 tacacs key", "tacacs-server key ", Plain, ""],
+        ["r5 pre-shared-key", "  pre-shared-key local ", Plain, ""],
+        ["r5 sp_password", "EXEC sp_password NULL, '", Plain, "', 'app'"],
+        ["r5 ldap simple_bind_s", "conn.simple_bind_s(\"cn=admin,dc=fake\", \"", Plain, "\")"],
+        ["r5 AuthenticateAsync", "await client.AuthenticateAsync(\"user@fake.invalid\", \"", Plain, "\");"],
+        ["r5 changeUserPassword", "db.changeUserPassword(\"app\", \"", Plain, "\")"],
+        ["r5 password setter single quotes", "builder.password('", Plain, "')"],
+        ["r5 jwk prime p", "{\"kty\":\"RSA\",\"n\":\"" + Chars(Base64Url, 40, "jwkn-p") + "\",\"e\":\"AQAB\",\"p\":\"", Chars(Base64Url, 64, "jwkp"), "\"}"],
+        ["r5 jwk prime q", "{\"kty\":\"RSA\",\"e\":\"AQAB\",\"q\":\"", Chars(Base64Url, 64, "jwkq"), "\"}"],
+        ["r5 octopus key", "use ", "API-" + Chars("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", 26, "octopus"), " now"],
+        ["r5 pulumi token", "use ", "pul-" + Chars(Hex, 40, "pulumi"), " now"],
+        ["r5 circleci token", "use ", "CCIPAT_" + Chars(Alphanumeric, 22, "circleci1") + "_" + Chars(Hex, 40, "circleci2"), " now"],
+        ["r5 heroku token", "use ", "HRKU-" + Chars(Base64Url, 60, "heroku"), " now"],
+        ["r5 mailgun key", "use ", "key-" + Chars(Hex, 32, "mailgun"), " now"],
+        ["r5 mailchimp key", "use ", Chars(Hex, 32, "mailchimp") + "-us12", " now"],
+        ["r5 notion secret", "use ", "secret_" + Chars(Alphanumeric, 43, "notion"), " now"],
+        ["r5 notion ntn token", "use ", "ntn_" + Chars("0123456789", 11, "ntn1") + Chars(Alphanumeric, 35, "ntn2"), " now"],
+        ["r5 sentry user token", "use ", "sntryu_" + Chars(Hex, 64, "sentryu"), " now"],
+        ["r5 sentry org token", "use ", "sntrys_eyJ" + Chars(Base64Url, 60, "sentrys"), " now"],    ];
 
     [TestMethod]
     [DynamicData(nameof(Rows))]
@@ -427,7 +603,7 @@ public sealed class EvasionCorpusTests
     [TestMethod]
     public void TheCorpusHasEveryRow()
     {
-        Assert.IsGreaterThanOrEqualTo(322, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
+        Assert.IsGreaterThanOrEqualTo(482, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
     }
 
     private static SecretScanner Scanner() => new(CanarySet.None, new FakeTimeProvider());

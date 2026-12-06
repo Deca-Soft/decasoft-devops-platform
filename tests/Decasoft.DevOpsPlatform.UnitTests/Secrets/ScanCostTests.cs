@@ -34,6 +34,10 @@ public sealed class ScanCostTests
         ["verb chains", "the password is a b c d e f to g en h ", 125],
         ["html tags", "<td>password</td><td>x</td> ", 125],
         ["bearer words", "Bearer Bearer ", 125],
+        ["tool names on one line", "curl plink lftp winrs rar ssh-keygen gh secret set nuget push kubectl pulumi vault kv get variable ", 125],
+        ["misspelled keywords", "pasword: p@ssw0rd p a s s w o r d contra ", 125],
+        ["one-token lines under a label", "the new password\nTq7abc9x9\n", 125],
+        ["tokens before a keyword", "Tq7abc9x9 a b c d e f g password ", 125],
     ];
 
     // A quarter megabyte of an IIS log, read with a clock that runs twice as fast as the real one.
@@ -70,6 +74,34 @@ public sealed class ScanCostTests
         Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
     }
 
+    // One tag in a quarter megabyte of mixed lines must not make every line pay for an HTML copy.
+    [TestMethod]
+    public void AQuarterMegabyteOfMixedLinesWithOneTagFinishesWithinTheBudgetOfAClockRunningTwiceAsFast()
+    {
+        string[] lines =
+        [
+            "2026-12-06 10:15:23 10.0.0.4 GET /search q=storage%20account&amp;page=2 443 - 200 0 0 182",
+            "The password is rotated every 90 days; ask the owner of kv-billing.",
+            "  - script: dotnet test --configuration Release -p:TreatWarningsAsErrors=true",
+            "{\"name\": \"db-password\", \"enabled\": true, \"expires\": \"2027-01-01T00:00:00Z\"}",
+            "| db-password | data team | 90 days |",
+            "La contrase\u00F1a est\u00E1 en el vault del equipo, pedila al due\u00F1o.",
+            "  + administrator_login_password = (sensitive value)",
+            "curl -H \"Authorization: Bearer $TOKEN\" https://management.azure.com/",
+        ];
+        var builder = new System.Text.StringBuilder("Replace <placeholder> with the value.\n");
+        while (builder.Length < 250 * 1024)
+        {
+            builder.AppendJoin('\n', lines).Append('\n');
+        }
+
+        var scanner = new SecretScanner(CanarySet.FromValues([Canary("mixed")]), new ScaledTimeProvider(2));
+        var text = builder.ToString();
+
+        var (scan, _) = Fastest(() => scanner.Scan(text));
+
+        Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
+    }
     [TestMethod]
     [DynamicData(nameof(Repetitions))]
     public void SixtyFourKilobytesOfOneRepeatedShapeScanWithinTheirBound(string label, string piece, int milliseconds)

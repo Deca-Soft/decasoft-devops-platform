@@ -73,10 +73,12 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         hits.AddRange(Scan(json.GetRawText()).Hits.Select(hit => new JsonSecretHit(JsonSecretHit.RawText, false, hit.Kind, hit.Start, hit.Length)));
 
         var index = 0;
-        Walk(json);
+        Walk(json, inherited: null);
         return new JsonSecretScan([.. hits.Distinct()]);
 
-        void Walk(JsonElement element)
+        // A string with no name of its own ("value", "default", an array item) takes the keyword of the nearest parent that
+        // names a secret: {"passwords": ["X"]}, {"credentials": {"prod": {"value": "X"}}}, {"functionKeys": {"default": "X"}}.
+        void Walk(JsonElement element, Keyword? inherited)
         {
             switch (element.ValueKind)
             {
@@ -85,8 +87,10 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
                     foreach (var property in element.EnumerateObject())
                     {
                         Add(property.Name, inPropertyName: true, keyword: null);
+                        var unnamed = IsUnnamedValue(property.Name);
                         var keyword = Keyword.OfName(property.Name)
-                            ?? (siblingName is not null && property.NameEquals("value") ? siblingName : null);
+                            ?? (siblingName is not null && unnamed ? siblingName : null)
+                            ?? (unnamed ? inherited : null);
 
                         if (property.Value.ValueKind == JsonValueKind.Object && keyword is not null
                             && property.Value.TryGetProperty("value", out var wrapped) && wrapped.ValueKind == JsonValueKind.String)
@@ -99,7 +103,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
                         }
                         else
                         {
-                            Walk(property.Value);
+                            Walk(property.Value, keyword ?? inherited);
                         }
                     }
 
@@ -112,7 +116,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
                         if (item.ValueKind == JsonValueKind.String)
                         {
                             var value = item.GetString()!;
-                            Add(value, inPropertyName: false, flag);
+                            Add(value, inPropertyName: false, flag ?? (inherited is { TakesPasswords: false } ? Keyword.Strong : inherited));
                             flag = Keyword.OfFlag(value) ?? (command is null ? null : ArgumentFlag(command, value));
                             command ??= CommandName(value);
                         }
@@ -120,7 +124,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
                         {
                             flag = null;
                             command ??= string.Empty;
-                            Walk(item);
+                            Walk(item, inherited);
                         }
                     }
 
@@ -145,7 +149,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
                 }
                 else
                 {
-                    Walk(property.Value);
+                    Walk(property.Value, keyword);
                 }
             }
         }
@@ -162,13 +166,23 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         }
     }
 
+    private static bool IsUnnamedValue(string name) =>
+        name is "value" or "Value" or "defaultValue" or "DefaultValue" or "default" or "Default" or "data" or "Data";
+
     // {"name": "DB_PASSWORD", "value": "\u2026"}: app settings and Kubernetes env entries name the secret in a sibling field;
-    // a secret read back from Key Vault carries its id.
+    // a secret read back from Key Vault carries its id; {"type": "securestring"} and {"type": "password"} say it outright.
     private static Keyword? SiblingName(JsonElement element)
     {
         if (element.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String && KeyVaultSecretUrl().IsMatch(id.GetString()!))
         {
             return Keyword.AnyValue;
+        }
+
+        if (element.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String
+            && type.GetString() is { } typeName
+            && (typeName.Equals("password", StringComparison.OrdinalIgnoreCase) || typeName.Equals("securestring", StringComparison.OrdinalIgnoreCase)))
+        {
+            return Keyword.Password;
         }
 
         foreach (var name in (string[])["name", "Name", "key", "Key"])
@@ -227,12 +241,17 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         var decoded = Decodings(text);
         if (decoded.Count > 0)
         {
-            copies.Add(new Copy(decoded.Text, decoded.ToOriginal, DetectorSet.All));
+            AddNew(copies, new Copy(decoded.Text, decoded.ToOriginal, DetectorSet.All));
         }
 
-        if (HtmlTag().IsMatch(readable.Text))
+        if (HtmlBlocks(readable.Text) is { } html)
         {
-            copies.Add(new Copy(WithoutTags(readable.Text), readable.Original, DetectorSet.All));
+            AddNew(copies, new Copy(html.Text, (start, length) => OriginalOf(readable, html, start, length), DetectorSet.All));
+        }
+
+        if (KeywordSpellings(readable.Text) is { } spelled)
+        {
+            AddNew(copies, new Copy(spelled.Text, (start, length) => OriginalOf(readable, spelled, start, length), DetectorSet.All));
         }
 
         var joined = Joined().Replace(readable.Text, string.Empty);
@@ -457,15 +476,299 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         return characters.ToString();
     }
 
-    // Tags become blanks of the same length, so offsets hold: a row ends a line, a cell starts with a tab (a table), and a
-    // definition's description starts with ":" ("<dt>Password</dt><dd>X</dd>").
-    private static string WithoutTags(string text) =>
-        HtmlTag().Replace(text, tag =>
+    private static (int Start, int Length) OriginalOf(ReadableText readable, MappedText mapped, int start, int length)
+    {
+        var (mappedStart, mappedLength) = mapped.ToOriginal(start, length);
+        return readable.Original(mappedStart, mappedLength);
+    }
+
+    private static void AddNew(List<Copy> copies, Copy copy)
+    {
+        if (!copies.Exists(earlier => string.Equals(earlier.Text, copy.Text, StringComparison.Ordinal)))
         {
-            var name = tag.Groups["name"].Value.ToLowerInvariant();
-            var lead = name switch { "/tr" => '\n', "td" or "th" => '\t', "dd" => ':', _ => ' ' };
-            return lead + new string(' ', tag.Length - 1);
+            copies.Add(copy);
+        }
+    }
+
+    /// <summary>
+    /// Each run of lines holding HTML tags, laid out as text: a row per line, a tab before each cell, ":" before a
+    /// definition's description, the blanks between tags dropped. Only those lines are copied, so one tag in a long text
+    /// costs one line.
+    /// </summary>
+    private static MappedText? HtmlBlocks(string text)
+    {
+        if (!text.Contains('<', StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        MappedText? blocks = null;
+        var blockStart = -1;
+        for (var start = 0; start <= text.Length;)
+        {
+            var end = text.IndexOf('\n', start);
+            end = end < 0 ? text.Length : end;
+            var tagged = text.AsSpan(start, end - start).Contains('<') && HtmlTag().Match(text, start, end - start).Success;
+            if (tagged && blockStart < 0)
+            {
+                blockStart = start;
+            }
+            else if (!tagged && blockStart >= 0)
+            {
+                LayOutHtml(text, blockStart, start, blocks ??= new MappedText());
+                blockStart = -1;
+            }
+
+            start = end + 1;
+        }
+
+        if (blockStart >= 0)
+        {
+            LayOutHtml(text, blockStart, text.Length, blocks ??= new MappedText());
+        }
+
+        return blocks;
+    }
+
+    private static void LayOutHtml(string text, int start, int end, MappedText into)
+    {
+        var at = start;
+        foreach (Match tag in HtmlTag().Matches(text, start))
+        {
+            if (tag.Index >= end)
+            {
+                break;
+            }
+
+            AppendContent(text, at, tag.Index, into);
+            var lead = tag.Groups["name"].Value.ToLowerInvariant() switch
+            {
+                "td" or "th" => '\t',
+                "dd" => ':',
+                "/tr" or "/dd" or "dt" or "br" or "/p" or "/div" or "/li" or "table" or "/table" or "dl" or "/dl" => '\n',
+                "tr" or "/td" or "/th" or "/dt" => '\0',
+                _ => ' ',
+            };
+            if (lead != '\0')
+            {
+                into.Append(lead, tag.Index, tag.Index + tag.Length);
+            }
+
+            at = tag.Index + tag.Length;
+        }
+
+        AppendContent(text, at, end, into);
+        into.Append('\n', Math.Max(start, end - 1), end);
+    }
+
+    private static void AppendContent(string text, int start, int end, MappedText into)
+    {
+        while (start < end && char.IsWhiteSpace(text[start]))
+        {
+            start++;
+        }
+
+        while (end > start && char.IsWhiteSpace(text[end - 1]))
+        {
+            end--;
+        }
+
+        for (var at = start; at < end; at++)
+        {
+            into.Append(text[at] is '\r' or '\n' ? ' ' : text[at], at, at + 1);
+        }
+    }
+
+    /// <summary>
+    /// The lines where a keyword is written another way, rewritten with the keyword, each with the lines after it: look-alike
+    /// symbols ("p@$$w0rd"), spaced letters, a one-letter typo or a short form before a separator ("pasword:", "pword:"),
+    /// Spanish "contra" where it means the password, leader dots ("Password.......... X"), and a code fence between a label
+    /// and its value.
+    /// </summary>
+    private static MappedText? KeywordSpellings(string text)
+    {
+        var edits = new List<(int Start, int End, string Replacement)>();
+        foreach (Match spelling in KeywordSpelling().Matches(text))
+        {
+            var end = spelling.Index + spelling.Length;
+            var spaced = spelling.Groups["spaced"].Success;
+            var word = spaced ? spelling.Value.Replace(" ", string.Empty, StringComparison.Ordinal) : spelling.Value;
+            var rewritten = SpelledKeyword(text, word, spelling.Index, end, spaced);
+            if (rewritten is not null)
+            {
+                edits.Add((spelling.Index, end, rewritten));
+            }
+
+            if ((rewritten is not null || KeywordInName().IsMatch(word)) && LeaderDots().Match(text, end) is { Success: true } dots)
+            {
+                edits.Add((dots.Index, dots.Index + dots.Length, ": "));
+            }
+        }
+
+        for (var fence = text.IndexOf("```", StringComparison.Ordinal); fence >= 0; fence = text.IndexOf("```", fence + 3, StringComparison.Ordinal))
+        {
+            var lineStart = fence == 0 ? 0 : text.LastIndexOf('\n', fence - 1) + 1;
+            var lineEnd = text.IndexOf('\n', fence);
+            lineEnd = lineEnd < 0 ? text.Length : lineEnd + 1;
+            if (lineStart > 0 && CodeFence().IsMatch(text[lineStart..lineEnd]) && text.AsSpan(0, lineStart - 1).TrimEnd().EndsWith(":", StringComparison.Ordinal))
+            {
+                var labelStart = lineStart < 2 ? 0 : text.LastIndexOf('\n', lineStart - 2) + 1;
+                edits.Add((labelStart, labelStart, string.Empty));
+                edits.Add((lineStart, lineEnd, string.Empty));
+            }
+        }
+
+        return edits.Count == 0 ? null : RewrittenLines(text, edits);
+    }
+
+    private static string? SpelledKeyword(string text, string word, int start, int end, bool spaced)
+    {
+        var lower = word.ToLowerInvariant();
+        var plain = Unleet(lower);
+        if (!string.Equals(plain, lower, StringComparison.Ordinal) || spaced)
+        {
+            return IsKeywordWord(plain) || IsMisspelledPassword(plain) ? "password" : null;
+        }
+
+        if (lower == "contra")
+        {
+            var before = Math.Max(0, start - ContraContext);
+            var lineStart = text.LastIndexOf('\n', Math.Max(0, start - 1), start - before) + 1;
+            var next = NextToken(text, end);
+            return !ContraOpponent().IsMatch(text[Math.Max(before, lineStart)..start]) && !ContraPhrase().IsMatch(text, end)
+                && (ContraFollower().IsMatch(text, end) || IsStrictToken(next))
+                ? "password"
+                : null;
+        }
+
+        return (IsMisspelledPassword(lower) || ShortPasswordForms.Contains(lower)) && SeparatorAfterWord().IsMatch(text, end) ? "password" : null;
+    }
+
+    private static string NextToken(string text, int at)
+    {
+        while (at < text.Length && text[at] is ' ' or '\t')
+        {
+            at++;
+        }
+
+        var start = at;
+        while (at < text.Length && at - start < LongestStrictToken && !char.IsWhiteSpace(text[at]))
+        {
+            at++;
+        }
+
+        return text[start..at];
+    }
+
+    private static string Unleet(string word) =>
+        string.Create(word.Length, word, (span, source) =>
+        {
+            for (var at = 0; at < source.Length; at++)
+            {
+                span[at] = source[at] switch { '@' or '4' => 'a', '0' => 'o', '$' or '5' => 's', '3' => 'e', '1' => 'i', _ => source[at] };
+            }
         });
+
+    private static bool IsKeywordWord(string word) =>
+        word is "password" or "passwd" or "passphrase" or "contrase\u00F1a" or "contrasena" or "clave" or "secret" or "token";
+
+    // One letter added, dropped, changed or swapped in "password", "contrase\u00F1a" or "contrasena", but not the word itself.
+    private static bool IsMisspelledPassword(string word) =>
+        word.Length >= MinimumMisspelledLength
+        && word is not ("password" or "passwords" or "contrase\u00F1a" or "contrasena" or "contrase\u00F1as" or "contrasenas")
+        && word.All(char.IsLetter)
+        && (EditDistance(word, "password") == 1 || EditDistance(word, "contrase\u00F1a") == 1 || EditDistance(word, "contrasena") == 1);
+
+    // Optimal string alignment distance: a swap of two neighbours is one edit.
+    private static int EditDistance(string first, string second)
+    {
+        if (Math.Abs(first.Length - second.Length) > 1)
+        {
+            return 2;
+        }
+
+        var distances = new int[first.Length + 1, second.Length + 1];
+        for (var row = 0; row <= first.Length; row++)
+        {
+            distances[row, 0] = row;
+        }
+
+        for (var column = 0; column <= second.Length; column++)
+        {
+            distances[0, column] = column;
+        }
+
+        for (var row = 1; row <= first.Length; row++)
+        {
+            for (var column = 1; column <= second.Length; column++)
+            {
+                var cost = first[row - 1] == second[column - 1] ? 0 : 1;
+                distances[row, column] = Math.Min(Math.Min(distances[row - 1, column] + 1, distances[row, column - 1] + 1), distances[row - 1, column - 1] + cost);
+                if (row > 1 && column > 1 && first[row - 1] == second[column - 2] && first[row - 2] == second[column - 1])
+                {
+                    distances[row, column] = Math.Min(distances[row, column], distances[row - 2, column - 2] + 1);
+                }
+            }
+        }
+
+        return distances[first.Length, second.Length];
+    }
+
+    /// <summary>Each line holding an edit and the lines after it, with the edits applied and every character knowing its origin.</summary>
+    private static MappedText RewrittenLines(string text, List<(int Start, int End, string Replacement)> edits)
+    {
+        edits.Sort((first, second) => first.Start.CompareTo(second.Start));
+        var rewritten = new MappedText();
+        var copiedTo = 0;
+        var next = 0;
+        foreach (var (editStart, _, _) in edits)
+        {
+            var from = Math.Max(copiedTo, editStart == 0 ? 0 : text.LastIndexOf('\n', editStart - 1) + 1);
+            var to = from;
+            for (var line = 0; line <= LinesAfterRewrittenKeyword && to < text.Length; line++)
+            {
+                var lineEnd = text.IndexOf('\n', to);
+                to = lineEnd < 0 ? text.Length : lineEnd + 1;
+            }
+
+            if (to <= copiedTo)
+            {
+                continue;
+            }
+
+            if (from > copiedTo && rewritten.Length > 0)
+            {
+                rewritten.Append('\n', from - 1, from);
+            }
+
+            for (var at = from; at < to;)
+            {
+                while (next < edits.Count && edits[next].Start < at)
+                {
+                    next++;
+                }
+
+                if (next < edits.Count && edits[next].Start == at)
+                {
+                    var (start, end, replacement) = edits[next++];
+                    foreach (var character in replacement)
+                    {
+                        rewritten.Append(character, start, end);
+                    }
+
+                    at = Math.Max(at, end);
+                    continue;
+                }
+
+                rewritten.Append(text[at], at, at + 1);
+                at++;
+            }
+
+            copiedTo = to;
+        }
+
+        return rewritten;
+    }
 
     private static string Unescape(Match escape)
     {
@@ -530,6 +833,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             foreach (var copy in copies)
             {
                 var copyText = new CopyText(copy.Text);
+                var needles = new Needles(copy.Text);
                 if (copy.BasicCredential && copy.Text.IndexOf(':', StringComparison.Ordinal) is var colon and >= 0
                     && Keyword.Password.Accepts(copy.Text[(colon + 1)..]))
                 {
@@ -538,7 +842,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
 
                 foreach (var detector in Detectors)
                 {
-                    if (copy.Detectors == DetectorSet.None || (copy.Detectors == DetectorSet.TokenShapes && !detector.TokenShape) || !detector.MayMatch(copy.Text))
+                    if (copy.Detectors == DetectorSet.None || (copy.Detectors == DetectorSet.TokenShapes && !detector.TokenShape) || !detector.MayMatch(needles))
                     {
                         continue;
                     }
@@ -586,6 +890,33 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         {
             var (originalStart, originalLength) = ToOriginal(start, length);
             return new SecretHit(kind, originalStart, originalLength);
+        }
+    }
+
+    /// <summary>A text built from pieces of another, each character knowing the stretch of the other it stands for.</summary>
+    private sealed class MappedText
+    {
+        private readonly StringBuilder _text = new();
+        private readonly List<int> _starts = [];
+        private readonly List<int> _ends = [];
+
+        public int Length => _text.Length;
+
+        public string Text => _text.ToString();
+
+        public void Append(char character, int start, int end)
+        {
+            _text.Append(character);
+            _starts.Add(start);
+            _ends.Add(end);
+        }
+
+        public (int Start, int Length) ToOriginal(int start, int length)
+        {
+            var first = Math.Clamp(start, 0, _starts.Count - 1);
+            var last = Math.Clamp(start + Math.Max(1, length) - 1, first, _ends.Count - 1);
+            var from = Math.Min(_starts[first], _starts[last]);
+            return (from, Math.Max(_ends[first], _ends[last]) - from);
         }
     }
 
