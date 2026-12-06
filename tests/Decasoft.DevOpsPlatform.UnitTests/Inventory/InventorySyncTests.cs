@@ -152,6 +152,7 @@ public sealed class InventorySyncTests
         Assert.HasCount(2, outcomes);
         Assert.IsFalse(outcomes[0].Succeeded);
         Assert.IsTrue(outcomes[1].Succeeded);
+        Assert.AreEqual(InventoryScanStatus.Running, store.Scans.Single(s => s.ResourceGroup == "rg-a").Status, "The failed save changed nothing.");
         Assert.HasCount(2, store.Items);
         var markFailure = Assert.ContainsSingle(e => e.State.Any(p => p.Key == "ErrorType" && Equals(p.Value, nameof(TimeoutException))), logger.Entries);
         Assert.IsNull(markFailure.Exception, "Invariant 11: the exception, and its message, stay out of the log.");
@@ -173,7 +174,7 @@ public sealed class InventorySyncTests
         Assert.IsFalse(outcomes[0].Succeeded);
         Assert.IsNull(outcomes[0].ScanId);
         Assert.IsTrue(outcomes[1].Succeeded);
-        Assert.AreEqual("rg-b", store.Scans.Single().ResourceGroup, "rg-a's scan was never stored.");
+        Assert.AreEqual(outcomes[1].ScanId, Assert.ContainsSingle(store.DeletedForScans), "Only rg-b's completed scan deleted anything.");
         Assert.HasCount(2, store.Items);
         var startFailure = Assert.ContainsSingle(logger.Entries);
         Assert.AreEqual(nameof(TimeoutException), startFailure.State.SingleOrDefault(p => p.Key == "ErrorType").Value);
@@ -192,7 +193,7 @@ public sealed class InventorySyncTests
 
         await Assert.ThrowsAsync<TimeoutException>(() => Coordinator(store, reader).SyncAsync([failing, healthy], stopping.Token));
 
-        Assert.IsEmpty(store.Scans, "rg-b never started.");
+        Assert.IsFalse(store.Scans.Any(s => s.ResourceGroup == "rg-b"), "rg-b never started.");
     }
 
     [TestMethod]
@@ -206,7 +207,20 @@ public sealed class InventorySyncTests
 
         await Assert.ThrowsAsync<TimeoutException>(() => Coordinator(store, reader).SyncAsync([failing, healthy], stopping.Token));
 
-        Assert.HasCount(1, store.Scans, "rg-b never started.");
+        Assert.IsFalse(store.Scans.Any(s => s.ResourceGroup == "rg-b"), "rg-b never started.");
+    }
+
+    [TestMethod]
+    public async Task AScanThatFailedIsMarkedFailedEvenIfTheHostStartsStoppingMeanwhile()
+    {
+        using var stopping = new CancellationTokenSource();
+        var store = new FakeInventoryStore { OnScanLoaded = stopping.Cancel };
+        var reader = new FakeGroupsInventoryReader(new Dictionary<string, int>()) { Failing = new HashSet<string> { Scope.ResourceGroupName } };
+
+        var outcomes = await Coordinator(store, reader).SyncAsync([Scope], stopping.Token);
+
+        Assert.IsFalse(outcomes.Single().Succeeded);
+        Assert.AreEqual(InventoryScanStatus.Failed, store.Scans.Single().Status);
     }
 
     [TestMethod]
