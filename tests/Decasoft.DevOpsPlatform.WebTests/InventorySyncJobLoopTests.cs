@@ -169,10 +169,12 @@ public sealed class InventorySyncJobLoopTests
                 {
                     services.RemoveAll<IInventoryItemRepository>();
                     services.RemoveAll<IInventoryScanRepository>();
+                    services.RemoveAll<IInventoryRunRepository>();
                     services.RemoveAll<IUnitOfWork>();
                     services.RemoveAll<IInventoryReader>();
                     services.AddSingleton<IInventoryItemRepository>(Store);
                     services.AddSingleton<IInventoryScanRepository>(Store);
+                    services.AddSingleton<IInventoryRunRepository>(Store);
                     services.AddSingleton<IUnitOfWork>(Store);
                     services.AddSingleton<IInventoryReader>(azure);
                     services.AddSingleton<ILoggerProvider>(Log);

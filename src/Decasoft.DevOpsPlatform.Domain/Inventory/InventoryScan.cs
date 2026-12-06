@@ -58,7 +58,10 @@ public sealed class InventoryScan
 
     public string? FailureCode { get; private set; }
 
-    public static InventoryScan Start(Guid subscriptionId, string resourceGroup, DateTimeOffset startedAtUtc)
+    /// <summary>Null for records written before runs were recorded, or outside a run.</summary>
+    public int? InventoryRunId { get; private set; }
+
+    public static InventoryScan Start(Guid subscriptionId, string resourceGroup, DateTimeOffset startedAtUtc, int? inventoryRunId = null)
     {
         if (subscriptionId == Guid.Empty || string.IsNullOrWhiteSpace(resourceGroup) || resourceGroup.Length > ResourceGroupMaxLength)
         {
@@ -72,13 +75,14 @@ public sealed class InventoryScan
             Kind = InventoryScanKind.Scan,
             Status = InventoryScanStatus.Running,
             StartedAtUtc = startedAtUtc.ToUniversalTime(),
+            InventoryRunId = inventoryRunId,
         };
     }
 
     /// <summary>Completed at once, so it supersedes the group's last failed or running scan.</summary>
-    public static InventoryScan RecordRemoval(Guid subscriptionId, string resourceGroup, int itemsRemoved, DateTimeOffset removedAtUtc)
+    public static InventoryScan RecordRemoval(Guid subscriptionId, string resourceGroup, int itemsRemoved, DateTimeOffset removedAtUtc, int? inventoryRunId = null)
     {
-        var record = Start(subscriptionId, resourceGroup, removedAtUtc);
+        var record = Start(subscriptionId, resourceGroup, removedAtUtc, inventoryRunId);
         record.Kind = InventoryScanKind.Removal;
         record.Complete(0, itemsRemoved, removedAtUtc);
         return record;

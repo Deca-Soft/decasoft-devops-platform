@@ -11,10 +11,11 @@ using Microsoft.Extensions.Logging;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Inventory;
 
-internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryScanRepository, IUnitOfWork
+internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryScanRepository, IInventoryRunRepository, IUnitOfWork
 {
     private readonly List<InventoryItem> _pendingItems = [];
     private readonly List<InventoryScan> _pendingScans = [];
+    private readonly List<InventoryRun> _pendingRuns = [];
     private readonly List<(object Live, object Saved)> _loaded = [];
     private int _nextScanId = 1;
 
@@ -139,16 +140,47 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
         return LatestPerGroup(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0 && s.StartedAtUtc == runAt, selector);
     }
 
-    public Task<InventoryLatestRun?> GetLatestRunAsync(CancellationToken cancellationToken)
+    public List<InventoryRun> Runs { get; } = [];
+
+    /// <summary>Runs once, after the first of the page's two kinds of read: what a job does between the page's reads.</summary>
+    public Func<Task>? BetweenReads { get; set; }
+
+    public async Task<IReadOnlyList<TResult>> ListLatestInGroupsAsync<TResult>(IReadOnlyCollection<InventoryGroupKey> groups, Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
     {
-        var newest = Scans.MaxBy(s => s.Id);
-        var latest = Latest().ToList();
-        var startsAfter = Scans.Where(s => !latest.Contains(s)).Select(s => s.Id).DefaultIfEmpty(0).Max();
-        return Task.FromResult(newest is null ? null : new InventoryLatestRun(newest.Id, newest.Status == InventoryScanStatus.Running, startsAfter));
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(groups.Count, InventoryScan.LatestPerGroupMaxCount);
+        IReadOnlyList<TResult> found = [.. Scans
+            .Where(s => groups.Any(g => g.SubscriptionId == s.SubscriptionId && string.Equals(g.ResourceGroup, s.ResourceGroup, StringComparison.OrdinalIgnoreCase)))
+            .GroupBy(s => (s.SubscriptionId, ResourceGroup: s.ResourceGroup.ToUpperInvariant()))
+            .Select(g => g.MaxBy(s => s.Id)!)
+            .OrderBy(s => s.ResourceGroup, StringComparer.OrdinalIgnoreCase).ThenBy(s => s.SubscriptionId).ThenBy(s => s.Id)
+            .AsQueryable().Select(selector)];
+        await RunBetweenReadsAsync();
+        return found;
     }
 
-    public Task<IReadOnlyList<TResult>> ListLatestInGroupsAsync<TResult>(IReadOnlyCollection<Guid> subscriptionIds, IReadOnlyCollection<string> resourceGroups, Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken) =>
-        LatestPerGroup(s => subscriptionIds.Contains(s.SubscriptionId) && resourceGroups.Contains(s.ResourceGroup, StringComparer.OrdinalIgnoreCase), selector);
+    public void Add(InventoryRun run) => _pendingRuns.Add(run);
+
+    Task<InventoryRun?> IInventoryRunRepository.GetForUpdateAsync(int inventoryRunId, CancellationToken cancellationToken) =>
+        Task.FromResult(Runs.FirstOrDefault(r => r.Id == inventoryRunId) is { } run ? Track(run) : null);
+
+    public Task<InventoryRun?> GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) =>
+        Task.FromResult(Runs.FirstOrDefault(r => r.CreationKey == creationKey) is { } run ? Track(run) : null);
+
+    public async Task<TResult?> GetLatestFinishedAsync<TResult>(Expression<Func<InventoryRun, TResult>> selector, CancellationToken cancellationToken)
+    {
+        var found = Runs.Where(r => r.FinishedAtUtc is not null).OrderByDescending(r => r.Id).AsQueryable().Select(selector).FirstOrDefault();
+        await RunBetweenReadsAsync();
+        return found;
+    }
+
+    private async Task RunBetweenReadsAsync()
+    {
+        if (BetweenReads is { } action)
+        {
+            BetweenReads = null;
+            await action();
+        }
+    }
 
     // Grouped case-insensitively, like the database collation.
     private IEnumerable<InventoryScan> Latest() => Scans.GroupBy(s => (s.SubscriptionId, ResourceGroup: s.ResourceGroup.ToUpperInvariant())).Select(g => g.MaxBy(s => s.Id)!);
@@ -170,6 +202,7 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
             // last successful save (restored oldest last, so an entity loaded twice ends at its first snapshot).
             _pendingScans.Clear();
             _pendingItems.Clear();
+            _pendingRuns.Clear();
             for (var i = _loaded.Count - 1; i >= 0; i--)
             {
                 CopyFields(_loaded[i].Saved, _loaded[i].Live);
@@ -189,9 +222,16 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
             Scans.Add(scan);
         }
 
+        foreach (var run in _pendingRuns)
+        {
+            typeof(InventoryRun).GetProperty(nameof(InventoryRun.Id))!.SetValue(run, Runs.Count + 1);
+            Runs.Add(run);
+        }
+
         Items.AddRange(_pendingItems);
         _pendingScans.Clear();
         _pendingItems.Clear();
+        _pendingRuns.Clear();
         return Task.CompletedTask;
     }
 

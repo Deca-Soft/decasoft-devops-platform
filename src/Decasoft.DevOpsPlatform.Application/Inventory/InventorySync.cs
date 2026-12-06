@@ -18,11 +18,14 @@ public sealed class InventorySync(
     IUnitOfWork unitOfWork,
     TimeProvider time)
 {
-    public async Task<int> StartAsync(ResourceGroupScope scope, CancellationToken cancellationToken)
+    public Task<int> StartAsync(ResourceGroupScope scope, CancellationToken cancellationToken) =>
+        StartAsync(scope, inventoryRunId: null, cancellationToken);
+
+    public async Task<int> StartAsync(ResourceGroupScope scope, int? inventoryRunId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(scope);
 
-        var scan = InventoryScan.Start(scope.SubscriptionId, scope.ResourceGroupName, time.GetUtcNow());
+        var scan = InventoryScan.Start(scope.SubscriptionId, scope.ResourceGroupName, time.GetUtcNow(), inventoryRunId);
         scans.Add(scan);
         await unitOfWork.SaveAsync(cancellationToken).ConfigureAwait(false);
         return scan.Id;
@@ -136,7 +139,10 @@ public sealed class InventorySync(
     /// Each removed group gets a removal record, so its last failed scan no longer shows.
     /// Repeating it finds nothing left to do.
     /// </summary>
-    public async Task<IReadOnlyList<UnconfiguredGroupRemoval>> RemoveUnconfiguredGroupsAsync(IReadOnlyList<ResourceGroupScope> configured, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<UnconfiguredGroupRemoval>> RemoveUnconfiguredGroupsAsync(IReadOnlyList<ResourceGroupScope> configured, CancellationToken cancellationToken) =>
+        RemoveUnconfiguredGroupsAsync(configured, inventoryRunId: null, cancellationToken);
+
+    public async Task<IReadOnlyList<UnconfiguredGroupRemoval>> RemoveUnconfiguredGroupsAsync(IReadOnlyList<ResourceGroupScope> configured, int? inventoryRunId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(configured);
         if (configured.Count == 0)
@@ -179,7 +185,7 @@ public sealed class InventorySync(
 
         void Record(Guid subscriptionId, string resourceGroup, int removed, DateTimeOffset now)
         {
-            scans.Add(InventoryScan.RecordRemoval(subscriptionId, resourceGroup, removed, now));
+            scans.Add(InventoryScan.RecordRemoval(subscriptionId, resourceGroup, removed, now, inventoryRunId));
             removals.Add(new UnconfiguredGroupRemoval(subscriptionId, resourceGroup, removed));
         }
     }

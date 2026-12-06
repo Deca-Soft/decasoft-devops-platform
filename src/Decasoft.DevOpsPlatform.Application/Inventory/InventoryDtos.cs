@@ -27,19 +27,19 @@ public sealed record InventoryScanDto(
 /// <param name="LatestScan">Null when the group has never been scanned, or its rows were removed since.</param>
 public sealed record InventoryUnscannedGroupDto(Guid SubscriptionId, string ResourceGroup, InventoryScanDto? LatestScan);
 
-/// <param name="MoreNotListed">More groups may not have been scanned than <see cref="Groups"/> lists.</param>
-public sealed record InventoryUnscannedGroupsDto(IReadOnlyList<InventoryUnscannedGroupDto> Groups, bool MoreNotListed)
+/// <param name="MoreConfiguredThanChecked">Only the first <see cref="InventoryScan.LatestPerGroupMaxCount"/> configured groups were checked.</param>
+public sealed record InventoryUnscannedGroupsDto(IReadOnlyList<InventoryUnscannedGroupDto> Groups, bool MoreConfiguredThanChecked)
 {
-    public static InventoryUnscannedGroupsDto None { get; } = new([], MoreNotListed: false);
+    public static InventoryUnscannedGroupsDto None { get; } = new([], MoreConfiguredThanChecked: false);
 }
 
-internal sealed record InventoryScanWithId(int InventoryScanId, InventoryScanDto Scan);
+internal sealed record InventoryScanInRun(int? InventoryRunId, InventoryScanDto Scan);
 
 // Property access and constructors only: the repositories translate these to SQL.
 internal static class InventoryProjections
 {
-    public static readonly Expression<Func<InventoryScan, InventoryScanWithId>> ScanWithId = s =>
-        new InventoryScanWithId(s.Id, new InventoryScanDto(s.SubscriptionId, s.ResourceGroup, s.Status, s.StartedAtUtc, s.FinishedAtUtc, s.ItemsSeen, s.ItemsRemoved, s.FailureCode, s.Kind));
+    public static readonly Expression<Func<InventoryScan, InventoryScanInRun>> ScanInRun = s =>
+        new InventoryScanInRun(s.InventoryRunId, new InventoryScanDto(s.SubscriptionId, s.ResourceGroup, s.Status, s.StartedAtUtc, s.FinishedAtUtc, s.ItemsSeen, s.ItemsRemoved, s.FailureCode, s.Kind));
 
     public static readonly Expression<Func<InventoryItem, InventoryItemDto>> Row = i =>
         new InventoryItemDto(i.Id, i.Name, i.Type, i.ResourceGroup, i.Location, i.ResourceId, i.LastSeenAtUtc);

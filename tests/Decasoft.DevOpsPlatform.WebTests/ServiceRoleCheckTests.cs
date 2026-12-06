@@ -27,6 +27,7 @@ public sealed class ServiceRoleCheckTests
         typeof(IAuthorizer),
         typeof(IInventoryItemRepository),
         typeof(IInventoryScanRepository),
+        typeof(IInventoryRunRepository),
         typeof(IInventorySyncTrigger),
     ];
 

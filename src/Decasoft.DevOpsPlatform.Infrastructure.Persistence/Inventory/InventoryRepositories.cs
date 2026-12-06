@@ -167,41 +167,38 @@ internal sealed class InventoryScanRepository(PlatformDbContext db) : IInventory
         return ListInGroupOrderAsync(run, selector, cancellationToken);
     }
 
-    public async Task<InventoryLatestRun?> GetLatestRunAsync(CancellationToken cancellationToken)
-    {
-        var scans = db.Set<InventoryScan>();
-        var newest = await scans
-            .OrderByDescending(s => s.Id)
-            .Select(s => new { s.Id, s.Status })
-            .FirstOrDefaultAsync(cancellationToken)
-            .ConfigureAwait(false);
-        if (newest is null)
-        {
-            return null;
-        }
-
-        // Read backwards by key, so it stops after about one run's records.
-        var startsAfter = await scans
-            .Where(s => scans.Any(newer => newer.SubscriptionId == s.SubscriptionId && newer.ResourceGroup == s.ResourceGroup && newer.Id > s.Id))
-            .OrderByDescending(s => s.Id)
-            .Select(s => s.Id)
-            .FirstOrDefaultAsync(cancellationToken)
-            .ConfigureAwait(false);
-        return new InventoryLatestRun(newest.Id, newest.Status == InventoryScanStatus.Running, startsAfter);
-    }
-
-    public Task<IReadOnlyList<TResult>> ListLatestInGroupsAsync<TResult>(
-        IReadOnlyCollection<Guid> subscriptionIds,
-        IReadOnlyCollection<string> resourceGroups,
+    public async Task<IReadOnlyList<TResult>> ListLatestInGroupsAsync<TResult>(
+        IReadOnlyCollection<InventoryGroupKey> groups,
         Expression<Func<InventoryScan, TResult>> selector,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(subscriptionIds);
-        ArgumentNullException.ThrowIfNull(resourceGroups);
-        return ListInGroupOrderAsync(
-            LatestPerGroup().Where(s => subscriptionIds.Contains(s.SubscriptionId) && resourceGroups.Contains(s.ResourceGroup)),
-            selector,
-            cancellationToken);
+        ArgumentNullException.ThrowIfNull(groups);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(groups.Count, InventoryScan.LatestPerGroupMaxCount, nameof(groups));
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+
+        // One TOP(1) seek per exact (subscription, group) pair, joined by UNION ALL: grouping the pairs' whole history
+        // instead read every record of every group and spilled to tempdb (measured on 146,000 scans).
+        var scans = db.Set<InventoryScan>();
+        IQueryable<InventoryScan>? newest = null;
+        foreach (var group in groups)
+        {
+            var subscriptionId = group.SubscriptionId;
+            var resourceGroup = group.ResourceGroup;
+            var one = scans.Where(s => s.SubscriptionId == subscriptionId && s.ResourceGroup == resourceGroup).OrderByDescending(s => s.Id).Take(1);
+            newest = newest is null ? one : newest.Concat(one);
+        }
+
+        if (newest is null)
+        {
+            return [];
+        }
+
+        return await newest
+            .OrderBy(s => s.ResourceGroup).ThenBy(s => s.SubscriptionId).ThenBy(s => s.Id)
+            .Take(InventoryScan.LatestPerGroupMaxCount)
+            .Select(selector)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
     }
 
     // Filtered before the cap: every group keeps its records, so a cap over all groups would hide a failure sorting after the 100th.
@@ -221,5 +218,26 @@ internal sealed class InventoryScanRepository(PlatformDbContext db) : IInventory
     {
         var scans = db.Set<InventoryScan>();
         return scans.Where(s => !scans.Any(newer => newer.SubscriptionId == s.SubscriptionId && newer.ResourceGroup == s.ResourceGroup && newer.Id > s.Id));
+    }
+}
+
+internal sealed class InventoryRunRepository(PlatformDbContext db) : IInventoryRunRepository
+{
+    public void Add(InventoryRun run) => db.Set<InventoryRun>().Add(run);
+
+    public Task<InventoryRun?> GetForUpdateAsync(int inventoryRunId, CancellationToken cancellationToken) =>
+        db.Set<InventoryRun>().AsTracking().FirstOrDefaultAsync(r => r.Id == inventoryRunId, cancellationToken);
+
+    public Task<InventoryRun?> GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) =>
+        db.Set<InventoryRun>().AsTracking().FirstOrDefaultAsync(r => r.CreationKey == creationKey, cancellationToken);
+
+    public Task<TResult?> GetLatestFinishedAsync<TResult>(Expression<Func<InventoryRun, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        return db.Set<InventoryRun>()
+            .Where(r => r.FinishedAtUtc != null)
+            .OrderByDescending(r => r.Id)
+            .Select(selector)
+            .FirstOrDefaultAsync(cancellationToken);
     }
 }

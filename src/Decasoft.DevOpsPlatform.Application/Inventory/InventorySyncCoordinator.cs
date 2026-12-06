@@ -17,13 +17,22 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
     /// </summary>
     public async Task<IReadOnlyList<InventoryScanOutcome>> RunAsync(IReadOnlyList<ResourceGroupScope> scopes, CancellationToken cancellationToken)
     {
-        var outcomes = await SyncAsync(scopes, cancellationToken).ConfigureAwait(false);
+        ArgumentNullException.ThrowIfNull(scopes);
+
+        var creationKey = Guid.NewGuid();
+        var run = await runner.RunAsync<InventoryRuns, InventoryRunStarted>((runs, ct) => runs.StartAsync(creationKey, ct), cancellationToken).ConfigureAwait(false);
+        var outcomes = await SyncAsync(scopes, run.InventoryRunId, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
-        await RemoveUnconfiguredGroupsAsync(scopes, cancellationToken).ConfigureAwait(false);
+        await RemoveUnconfiguredGroupsAsync(scopes, run.InventoryRunId, cancellationToken).ConfigureAwait(false);
+        await FinishRunAsync(run, cancellationToken).ConfigureAwait(false);
         return outcomes;
     }
 
-    public async Task<IReadOnlyList<InventoryScanOutcome>> SyncAsync(IReadOnlyList<ResourceGroupScope> scopes, CancellationToken cancellationToken)
+    /// <summary>Scans without a run record and without the removal step, so no run is finished.</summary>
+    public Task<IReadOnlyList<InventoryScanOutcome>> SyncAsync(IReadOnlyList<ResourceGroupScope> scopes, CancellationToken cancellationToken) =>
+        SyncAsync(scopes, inventoryRunId: null, cancellationToken);
+
+    private async Task<IReadOnlyList<InventoryScanOutcome>> SyncAsync(IReadOnlyList<ResourceGroupScope> scopes, int? inventoryRunId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(scopes);
 
@@ -32,18 +41,30 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
         {
             // The host is stopping: don't start another group. A scan cut off midway stays Running and deletes nothing.
             cancellationToken.ThrowIfCancellationRequested();
-            outcomes.Add(await SyncOneAsync(scope, cancellationToken).ConfigureAwait(false));
+            outcomes.Add(await SyncOneAsync(scope, inventoryRunId, cancellationToken).ConfigureAwait(false));
         }
 
         return outcomes;
     }
 
-    private async Task<InventoryScanOutcome> SyncOneAsync(ResourceGroupScope scope, CancellationToken cancellationToken)
+    private async Task FinishRunAsync(InventoryRunStarted run, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await runner.RunAsync<InventoryRuns>((runs, ct) => runs.FinishAsync(run.InventoryRunId, run.Version, ct), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception error) when (!cancellationToken.IsCancellationRequested)
+        {
+            LogRunNotFinished(logger, run.InventoryRunId, error.GetType().Name);
+        }
+    }
+
+    private async Task<InventoryScanOutcome> SyncOneAsync(ResourceGroupScope scope, int? inventoryRunId, CancellationToken cancellationToken)
     {
         int scanId;
         try
         {
-            scanId = await runner.RunAsync<InventorySync, int>((sync, ct) => sync.StartAsync(scope, ct), cancellationToken).ConfigureAwait(false);
+            scanId = await runner.RunAsync<InventorySync, int>((sync, ct) => sync.StartAsync(scope, inventoryRunId, ct), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error) when (!cancellationToken.IsCancellationRequested)
         {
@@ -110,12 +131,12 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
         }
     }
 
-    private async Task RemoveUnconfiguredGroupsAsync(IReadOnlyList<ResourceGroupScope> scopes, CancellationToken cancellationToken)
+    private async Task RemoveUnconfiguredGroupsAsync(IReadOnlyList<ResourceGroupScope> scopes, int inventoryRunId, CancellationToken cancellationToken)
     {
         try
         {
             var removals = await runner.RunAsync<InventorySync, IReadOnlyList<UnconfiguredGroupRemoval>>(
-                (sync, ct) => sync.RemoveUnconfiguredGroupsAsync(scopes, ct), cancellationToken).ConfigureAwait(false);
+                (sync, ct) => sync.RemoveUnconfiguredGroupsAsync(scopes, inventoryRunId, ct), cancellationToken).ConfigureAwait(false);
             foreach (var removal in removals)
             {
                 LogUnconfiguredGroupRemoved(logger, removal.ResourceGroup, removal.ItemsRemoved);
@@ -200,6 +221,9 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Removing resource groups no longer in Inventory:ResourceGroups failed with {ErrorType}; nothing was deleted.")]
     private static partial void LogUnconfiguredRemovalFailed(ILogger logger, string errorType);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Inventory run {RunId} could not be marked finished: {ErrorType}; the page keeps judging the previous finished run.")]
+    private static partial void LogRunNotFinished(ILogger logger, int runId, string errorType);
 }
 
 public sealed record InventoryScanOutcome(ResourceGroupScope Scope, int? ScanId, bool Succeeded, int ItemsSeen, int ItemsRemoved);

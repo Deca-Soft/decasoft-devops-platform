@@ -59,12 +59,7 @@ public static class InventoryViewModelMapper
     public static IReadOnlyList<string> DescribeOtherFailedGroups(InventoryScanDto? latest, IReadOnlyList<InventoryScanDto> failedPerGroup, bool isConfigured) =>
         DescribeOtherFailedGroups(latest, failedPerGroup, InventoryUnscannedGroupsDto.None, isConfigured);
 
-    /// <summary>
-    /// The failed groups' lines, then a "couldn't be scanned" line for each configured group the latest run did not scan,
-    /// with the date of the data the list still shows for it. The latest run is every record after the newest one that
-    /// is not its group's newest, by id: a run in progress still counts the previous run's scans of the groups it hasn't
-    /// reached, so they don't show here, and a group with a Running scan that is the newest record shows as "Scanning".
-    /// </summary>
+    /// <summary>The unscanned lines judge the latest finished run only, so a scan in progress shows as "Scanning" instead.</summary>
     public static IReadOnlyList<string> DescribeOtherFailedGroups(
         InventoryScanDto? latest,
         IReadOnlyList<InventoryScanDto> failedPerGroup,
@@ -82,7 +77,12 @@ public static class InventoryViewModelMapper
             .Take(InventoryScan.LatestPerGroupMaxCount)
             .Where(s => s.Status == InventoryScanStatus.Failed && s != latest)
             .ToList();
-        var unscannedShown = unscanned.Groups.Take(InventoryScan.LatestPerGroupMaxCount).ToList();
+        // A running latest scan's own line already speaks for its group.
+        var unscannedShown = unscanned.Groups.Take(InventoryScan.LatestPerGroupMaxCount)
+            .Where(g => latest is not { Status: InventoryScanStatus.Running }
+                || g.SubscriptionId != latest.SubscriptionId
+                || !string.Equals(g.ResourceGroup, latest.ResourceGroup, StringComparison.OrdinalIgnoreCase))
+            .ToList();
         // The latest scan's line, shown on the same page, names its group too (unless it completed).
         IEnumerable<InventoryScanDto> named = latest is { Status: not InventoryScanStatus.Completed } ? [.. shown, latest] : shown;
         var repeated = RepeatedNames([.. named.Select(s => s.ResourceGroup), .. unscannedShown.Select(g => g.ResourceGroup)]);
@@ -93,9 +93,9 @@ public static class InventoryViewModelMapper
         }
 
         lines.AddRange(unscannedShown.Select(g => DescribeUnscanned(g, Label(g.SubscriptionId, g.ResourceGroup, repeated))));
-        if (unscanned.MoreNotListed || unscanned.Groups.Count > InventoryScan.LatestPerGroupMaxCount)
+        if (unscanned.MoreConfiguredThanChecked)
         {
-            lines.Add($"More resource groups are configured than this check covers ({InventoryScan.LatestPerGroupMaxCount}); some that couldn't be scanned may not be listed.");
+            lines.Add($"Only the first {InventoryScan.LatestPerGroupMaxCount} configured resource groups are checked for a scan the latest run missed.");
         }
 
         return lines;
@@ -104,7 +104,7 @@ public static class InventoryViewModelMapper
     private static string DescribeUnscanned(InventoryUnscannedGroupDto group, string label) =>
         group.LatestScan switch
         {
-            null => $"{label} couldn't be scanned yet; the list has no data for it.",
+            null => $"{label} hasn't been scanned yet; the list has no data for it.",
             { Status: InventoryScanStatus.Running } scan =>
                 $"{label} couldn't be scanned: its scan started at {FormatUtc(scan.StartedAtUtc)} never finished; the list shows its data from then or earlier.",
             var scan => $"{label} couldn't be scanned in the latest run; the list shows its data from {FormatUtc(scan.FinishedAtUtc ?? scan.StartedAtUtc)}.",

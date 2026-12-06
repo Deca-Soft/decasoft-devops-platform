@@ -3,6 +3,7 @@ using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
+using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
 using Decasoft.DevOpsPlatform.Web.UI.Inventory;
@@ -175,18 +176,20 @@ public sealed class LatestScanReadsTests
     }
 
     [TestMethod]
-    public async Task EveryConfiguredGroupTheLatestRunMissedShowsItsLine()
+    public async Task EveryConfiguredGroupTheLatestFinishedRunMissedShowsItsLine()
     {
         var other = Guid.Parse("55555555-5555-5555-5555-555555555555");
         var secondRun = Start.AddHours(6);
+        var first = await SeedRunAsync(Start, finished: true);
         foreach (var group in new[] { "rg-a", "rg-b", "rg-c", "rg-x" })
         {
-            await SeedAsync([Completed(group, Start)]);
+            await SeedAsync([Completed(group, Start, inventoryRunId: first)]);
         }
 
-        await SeedAsync([Completed("rg-b", Start, other)]);
-        await SeedAsync([InventoryScan.Start(Subscription, "rg-a", secondRun)]);
-        await SeedAsync([Completed("rg-c", secondRun)]);
+        await SeedAsync([Completed("rg-b", Start, first, other)]);
+        var second = await SeedRunAsync(secondRun, finished: true);
+        await SeedAsync([InventoryScan.Start(Subscription, "rg-a", secondRun, second)]);
+        await SeedAsync([Completed("rg-c", secondRun, second)]);
         _trigger.Configure(Subscription, "rg-a", "rg-b", "rg-c", "rg-d");
 
         var lines = await DescribeOtherGroupsAsync();
@@ -194,16 +197,18 @@ public sealed class LatestScanReadsTests
         Assert.HasCount(3, lines, "rg-x and rg-b of the other subscription aren't configured; rg-c was scanned.");
         Assert.AreEqual("rg-a couldn't be scanned: its scan started at Dec 5, 14:00 UTC never finished; the list shows its data from then or earlier.", lines[0]);
         Assert.AreEqual("rg-b couldn't be scanned in the latest run; the list shows its data from Dec 5, 08:00 UTC.", lines[1]);
-        Assert.AreEqual("rg-d couldn't be scanned yet; the list has no data for it.", lines[2]);
+        Assert.AreEqual("rg-d hasn't been scanned yet; the list has no data for it.", lines[2]);
     }
 
     [TestMethod]
     public async Task AScanRunningInTheCurrentRunAndTheGroupsItHasNotReachedShowNoLine()
     {
-        await SeedAsync([Completed("rg-a", Start)]);
-        await SeedAsync([Completed("rg-b", Start)]);
-        await SeedAsync([InventoryScan.Start(Subscription, "rg-a", Start.AddHours(6))]);
-        _trigger.Configure(Subscription, "rg-a", "rg-b", "rg-new");
+        var first = await SeedRunAsync(Start, finished: true);
+        await SeedAsync([Completed("rg-a", Start, first)]);
+        await SeedAsync([Completed("rg-b", Start, first)]);
+        var current = await SeedRunAsync(Start.AddHours(6), finished: false);
+        await SeedAsync([InventoryScan.Start(Subscription, "rg-a", Start.AddHours(6), current)]);
+        _trigger.Configure(Subscription, "rg-a", "rg-b");
 
         var lines = await DescribeOtherGroupsAsync();
         var scanLine = InventoryViewModelMapper.DescribeScan(await ReadAsync(q => q.GetLatestScanAsync(TestContext.CancellationToken)), isConfigured: true);
@@ -213,17 +218,100 @@ public sealed class LatestScanReadsTests
     }
 
     [TestMethod]
-    public async Task MoreConfiguredGroupsThanTheCapSayTheCheckDoesNotCoverThemAll()
+    public async Task AGroupRemovedAndConfiguredAgainThatTheLatestRunMissedHasNoData()
+    {
+        var first = await SeedRunAsync(Start, finished: true);
+        await SeedAsync([Completed("rg-a", Start, first), Completed("rg-b", Start, first)]);
+        var second = await SeedRunAsync(Start.AddHours(6), finished: true);
+        await SeedAsync([Completed("rg-a", Start.AddHours(6), second)]);
+        await SeedAsync([InventoryScan.RecordRemoval(Subscription, "rg-b", 1, Start.AddHours(6), second)]);
+        var third = await SeedRunAsync(Start.AddHours(12), finished: true);
+        await SeedAsync([Completed("rg-a", Start.AddHours(12), third)]);
+        _trigger.Configure(Subscription, "rg-a", "rg-b");
+
+        var lines = await DescribeOtherGroupsAsync();
+
+        Assert.AreEqual("rg-b hasn't been scanned yet; the list has no data for it.", Assert.ContainsSingle(lines));
+    }
+
+    [TestMethod]
+    public async Task AsManyConfiguredGroupsAsTheCapWithTheirNamesInAnotherSubscriptionAreAllChecked()
+    {
+        var other = Guid.Parse("55555555-5555-5555-5555-555555555555");
+        var groups = Enumerable.Range(0, InventoryScan.LatestPerGroupMaxCount - 1).Select(n => $"rg-{n:D4}").ToArray();
+        var first = await SeedRunAsync(Start, finished: true);
+        await SeedAsync([.. groups.Select(g => Completed(g, Start, first, other))]);
+        var second = await SeedRunAsync(Start.AddHours(6), finished: true);
+        await SeedAsync([.. groups.Skip(1).Select(g => Completed(g, Start.AddHours(6), second)), Completed("rg-zzzz", Start.AddHours(6), second, other)]);
+        _trigger.Configure([.. groups.Select(g => ResourceGroupScope.Create(Subscription, g)), ResourceGroupScope.Create(other, "rg-zzzz")]);
+
+        var lines = await DescribeOtherGroupsAsync();
+
+        Assert.AreEqual(
+            "rg-0000 hasn't been scanned yet; the list has no data for it.",
+            Assert.ContainsSingle(lines),
+            "Only the configured subscription's scans count, and 100 configured groups need no cut line.");
+    }
+
+    [TestMethod]
+    public async Task MoreConfiguredGroupsThanTheCapSaySoOnce()
     {
         var groups = Enumerable.Range(0, InventoryScan.LatestPerGroupMaxCount + 1).Select(n => $"rg-{n:D4}").ToArray();
-        await SeedAsync([.. groups.Select(g => Completed(g, Start))]);
+        var first = await SeedRunAsync(Start, finished: true);
+        await SeedAsync([.. groups.Select(g => Completed(g, Start, first))]);
         _trigger.Configure(Subscription, groups);
 
         var lines = await DescribeOtherGroupsAsync();
 
         Assert.AreEqual(
-            "More resource groups are configured than this check covers (100); some that couldn't be scanned may not be listed.",
+            "Only the first 100 configured resource groups are checked for a scan the latest run missed.",
             Assert.ContainsSingle(lines));
+    }
+
+    [TestMethod]
+    public async Task StartingARunAgainWithItsKeyWritesNoSecondRunAndFinishingItAgainChangesNothing()
+    {
+        var ct = TestContext.CancellationToken;
+        var key = Guid.NewGuid();
+
+        var started = await InScopeAsync<InventoryRuns, InventoryRunStarted>(r => r.StartAsync(key, ct));
+        var again = await InScopeAsync<InventoryRuns, InventoryRunStarted>(r => r.StartAsync(key, ct));
+        await InScopeAsync<InventoryRuns, bool>(async r => { await r.FinishAsync(started.InventoryRunId, started.Version, ct); return true; });
+        await InScopeAsync<InventoryRuns, bool>(async r => { await r.FinishAsync(started.InventoryRunId, started.Version, ct); return true; });
+
+        await using var scope = _services!.CreateAsyncScope();
+        var run = Assert.ContainsSingle(await scope.ServiceProvider.GetRequiredService<PlatformDbContext>().Set<InventoryRun>().ToListAsync(ct));
+        Assert.AreEqual(started, again);
+        Assert.IsNotNull(run.FinishedAtUtc);
+        Assert.AreEqual(1, run.Version);
+    }
+
+    [TestMethod]
+    public async Task AStaleVersionDoesNotFinishARun()
+    {
+        var ct = TestContext.CancellationToken;
+        var started = await InScopeAsync<InventoryRuns, InventoryRunStarted>(r => r.StartAsync(Guid.NewGuid(), ct));
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() =>
+            InScopeAsync<InventoryRuns, bool>(async r => { await r.FinishAsync(started.InventoryRunId, started.Version + 1, ct); return true; }));
+
+        Assert.AreEqual(InventoryRun.VersionConflictCode, error.Code);
+        Assert.IsNull(await InScopeAsync<IInventoryRunRepository, int?>(r => r.GetLatestFinishedAsync(run => (int?)run.Id, ct)));
+    }
+
+    private async Task<int> SeedRunAsync(DateTimeOffset startedAt, bool finished)
+    {
+        var run = InventoryRun.Start(Guid.NewGuid(), startedAt);
+        if (finished)
+        {
+            run.Finish(run.Version, startedAt.AddMinutes(5));
+        }
+
+        await using var scope = _services!.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
+        db.Set<InventoryRun>().Add(run);
+        await db.SaveChangesAsync(TestContext.CancellationToken);
+        return run.Id;
     }
 
     private async Task<IReadOnlyList<string>> DescribeOtherGroupsAsync()
@@ -244,9 +332,9 @@ public sealed class LatestScanReadsTests
         return scan;
     });
 
-    private static InventoryScan Completed(string group, DateTimeOffset at, Guid? subscriptionId = null)
+    private static InventoryScan Completed(string group, DateTimeOffset at, int? inventoryRunId = null, Guid? subscriptionId = null)
     {
-        var scan = InventoryScan.Start(subscriptionId ?? Subscription, group, at);
+        var scan = InventoryScan.Start(subscriptionId ?? Subscription, group, at, inventoryRunId);
         scan.Complete(1, 0, at);
         return scan;
     }
@@ -303,7 +391,9 @@ public sealed class LatestScanReadsTests
         public bool IsConfigured => ConfiguredGroups.Count > 0;
 
         public void Configure(Guid subscriptionId, params string[] resourceGroups) =>
-            ConfiguredGroups = [.. resourceGroups.Select(g => ResourceGroupScope.Create(subscriptionId, g))];
+            Configure([.. resourceGroups.Select(g => ResourceGroupScope.Create(subscriptionId, g))]);
+
+        public void Configure(IReadOnlyList<ResourceGroupScope> groups) => ConfiguredGroups = groups;
 
         public void RequestScan() => throw new NotSupportedException();
     }

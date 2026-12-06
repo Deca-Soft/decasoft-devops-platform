@@ -199,7 +199,7 @@ public sealed class InventoryScanDescriptionTests
 
         Assert.HasCount(3, lines);
         Assert.AreEqual("rg-missed couldn't be scanned in the latest run; the list shows its data from Dec 5, 08:02 UTC.", lines[0]);
-        Assert.AreEqual("rg-new couldn't be scanned yet; the list has no data for it.", lines[1]);
+        Assert.AreEqual("rg-new hasn't been scanned yet; the list has no data for it.", lines[1]);
         Assert.AreEqual("rg-stuck couldn't be scanned: its scan started at Dec 5, 14:00 UTC never finished; the list shows its data from then or earlier.", lines[2]);
     }
 
@@ -212,7 +212,7 @@ public sealed class InventoryScanDescriptionTests
 
         Assert.HasCount(2, lines);
         Assert.AreEqual("The last scan of rg-dup (subscription 11111111-1111-1111-1111-111111111111) failed at Dec 5, 08:01 UTC; the list shows the previous data.", lines[0]);
-        Assert.AreEqual("RG-DUP (subscription 22222222-2222-2222-2222-222222222222) couldn't be scanned yet; the list has no data for it.", lines[1]);
+        Assert.AreEqual("RG-DUP (subscription 22222222-2222-2222-2222-222222222222) hasn't been scanned yet; the list has no data for it.", lines[1]);
     }
 
     [TestMethod]
@@ -222,18 +222,44 @@ public sealed class InventoryScanDescriptionTests
 
         var lines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest, [], Unscanned(new InventoryUnscannedGroupDto(OtherSubscription, "rg-dup", LatestScan: null)), isConfigured: true);
 
-        Assert.AreEqual("rg-dup (subscription 22222222-2222-2222-2222-222222222222) couldn't be scanned yet; the list has no data for it.", Assert.ContainsSingle(lines));
+        Assert.AreEqual("rg-dup (subscription 22222222-2222-2222-2222-222222222222) hasn't been scanned yet; the list has no data for it.", Assert.ContainsSingle(lines));
+    }
+
+    [TestMethod]
+    public void TheLatestScansOwnGroupGetsNoUnscannedLineAndDoesNotCountAsARepeatedName()
+    {
+        var latest = new InventoryScanDto(Subscription, "rg-a", InventoryScanStatus.Running, Started, null, 0, 0, null, InventoryScanKind.Scan);
+        var unscanned = Unscanned(
+            new InventoryUnscannedGroupDto(Subscription, "RG-A", latest),
+            new InventoryUnscannedGroupDto(Subscription, "rg-b", LatestScan: null));
+
+        var lines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest, [], unscanned, isConfigured: true);
+
+        Assert.AreEqual("rg-b hasn't been scanned yet; the list has no data for it.", Assert.ContainsSingle(lines), "The scan line already speaks for rg-a.");
+    }
+
+    [TestMethod]
+    public void AGroupNamedLikeTheLatestScanInAnotherSubscriptionStillNamesBoth()
+    {
+        var latest = new InventoryScanDto(Subscription, "rg-a", InventoryScanStatus.Running, Started, null, 0, 0, null, InventoryScanKind.Scan);
+        var unscanned = Unscanned(
+            new InventoryUnscannedGroupDto(Subscription, "rg-a", latest),
+            new InventoryUnscannedGroupDto(OtherSubscription, "rg-a", LatestScan: null));
+
+        var lines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest, [], unscanned, isConfigured: true);
+
+        Assert.AreEqual("rg-a (subscription 22222222-2222-2222-2222-222222222222) hasn't been scanned yet; the list has no data for it.", Assert.ContainsSingle(lines));
     }
 
     [TestMethod]
     public void MoreConfiguredGroupsThanTheCheckCoversEndWithALineSayingSo()
     {
-        var unscanned = new InventoryUnscannedGroupsDto([new InventoryUnscannedGroupDto(Subscription, "rg-new", LatestScan: null)], MoreNotListed: true);
+        var unscanned = new InventoryUnscannedGroupsDto([new InventoryUnscannedGroupDto(Subscription, "rg-new", LatestScan: null)], MoreConfiguredThanChecked: true);
 
         var lines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest: null, [], unscanned, isConfigured: true);
 
         Assert.HasCount(2, lines);
-        Assert.AreEqual("More resource groups are configured than this check covers (100); some that couldn't be scanned may not be listed.", lines[1]);
+        Assert.AreEqual("Only the first 100 configured resource groups are checked for a scan the latest run missed.", lines[1]);
     }
 
     [TestMethod]
@@ -244,7 +270,7 @@ public sealed class InventoryScanDescriptionTests
         Assert.IsEmpty(lines);
     }
 
-    private static InventoryUnscannedGroupsDto Unscanned(params InventoryUnscannedGroupDto[] groups) => new(groups, MoreNotListed: false);
+    private static InventoryUnscannedGroupsDto Unscanned(params InventoryUnscannedGroupDto[] groups) => new(groups, MoreConfiguredThanChecked: false);
 
     private static InventoryScanDto Failed(string? failureCode) =>
         new(Subscription, "rg-test", InventoryScanStatus.Failed, Started, Started.AddMinutes(1), ItemsSeen: 0, ItemsRemoved: 0, failureCode, InventoryScanKind.Scan);
