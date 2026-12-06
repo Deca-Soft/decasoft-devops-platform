@@ -138,6 +138,78 @@ public sealed class InventorySyncTests
     }
 
     [TestMethod]
+    public async Task WhenMarkingAScanFailedAlsoFailsTheNextGroupStillRuns()
+    {
+        // Saves: 1 starts rg-a's scan, 2 marks it failed and throws, then rg-b starts, writes its batch and completes.
+        var store = new FakeInventoryStore { FailOnSave = 2 };
+        var logger = new RecordingLogger<InventorySyncCoordinator>();
+        var failing = ResourceGroupScope.Create(Scope.SubscriptionId, "rg-a");
+        var healthy = ResourceGroupScope.Create(Scope.SubscriptionId, "rg-b");
+        var reader = new FakeGroupsInventoryReader(new Dictionary<string, int> { ["rg-b"] = 2 }) { Failing = new HashSet<string> { "rg-a" } };
+
+        var outcomes = await Coordinator(store, reader, logger).SyncAsync([failing, healthy], CancellationToken.None);
+
+        Assert.HasCount(2, outcomes);
+        Assert.IsFalse(outcomes[0].Succeeded);
+        Assert.IsTrue(outcomes[1].Succeeded);
+        Assert.HasCount(2, store.Items);
+        var markFailure = Assert.ContainsSingle(e => e.State.Any(p => p.Key == "ErrorType" && Equals(p.Value, nameof(TimeoutException))), logger.Entries);
+        Assert.IsNull(markFailure.Exception, "Invariant 11: the exception, and its message, stay out of the log.");
+        Assert.IsFalse(logger.Entries.SelectMany(e => e.State).Any(p => p.Value is string text && text.Contains("did not answer", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
+    public async Task WhenStartingAScanFailsTheNextGroupStillRuns()
+    {
+        var store = new FakeInventoryStore { FailOnSave = 1 };
+        var logger = new RecordingLogger<InventorySyncCoordinator>();
+        var failing = ResourceGroupScope.Create(Scope.SubscriptionId, "rg-a");
+        var healthy = ResourceGroupScope.Create(Scope.SubscriptionId, "rg-b");
+        var reader = new FakeGroupsInventoryReader(new Dictionary<string, int> { ["rg-a"] = 1, ["rg-b"] = 2 });
+
+        var outcomes = await Coordinator(store, reader, logger).SyncAsync([failing, healthy], CancellationToken.None);
+
+        Assert.HasCount(2, outcomes);
+        Assert.IsFalse(outcomes[0].Succeeded);
+        Assert.IsNull(outcomes[0].ScanId);
+        Assert.IsTrue(outcomes[1].Succeeded);
+        Assert.AreEqual("rg-b", store.Scans.Single().ResourceGroup, "rg-a's scan was never stored.");
+        Assert.HasCount(2, store.Items);
+        var startFailure = Assert.ContainsSingle(logger.Entries);
+        Assert.AreEqual(nameof(TimeoutException), startFailure.State.SingleOrDefault(p => p.Key == "ErrorType").Value);
+        Assert.IsNull(startFailure.Exception, "Invariant 11: the exception, and its message, stay out of the log.");
+        Assert.IsFalse(startFailure.State.Any(p => p.Value is string text && text.Contains("did not answer", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
+    public async Task WhenStartingAScanFailsWhileTheHostStopsNoOtherGroupStarts()
+    {
+        using var stopping = new CancellationTokenSource();
+        var store = new FakeInventoryStore { FailOnSave = 1, OnSaveFailure = stopping.Cancel };
+        var failing = ResourceGroupScope.Create(Scope.SubscriptionId, "rg-a");
+        var healthy = ResourceGroupScope.Create(Scope.SubscriptionId, "rg-b");
+        var reader = new FakeGroupsInventoryReader(new Dictionary<string, int> { ["rg-a"] = 1, ["rg-b"] = 2 });
+
+        await Assert.ThrowsAsync<TimeoutException>(() => Coordinator(store, reader).SyncAsync([failing, healthy], stopping.Token));
+
+        Assert.IsEmpty(store.Scans, "rg-b never started.");
+    }
+
+    [TestMethod]
+    public async Task WhenMarkingAScanFailedFailsWhileTheHostStopsNoOtherGroupStarts()
+    {
+        using var stopping = new CancellationTokenSource();
+        var store = new FakeInventoryStore { FailOnSave = 2, OnSaveFailure = stopping.Cancel };
+        var failing = ResourceGroupScope.Create(Scope.SubscriptionId, "rg-a");
+        var healthy = ResourceGroupScope.Create(Scope.SubscriptionId, "rg-b");
+        var reader = new FakeGroupsInventoryReader(new Dictionary<string, int> { ["rg-b"] = 2 }) { Failing = new HashSet<string> { "rg-a" } };
+
+        await Assert.ThrowsAsync<TimeoutException>(() => Coordinator(store, reader).SyncAsync([failing, healthy], stopping.Token));
+
+        Assert.HasCount(1, store.Scans, "rg-b never started.");
+    }
+
+    [TestMethod]
     public async Task ARefusedRemovalStoresAndLogsItsCodeButNotItsMessage()
     {
         var store = new FakeInventoryStore();
@@ -315,7 +387,7 @@ public sealed class InventorySyncTests
     private static InventorySyncCoordinator Coordinator(FakeInventoryStore store, IReadOnlyList<IReadOnlyList<InventoryResource>> pages) =>
         Coordinator(store, new FakeInventoryReader(pages));
 
-    private static InventorySyncCoordinator Coordinator(FakeInventoryStore store, FakeInventoryReader reader, ILogger<InventorySyncCoordinator>? logger = null)
+    private static InventorySyncCoordinator Coordinator(FakeInventoryStore store, IInventoryReader reader, ILogger<InventorySyncCoordinator>? logger = null)
     {
         var sync = new InventorySync(store, store, store, new FixedTime(Now));
         var runner = new FakeOperationRunner(sync, new InventoryScanner(reader));

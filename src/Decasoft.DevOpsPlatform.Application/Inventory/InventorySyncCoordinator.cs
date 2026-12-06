@@ -40,7 +40,17 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
 
     private async Task<InventoryScanOutcome> SyncOneAsync(ResourceGroupScope scope, CancellationToken cancellationToken)
     {
-        var scanId = await runner.RunAsync<InventorySync, int>((sync, ct) => sync.StartAsync(scope, ct), cancellationToken).ConfigureAwait(false);
+        int scanId;
+        try
+        {
+            scanId = await runner.RunAsync<InventorySync, int>((sync, ct) => sync.StartAsync(scope, ct), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception error) when (!cancellationToken.IsCancellationRequested)
+        {
+            LogScanNotStarted(logger, scope.ResourceGroupName, error.GetType().Name);
+            return new InventoryScanOutcome(scope, ScanId: null, Succeeded: false, 0, 0);
+        }
+
         var seen = 0;
         try
         {
@@ -70,8 +80,20 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
                 LogScanFailed(logger, scope.ResourceGroupName, scanId, error.GetType().Name);
             }
 
-            await runner.RunAsync<InventorySync>((sync, ct) => sync.FailAsync(scanId, seen, failureCode, ct), CancellationToken.None).ConfigureAwait(false);
+            await MarkFailedAsync(scope, scanId, seen, failureCode, cancellationToken).ConfigureAwait(false);
             return new InventoryScanOutcome(scope, scanId, Succeeded: false, seen, 0);
+        }
+    }
+
+    private async Task MarkFailedAsync(ResourceGroupScope scope, int scanId, int seen, string failureCode, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await runner.RunAsync<InventorySync>((sync, ct) => sync.FailAsync(scanId, seen, failureCode, ct), CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception error) when (!cancellationToken.IsCancellationRequested)
+        {
+            LogScanNotMarkedFailed(logger, scope.ResourceGroupName, scanId, error.GetType().Name);
         }
     }
 
@@ -142,6 +164,12 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Inventory scan {ScanId} of resource group {ResourceGroup} failed with {ErrorCode}; nothing was deleted.")]
     private static partial void LogScanFailedWithCode(ILogger logger, string resourceGroup, int scanId, string errorCode);
 
+    [LoggerMessage(Level = LogLevel.Error, Message = "Inventory scan of resource group {ResourceGroup} could not be started: {ErrorType}; nothing was deleted.")]
+    private static partial void LogScanNotStarted(ILogger logger, string resourceGroup, string errorType);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Inventory scan {ScanId} of resource group {ResourceGroup} failed and could not be marked Failed: {ErrorType}.")]
+    private static partial void LogScanNotMarkedFailed(ILogger logger, string resourceGroup, int scanId, string errorType);
+
     [LoggerMessage(Level = LogLevel.Warning, Message = "Inventory of resource group {ResourceGroup}: {Count} resources had values the table can't hold and were skipped.")]
     private static partial void LogSkipped(ILogger logger, string resourceGroup, int count);
 
@@ -155,4 +183,4 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
     private static partial void LogUnconfiguredRemovalFailed(ILogger logger, string errorType);
 }
 
-public sealed record InventoryScanOutcome(ResourceGroupScope Scope, int ScanId, bool Succeeded, int ItemsSeen, int ItemsRemoved);
+public sealed record InventoryScanOutcome(ResourceGroupScope Scope, int? ScanId, bool Succeeded, int ItemsSeen, int ItemsRemoved);

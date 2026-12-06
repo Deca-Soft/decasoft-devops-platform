@@ -23,6 +23,12 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
 
     public List<int> DeletedForScans { get; } = [];
 
+    public int? FailOnSave { get; init; }
+
+    public Exception SaveFailure { get; init; } = new TimeoutException("The database did not answer.");
+
+    public Action? OnSaveFailure { get; init; }
+
     // Filter and name order as the SQL repository applies them (case-insensitive, like the database collation).
     public Task<IReadOnlyList<TResult>> ListPageAsync<TResult>(InventoryItemFilter filter, PageRequest<InventoryItemSort> page, Expression<Func<InventoryItem, TResult>> selector, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<TResult>>([.. Filter(filter).OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase).ThenBy(i => i.Id)
@@ -114,6 +120,15 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
     public Task SaveAsync(CancellationToken cancellationToken)
     {
         Saves++;
+        if (FailOnSave == Saves)
+        {
+            // Plays the operation's scope being disposed: nothing it added survives the failed save.
+            _pendingScans.Clear();
+            _pendingItems.Clear();
+            OnSaveFailure?.Invoke();
+            throw SaveFailure;
+        }
+
         foreach (var scan in _pendingScans)
         {
             // Plays the IDENTITY column: the key exists only after the save.
