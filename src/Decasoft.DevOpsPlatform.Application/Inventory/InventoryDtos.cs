@@ -24,9 +24,23 @@ public sealed record InventoryScanDto(
     string? FailureCode,
     InventoryScanKind Kind);
 
+/// <param name="LatestScan">Null when the group has never been scanned, or its rows were removed since.</param>
+public sealed record InventoryUnscannedGroupDto(Guid SubscriptionId, string ResourceGroup, InventoryScanDto? LatestScan);
+
+/// <param name="MoreNotListed">More groups may not have been scanned than <see cref="Groups"/> lists.</param>
+public sealed record InventoryUnscannedGroupsDto(IReadOnlyList<InventoryUnscannedGroupDto> Groups, bool MoreNotListed)
+{
+    public static InventoryUnscannedGroupsDto None { get; } = new([], MoreNotListed: false);
+}
+
+internal sealed record InventoryScanWithId(int InventoryScanId, InventoryScanDto Scan);
+
 // Property access and constructors only: the repositories translate these to SQL.
 internal static class InventoryProjections
 {
+    public static readonly Expression<Func<InventoryScan, InventoryScanWithId>> ScanWithId = s =>
+        new InventoryScanWithId(s.Id, new InventoryScanDto(s.SubscriptionId, s.ResourceGroup, s.Status, s.StartedAtUtc, s.FinishedAtUtc, s.ItemsSeen, s.ItemsRemoved, s.FailureCode, s.Kind));
+
     public static readonly Expression<Func<InventoryItem, InventoryItemDto>> Row = i =>
         new InventoryItemDto(i.Id, i.Name, i.Type, i.ResourceGroup, i.Location, i.ResourceId, i.LastSeenAtUtc);
 

@@ -1,4 +1,5 @@
 using System.Reflection;
+using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Application.Security;
@@ -171,6 +172,15 @@ public sealed class ServiceRoleCheckTests
             {
                 Interlocked.Increment(ref _touches);
                 return true;
+            }
+        }
+
+        public IReadOnlyList<ResourceGroupScope> ConfiguredGroups
+        {
+            get
+            {
+                Interlocked.Increment(ref _touches);
+                return [ResourceGroupScope.Create(Guid.Parse("00000000-0000-0000-0000-0000000000a1"), "rg-test")];
             }
         }
 

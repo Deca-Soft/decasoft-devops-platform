@@ -170,6 +170,52 @@ public sealed class InventoryPageTests
     }
 
     [TestMethod]
+    public async Task AConfiguredGroupTheLatestRunMissedShowsThatItCouldNotBeScannedBesideTheLatestScan()
+    {
+        var subscription = Guid.Parse("00000000-0000-0000-0000-0000000000a1");
+        var inventory = new InMemoryInventory().WithResource(Resource)
+            .WithScan(Completed(subscription, "rg-a", "2026-12-05T10:00:00Z"))
+            .WithScan(Completed(subscription, "rg-b", "2026-12-05T10:01:00Z"))
+            .WithScan(Completed(subscription, "rg-b", "2026-12-05T16:01:00Z"));
+        using var entra = new LocalEntra { Roles = ["Viewer"] };
+        await using var factory = CreateFactory(entra, settings: Configured("rg-a"), inventory: inventory);
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+
+        await using var page = await RenderedPage.RenderAsync<Inventory>(circuit, "/inventory");
+        var html = WebUtility.HtmlDecode(await page.HtmlAsync());
+
+        Assert.Contains("Read from Azure Resource Graph · last scan Dec 5, 16:01 UTC", html);
+        Assert.Contains($"data-testid=\"{TestIds.InventoryFailedScanLine}\"", html);
+        Assert.Contains(">rg-a couldn't be scanned in the latest run; the list shows its data from Dec 5, 10:00 UTC.</p>", html);
+    }
+
+    [TestMethod]
+    public async Task AGroupScanningInTheCurrentRunShowsAsScanningAndNotAsUnscanned()
+    {
+        var subscription = Guid.Parse("00000000-0000-0000-0000-0000000000a1");
+        var inventory = new InMemoryInventory().WithResource(Resource)
+            .WithScan(Completed(subscription, "rg-a", "2026-12-05T10:00:00Z"))
+            .WithScan(InventoryScan.Start(subscription, "rg-a", DateTimeOffset.Parse("2026-12-05T16:00:00Z", CultureInfo.InvariantCulture)));
+        using var entra = new LocalEntra { Roles = ["Viewer"] };
+        await using var factory = CreateFactory(entra, settings: Configured("rg-a"), inventory: inventory);
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+
+        await using var page = await RenderedPage.RenderAsync<Inventory>(circuit, "/inventory");
+        var html = WebUtility.HtmlDecode(await page.HtmlAsync());
+
+        Assert.Contains("Scanning rg-a since Dec 5, 16:00 UTC…", html);
+        Assert.DoesNotContain("couldn't be scanned", html);
+    }
+
+    private static InventoryScan Completed(Guid subscription, string resourceGroup, string at)
+    {
+        var time = DateTimeOffset.Parse(at, CultureInfo.InvariantCulture);
+        var scan = InventoryScan.Start(subscription, resourceGroup, time);
+        scan.Complete(1, 0, time);
+        return scan;
+    }
+
+    [TestMethod]
     public async Task TheRouterShowsThePermissionMessageWhenACircuitHasNoAppRole()
     {
         using var entra = new LocalEntra { Roles = ["Viewer"] };

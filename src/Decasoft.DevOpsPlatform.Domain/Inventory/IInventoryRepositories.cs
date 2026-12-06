@@ -17,6 +17,13 @@ public sealed record InventoryItemFilter(string? ResourceGroup = null, string? T
 
 public sealed record InventoryGroupCount(Guid SubscriptionId, string ResourceGroup, int Rows);
 
+/// <param name="NewestRecordId">The newest record of any kind.</param>
+/// <param name="StartsAfterRecordId">
+/// The newest record that is not its group's newest, or 0. One run records each group once, so going back by id from the
+/// newest record, the latest run is every record after this one.
+/// </param>
+public sealed record InventoryLatestRun(int NewestRecordId, bool NewestIsRunning, int StartsAfterRecordId);
+
 public interface IInventoryItemRepository
 {
     /// <summary>One page of rows, ordered by the sort plus Id so pages never skip or repeat rows.</summary>
@@ -76,4 +83,17 @@ public interface IInventoryScanRepository
     /// once every group of that run was scanned again. At most one more than <see cref="InventoryScan.LatestPerGroupMaxCount"/>.
     /// </summary>
     Task<IReadOnlyList<TResult>> ListLatestRemovalRunAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken);
+
+    /// <summary>Null when there is no record at all.</summary>
+    Task<InventoryLatestRun?> GetLatestRunAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The newest record of every group in one of the subscriptions with one of the names (any such pair, not only the
+    /// ones the caller means), in group order; at most one more than <see cref="InventoryScan.LatestPerGroupMaxCount"/>.
+    /// </summary>
+    Task<IReadOnlyList<TResult>> ListLatestInGroupsAsync<TResult>(
+        IReadOnlyCollection<Guid> subscriptionIds,
+        IReadOnlyCollection<string> resourceGroups,
+        Expression<Func<InventoryScan, TResult>> selector,
+        CancellationToken cancellationToken);
 }

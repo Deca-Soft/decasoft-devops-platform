@@ -267,9 +267,10 @@ else
             var scan = await Runner.RunAsync<InventoryQueries, InventoryScanDto?>((q, ct) => q.GetLatestScanAsync(ct), CancellationToken.None);
             var failed = await Runner.RunAsync<InventoryQueries, IReadOnlyList<InventoryScanDto>>((q, ct) => q.ListLatestFailedScanPerGroupAsync(ct), CancellationToken.None);
             var removalRun = await Runner.RunAsync<InventoryQueries, IReadOnlyList<InventoryScanDto>>((q, ct) => q.ListLatestRemovalRunAsync(ct), CancellationToken.None);
+            var unscanned = await Runner.RunAsync<InventoryScanRequests, InventoryUnscannedGroupsDto>((s, ct) => s.ListUnscannedGroupsAsync(ct), CancellationToken.None);
             access = scanAccess;
             scanLine = InventoryViewModelMapper.DescribeScan(scan, scanAccess.IsConfigured);
-            failedScanLines = InventoryViewModelMapper.DescribeOtherFailedGroups(scan, failed, scanAccess.IsConfigured);
+            failedScanLines = InventoryViewModelMapper.DescribeOtherFailedGroups(scan, failed, unscanned, scanAccess.IsConfigured);
             removalLine = InventoryViewModelMapper.DescribeLatestRemoval(removalRun, scanAccess.IsConfigured);
         }
         catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)

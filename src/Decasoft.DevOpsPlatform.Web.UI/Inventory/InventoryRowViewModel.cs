@@ -56,9 +56,23 @@ public static class InventoryViewModelMapper
             _ => $"The last scan of {group} failed at {FormatUtc(scan.FinishedAtUtc ?? scan.StartedAtUtc)}; the list shows the previous data.",
         };
 
-    public static IReadOnlyList<string> DescribeOtherFailedGroups(InventoryScanDto? latest, IReadOnlyList<InventoryScanDto> failedPerGroup, bool isConfigured)
+    public static IReadOnlyList<string> DescribeOtherFailedGroups(InventoryScanDto? latest, IReadOnlyList<InventoryScanDto> failedPerGroup, bool isConfigured) =>
+        DescribeOtherFailedGroups(latest, failedPerGroup, InventoryUnscannedGroupsDto.None, isConfigured);
+
+    /// <summary>
+    /// The failed groups' lines, then a "couldn't be scanned" line for each configured group the latest run did not scan,
+    /// with the date of the data the list still shows for it. The latest run is every record after the newest one that
+    /// is not its group's newest, by id: a run in progress still counts the previous run's scans of the groups it hasn't
+    /// reached, so they don't show here, and a group with a Running scan that is the newest record shows as "Scanning".
+    /// </summary>
+    public static IReadOnlyList<string> DescribeOtherFailedGroups(
+        InventoryScanDto? latest,
+        IReadOnlyList<InventoryScanDto> failedPerGroup,
+        InventoryUnscannedGroupsDto unscanned,
+        bool isConfigured)
     {
         ArgumentNullException.ThrowIfNull(failedPerGroup);
+        ArgumentNullException.ThrowIfNull(unscanned);
         if (!isConfigured)
         {
             return [];
@@ -68,16 +82,33 @@ public static class InventoryViewModelMapper
             .Take(InventoryScan.LatestPerGroupMaxCount)
             .Where(s => s.Status == InventoryScanStatus.Failed && s != latest)
             .ToList();
+        var unscannedShown = unscanned.Groups.Take(InventoryScan.LatestPerGroupMaxCount).ToList();
         // The latest scan's line, shown on the same page, names its group too (unless it completed).
-        var repeated = RepeatedNames(latest is { Status: not InventoryScanStatus.Completed } ? [.. shown, latest] : shown);
-        List<string> lines = [.. shown.Select(s => Describe(s, Label(s, repeated)))];
+        IEnumerable<InventoryScanDto> named = latest is { Status: not InventoryScanStatus.Completed } ? [.. shown, latest] : shown;
+        var repeated = RepeatedNames([.. named.Select(s => s.ResourceGroup), .. unscannedShown.Select(g => g.ResourceGroup)]);
+        List<string> lines = [.. shown.Select(s => Describe(s, Label(s.SubscriptionId, s.ResourceGroup, repeated)))];
         if (failedPerGroup.Count > InventoryScan.LatestPerGroupMaxCount)
         {
             lines.Add($"Only the first {InventoryScan.LatestPerGroupMaxCount} failed resource groups are listed; more have failed.");
         }
 
+        lines.AddRange(unscannedShown.Select(g => DescribeUnscanned(g, Label(g.SubscriptionId, g.ResourceGroup, repeated))));
+        if (unscanned.MoreNotListed || unscanned.Groups.Count > InventoryScan.LatestPerGroupMaxCount)
+        {
+            lines.Add($"More resource groups are configured than this check covers ({InventoryScan.LatestPerGroupMaxCount}); some that couldn't be scanned may not be listed.");
+        }
+
         return lines;
     }
+
+    private static string DescribeUnscanned(InventoryUnscannedGroupDto group, string label) =>
+        group.LatestScan switch
+        {
+            null => $"{label} couldn't be scanned yet; the list has no data for it.",
+            { Status: InventoryScanStatus.Running } scan =>
+                $"{label} couldn't be scanned: its scan started at {FormatUtc(scan.StartedAtUtc)} never finished; the list shows its data from then or earlier.",
+            var scan => $"{label} couldn't be scanned in the latest run; the list shows its data from {FormatUtc(scan.FinishedAtUtc ?? scan.StartedAtUtc)}.",
+        };
 
     public static string? DescribeLatestRemoval(IReadOnlyList<InventoryScanDto> latestRemovalRun, bool isConfigured)
     {
@@ -98,9 +129,9 @@ public static class InventoryViewModelMapper
         var at = removals.Max(s => s.StartedAtUtc);
         var run = removals.Where(s => s.StartedAtUtc == at)
             .OrderBy(s => s.ResourceGroup, StringComparer.OrdinalIgnoreCase).ThenBy(s => s.SubscriptionId).ToList();
-        var repeated = RepeatedNames(run);
+        var repeated = RepeatedNames(run.Select(s => s.ResourceGroup));
         var atLeast = truncated ? "at least " : string.Empty;
-        var names = string.Join(", ", run.Take(RemovedGroupsNamedMax).Select(s => Label(s, repeated)));
+        var names = string.Join(", ", run.Take(RemovedGroupsNamedMax).Select(s => Label(s.SubscriptionId, s.ResourceGroup, repeated)));
         if (run.Count > RemovedGroupsNamedMax)
         {
             names += $" and {atLeast}{run.Count - RemovedGroupsNamedMax} more";
@@ -110,12 +141,12 @@ public static class InventoryViewModelMapper
     }
 
     // Resource group names ignore case in Azure, so "rg-a" and "RG-A" in two subscriptions are the same name twice.
-    private static HashSet<string> RepeatedNames(IEnumerable<InventoryScanDto> scans) =>
-        scans.GroupBy(s => s.ResourceGroup, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1)
+    private static HashSet<string> RepeatedNames(IEnumerable<string> resourceGroups) =>
+        resourceGroups.GroupBy(g => g, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1)
             .Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-    private static string Label(InventoryScanDto scan, HashSet<string> repeated) =>
-        repeated.Contains(scan.ResourceGroup) ? $"{scan.ResourceGroup} (subscription {scan.SubscriptionId})" : scan.ResourceGroup;
+    private static string Label(Guid subscriptionId, string resourceGroup, HashSet<string> repeated) =>
+        repeated.Contains(resourceGroup) ? $"{resourceGroup} (subscription {subscriptionId})" : resourceGroup;
 
     // The server doesn't know the viewer's time zone yet, so times are shown in UTC and say so.
     private static string FormatUtc(DateTimeOffset value) =>

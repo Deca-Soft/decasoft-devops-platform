@@ -185,6 +185,67 @@ public sealed class InventoryScanDescriptionTests
         Assert.IsNull(line);
     }
 
+    [TestMethod]
+    public void EachGroupTheLatestRunMissedSaysItCouldNotBeScannedAndHowOldItsDataIs()
+    {
+        var completed = new InventoryScanDto(Subscription, "rg-missed", InventoryScanStatus.Completed, Started, Started.AddMinutes(2), 3, 0, null, InventoryScanKind.Scan);
+        var stuck = new InventoryScanDto(Subscription, "rg-stuck", InventoryScanStatus.Running, Started.AddHours(6), null, 0, 0, null, InventoryScanKind.Scan);
+        var unscanned = Unscanned(
+            new InventoryUnscannedGroupDto(Subscription, "rg-missed", completed),
+            new InventoryUnscannedGroupDto(Subscription, "rg-new", LatestScan: null),
+            new InventoryUnscannedGroupDto(Subscription, "rg-stuck", stuck));
+
+        var lines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest: null, [], unscanned, isConfigured: true);
+
+        Assert.HasCount(3, lines);
+        Assert.AreEqual("rg-missed couldn't be scanned in the latest run; the list shows its data from Dec 5, 08:02 UTC.", lines[0]);
+        Assert.AreEqual("rg-new couldn't be scanned yet; the list has no data for it.", lines[1]);
+        Assert.AreEqual("rg-stuck couldn't be scanned: its scan started at Dec 5, 14:00 UTC never finished; the list shows its data from then or earlier.", lines[2]);
+    }
+
+    [TestMethod]
+    public void AnUnscannedGroupNamedLikeAFailedGroupOfAnotherSubscriptionNamesBothSubscriptions()
+    {
+        var unscanned = Unscanned(new InventoryUnscannedGroupDto(OtherSubscription, "RG-DUP", LatestScan: null));
+
+        var lines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest: null, [Failed("rg-dup", Subscription)], unscanned, isConfigured: true);
+
+        Assert.HasCount(2, lines);
+        Assert.AreEqual("The last scan of rg-dup (subscription 11111111-1111-1111-1111-111111111111) failed at Dec 5, 08:01 UTC; the list shows the previous data.", lines[0]);
+        Assert.AreEqual("RG-DUP (subscription 22222222-2222-2222-2222-222222222222) couldn't be scanned yet; the list has no data for it.", lines[1]);
+    }
+
+    [TestMethod]
+    public void AnUnscannedGroupNamedLikeTheRunningLatestScanNamesItsSubscription()
+    {
+        var latest = new InventoryScanDto(Subscription, "rg-dup", InventoryScanStatus.Running, Started, null, 0, 0, null, InventoryScanKind.Scan);
+
+        var lines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest, [], Unscanned(new InventoryUnscannedGroupDto(OtherSubscription, "rg-dup", LatestScan: null)), isConfigured: true);
+
+        Assert.AreEqual("rg-dup (subscription 22222222-2222-2222-2222-222222222222) couldn't be scanned yet; the list has no data for it.", Assert.ContainsSingle(lines));
+    }
+
+    [TestMethod]
+    public void MoreConfiguredGroupsThanTheCheckCoversEndWithALineSayingSo()
+    {
+        var unscanned = new InventoryUnscannedGroupsDto([new InventoryUnscannedGroupDto(Subscription, "rg-new", LatestScan: null)], MoreNotListed: true);
+
+        var lines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest: null, [], unscanned, isConfigured: true);
+
+        Assert.HasCount(2, lines);
+        Assert.AreEqual("More resource groups are configured than this check covers (100); some that couldn't be scanned may not be listed.", lines[1]);
+    }
+
+    [TestMethod]
+    public void WithoutAConfiguredGroupNoUnscannedLineIsShown()
+    {
+        var lines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest: null, [], Unscanned(new InventoryUnscannedGroupDto(Subscription, "rg-new", LatestScan: null)), isConfigured: false);
+
+        Assert.IsEmpty(lines);
+    }
+
+    private static InventoryUnscannedGroupsDto Unscanned(params InventoryUnscannedGroupDto[] groups) => new(groups, MoreNotListed: false);
+
     private static InventoryScanDto Failed(string? failureCode) =>
         new(Subscription, "rg-test", InventoryScanStatus.Failed, Started, Started.AddMinutes(1), ItemsSeen: 0, ItemsRemoved: 0, failureCode, InventoryScanKind.Scan);
 

@@ -167,6 +167,43 @@ internal sealed class InventoryScanRepository(PlatformDbContext db) : IInventory
         return ListInGroupOrderAsync(run, selector, cancellationToken);
     }
 
+    public async Task<InventoryLatestRun?> GetLatestRunAsync(CancellationToken cancellationToken)
+    {
+        var scans = db.Set<InventoryScan>();
+        var newest = await scans
+            .OrderByDescending(s => s.Id)
+            .Select(s => new { s.Id, s.Status })
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (newest is null)
+        {
+            return null;
+        }
+
+        // Read backwards by key, so it stops after about one run's records.
+        var startsAfter = await scans
+            .Where(s => scans.Any(newer => newer.SubscriptionId == s.SubscriptionId && newer.ResourceGroup == s.ResourceGroup && newer.Id > s.Id))
+            .OrderByDescending(s => s.Id)
+            .Select(s => s.Id)
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+        return new InventoryLatestRun(newest.Id, newest.Status == InventoryScanStatus.Running, startsAfter);
+    }
+
+    public Task<IReadOnlyList<TResult>> ListLatestInGroupsAsync<TResult>(
+        IReadOnlyCollection<Guid> subscriptionIds,
+        IReadOnlyCollection<string> resourceGroups,
+        Expression<Func<InventoryScan, TResult>> selector,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(subscriptionIds);
+        ArgumentNullException.ThrowIfNull(resourceGroups);
+        return ListInGroupOrderAsync(
+            LatestPerGroup().Where(s => subscriptionIds.Contains(s.SubscriptionId) && resourceGroups.Contains(s.ResourceGroup)),
+            selector,
+            cancellationToken);
+    }
+
     // Filtered before the cap: every group keeps its records, so a cap over all groups would hide a failure sorting after the 100th.
     // One row past the cap tells the page the list is cut.
     private async Task<IReadOnlyList<TResult>> ListInGroupOrderAsync<TResult>(IQueryable<InventoryScan> query, Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)

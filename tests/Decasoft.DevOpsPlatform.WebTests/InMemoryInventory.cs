@@ -62,6 +62,8 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
 
     public InMemoryInventory WithScan(InventoryScan scan)
     {
+        // Plays the IDENTITY column, in the order the scans are added.
+        typeof(InventoryScan).GetProperty(nameof(InventoryScan.Id))!.SetValue(scan, _scans.Count + 1);
         _scans.Add(scan);
         return this;
     }
@@ -84,6 +86,17 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
         var runAt = _scans.LastOrDefault(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0)?.StartedAtUtc;
         return LatestPerGroup(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0 && s.StartedAtUtc == runAt, selector);
     }
+
+    public Task<InventoryLatestRun?> GetLatestRunAsync(CancellationToken cancellationToken)
+    {
+        Reads++;
+        var latest = Latest().ToList();
+        var startsAfter = _scans.Where(s => !latest.Contains(s)).Select(s => s.Id).DefaultIfEmpty(0).Max();
+        return Task.FromResult(_scans.Count == 0 ? null : new InventoryLatestRun(_scans[^1].Id, _scans[^1].Status == InventoryScanStatus.Running, startsAfter));
+    }
+
+    public Task<IReadOnlyList<TResult>> ListLatestInGroupsAsync<TResult>(IReadOnlyCollection<Guid> subscriptionIds, IReadOnlyCollection<string> resourceGroups, Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken) =>
+        LatestPerGroup(s => subscriptionIds.Contains(s.SubscriptionId) && resourceGroups.Contains(s.ResourceGroup, StringComparer.OrdinalIgnoreCase), selector);
 
     // Grouped case-insensitively, like the database collation.
     private IEnumerable<InventoryScan> Latest() => _scans.GroupBy(s => (s.SubscriptionId, s.ResourceGroup.ToUpperInvariant())).Select(g => g.Last());
