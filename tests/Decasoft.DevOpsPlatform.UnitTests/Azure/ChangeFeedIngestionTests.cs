@@ -15,6 +15,8 @@ public sealed class ChangeFeedIngestionTests
 
     private static readonly Guid DeliveryPrincipal = Guid.Parse("11111111-1111-1111-1111-111111111111");
 
+    private const string QueueAccount = "stqueue";
+
     [TestMethod]
     public async Task RecordsNewChangesAndThenRemovesTheirMessages()
     {
@@ -94,7 +96,7 @@ public sealed class ChangeFeedIngestionTests
         var feed = new FakeFeed(Message("m1", SasListing("e1", DeliveryPrincipal)), Message("m2", Change("e2")));
         var store = new FakeStore();
 
-        var result = await Ingestion(feed, store, new ChangeNoiseRule(DeliveryPrincipal)).IngestBatchAsync(32, CancellationToken.None);
+        var result = await Ingestion(feed, store, Rule()).IngestBatchAsync(32, CancellationToken.None);
 
         Assert.AreEqual(new ChangeIngestionResult(2, 1, 0, 0, 1), result);
         Assert.AreEqual("e2", string.Join(',', store.Saved.Select(r => r.EventId)));
@@ -111,7 +113,7 @@ public sealed class ChangeFeedIngestionTests
         var feed = new FakeFeed(Message("m1", SasListing("e1", DeliveryPrincipal) with { OperationName = operationName }));
         var store = new FakeStore();
 
-        var result = await Ingestion(feed, store, new ChangeNoiseRule(DeliveryPrincipal)).IngestBatchAsync(32, CancellationToken.None);
+        var result = await Ingestion(feed, store, Rule()).IngestBatchAsync(32, CancellationToken.None);
 
         Assert.AreEqual(1, result.Discarded);
         Assert.IsEmpty(store.Saved);
@@ -125,7 +127,7 @@ public sealed class ChangeFeedIngestionTests
             Message("m2", SasListing("e2", callerPrincipalId: null)));
         var store = new FakeStore();
 
-        var result = await Ingestion(feed, store, new ChangeNoiseRule(DeliveryPrincipal)).IngestBatchAsync(32, CancellationToken.None);
+        var result = await Ingestion(feed, store, Rule()).IngestBatchAsync(32, CancellationToken.None);
 
         Assert.AreEqual(new ChangeIngestionResult(2, 2, 0, 0, 0), result);
         Assert.AreEqual("e1,e2", string.Join(',', store.Saved.Select(r => r.EventId)));
@@ -142,7 +144,7 @@ public sealed class ChangeFeedIngestionTests
         var feed = new FakeFeed(Message("m1", change));
         var store = new FakeStore();
 
-        var result = await Ingestion(feed, store, new ChangeNoiseRule(DeliveryPrincipal)).IngestBatchAsync(32, CancellationToken.None);
+        var result = await Ingestion(feed, store, Rule()).IngestBatchAsync(32, CancellationToken.None);
 
         Assert.AreEqual(new ChangeIngestionResult(1, 1, 0, 0, 0), result);
         Assert.AreEqual(operationName, store.Saved.Single().OperationName);
@@ -154,7 +156,7 @@ public sealed class ChangeFeedIngestionTests
         var feed = new FakeFeed(Message("m1", SasListing("e1", DeliveryPrincipal)));
         var store = new FakeStore();
 
-        var result = await Ingestion(feed, store, new ChangeNoiseRule(deliveryPrincipalId: null)).IngestBatchAsync(32, CancellationToken.None);
+        var result = await Ingestion(feed, store, ChangeNoiseRule.None).IngestBatchAsync(32, CancellationToken.None);
 
         Assert.AreEqual(new ChangeIngestionResult(1, 1, 0, 0, 0), result);
         Assert.HasCount(1, store.Saved);
@@ -167,7 +169,7 @@ public sealed class ChangeFeedIngestionTests
         var store = new FakeStore();
         var logger = new ListLogger();
 
-        await new ChangeFeedIngestion(feed, store, store, new ChangeNoiseRule(DeliveryPrincipal), new FakeTimeProvider(Now), logger)
+        await new ChangeFeedIngestion(feed, store, store, Rule(), new FakeTimeProvider(Now), logger)
             .IngestBatchAsync(32, CancellationToken.None);
 
         var entry = logger.Entries.Single();
@@ -180,21 +182,126 @@ public sealed class ChangeFeedIngestionTests
     [TestMethod]
     public void AnEmptyDeliveryPrincipalIsRefused()
     {
-        Assert.ThrowsExactly<ArgumentException>(() => new ChangeNoiseRule(Guid.Empty));
+        Assert.ThrowsExactly<ArgumentException>(() => new ChangeNoiseRule(Guid.Empty, QueueAccount));
     }
 
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow(" ")]
+    public void ADeliveryPrincipalWithoutTheQueueAccountIsRefused(string? queueStorageAccount)
+    {
+        Assert.ThrowsExactly<ArgumentException>(() => new ChangeNoiseRule(DeliveryPrincipal, queueStorageAccount));
+    }
+
+    [TestMethod]
+    [DataRow("User")]
+    [DataRow("Group")]
+    [DataRow(null)]
+    public async Task TheDeliveryPrincipalIdWithAnyTypeButServicePrincipalIsRecorded(string? principalType)
+    {
+        var feed = new FakeFeed(Message("m1", SasListing("e1", DeliveryPrincipal) with { CallerPrincipalType = principalType }));
+        var store = new FakeStore();
+
+        var result = await Ingestion(feed, store, Rule()).IngestBatchAsync(32, CancellationToken.None);
+
+        Assert.AreEqual(new ChangeIngestionResult(1, 1, 0, 0, 0), result);
+    }
+
+    [TestMethod]
+    public async Task ThePrincipalTypeMatchesWhateverCasingAzureSends()
+    {
+        var feed = new FakeFeed(Message("m1", SasListing("e1", DeliveryPrincipal) with { CallerPrincipalType = "servicePRINCIPAL" }));
+        var store = new FakeStore();
+
+        var result = await Ingestion(feed, store, Rule()).IngestBatchAsync(32, CancellationToken.None);
+
+        Assert.AreEqual(1, result.Discarded);
+    }
+
+    [TestMethod]
+    [DataRow("Microsoft.Resources.ResourceActionFailure", "Failed")]
+    [DataRow("Microsoft.Resources.ResourceActionCancel", "Canceled")]
+    [DataRow("Microsoft.Resources.ResourceActionSuccess", "Failed")]
+    [DataRow("Microsoft.Resources.ResourceActionFailure", "Succeeded")]
+    public async Task ASasListingThatDidNotSucceedIsRecorded(string eventType, string status)
+    {
+        var feed = new FakeFeed(Message("m1", SasListing("e1", DeliveryPrincipal) with { EventType = eventType, Status = status }));
+        var store = new FakeStore();
+
+        var result = await Ingestion(feed, store, Rule()).IngestBatchAsync(32, CancellationToken.None);
+
+        Assert.AreEqual(new ChangeIngestionResult(1, 1, 0, 0, 0), result);
+    }
+
+    [TestMethod]
+    [DataRow("/subscriptions/s/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/stother")]
+    [DataRow("/subscriptions/s/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/stqueue2")]
+    [DataRow("/subscriptions/s/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/xstqueue")]
+    [DataRow("/subscriptions/s/resourceGroups/rg/providers/Contoso.Storage/storageAccounts/stqueue")]
+    [DataRow("/subscriptions/s/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/stqueue/blobServices/default")]
+    public async Task ASasListingOnAnyOtherAccountIsRecorded(string resourceUri)
+    {
+        var feed = new FakeFeed(Message("m1", SasListing("e1", DeliveryPrincipal) with { ResourceUri = resourceUri }));
+        var store = new FakeStore();
+
+        var result = await Ingestion(feed, store, Rule()).IngestBatchAsync(32, CancellationToken.None);
+
+        Assert.AreEqual(new ChangeIngestionResult(1, 1, 0, 0, 0), result);
+    }
+
+    [TestMethod]
+    public async Task TheQueueAccountMatchesWhateverCasingAzureSends()
+    {
+        var change = SasListing("e1", DeliveryPrincipal) with
+        {
+            ResourceUri = "/SUBSCRIPTIONS/s/resourcegroups/RG/providers/microsoft.storage/STORAGEACCOUNTS/StQueue",
+        };
+        var feed = new FakeFeed(Message("m1", change));
+        var store = new FakeStore();
+
+        var result = await Ingestion(feed, store, Rule()).IngestBatchAsync(32, CancellationToken.None);
+
+        Assert.AreEqual(1, result.Discarded);
+    }
+
+    [TestMethod]
+    public async Task ATokenObjectIdOtherThanTheDeliveryPrincipalIsRecorded()
+    {
+        // The evidence names the role assignment's principal; oid names who actually called.
+        var change = SasListing("e1", DeliveryPrincipal) with { CallerObjectId = Guid.Parse("33333333-3333-3333-3333-333333333333") };
+        var feed = new FakeFeed(Message("m1", change));
+        var store = new FakeStore();
+
+        var result = await Ingestion(feed, store, Rule()).IngestBatchAsync(32, CancellationToken.None);
+
+        Assert.AreEqual(new ChangeIngestionResult(1, 1, 0, 0, 0), result);
+    }
+
+    [TestMethod]
+    public async Task ATokenObjectIdEqualToTheDeliveryPrincipalIsDiscarded()
+    {
+        var feed = new FakeFeed(Message("m1", SasListing("e1", DeliveryPrincipal) with { CallerObjectId = DeliveryPrincipal }));
+        var store = new FakeStore();
+
+        var result = await Ingestion(feed, store, Rule()).IngestBatchAsync(32, CancellationToken.None);
+
+        Assert.AreEqual(1, result.Discarded);
+    }
+
+    private static ChangeNoiseRule Rule() => new(DeliveryPrincipal, QueueAccount);
+
     private static ChangeFeedIngestion Ingestion(FakeFeed feed, FakeStore store, ChangeNoiseRule? noise = null) =>
-        new(feed, store, store, noise ?? new ChangeNoiseRule(deliveryPrincipalId: null), new FakeTimeProvider(Now), NullLogger<ChangeFeedIngestion>.Instance);
+        new(feed, store, store, noise ?? ChangeNoiseRule.None, new FakeTimeProvider(Now), NullLogger<ChangeFeedIngestion>.Instance);
 
     private static ResourceChange Change(string eventId) =>
         new("/subscriptions/s/resourceGroups/rg", eventId, "Microsoft.Resources.ResourceWriteSuccess",
             "Microsoft.Storage/storageAccounts/write", "/subscriptions/s/resourceGroups/rg/providers/x/y", "Succeeded",
-            Now.AddMinutes(-1), Guid.NewGuid(), "User");
+            Now.AddMinutes(-1), Guid.NewGuid(), "User", null);
 
     private static ResourceChange SasListing(string eventId, Guid? callerPrincipalId) =>
         new("/subscriptions/s/resourceGroups/rg", eventId, "Microsoft.Resources.ResourceActionSuccess",
-            ChangeNoiseRule.ListAccountSasOperation, "/subscriptions/s/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/st",
-            "Succeeded", Now.AddMinutes(-1), callerPrincipalId, "ServicePrincipal");
+            ChangeNoiseRule.ListAccountSasOperation, $"/subscriptions/s/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/{QueueAccount}",
+            "Succeeded", Now.AddMinutes(-1), callerPrincipalId, "ServicePrincipal", null);
 
     private sealed class ListLogger : ILogger<ChangeFeedIngestion>
     {

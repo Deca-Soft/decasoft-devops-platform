@@ -44,7 +44,9 @@ public sealed class LiveAzureHarnessTests
             ["Azure:ChangeFeedDeliveryPrincipalId"] = "11111111-1111-1111-1111-111111111111",
         });
 
-        Assert.AreEqual(Guid.Parse("11111111-1111-1111-1111-111111111111"), services.GetRequiredService<ChangeNoiseRule>().DeliveryPrincipalId);
+        var rule = services.GetRequiredService<ChangeNoiseRule>();
+        Assert.AreEqual(Guid.Parse("11111111-1111-1111-1111-111111111111"), rule.DeliveryPrincipalId);
+        Assert.AreEqual("placeholder", rule.QueueStorageAccount, "The account of Azure:ChangeQueueUri.");
     }
 
     [TestMethod]

@@ -40,8 +40,11 @@ public static class DependencyInjection
         services.AddSingleton<IChangeFeed, StorageQueueChangeFeed>();
 
         // Singleton: immutable, built once from the validated options.
-        services.AddSingleton(sp => new ChangeNoiseRule(
-            sp.GetRequiredService<IOptions<AzureAdapterOptions>>().Value.ChangeFeedDeliveryPrincipalId));
+        services.AddSingleton(sp =>
+        {
+            var settings = sp.GetRequiredService<IOptions<AzureAdapterOptions>>().Value;
+            return new ChangeNoiseRule(settings.ChangeFeedDeliveryPrincipalId, AzureAdapterOptions.StorageAccountOf(settings.ChangeQueueUri));
+        });
 
         // Singleton: stateless wrapper over the Singleton ArmClient.
         services.AddSingleton<IPreviewService, ArmWhatIfPreviewService>();

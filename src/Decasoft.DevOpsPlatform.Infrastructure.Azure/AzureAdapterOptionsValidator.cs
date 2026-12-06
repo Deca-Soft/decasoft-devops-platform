@@ -14,6 +14,10 @@ internal sealed class AzureAdapterOptionsValidator : IValidateOptions<AzureAdapt
         {
             failures.Add("Azure:ChangeFeedDeliveryPrincipalId must be the object ID of Event Grid's delivery identity, or unset.");
         }
+        else if (options.ChangeFeedDeliveryPrincipalId is not null && AzureAdapterOptions.StorageAccountOf(options.ChangeQueueUri) is null)
+        {
+            failures.Add("Azure:ChangeFeedDeliveryPrincipalId needs Azure:ChangeQueueUri on a storage account queue host ({account}.queue...).");
+        }
 
         if (options.Credential == AzureCredentialKind.None)
         {
