@@ -1,6 +1,7 @@
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Changes;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Domain.Jobs;
 using Decasoft.DevOpsPlatform.Domain.Users;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -26,6 +27,7 @@ public static class DependencyInjection
         services.AddScoped<IInventoryItemRepository, Inventory.InventoryItemRepository>();
         services.AddScoped<IInventoryScanRepository, Inventory.InventoryScanRepository>();
         services.AddScoped<IInventoryRunRepository, Inventory.InventoryRunRepository>();
+        services.AddScoped<IJobLeaseRepository, Jobs.JobLeaseRepository>();
         services.AddScoped<IUserRepository, Users.UserRepository>();
         return services;
     }

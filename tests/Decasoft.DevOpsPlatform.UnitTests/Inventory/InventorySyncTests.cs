@@ -488,7 +488,7 @@ public sealed class InventorySyncTests
     {
         var sync = new InventorySync(store, store, store, new FakeTimeProvider(Now));
         var runner = new FakeOperationRunner(sync, new InventoryScanner(reader));
-        return new InventorySyncCoordinator(runner, logger ?? NullLogger<InventorySyncCoordinator>.Instance);
+        return new InventorySyncCoordinator(runner, new FakeTimeProvider(Now), logger ?? NullLogger<InventorySyncCoordinator>.Instance);
     }
 
     private static object? LoggedValue(RecordingLogger<InventorySyncCoordinator> logger, string key) =>

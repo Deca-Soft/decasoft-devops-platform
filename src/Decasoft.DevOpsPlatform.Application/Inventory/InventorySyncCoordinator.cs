@@ -1,35 +1,83 @@
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
+using Decasoft.DevOpsPlatform.Application.Jobs;
 using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Domain.Jobs;
 using Microsoft.Extensions.Logging;
 
 namespace Decasoft.DevOpsPlatform.Application.Inventory;
 
 /// <summary>A failed scan deletes nothing, and the other resource groups still run.</summary>
-public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner runner, ILogger<InventorySyncCoordinator> logger)
+public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner runner, TimeProvider time, ILogger<InventorySyncCoordinator> logger)
 {
     public const int BatchSize = 500;
 
+    public const string LeaseName = "inventory-sync";
+
+    // Long enough for one UPDATE, short enough not to hold a host's shutdown.
+    private static readonly TimeSpan ReleaseTimeout = TimeSpan.FromSeconds(5);
+
     /// <summary>
-    /// Removal comes after the scans so a group that replaced another already has its rows when the guard counts what stays.
-    /// Retention runs last, even if the run wasn't marked finished: it keeps all records of runs after the latest finished.
+    /// Writes only while holding the job lease (docs/17 "Job lease"). Removal follows the scans so the guard counts a
+    /// replacing group's rows; retention runs last and keeps every record of runs after the latest finished.
     /// </summary>
-    public async Task<IReadOnlyList<InventoryScanOutcome>> RunAsync(IReadOnlyList<ResourceGroupScope> scopes, TimeSpan scanRetention, CancellationToken cancellationToken)
+    public async Task<InventoryRunResult> RunAsync(IReadOnlyList<ResourceGroupScope> scopes, TimeSpan scanRetention, JobLeaseTiming leaseTiming, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(scopes);
         ArgumentOutOfRangeException.ThrowIfLessThan(scanRetention, InventoryRetention.MinimumKeep);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(scanRetention, InventoryRetention.MaximumKeep);
+        ArgumentNullException.ThrowIfNull(leaseTiming);
 
-        var creationKey = Guid.NewGuid();
-        var run = await runner.RunAsync<InventoryRuns, InventoryRunStarted>((runs, ct) => runs.StartAsync(creationKey, ct), cancellationToken).ConfigureAwait(false);
-        var outcomes = await SyncAsync(scopes, run.InventoryRunId, cancellationToken).ConfigureAwait(false);
-        cancellationToken.ThrowIfCancellationRequested();
-        await RemoveUnconfiguredGroupsAsync(scopes, run.InventoryRunId, cancellationToken).ConfigureAwait(false);
-        await FinishRunAsync(run, cancellationToken).ConfigureAwait(false);
-        await DeleteExpiredAsync(scanRetention, cancellationToken).ConfigureAwait(false);
-        return outcomes;
+        var lease = new RunLease(runner, time, leaseTiming);
+        var attempt = await lease.TryAcquireAsync(cancellationToken).ConfigureAwait(false);
+        if (!attempt.Acquired)
+        {
+            LogLeaseHeldElsewhere(logger, attempt.HeldUntilUtc);
+            return new InventoryRunResult(InventoryRunEnd.LeaseHeldElsewhere, [], attempt.HeldUntilUtc);
+        }
+
+        try
+        {
+            var creationKey = Guid.NewGuid();
+            var run = await runner.RunAsync<InventoryRuns, InventoryRunStarted>((runs, ct) => runs.StartAsync(creationKey, ct), cancellationToken).ConfigureAwait(false);
+            var outcomes = await SyncAsync(scopes, run.InventoryRunId, lease, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            await lease.EnsureHeldAsync(cancellationToken).ConfigureAwait(false);
+            await RemoveUnconfiguredGroupsAsync(scopes, run.InventoryRunId, cancellationToken).ConfigureAwait(false);
+            await lease.EnsureHeldAsync(cancellationToken).ConfigureAwait(false);
+            await FinishRunAsync(run, cancellationToken).ConfigureAwait(false);
+            await lease.EnsureHeldAsync(cancellationToken).ConfigureAwait(false);
+            await DeleteExpiredAsync(scanRetention, cancellationToken).ConfigureAwait(false);
+            return new InventoryRunResult(InventoryRunEnd.Ran, outcomes, RetryAtUtc: null);
+        }
+        catch (DomainException error) when (error.Code == JobLease.LostCode)
+        {
+            var cause = lease.LostCause ?? error.Code;
+            LogLeaseLost(logger, cause);
+            // Taken over: the new holder is running. Unconfirmed: if the release below fails too, the lease is free once it expires.
+            var retryAt = cause == RunLease.TakenOver ? (DateTimeOffset?)null : time.GetUtcNow() + leaseTiming.Duration;
+            return new InventoryRunResult(InventoryRunEnd.LeaseLost, [], retryAt);
+        }
+        finally
+        {
+            // Not the run's token: a stopping host still releases, so the next process needn't wait for the lease to expire.
+            using var releaseTimeout = new CancellationTokenSource(ReleaseTimeout, time);
+            await ReleaseAsync(lease, releaseTimeout.Token).ConfigureAwait(false);
+        }
+    }
+
+    private async Task ReleaseAsync(RunLease lease, CancellationToken releaseToken)
+    {
+        try
+        {
+            await lease.ReleaseAsync(releaseToken).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is not OperationCanceledException || releaseToken.IsCancellationRequested)
+        {
+            LogLeaseNotReleased(logger, error.GetType().Name);
+        }
     }
 
     /// <summary>Throws only when the host stops: a failed pass is logged, and what it didn't delete waits for the next run.</summary>
@@ -50,11 +98,11 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
         }
     }
 
-    /// <summary>Scans without a run record and without the removal step: a test seam, never called by the job.</summary>
+    /// <summary>Scans without the job lease, a run record or the removal step: a test seam, never called by the job.</summary>
     internal Task<IReadOnlyList<InventoryScanOutcome>> SyncAsync(IReadOnlyList<ResourceGroupScope> scopes, CancellationToken cancellationToken) =>
-        SyncAsync(scopes, inventoryRunId: null, cancellationToken);
+        SyncAsync(scopes, inventoryRunId: null, lease: null, cancellationToken);
 
-    private async Task<IReadOnlyList<InventoryScanOutcome>> SyncAsync(IReadOnlyList<ResourceGroupScope> scopes, int? inventoryRunId, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<InventoryScanOutcome>> SyncAsync(IReadOnlyList<ResourceGroupScope> scopes, int? inventoryRunId, RunLease? lease, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(scopes);
 
@@ -63,7 +111,7 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
         {
             // The host is stopping: don't start another group. A scan cut off midway stays Running and deletes nothing.
             cancellationToken.ThrowIfCancellationRequested();
-            outcomes.Add(await SyncOneAsync(scope, inventoryRunId, cancellationToken).ConfigureAwait(false));
+            outcomes.Add(await SyncOneAsync(scope, inventoryRunId, lease, cancellationToken).ConfigureAwait(false));
         }
 
         return outcomes;
@@ -81,8 +129,9 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
         }
     }
 
-    private async Task<InventoryScanOutcome> SyncOneAsync(ResourceGroupScope scope, int? inventoryRunId, CancellationToken cancellationToken)
+    private async Task<InventoryScanOutcome> SyncOneAsync(ResourceGroupScope scope, int? inventoryRunId, RunLease? lease, CancellationToken cancellationToken)
     {
+        await EnsureHeldAsync(lease, cancellationToken).ConfigureAwait(false);
         int scanId;
         try
         {
@@ -108,11 +157,12 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
         try
         {
             await runner.RunAsync<InventorySync>((sync, ct) => sync.EnsureNewestAsync(scanId, scope, ct), cancellationToken).ConfigureAwait(false);
-            seen = await runner.RunAsync<InventoryScanner, int>((scanner, ct) => WriteBatchesAsync(scanner, scanId, scope, ct), cancellationToken).ConfigureAwait(false);
+            seen = await runner.RunAsync<InventoryScanner, int>((scanner, ct) => WriteBatchesAsync(scanner, scanId, scope, lease, ct), cancellationToken).ConfigureAwait(false);
+            await EnsureHeldAsync(lease, cancellationToken).ConfigureAwait(false);
             var removed = await runner.RunAsync<InventorySync, int>((sync, ct) => sync.CompleteAsync(scanId, scope, seen, ct), cancellationToken).ConfigureAwait(false);
             return new InventoryScanOutcome(scope, scanId, Succeeded: true, seen, removed);
         }
-        catch (Exception error) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception error) when (!cancellationToken.IsCancellationRequested && !IsLeaseLost(error))
         {
             // Includes TaskCanceledException from an HTTP timeout: only the host stopping skips this branch.
             string failureCode;
@@ -138,6 +188,7 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
                 LogScanFailed(logger, scope.ResourceGroupName, scanId, error.GetType().Name);
             }
 
+            await EnsureHeldAsync(lease, cancellationToken).ConfigureAwait(false);
             await MarkFailedAsync(scope, scanId, seen, failureCode, cancellationToken).ConfigureAwait(false);
             return new InventoryScanOutcome(scope, scanId, Succeeded: false, seen, 0);
         }
@@ -176,7 +227,7 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
         }
     }
 
-    private async Task<int> WriteBatchesAsync(InventoryScanner scanner, int scanId, ResourceGroupScope scope, CancellationToken cancellationToken)
+    private async Task<int> WriteBatchesAsync(InventoryScanner scanner, int scanId, ResourceGroupScope scope, RunLease? lease, CancellationToken cancellationToken)
     {
         var seen = 0;
         var batch = new List<InventoryResource>(BatchSize);
@@ -185,15 +236,15 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
             batch.Add(resource);
             if (batch.Count == BatchSize)
             {
-                seen += await FlushAsync(batch, scanId, scope, cancellationToken).ConfigureAwait(false);
+                seen += await FlushAsync(batch, scanId, scope, lease, cancellationToken).ConfigureAwait(false);
             }
         }
 
-        seen += await FlushAsync(batch, scanId, scope, cancellationToken).ConfigureAwait(false);
+        seen += await FlushAsync(batch, scanId, scope, lease, cancellationToken).ConfigureAwait(false);
         return seen;
     }
 
-    private async Task<int> FlushAsync(List<InventoryResource> batch, int scanId, ResourceGroupScope scope, CancellationToken cancellationToken)
+    private async Task<int> FlushAsync(List<InventoryResource> batch, int scanId, ResourceGroupScope scope, RunLease? lease, CancellationToken cancellationToken)
     {
         if (batch.Count == 0)
         {
@@ -202,6 +253,7 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
 
         var copy = batch.ToArray();
         batch.Clear();
+        await EnsureHeldAsync(lease, cancellationToken).ConfigureAwait(false);
         var result = await runner.RunAsync<InventorySync, InventoryBatchResult>((sync, ct) => sync.ApplyBatchAsync(scanId, scope, copy, ct), cancellationToken).ConfigureAwait(false);
         if (result.Skipped > 0)
         {
@@ -210,6 +262,73 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
 
         // Skipped resources exist in Azure too, so they count as seen.
         return result.Added + result.Updated + result.Skipped;
+    }
+
+    private static Task EnsureHeldAsync(RunLease? lease, CancellationToken cancellationToken) =>
+        lease?.EnsureHeldAsync(cancellationToken) ?? Task.CompletedTask;
+
+    private static bool IsLeaseLost(Exception error) => error is DomainException { Code: JobLease.LostCode };
+
+    /// <summary>One run's hold on the job lease. Each run is a new owner, so a lease left by an earlier run is never mistaken for this one's.</summary>
+    private sealed class RunLease(IBackgroundOperationRunner runner, TimeProvider time, JobLeaseTiming timing)
+    {
+        private readonly Guid _ownerId = Guid.NewGuid();
+        private DateTimeOffset _confirmedAt;
+
+        public const string TakenOver = "TakenOver";
+
+        public async Task<JobLeaseAttempt> TryAcquireAsync(CancellationToken cancellationToken)
+        {
+            var askedAt = time.GetUtcNow();
+            var attempt = await runner.RunAsync<JobLeases, JobLeaseAttempt>(
+                (leases, ct) => leases.TryAcquireAsync(LeaseName, _ownerId, timing.Duration, ct), cancellationToken).ConfigureAwait(false);
+            _confirmedAt = askedAt;
+            return attempt;
+        }
+
+        /// <summary>
+        /// Throws <see cref="JobLease.LostCode"/> when the lease can't be confirmed. Until a renewal is due no database
+        /// call is needed: the last confirmation still leaves more than half the lease.
+        /// </summary>
+        public async Task EnsureHeldAsync(CancellationToken cancellationToken)
+        {
+            var askedAt = time.GetUtcNow();
+            if (askedAt - _confirmedAt < timing.RenewAfter)
+            {
+                return;
+            }
+
+            bool renewed;
+            try
+            {
+                renewed = await runner.RunAsync<JobLeases, bool>(
+                    (leases, ct) => leases.RenewAsync(LeaseName, _ownerId, timing.Duration, ct), cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception error) when (!cancellationToken.IsCancellationRequested)
+            {
+                // Unconfirmed counts as lost: the lease may expire and pass to another process during the next write.
+                throw Lost(error.GetType().Name);
+            }
+
+            if (!renewed)
+            {
+                throw Lost(TakenOver);
+            }
+
+            _confirmedAt = askedAt;
+        }
+
+        /// <summary>Why the lease was lost: "TakenOver", or the type of the error that stopped the renewal.</summary>
+        public string? LostCause { get; private set; }
+
+        private DomainException Lost(string cause)
+        {
+            LostCause = cause;
+            return new DomainException(JobLease.LostCode, DomainErrorKind.Conflict, "The job lease is no longer this run's, so the run stopped before its next write.");
+        }
+
+        public Task ReleaseAsync(CancellationToken cancellationToken) =>
+            runner.RunAsync<JobLeases>((leases, ct) => leases.ReleaseAsync(LeaseName, _ownerId, ct), cancellationToken);
     }
 
     // Never the exception message: Azure error messages can carry resource names and request details.
@@ -254,6 +373,28 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Inventory retention failed with {ErrorType}; what it didn't delete is deleted after the next run.")]
     private static partial void LogExpiredNotDeleted(ILogger logger, string errorType);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Inventory sync skipped: another process holds the job lease until {HeldUntilUtc}.")]
+    private static partial void LogLeaseHeldElsewhere(ILogger logger, DateTimeOffset? heldUntilUtc);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Inventory sync stopped before its next write: the job lease is no longer this run's ({Cause}); the run stays unfinished.")]
+    private static partial void LogLeaseLost(ILogger logger, string cause);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Inventory sync could not release the job lease: {ErrorType}; another process can run once it expires.")]
+    private static partial void LogLeaseNotReleased(ILogger logger, string errorType);
 }
 
 public sealed record InventoryScanOutcome(ResourceGroupScope Scope, int? ScanId, bool Succeeded, int ItemsSeen, int ItemsRemoved);
+
+public enum InventoryRunEnd
+{
+    Ran = 0,
+    LeaseHeldElsewhere = 1,
+    LeaseLost = 2,
+}
+
+/// <summary>
+/// <see cref="Outcomes"/> is empty unless the run <see cref="InventoryRunEnd.Ran"/>. <see cref="RetryAtUtc"/>: for a run that
+/// didn't run or stopped, when trying again can get the lease; null when it ran, or when a takeover means another run is under way.
+/// </summary>
+public sealed record InventoryRunResult(InventoryRunEnd End, IReadOnlyList<InventoryScanOutcome> Outcomes, DateTimeOffset? RetryAtUtc);
