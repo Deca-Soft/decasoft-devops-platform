@@ -43,6 +43,19 @@ public static class InventoryViewModelMapper
         return Describe(scan, scan.ResourceGroup);
     }
 
+    public static string DescribeScan(InventoryScanDto? scan, InventoryUnscannedGroupsDto unscanned, bool isConfigured)
+    {
+        ArgumentNullException.ThrowIfNull(unscanned);
+
+        // Only a Running scan of a finished run is listed as unscanned, so this one stopped and was never marked Failed.
+        return isConfigured && scan is { Status: InventoryScanStatus.Running } && unscanned.Groups.Any(g => IsGroupOf(g, scan))
+            ? $"The last scan of {scan.ResourceGroup} started at {FormatUtc(scan.StartedAtUtc)} and never finished; the list shows its data from then or earlier."
+            : DescribeScan(scan, isConfigured);
+    }
+
+    private static bool IsGroupOf(InventoryUnscannedGroupDto group, InventoryScanDto scan) =>
+        group.SubscriptionId == scan.SubscriptionId && string.Equals(group.ResourceGroup, scan.ResourceGroup, StringComparison.OrdinalIgnoreCase);
+
     private static string Describe(InventoryScanDto scan, string group) =>
         scan.Status switch
         {
@@ -56,9 +69,18 @@ public static class InventoryViewModelMapper
             _ => $"The last scan of {group} failed at {FormatUtc(scan.FinishedAtUtc ?? scan.StartedAtUtc)}; the list shows the previous data.",
         };
 
-    public static IReadOnlyList<string> DescribeOtherFailedGroups(InventoryScanDto? latest, IReadOnlyList<InventoryScanDto> failedPerGroup, bool isConfigured)
+    public static IReadOnlyList<string> DescribeOtherFailedGroups(InventoryScanDto? latest, IReadOnlyList<InventoryScanDto> failedPerGroup, bool isConfigured) =>
+        DescribeOtherFailedGroups(latest, failedPerGroup, InventoryUnscannedGroupsDto.None, isConfigured);
+
+    /// <summary>The unscanned lines judge the latest finished run only, so a scan in progress shows as "Scanning" instead.</summary>
+    public static IReadOnlyList<string> DescribeOtherFailedGroups(
+        InventoryScanDto? latest,
+        IReadOnlyList<InventoryScanDto> failedPerGroup,
+        InventoryUnscannedGroupsDto unscanned,
+        bool isConfigured)
     {
         ArgumentNullException.ThrowIfNull(failedPerGroup);
+        ArgumentNullException.ThrowIfNull(unscanned);
         if (!isConfigured)
         {
             return [];
@@ -68,16 +90,36 @@ public static class InventoryViewModelMapper
             .Take(InventoryScan.LatestPerGroupMaxCount)
             .Where(s => s.Status == InventoryScanStatus.Failed && s != latest)
             .ToList();
+        // The scan line already says that a Running latest scan listed here never finished.
+        var unscannedShown = unscanned.Groups.Take(InventoryScan.LatestPerGroupMaxCount)
+            .Where(g => latest is not { Status: InventoryScanStatus.Running } || !IsGroupOf(g, latest))
+            .ToList();
         // The latest scan's line, shown on the same page, names its group too (unless it completed).
-        var repeated = RepeatedNames(latest is { Status: not InventoryScanStatus.Completed } ? [.. shown, latest] : shown);
-        List<string> lines = [.. shown.Select(s => Describe(s, Label(s, repeated)))];
+        IEnumerable<InventoryScanDto> named = latest is { Status: not InventoryScanStatus.Completed } ? [.. shown, latest] : shown;
+        var repeated = RepeatedNames([.. named.Select(s => s.ResourceGroup), .. unscannedShown.Select(g => g.ResourceGroup)]);
+        List<string> lines = [.. shown.Select(s => Describe(s, Label(s.SubscriptionId, s.ResourceGroup, repeated)))];
         if (failedPerGroup.Count > InventoryScan.LatestPerGroupMaxCount)
         {
             lines.Add($"Only the first {InventoryScan.LatestPerGroupMaxCount} failed resource groups are listed; more have failed.");
         }
 
+        lines.AddRange(unscannedShown.Select(g => DescribeUnscanned(g, Label(g.SubscriptionId, g.ResourceGroup, repeated))));
+        if (unscanned.MoreConfiguredThanChecked)
+        {
+            lines.Add($"Only the first {InventoryScan.LatestPerGroupMaxCount} configured resource groups are checked for a scan the latest run missed.");
+        }
+
         return lines;
     }
+
+    private static string DescribeUnscanned(InventoryUnscannedGroupDto group, string label) =>
+        group.LatestScan switch
+        {
+            null => $"{label} hasn't been scanned yet; the list has no data for it.",
+            { Status: InventoryScanStatus.Running } scan =>
+                $"{label} couldn't be scanned: its scan started at {FormatUtc(scan.StartedAtUtc)} never finished; the list shows its data from then or earlier.",
+            var scan => $"{label} couldn't be scanned in the latest run; the list shows its data from {FormatUtc(scan.FinishedAtUtc ?? scan.StartedAtUtc)}.",
+        };
 
     public static string? DescribeLatestRemoval(IReadOnlyList<InventoryScanDto> latestRemovalRun, bool isConfigured)
     {
@@ -98,9 +140,9 @@ public static class InventoryViewModelMapper
         var at = removals.Max(s => s.StartedAtUtc);
         var run = removals.Where(s => s.StartedAtUtc == at)
             .OrderBy(s => s.ResourceGroup, StringComparer.OrdinalIgnoreCase).ThenBy(s => s.SubscriptionId).ToList();
-        var repeated = RepeatedNames(run);
+        var repeated = RepeatedNames(run.Select(s => s.ResourceGroup));
         var atLeast = truncated ? "at least " : string.Empty;
-        var names = string.Join(", ", run.Take(RemovedGroupsNamedMax).Select(s => Label(s, repeated)));
+        var names = string.Join(", ", run.Take(RemovedGroupsNamedMax).Select(s => Label(s.SubscriptionId, s.ResourceGroup, repeated)));
         if (run.Count > RemovedGroupsNamedMax)
         {
             names += $" and {atLeast}{run.Count - RemovedGroupsNamedMax} more";
@@ -110,12 +152,12 @@ public static class InventoryViewModelMapper
     }
 
     // Resource group names ignore case in Azure, so "rg-a" and "RG-A" in two subscriptions are the same name twice.
-    private static HashSet<string> RepeatedNames(IEnumerable<InventoryScanDto> scans) =>
-        scans.GroupBy(s => s.ResourceGroup, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1)
+    private static HashSet<string> RepeatedNames(IEnumerable<string> resourceGroups) =>
+        resourceGroups.GroupBy(g => g, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1)
             .Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-    private static string Label(InventoryScanDto scan, HashSet<string> repeated) =>
-        repeated.Contains(scan.ResourceGroup) ? $"{scan.ResourceGroup} (subscription {scan.SubscriptionId})" : scan.ResourceGroup;
+    private static string Label(Guid subscriptionId, string resourceGroup, HashSet<string> repeated) =>
+        repeated.Contains(resourceGroup) ? $"{resourceGroup} (subscription {subscriptionId})" : resourceGroup;
 
     // The server doesn't know the viewer's time zone yet, so times are shown in UTC and say so.
     private static string FormatUtc(DateTimeOffset value) =>

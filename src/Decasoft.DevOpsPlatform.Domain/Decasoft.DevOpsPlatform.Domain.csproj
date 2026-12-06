@@ -6,4 +6,12 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <!-- Scans outside a run: written only by the Application's test seams and by tests (DOP-60). -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Decasoft.DevOpsPlatform.Application" />
+    <InternalsVisibleTo Include="Decasoft.DevOpsPlatform.UnitTests" />
+    <InternalsVisibleTo Include="Decasoft.DevOpsPlatform.IntegrationTests" />
+    <InternalsVisibleTo Include="Decasoft.DevOpsPlatform.WebTests" />
+  </ItemGroup>
+
 </Project>

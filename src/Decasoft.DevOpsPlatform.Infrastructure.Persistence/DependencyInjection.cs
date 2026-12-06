@@ -25,6 +25,7 @@ public static class DependencyInjection
         services.AddScoped<IResourceChangeRecordRepository, Changes.ResourceChangeRecordRepository>();
         services.AddScoped<IInventoryItemRepository, Inventory.InventoryItemRepository>();
         services.AddScoped<IInventoryScanRepository, Inventory.InventoryScanRepository>();
+        services.AddScoped<IInventoryRunRepository, Inventory.InventoryRunRepository>();
         services.AddScoped<IUserRepository, Users.UserRepository>();
         return services;
     }

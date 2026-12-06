@@ -57,5 +57,22 @@ internal sealed class InventoryScanConfiguration : IEntityTypeConfiguration<Inve
 
         builder.HasIndex(s => new { s.StartedAtUtc, s.Id }).HasDatabaseName("IX_InventoryScans_StartedAtUtc_Id");
         builder.HasIndex(s => new { s.SubscriptionId, s.ResourceGroup, s.Id }).HasDatabaseName("IX_InventoryScans_SubscriptionId_ResourceGroup_Id");
+
+        builder.HasOne<InventoryRun>().WithMany().HasForeignKey(s => s.InventoryRunId).OnDelete(DeleteBehavior.Restrict);
+    }
+}
+
+internal sealed class InventoryRunConfiguration : IEntityTypeConfiguration<InventoryRun>
+{
+    public void Configure(EntityTypeBuilder<InventoryRun> builder)
+    {
+        builder.ToTable("InventoryRuns");
+        builder.HasKey(r => r.Id);
+
+        builder.Property(r => r.Version).IsConcurrencyToken();
+
+        builder.HasIndex(r => r.CreationKey)
+            .IsUnique()
+            .HasDatabaseName("UX_InventoryRuns_CreationKey");
     }
 }
