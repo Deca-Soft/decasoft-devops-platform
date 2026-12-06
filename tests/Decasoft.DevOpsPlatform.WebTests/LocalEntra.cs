@@ -8,6 +8,7 @@ namespace Decasoft.DevOpsPlatform.WebTests;
 internal sealed class LocalEntra : IDisposable
 {
     public const string DefaultObjectId = "00000000-0000-0000-0000-000000000003";
+    public const string UserName = "entra.user@example.invalid";
 
     private readonly RSA _rsa = RSA.Create(2048);
 
@@ -27,6 +28,10 @@ internal sealed class LocalEntra : IDisposable
     /// <summary>Claims a tenant's claims-mapping policy could add to the token.</summary>
     public IDictionary<string, object> ExtraClaims { get; } = new Dictionary<string, object>();
 
+    public string Audience { get; set; } = WebHostFactory.ClientId;
+
+    public string? LastIdToken { get; private set; }
+
     public string CreateIdToken(string nonce)
     {
         var claims = new Dictionary<string, object>
@@ -35,7 +40,7 @@ internal sealed class LocalEntra : IDisposable
             ["tid"] = WebHostFactory.TenantId,
             ["sub"] = "local-entra-subject",
             ["name"] = Name,
-            ["preferred_username"] = "entra.user@example.invalid",
+            ["preferred_username"] = UserName,
             ["nonce"] = nonce,
             ["roles"] = Roles.ToArray(),
         };
@@ -49,10 +54,10 @@ internal sealed class LocalEntra : IDisposable
             claims[type] = value;
         }
 
-        return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        return LastIdToken = new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
             Issuer = Issuer,
-            Audience = WebHostFactory.ClientId,
+            Audience = Audience,
             IssuedAt = DateTime.UtcNow,
             NotBefore = DateTime.UtcNow.AddMinutes(-1),
             Expires = DateTime.UtcNow.AddHours(1),

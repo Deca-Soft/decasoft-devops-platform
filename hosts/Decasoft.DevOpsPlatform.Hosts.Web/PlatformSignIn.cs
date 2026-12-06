@@ -6,13 +6,61 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.StaticAssets;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
 
 namespace Decasoft.DevOpsPlatform.Hosts.Web;
 
 // The options and their events are shared by every request, so the Scoped services come from the request's own scope.
 // Nothing on these paths reads ICurrentUser (a request scope has none).
-internal static class PlatformSignIn
+internal static partial class PlatformSignIn
 {
+    private const string RefusalKey = "Decasoft.PlatformSignIn.Refusal";
+
+    // The error codes of RFC 6749 4.1.2.1 and 5.2 and OpenID Connect Core 3.1.2.6; anything else in the callback is the caller's text.
+    private static readonly HashSet<string> ProtocolErrors = new(StringComparer.Ordinal)
+    {
+        "access_denied", "invalid_request", "unauthorized_client", "unsupported_response_type", "invalid_scope", "server_error",
+        "temporarily_unavailable", "invalid_client", "invalid_grant", "unsupported_grant_type", "interaction_required",
+        "login_required", "account_selection_required", "consent_required", "invalid_request_uri", "invalid_request_object",
+        "request_not_supported", "request_uri_not_supported", "registration_not_supported",
+    };
+
+    private enum SignInFailure
+    {
+        Other,
+        IdentityProviderError,
+        TokenRejected,
+        ClaimTypesDifferOnlyInCase,
+        NoSingleObjectId,
+        ReservedSessionClaim,
+    }
+
+    /// <summary>Logs before the handler set earlier runs, so one that takes over the failure still leaves the warning.</summary>
+    public static void LogFailuresOnRemoteFailure(OpenIdConnectOptions options, ILogger logger)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        var previous = options.Events.OnRemoteFailure;
+        options.Events.OnRemoteFailure = context =>
+        {
+            var failure = context.Failure;
+            var reason = failure switch
+            {
+                { Data: var data } when data[RefusalKey] is SignInFailure refusal => refusal,
+                OpenIdConnectProtocolException => SignInFailure.IdentityProviderError,
+                SecurityTokenException => SignInFailure.TokenRejected,
+                _ => SignInFailure.Other,
+            };
+            var protocolError = failure is OpenIdConnectProtocolException && failure.Data["error"] is string error
+                ? ProtocolErrors.Contains(error) ? error : "unrecognized"
+                : "none";
+            // Without the exception: Entra's error description can name the account.
+            LogSignInFailed(logger, reason, protocolError, failure?.GetType().Name ?? "none");
+            return previous(context);
+        };
+    }
+
     /// <summary>Wraps whatever handler Microsoft.Identity.Web set, and runs only when that one accepted the token.</summary>
     public static void AddPlatformSessionOnTokenValidated(OpenIdConnectOptions options, SignInSessionOptions session, TimeProvider time)
     {
@@ -76,7 +124,7 @@ internal static class PlatformSignIn
         // set of roles or object IDs at sign-in and another in the session.
         if (context.Principal is { } token && PlatformClaims.HasTypesDifferingOnlyInCase(token))
         {
-            context.Fail("The token carries claim types that differ only in case.");
+            context.Fail(Refusal(SignInFailure.ClaimTypesDifferOnlyInCase, "The token carries claim types that differ only in case."));
             return;
         }
 
@@ -85,14 +133,14 @@ internal static class PlatformSignIn
             || !Guid.TryParse(PlatformClaims.Single(context.Principal, PlatformClaims.ObjectId), out var objectId)
             || objectId == Guid.Empty)
         {
-            context.Fail("The token has no single object ID.");
+            context.Fail(Refusal(SignInFailure.NoSingleObjectId, "The token has no single object ID."));
             return;
         }
 
         // A claims-mapping policy can put any claim in a token, and claim lookups ignore case.
         if (identity.Claims.Any(claim => PlatformClaims.SessionTypes.Contains(claim.Type, StringComparer.OrdinalIgnoreCase)))
         {
-            context.Fail("The token carries a claim reserved for the platform session.");
+            context.Fail(Refusal(SignInFailure.ReservedSessionClaim, "The token carries a claim reserved for the platform session."));
             return;
         }
 
@@ -116,4 +164,14 @@ internal static class PlatformSignIn
         properties.ExpiresUtc = expires;
         properties.AllowRefresh = false;
     }
+
+    private static AuthenticationFailureException Refusal(SignInFailure reason, string message)
+    {
+        var failure = new AuthenticationFailureException(message);
+        failure.Data[RefusalKey] = reason;
+        return failure;
+    }
+
+    [LoggerMessage(EventId = 1, EventName = "SignInFailed", Level = LogLevel.Warning, Message = "Sign-in failed with {Reason} ({ErrorType}, protocol error {ProtocolError}); no session was issued.")]
+    private static partial void LogSignInFailed(ILogger logger, SignInFailure reason, string protocolError, string errorType);
 }
