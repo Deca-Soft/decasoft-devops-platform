@@ -30,7 +30,7 @@ internal sealed class ReadableText
     /// <param name="parseEscapes">False drops every control character and keeps the bytes of a terminal escape sequence as text.</param>
     public static ReadableText From(string original, bool parseEscapes = true)
     {
-        if (!original.Any(NeedsWork))
+        if (!original.Any(NeedsWork) && !HasLoneCarriageReturn(original))
         {
             return new ReadableText(original, null, null);
         }
@@ -53,7 +53,7 @@ internal sealed class ReadableText
             var codePoint = width == 2 ? char.ConvertToUtf32(character, original[index + 1]) : character;
             var end = index + width;
 
-            if (codePoint == '\u0085')
+            if (codePoint is '\u0085' or '\u2028' or '\u2029' || (character == '\r' && (end >= original.Length || original[end] != '\n')))
             {
                 Append(text, starts, ends, '\n', index, end);
             }
@@ -200,6 +200,8 @@ internal sealed class ReadableText
         skeletons[0x2013] = '-';
         return skeletons;
     }
+
+    private static bool HasLoneCarriageReturn(string text) => text.Select((character, at) => character == '\r' && (at + 1 >= text.Length || text[at + 1] != '\n')).Any(lone => lone);
 
     private static bool NeedsWork(char character) => character >= 0x7F || (character < 0x20 && character is not ('\t' or '\n' or '\r'));
 }

@@ -20,6 +20,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
     public static readonly TimeSpan TimeBudget = TimeSpan.FromMilliseconds(250);
 
     private const int DecodingRounds = 2;
+    private const int UnescapeRounds = 3;
     private const int UnpackDepth = 2;
     private const int MinimumBase64RunLength = 40;
     private const int MinimumBase64FieldLength = 16;
@@ -229,6 +230,11 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             copies.Add(new Copy(decoded.Text, decoded.ToOriginal, DetectorSet.All));
         }
 
+        if (HtmlTag().IsMatch(readable.Text))
+        {
+            copies.Add(new Copy(WithoutTags(readable.Text), readable.Original, DetectorSet.All));
+        }
+
         var joined = Joined().Replace(readable.Text, string.Empty);
         if (!string.Equals(joined, readable.Text, StringComparison.Ordinal))
         {
@@ -286,8 +292,8 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         var full = line;
         for (var round = 0; round < DecodingRounds; round++)
         {
-            html = WebUtility.HtmlDecode(html);
-            full = WebUtility.HtmlDecode(UrlDecoded(full));
+            html = html.Contains('&', StringComparison.Ordinal) ? WebUtility.HtmlDecode(html) : html;
+            full = full.AsSpan().IndexOfAny('%', '&', '+') >= 0 ? WebUtility.HtmlDecode(UrlDecoded(full)) : full;
         }
 
         var readings = new HashSet<string>(StringComparer.Ordinal) { html };
@@ -298,9 +304,21 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
 
         if (line.Contains('\\', StringComparison.Ordinal))
         {
+            // JSON escaped inside JSON is unescaped once per level, up to three.
             foreach (var source in readings.Append(line).ToList())
             {
-                readings.Add(StringEscape().Replace(source, Unescape));
+                var unescaped = source;
+                for (var round = 0; round < UnescapeRounds && unescaped.Contains('\\', StringComparison.Ordinal); round++)
+                {
+                    var next = StringEscape().Replace(unescaped, Unescape);
+                    if (string.Equals(next, unescaped, StringComparison.Ordinal))
+                    {
+                        break;
+                    }
+
+                    unescaped = next;
+                    readings.Add(unescaped);
+                }
             }
         }
 
@@ -327,6 +345,11 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
                 : name.TrimStart('_').Equals("auth", StringComparison.OrdinalIgnoreCase) && colon > 0 ? "password: " + decoded[(colon + 1)..]
                 : name + ": " + decoded;
             found.Add((reading, toOriginal(start, length)));
+        }
+
+        foreach (Match escapes in EscapeRun().Matches(text))
+        {
+            found.Add((StringEscape().Replace(escapes.Value, Unescape), toOriginal(escapes.Index, escapes.Length)));
         }
 
         foreach (Match codes in CharacterCodes().Matches(text))
@@ -374,7 +397,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             }
 
             var bounded = at == text.Length || (!IsBase64Character(text[at]) && text[at] != '=');
-            if (bounded && end - start >= MinimumBase64FieldLength)
+            if (bounded && at - start >= MinimumBase64FieldLength)
             {
                 yield return (start, at - start);
             }
@@ -417,7 +440,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
     private static string? CharacterCodesText(string list)
     {
         var characters = new StringBuilder();
-        foreach (var code in list.Split(','))
+        foreach (var code in list.Split([',', ' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
         {
             var trimmed = code.Trim();
             var value = trimmed.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
@@ -434,6 +457,16 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         return characters.ToString();
     }
 
+    // Tags become blanks of the same length, so offsets hold: a row ends a line, a cell starts with a tab (a table), and a
+    // definition's description starts with ":" ("<dt>Password</dt><dd>X</dd>").
+    private static string WithoutTags(string text) =>
+        HtmlTag().Replace(text, tag =>
+        {
+            var name = tag.Groups["name"].Value.ToLowerInvariant();
+            var lead = name switch { "/tr" => '\n', "td" or "th" => '\t', "dd" => ':', _ => ' ' };
+            return lead + new string(' ', tag.Length - 1);
+        });
+
     private static string Unescape(Match escape)
     {
         var body = escape.Value[1..];
@@ -444,6 +477,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             'n' => "\n",
             't' => "\t",
             'r' => "\r",
+            >= '0' and <= '7' => ((char)Convert.ToInt32(body, 8)).ToString(),
             _ => body,
         };
     }

@@ -30,6 +30,10 @@ public sealed class ScanCostTests
         ["key vault ids", "\"id\": \"https://kv.vault.azure.net/secrets/a\", ", 125],
         ["base64 fields", "auth: QUJDREVGR0hJSktMTU5PUA== ", 125],
         ["table headers", "user\tpassword\n", 125],
+        ["terraform sensitive attributes", "\"sensitive_attributes\": [[{\"type\": \"get_attr\", \"value\": \"value\"}]], \"value\": \"x\", ", 125],
+        ["verb chains", "the password is a b c d e f to g en h ", 125],
+        ["html tags", "<td>password</td><td>x</td> ", 125],
+        ["bearer words", "Bearer Bearer ", 125],
     ];
 
     // A quarter megabyte of an IIS log, read with a clock that runs twice as fast as the real one.
@@ -40,6 +44,17 @@ public sealed class ScanCostTests
         var log = string.Concat(Enumerable.Repeat(line, 250 * 1024 / line.Length));
 
         var scan = new SecretScanner(CanarySet.FromValues([Canary("weblog")]), new ScaledTimeProvider(2)).Scan(log);
+
+        Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
+    }
+
+    [TestMethod]
+    public void AQuarterMegabyteOfTerraformStateFinishesWithinTheBudgetOfAClockRunningTwiceAsFast()
+    {
+        const string piece = "{\"attributes\": {\"name\": \"db\", \"value\": \"x\"}, \"sensitive_attributes\": [[{\"type\": \"get_attr\", \"value\": \"value\"}]]},\n";
+        var state = string.Concat(Enumerable.Repeat(piece, 250 * 1024 / piece.Length));
+
+        var scan = new SecretScanner(CanarySet.None, new ScaledTimeProvider(2)).Scan(state);
 
         Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
     }

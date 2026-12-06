@@ -16,6 +16,7 @@ public sealed class EvasionCorpusTests
     private static readonly string Github = "ghp_" + Chars(Alphanumeric, 36, "corpus-github");
     private static readonly string AccountKey = Chars(Base64, 86, "corpus-key") + "==";
     private static readonly string UrlPassword = "Fk9" + Chars(Alphanumeric, 16, "corpus-url") + "Xq7";
+    private static readonly string Strict = "Tq7" + Chars(Alphanumeric, 6, "strict") + "x9";
     private static readonly string ShortPw = "Fk9!" + Chars(Alphanumeric, 8, "corpus-short");
 
     public static IEnumerable<object[]> Rows =>
@@ -287,7 +288,130 @@ public sealed class EvasionCorpusTests
         // Round 3 additions: three suspected gaps.
         ["r3 redis connection string", "cache-fake.redis.cache.windows.net:6380,password=", Pw, ",ssl=True,abortConnect=False"],
         ["r3 publish settings", "<publishProfile publishMethod=\"MSDeploy\" userName=\"$app-fake\" userPWD=\"", Chars(Alphanumeric, 60, "publish"), "\" />"],
-    ];
+
+        // Round 4, item 1: a trailing semicolon ends the value.
+        ["r4 lone password with a semicolon", "Password=", "Summer2024", ";"],
+        ["r4 lone pwd with a semicolon", "pwd=", "Summer2024", ";"],
+        ["r4 lone pwd word with a semicolon", "Pwd=", "sunshine", ";"],
+
+        // Item 2: passphrases after a label.
+        ["r4 passphrase label", "passphrase: ", "the quick brown fox jumps", ""],
+        ["r4 password label passphrase", "password: ", "sky is purple tonight", ""],
+        ["r4 spanish label passphrase", "contrase\u00F1a: ", "la casa es azul", ""],
+
+        // Item 3: pretty-printed Terraform state.
+        ["r4 pretty tfstate sensitive attribute", "{\n  \"attributes\": {\n    \"name\": \"db\",\n    \"value\": \"", "blue-ocean-" + Chars(Alphanumeric, 6, "tf4"), "\"\n  },\n  \"sensitive_attributes\": [\n    [\n      {\n        \"type\": \"get_attr\",\n        \"value\": \"value\"\n      }\n    ]\n  ]\n}"],
+
+        // Item 4: keywords with a space or a dot.
+        ["r4 api key with a space", "API key: ", Token, ""],
+        ["r4 access key with a space", "access key = ", Token, ""],
+        ["r4 private key with a space", "private key: ", Token, ""],
+        ["r4 secret key", "secret key: ", Token, ""],
+        ["r4 client secret", "client secret: ", Token, ""],
+        ["r4 api dot key", "api.key=", Token, ""],
+
+        // Item 5: verb chains.
+        ["r4 password to log in is", "the password to log in is ", Pw, ""],
+        ["r4 was changed to", "the sa password was changed to ", Pw, ""],
+        ["r4 was reset to", "the admin password was reset to ", Pw, ""],
+        ["r4 clave en produccion es", "la clave en producci\u00F3n es ", Pw, ""],
+        ["r4 le cambie la contrasena a", "le cambi\u00E9 la contrase\u00F1a a ", Pw, ""],
+        ["r4 quedo como", "la contrase\u00F1a qued\u00F3 como ", Pw, ""],
+        ["r4 many words before is", "the password for the old reporting database server in the west region is ", Pw, ""],
+
+        // Item 6: no separator, label lines, value before the keyword.
+        ["r4 no separator", "password ", Strict, ""],
+        ["r4 adjective and no separator", "contrase\u00F1a temporal ", Strict, ""],
+        ["r4 user and pass", "usuario y pass ", Strict, ""],
+        ["r4 label line then value line", "Password\n", Strict, ""],
+        ["r4 heading then value", "### Password\n", Strict, ""],
+        ["r4 value is the sa password", "", Strict, " is the sa password"],
+        ["r4 value es la contrasena del sa", "", Strict, " es la contrase\u00F1a del sa"],
+        ["r4 user admin password", "user admin password ", Strict, ""],
+        ["r4 log in as admin with password", "log in as admin with password ", Strict, ""],
+        ["r4 entra con la clave", "entr\u00E1 con la clave ", Strict, ""],
+
+        // Item 7: value shapes that were wrongly rejected.
+        ["r4 bang that is not a yaml tag", "password: ", "!Xk9" + Chars(Alphanumeric, 8, "bang"), ""],
+        ["r4 at sign and digits", "password: ", "@Summer2024", ""],
+        ["r4 dollar and capitals", "password: ", "$UMMER2024", ""],
+        ["r4 unbalanced bracket", "password: ", "[Fk9" + Chars(Alphanumeric, 8, "bracket") + "!", ""],
+        ["r4 dotted capitalized words", "password: ", "Correct.Horse.Battery.Staple7", ""],
+        ["r4 dotted with digits", "password: ", "Summer.Fun2024", ""],
+        ["r4 call-like password", "password: ", "Spring(2024)", ""],
+        ["r4 email-like password", "password: ", "Welcome@2024.prod", ""],
+        ["r4 capitals after is", "the password is ", "WINTERISCOMING", ""],
+        ["r4 url password holding an at sign", "https://admin:", "P@ssw0rd" + Chars(Alphanumeric, 4, "urlat"), "@db.fake.invalid/app"],
+        ["r4 angle brackets", "password: ", "<hunter22>", ""],
+
+        // Item 8: commands.
+        ["r4 keyvault secret set", "az keyvault secret set --vault-name kv --name db --value ", Pw, ""],
+        ["r4 pipeline secret variable", "az pipelines variable create --name db --secret true --value ", Pw, ""],
+        ["r4 set-azkeyvaultsecret", "Set-AzKeyVaultSecret -VaultName kv -Name db -SecretValue ", Pw, ""],
+        ["r4 function keys set", "az functionapp keys set -g rg -n fn --key-type functionKeys --key-name k --key-value ", Token, ""],
+        ["r4 postgres flexible server", "az postgres flexible-server create -n pg -u admin -p ", Pw, ""],
+        ["r4 ldapsearch -w", "ldapsearch -x -D cn=admin,dc=fake -w ", Pw, " -b dc=fake"],
+        ["r4 schtasks /rp", "schtasks /create /tn job /ru svc /rp ", Pw, " /tr job.exe"],
+        ["r4 setx", "setx DB_PASSWORD ", Pw, ""],
+        ["r4 fish set -x", "set -x DB_PASSWORD ", Pw, ""],
+        ["r4 set environment variable", "[Environment]::SetEnvironmentVariable(\"DB_PASSWORD\", \"", Pw, "\")"],
+        ["r4 dotnet user-secrets", "dotnet user-secrets set \"Db:Password\" ", Pw, ""],
+        ["r4 printf into login", "printf '%s' '", Pw, "' | docker login -u ci --password-stdin registry.fake.invalid"],
+        ["r4 here-string into login", "docker login -u ci --password-stdin registry.fake.invalid <<< '", Pw, "'"],
+        ["r4 powershell pipe into securestring", "'", Pw, "' | ConvertTo-SecureString -AsPlainText -Force"],
+        ["r4 network credential", "new NetworkCredential(\"svc\", \"", Pw, "\")"],
+        ["r4 quoted keyword name and value", "{ \"Password\", \"", Pw, "\" }"],
+        ["r4 after as plain text", "PS> Get-AzKeyVaultSecret -VaultName kv -Name db -AsPlainText\n", Pw, ""],
+        ["r4 after kubectl jsonpath", "$ kubectl get secret db -o jsonpath='{.data.password}' | base64 -d\n", Pw, ""],
+        ["r4 after query tsv", "$ az cosmosdb keys list -n db -g rg --query primaryMasterKey -o tsv\n", Token, ""],
+        ["r4 yaml args sequence", "args:\n  - --password\n  - ", Pw, ""],
+        ["r4 setparameter element", "<setParameter name=\"DbPassword\" value=\"", Pw, "\" />"],
+        ["r4 parameter element", "<parameter name=\"AdminPassword\" value=\"", Pw, "\" />"],
+        ["r4 setting element", "<setting name=\"DbPassword\" serializeAs=\"String\">\n  <value>", Pw, "</value>\n</setting>"],
+        ["r4 format-list", "Name  : DbPassword\nValue : ", Pw, ""],
+        ["r4 mysql -pass", "mysql -u root -p", "assXk9#" + Chars(Alphanumeric, 6, "mysqlpass"), " app"],
+
+        // Item 9: multi-line configuration and HTML.
+        ["r4 arm wrapper as text", "\"adminPassword\": {\n  \"type\": \"securestring\",\n  \"value\": \"", Pw, "\"\n}"],
+        ["r4 terraform variable default", "variable \"db_password\" {\n  type    = string\n  default = \"", Pw, "\"\n}"],
+        ["r4 yaml block scalar", "password: |-\n  ", Pw, "\nnext: 1"],
+        ["r4 bearer anywhere", "curl -H 'X-Auth: Bearer ", Chars(Base64Url, 40, "bearer"), "' https://fake.invalid"],
+        ["r4 html table", "<table><tr><th>User</th><th>Password</th></tr><tr><td>admin</td><td>", Pw, "</td></tr></table>"],
+        ["r4 html bold label", "<b>Password</b>: ", Pw, ""],
+        ["r4 definition list", "<dt>Password</dt><dd>", Pw, "</dd>"],
+        ["r4 pretty object with a nested object", "{\n  \"name\": \"DB_PASSWORD\",\n  \"tags\": { \"env\": \"prod\" },\n  \"value\": \"", Pw, "\"\n}"],
+
+        // Item 10: tables.
+        ["r4 semicolon table with a question mark", "user;password?\nadmin;", Pw, ""],
+        ["r4 tab table with a hash column", "#\tuser\tpassword\n1\tadmin\t", Pw, ""],
+        ["r4 single dash rule", "User  Password\n-     -\nadmin ", Pw, ""],
+        ["r4 empty header cell", "| | Password |\n|---|---|\n| admin | ", Pw, " |"],
+
+        // Item 11: escapes and line breaks.
+        ["r4 double-escaped json", "{\"payload\": \"{\\\\\\\"password\\\\\\\": \\\\\\\"", Pw, "\\\\\\\"}\"}"],
+        ["r4 line separator", "password:\u2028", Pw, ""],
+        ["r4 lone carriage return", "Password:\r", Pw, ""],
+
+        // Item 12: short padded base64.
+        ["r4 short padded base64 auth", "_auth=", Base64Of("ci:Fk9!x7Q"), ""],
+
+        // Item 13: vendor tokens and unarmored private keys.
+        ["r4 atlassian token", "use ", "ATATT3" + Chars(Base64Url, 186, "atlassian"), " for now"],
+        ["r4 gitlab token", "use ", "glpat-" + Chars(Alphanumeric, 20, "gitlab"), " for now"],
+        ["r4 vault token", "use ", "hvs." + Chars(Alphanumeric, 24, "vault"), " for now"],
+        ["r4 hugging face token", "use ", "hf_" + Chars(Alphanumeric, 34, "hf"), " for now"],
+        ["r4 grafana token", "use ", "glsa_" + Chars(Alphanumeric, 32, "grafana") + "_" + Chars(Hex, 8, "grafana2"), " for now"],
+        ["r4 postman key", "use ", "PMAK-" + Chars(Hex, 24, "postman") + "-" + Chars(Hex, 34, "postman2"), " for now"],
+        ["r4 terraform cloud token", "use ", Chars(Alphanumeric, 14, "tfc") + ".atlasv1." + Chars(Alphanumeric, 67, "tfc2"), " for now"],
+        ["r4 stripe test key", "use ", "sk_" + "test_" + Chars(Alphanumeric, 24, "stripe-test"), " for now"],
+        ["r4 unarmored openssh key", "", "b3BlbnNzaC1rZXktdjE" + Chars(Base64, 120, "openssh"), ""],
+        ["r4 unarmored pkcs1 key", "", "MIIEowIBAAKCAQEA" + Chars(Base64, 120, "pkcs1"), ""],
+        ["r4 unarmored pkcs8 key", "", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC" + Chars(Base64, 120, "pkcs8"), ""],
+        ["r4 unarmored ec key", "", "MHcCAQEEI" + Chars(Base64, 120, "ec"), ""],
+
+        // Item 15: more after an accepted match.
+        ["r4 token after an accepted password", "user=admin password=" + Pw + " token=", Token, ""],
+        ["r4 prose then pwd", "the db is up; pwd=", Pw, ""],    ];
 
     [TestMethod]
     [DynamicData(nameof(Rows))]
@@ -303,7 +427,7 @@ public sealed class EvasionCorpusTests
     [TestMethod]
     public void TheCorpusHasEveryRow()
     {
-        Assert.IsGreaterThanOrEqualTo(226, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
+        Assert.IsGreaterThanOrEqualTo(322, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
     }
 
     private static SecretScanner Scanner() => new(CanarySet.None, new FakeTimeProvider());

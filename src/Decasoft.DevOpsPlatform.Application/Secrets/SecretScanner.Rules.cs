@@ -14,13 +14,12 @@ public sealed partial class SecretScanner
     private const int MinimumStrongLength = 16;
     private const double MinimumStrongEntropy = 3.5;
     private const int MinimumSqlPasswordLength = 3;
-    private const int KeyVaultObjectReach = 4096;
-    private const int TerraformStateReach = 16384;
     private const int TerraformPathReach = 2048;
     private const int MostTableRows = 1000;
     private const int MostArguments = 64;
     private const int LongestArgument = 512;
     private const int LegacyPatLength = 52;
+    private const int MostLaterVerbs = 8;
     private const int LongestKeywordAndSuffix = 48;
 
     private static readonly string[] KeywordStems =
@@ -37,6 +36,7 @@ public sealed partial class SecretScanner
     private static readonly Detector[] Detectors =
     [
         Rule(SecretKind.PrivateKey, PrivateKeyBlock(), Whole, [["-----begin", "putty-user-key"]], tokenShape: true),
+        Rule(SecretKind.PrivateKey, UnarmoredPrivateKey(), Whole, [["b3blbnnzac1rzxktdje", "ibaak", "ibadanbgkqhkig9w0baqefaas", "mhccaqeei", "migha"]], tokenShape: true),
         Rule(SecretKind.Jwt, Jwt(), Whole, [["eyj"]], tokenShape: true),
         Rule(SecretKind.EntraClientSecret, EntraClientSecret(), Whole, [["q~"]], tokenShape: true),
         Rule(SecretKind.AzureDevOpsPat, AzureDevOpsPat(), Whole, [["azdo"]], tokenShape: true),
@@ -54,7 +54,7 @@ public sealed partial class SecretScanner
         Rule(SecretKind.VendorToken, NpmToken(), Whole, [["npm_"]], tokenShape: true),
         Rule(SecretKind.VendorToken, DatabricksToken(), Whole, [["dapi"]], tokenShape: true),
         Rule(SecretKind.VendorToken, WebhookUrl(), Whole, [["hooks.slack.com", "webhook.office.com", "discord"]], tokenShape: true),
-        Rule(SecretKind.VendorToken, VendorToken(), Whole, [["xox", "sg.", "_live_", "sk-", "pypi-", "dckr_pat_", "aiza"]], tokenShape: true),
+        Rule(SecretKind.VendorToken, VendorToken(), Whole, [["xox", "sg.", "_live_", "_test_", "sk-", "pypi-", "dckr_pat_", "aiza", "atatt3", "glpat-", "hvs.", "hf_", "glsa_", "pmak-", ".atlasv1."]], tokenShape: true),
         Rule(SecretKind.AzureKey, BareAccountKey(), (match, _) => HasMixedAlphabet(match.Value) ? (match.Index, match.Length) : null, [["=="]], tokenShape: true),
         Rule(SecretKind.AzureKey, LegacyCosmosKey(), Value(_ => true), [[".documents.azure.com"]]),
         Rule(SecretKind.AzureKey, LegacyServiceBusKey(), Value(_ => true), [[".servicebus.windows"]]),
@@ -66,10 +66,10 @@ public sealed partial class SecretScanner
         Rule(SecretKind.ConnectionStringSecret, ConnectionStringSecret(), JudgeConnectionString, [["password", "pwd", "accountkey", "sharedaccesskey"]]),
         Rule(SecretKind.SasSignature, SasSignature(), Value(_ => true), [["sig="]]),
         Rule(SecretKind.AwsSecretAccessKey, AwsSecretAccessKey(), Value(_ => true), [["secret"]]),
-        Rule(SecretKind.KeywordToken, KeywordAssignment(), JudgeKeyword, [KeywordStems], anchors: KeywordStarts, gate: MaySeparate),
+        Rule(SecretKind.KeywordToken, KeywordAssignment(), JudgeKeyword, [KeywordStems], anchors: KeywordStarts, gate: MaySeparate, rescanLine: true),
         Rule(SecretKind.KeywordToken, NameValuePair(), JudgeNamedValue, [["name", "key"], KeywordStems]),
         new(SecretKind.KeywordToken, [["value"], ["name", "key", "type"]], FieldGroups),
-        new(SecretKind.KeywordToken, [["vault."], ["/secrets/"]], KeyVaultValues),
+        new(SecretKind.KeywordToken, [["\"value\""]], ObjectValues),
         Rule(SecretKind.KeywordToken, TerraformRandomResult(), Value(value => !IsNotAValue(value)), [["random_"], ["result"]]),
         new(SecretKind.KeywordToken, [["sensitive_attributes"]], TerraformSensitiveValues),
         new(SecretKind.KeywordToken, [["\n"], KeywordStems], TableCells),
@@ -78,6 +78,19 @@ public sealed partial class SecretScanner
         Rule(SecretKind.KeywordToken, NetrcPassword(), OnLineAfter(NetrcLine()), [["password"], ["machine", "login", "default"]]),
         Rule(SecretKind.KeywordToken, NetrcPasswordAlone(), Value(Keyword.Password.Accepts), [["password"]]),
         Rule(SecretKind.KeywordToken, UseAsPassword(), Value(Keyword.Password.Accepts), [["us"], ["as", "como"]]),
+        Rule(SecretKind.KeywordToken, BareKeywordValue(), Value(IsStrictToken), [["pass", "pwd", "contrase", "clave"]]),
+        Rule(SecretKind.KeywordToken, ValueBeforeKeyword(), Value(IsStrictToken), [[" is ", " es "], ["pass", "contrase", "clave"]]),
+        Rule(SecretKind.KeywordToken, LabelLineValue(), Value(IsStrictToken), [["\n"], ["pass", "pwd", "contrase", "clave"]]),
+        Rule(SecretKind.KeywordToken, WrappedValue(), JudgeNamedValue, [["\"value\""], ["{"]]),
+        Rule(SecretKind.KeywordToken, TerraformVariableDefault(), JudgeNamedValue, [["variable"], ["default"]]),
+        Rule(SecretKind.KeywordToken, YamlBlockScalar(), JudgeNamedValue, [[": |", ": >", ":|", ":>"], KeywordStems]),
+        Rule(SecretKind.KeywordToken, SettingElement(), JudgeNamedValue, [["<setting"], ["<value>"]]),
+        Rule(SecretKind.KeywordToken, FormatListPair(), JudgeNamedValue, [["name"], ["value"]]),
+        Rule(SecretKind.KeywordToken, QuotedPair(), JudgeNamedValue, [["\""], KeywordStems]),
+        Rule(SecretKind.KeywordToken, NetworkCredentialPassword(), Value(Keyword.Password.Accepts), [["networkcredential"]]),
+        Rule(SecretKind.KeywordToken, PrintedSecret(), Value(value => Keyword.Password.Accepts(value) || Keyword.Secret.Accepts(value)), [["-asplaintext", "base64", "tsv"]]),
+        Rule(SecretKind.CommandLinePassword, YamlArgumentPair(), JudgeNamedValue, [["- -"], KeywordStems]),
+        Rule(SecretKind.AuthorizationHeader, BearerToken(), Value(value => value.Any(char.IsAsciiDigit) && !IsNotAValue(value)), [["bearer"]]),
         Rule(SecretKind.KeyField, KeyField(), JudgeKeyField, [["key"]]),
         Rule(SecretKind.AzureKey, AzureKey(), JudgeAzureKey, [["value", "key"]]),
         Rule(SecretKind.AuthorizationHeader, AuthorizationHeader(), Value(_ => true), [["authorization"]]),
@@ -88,9 +101,15 @@ public sealed partial class SecretScanner
         Rule(SecretKind.CommandLinePassword, JsonSecretFlag(), JudgeFlag, [["\"-"], ["pass", "pw", "secret", "key", "token"]]),
         Rule(SecretKind.CommandLinePassword, UppercasePasswordFlag(), Value(Keyword.Password.Accepts), [["-p"]]),
         Rule(SecretKind.CommandLinePassword, AttachedPasswordFlag(), Value(Keyword.Password.Accepts), [["-p"]]),
-        Rule(SecretKind.CommandLinePassword, SpacedPasswordFlag(), OnLineAfter(PasswordFlagCommand()), [["-p"], ["mysql", "mariadb", "sshpass", "login", "sql", "certutil", "signtool", "dotnet", "nuget", "mongo", "psexec"]]),
+        Rule(SecretKind.CommandLinePassword, SpacedPasswordFlag(), OnLineAfter(PasswordFlagCommand()), [["-p"], ["mysql", "mariadb", "sshpass", "login", "sql", "postgres", "certutil", "signtool", "dotnet", "nuget", "mongo", "psexec"]]),
         Rule(SecretKind.CommandLinePassword, SlashPasswordFlag(), OnLineAfter(SlashPasswordCommand()), [["/p"], ["signtool", "freerdp", "cmdkey", "psexec"]]),
         Rule(SecretKind.CommandLinePassword, RedisPasswordFlag(), OnLineAfter(RedisCommand()), [["-a"], ["redis-cli"]]),
+        Rule(SecretKind.CommandLinePassword, LdapPasswordFlag(), OnLineAfter(LdapCommand()), [["-w"], ["ldap"]]),
+        Rule(SecretKind.CommandLinePassword, SchtasksPasswordFlag(), OnLineAfter(SchtasksCommand()), [["/rp"], ["schtasks"]]),
+        Rule(SecretKind.CommandLinePassword, SecretValueFlag(), OnLineAfter(SecretSetCommand()), [["-value", "-secretvalue"], ["secret", "keys"]]),
+        Rule(SecretKind.CommandLinePassword, MysqlPassPassword(), OnLineAfter(MysqlCommand()), [["-pass"], ["mysql", "mariadb"]]),
+        Rule(SecretKind.CommandLinePassword, NamedVariableValue(), JudgeNamedValue, [["setx", "set -", "setenvironmentvariable", "user-secrets"], KeywordStems]),
+        Rule(SecretKind.CommandLinePassword, PipedPassword(), Value(Keyword.Password.Accepts), [["|", "<<<"], ["login", "password-stdin", "convertto-securestring"]]),
         Rule(SecretKind.CommandLinePassword, OpensslKeyFlag(), OnLineAfter(OpensslCommand()), [["-k"], ["openssl"]]),
         Rule(SecretKind.CommandLinePassword, UserColonPassword(), Value(Keyword.Password.Accepts), [["-u", "--user"], [":"]]),
         Rule(SecretKind.CommandLinePassword, UserPercentPassword(), Value(Keyword.Password.Accepts), [["-u", "--user"], ["%"]]),
@@ -109,7 +128,8 @@ public sealed partial class SecretScanner
         "hint", "reset", "required", "changed", "field", "label", "prompt", "minlength", "maxlength", "complexity", "rotation",
         "store", "vault", "env", "variable", "param", "parameter", "mode", "enabled", "disabled", "status", "stdin", "provider",
         "filter", "at", "date", "time", "timestamp", "hash", "salt", "algorithm", "format", "failed", "failure", "error",
-        "errors", "expired", "missing", "invalid", "denied", "rejected", "succeeded", "validation", "ttl",
+        "errors", "expired", "missing", "invalid", "denied", "rejected", "succeeded", "validation", "ttl", "lastset", "age", "rate",
+        "percentage", "created", "until", "used", "hashing",
     ];
 
     private static readonly HashSet<string> PlaceholderWords = new(StringComparer.OrdinalIgnoreCase)
@@ -117,7 +137,7 @@ public sealed partial class SecretScanner
         "changeme", "change-me", "password", "passwd", "secret", "token", "none", "null", "nil", "empty", "redacted", "todo",
         "tbd", "example", "sample", "placeholder", "yourpassword", "your-password", "your_password", "mypassword", "true",
         "false", "undefined", "string", "required", "optional", "hidden", "masked", "secure", "securestring", "notset",
-        "not-set", "unset",
+        "not-set", "unset", "bitwarden", "1password", "keepass", "keepassxc", "lastpass", "keeper", "dashlane",
     };
 
     // A single word after "password:" is taken as the password unless it names a state, a label or a variable of code.
@@ -129,7 +149,10 @@ public sealed partial class SecretScanner
         "locked", "unlocked", "weak", "strong", "protected", "encrypted", "hashed", "value", "values", "input", "args", "data",
         "result", "text", "self", "this", "item", "user", "username", "field", "param", "params", "request", "response",
         "form", "model", "entity", "json", "body", "config", "settings", "options", "here", "below", "above", "attached",
-        "abajo", "adjunta", "adjunto", "igual", "misma", "mismo", "n/a",
+        "abajo", "adjunta", "adjunto", "igual", "misma", "mismo", "n/a", "rotated", "updated", "renewed", "revoked", "pending",
+        "sent", "stored", "saved", "cambiada", "cambiado", "rotada", "rotado", "actualizada", "actualizado", "vencida", "vencido",
+        "expirada", "expirado", "bloqueada", "bloqueado", "generada", "generado", "enviada", "enviado", "pendiente", "guardada",
+        "guardado",
     };
 
     // Words of a sentence or of a pointer to where a secret lives: a value made of these is prose, not a passphrase.
@@ -147,6 +170,17 @@ public sealed partial class SecretScanner
         "after", "before", "over", "under", "again", "if", "so", "esa", "ese", "eso", "este", "estos", "estas", "esas", "esos",
         "mi", "mis", "tu", "tus", "nuestra", "nuestro", "otra", "otro", "cada", "todo", "toda", "todos", "todas", "muy",
         "m\u00E1s", "mas", "ya", "sin", "sobre", "entre", "cuando", "donde",
+    };
+
+    // A passphrase after "password:" is a few plain words; these words point elsewhere, deny, or name a state instead.
+    private static readonly HashSet<string> PassphraseDenyWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "vault", "keyvault", "pipeline", "portal", "variable", "variables", "library", "secret", "secrets", "config", "settings",
+        "file", "repo", "repository", "stored", "saved", "see", "ver", "ask", "same", "igual", "misma", "mismo", "one", "not",
+        "no", "never", "nunca", "prompted", "generated", "required", "pending", "pendiente", "sent", "enviada", "enviado",
+        "rotated", "rotada", "updated", "actualizada", "change", "changed", "cambiar", "next", "logon", "login", "by", "from",
+        "will", "stored", "kept", "managed", "manager", "bitwarden", "keepass", "lastpass", "1password", "keeper", "team",
+        "equipo", "guardada", "guardamos", "env", "environment",
     };
 
     // The flags that carry a password on the command line of each tool, for argument arrays ("exec" forms, JSON args).
@@ -175,6 +209,7 @@ public sealed partial class SecretScanner
         Explicit = 2,
         NextLine = 4,
         Pipe = 8,
+        Bare = 16,
     }
 
     private enum TableShape
@@ -183,19 +218,29 @@ public sealed partial class SecretScanner
         Markdown,
         Fixed,
         Tabs,
+        Semicolons,
         Commas,
     }
 
     private static Detector Rule(
-        SecretKind kind, Regex pattern, Judge judge, string[][] needles, bool tokenShape = false, string[]? anchors = null, int anchorShift = 0, Func<string, int, bool>? gate = null) =>
-        new(kind, needles, copy => Matches(pattern, judge, anchors, anchorShift, gate, copy), tokenShape);
+        SecretKind kind,
+        Regex pattern,
+        Judge judge,
+        string[][] needles,
+        bool tokenShape = false,
+        string[]? anchors = null,
+        int anchorShift = 0,
+        Func<string, int, bool>? gate = null,
+        bool rescanLine = false) =>
+        new(kind, needles, copy => Matches(pattern, judge, anchors, anchorShift, gate, rescanLine, copy), tokenShape);
 
     /// <summary>
     /// Each match judged. A rejected match does not hide the text after its keyword: the search goes on from where its value
-    /// starts. A pattern with many alternatives behind lookbehinds is slow to try at every position; one starting with \G
+    /// starts; with <paramref name="rescanLine"/>, an accepted one goes on after the value it accepted. A pattern with many alternatives behind lookbehinds is slow to try at every position; one starting with \G
     /// is tried only where an anchor word starts, <paramref name="anchorShift"/> characters before it.
     /// </summary>
-    private static IEnumerable<(int Start, int Length)?> Matches(Regex pattern, Judge judge, string[]? anchors, int anchorShift, Func<string, int, bool>? gate, CopyText copy)
+    private static IEnumerable<(int Start, int Length)?> Matches(
+        Regex pattern, Judge judge, string[]? anchors, int anchorShift, Func<string, int, bool>? gate, bool rescanLine, CopyText copy)
     {
         var text = copy.Text;
         if (anchors is null)
@@ -242,7 +287,7 @@ public sealed partial class SecretScanner
             {
                 var hit = judge(match, copy);
                 yield return hit;
-                next = hit is null ? Resume(match) : match.Index + Math.Max(1, match.Length);
+                next = hit is var (hitStart, hitLength) ? (rescanLine ? hitStart + hitLength : match.Index + Math.Max(1, match.Length)) : Resume(match);
             }
         }
     }
@@ -332,8 +377,25 @@ public sealed partial class SecretScanner
         var context = (match.Groups["lead"].Success ? ValueContext.ConnectionString : ValueContext.None)
             | (match.Groups["explicit"].Success ? ValueContext.Explicit : ValueContext.None)
             | (match.Groups["next"].Success ? ValueContext.NextLine : ValueContext.None)
-            | (pipe ? ValueContext.Pipe : ValueContext.None);
-        return JudgeValue(match.Groups["q"], match.Groups["value"], Keyword.Of(match), context);
+            | (pipe ? ValueContext.Pipe : ValueContext.None)
+            | (match.Groups["explicit"].Success && !match.Groups["word"].Success ? ValueContext.Bare : ValueContext.None);
+        var keyword = Keyword.Of(match);
+        var verb = match.Groups["verb"];
+        var value = match.Groups["value"];
+        var first = value.Success ? value.Value.Split([' ', '\t'], 2)[0] : string.Empty;
+        if (verb.Value is "to" or "en" && ResourceName().IsMatch(first))
+        {
+            return JudgeVerbs(match, keyword);
+        }
+
+        // "the password is WINTERISCOMING": capitals alone read as a name anywhere else.
+        if (verb.Value is "is" or "es" && keyword.TakesPasswords && ShoutedWord().IsMatch(first) && Entropy(first) >= MinimumSingleClassPasswordEntropy)
+        {
+            return (value.Index, first.Length);
+        }
+
+        var judged = JudgeValue(match.Groups["q"], value, keyword, context);
+        return judged is null && verb.Success ? JudgeVerbs(match, keyword) : judged;
     }
 
     private static (int Start, int Length)? JudgeNamedValue(Match match, CopyText copy) =>
@@ -347,6 +409,11 @@ public sealed partial class SecretScanner
     private static (int Start, int Length)? JudgeValue(Group quoted, Group value, Keyword keyword, ValueContext context)
     {
         var explicitly = context.HasFlag(ValueContext.Explicit);
+        if (quoted.Success && keyword.TakesPasswords && explicitly && context.HasFlag(ValueContext.Bare) && IsPassphrase(quoted.Value))
+        {
+            return (quoted.Index, quoted.Length);
+        }
+
         if (quoted.Success)
         {
             return quoted.Length > 0 && (keyword.Accepts(quoted.Value) || (explicitly && keyword.AcceptsWord(quoted.Value))) ? (quoted.Index, quoted.Length) : null;
@@ -363,10 +430,20 @@ public sealed partial class SecretScanner
             rest = rest.Split('|', 2)[0].TrimEnd();
         }
 
-        rest = rest.TrimEnd('|', '*', '`').TrimEnd();
-        if (rest.Length == 0 || rest[0] is '[' or '(' || (rest[0] == '{' && !BracedValue().IsMatch(rest)) || CodeExpression().IsMatch(rest))
+        rest = WithoutUnmatchedClosers(rest.TrimEnd('|', '*', '`').TrimEnd());
+        if (keyword.TakesPasswords && explicitly && rest.EndsWith(';') && !rest[..^1].Any(char.IsWhiteSpace))
+        {
+            rest = rest[..^1];
+        }
+
+        if (rest.Length == 0 || (IsBracketed(rest) && !BracedValue().IsMatch(rest)) || HasUnmatchedCloser(rest) || CodeExpression().IsMatch(rest))
         {
             return null;
+        }
+
+        if (keyword.TakesPasswords && explicitly && context.HasFlag(ValueContext.Bare) && IsPassphrase(rest))
+        {
+            return (value.Index, rest.Length);
         }
 
         var single = !rest.Any(char.IsWhiteSpace);
@@ -380,7 +457,7 @@ public sealed partial class SecretScanner
         var segment = rest.Split(';', 2)[0].TrimEnd();
         string[] candidates = keyword.NameLike ? [field]
             : context.HasFlag(ValueContext.ConnectionString) || ConnectionStringTail().IsMatch(rest) ? [segment]
-            : IsProse(rest) ? [token]
+            : IsProse(rest) || (!single && (!keyword.TakesPasswords || context.HasFlag(ValueContext.Pipe))) ? [token]
             : [rest, token];
 
         foreach (var candidate in candidates)
@@ -393,6 +470,95 @@ public sealed partial class SecretScanner
 
         var word = candidates[^1] == segment ? segment : rest;
         return explicitly && !word.Any(char.IsWhiteSpace) && keyword.AcceptsWord(word) ? (value.Index, word.Length) : null;
+    }
+
+    // "the password to log in is X", "was changed to X", "la clave en producci\u00F3n es X": when the value after the first verb
+    // is not one, the token after each later verb on the line is judged.
+    private static (int Start, int Length)? JudgeVerbs(Match match, Keyword keyword)
+    {
+        var value = match.Groups["value"];
+        if (!value.Success)
+        {
+            return null;
+        }
+
+        foreach (var verb in LaterVerb().Matches(value.Value).Take(MostLaterVerbs))
+        {
+            var token = verb.Groups["token"];
+            var verbWord = verb.Groups["verb"].Value;
+            if (token.Length >= MinimumWordPasswordLength && !(verbWord is "to" or "en" && ResourceName().IsMatch(token.Value)) && keyword.Accepts(token.Value))
+            {
+                return (value.Index + token.Index, token.Length);
+            }
+        }
+
+        return null;
+    }
+
+    // "passphrase: the quick brown fox jumps": three to eight plain words standing alone after an explicit password label.
+    private static bool IsPassphrase(string value)
+    {
+        var words = value.Trim().Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+        return words.Length is >= 3 and <= 8
+            && value.Trim().Length <= 64
+            && !value.TrimEnd().EndsWith('.')
+            && words.All(word => PassphraseWord().IsMatch(word) && !PassphraseDenyWords.Contains(word))
+            && IsPassword(value);
+    }
+
+    // With no separator, only a token that cannot be a word: 8 characters, 3 classes, letters and digits; not a path, URL,
+    // date, version or algorithm name.
+    private static bool IsStrictToken(string value)
+    {
+        value = value.TrimEnd('.', ',', ';', ':');
+        return value.Length >= 8
+            && Classes(value, countSeparators: false) >= 3
+            && value.Any(char.IsAsciiLetter)
+            && value.Any(char.IsAsciiDigit)
+            && !value.Contains('/', StringComparison.Ordinal)
+            && !value.Contains('\\', StringComparison.Ordinal)
+            && !VersionOrDate().IsMatch(value)
+            && !AlgorithmName().IsMatch(value)
+            && !IsNotAValue(value);
+    }
+
+    // "[parameters('x')]", "{ get; set; }": an opening bracket that closes is code or an expression; "[Fk9…!" never closes.
+    private static bool IsBracketed(string value)
+    {
+        if (value.Length < 2 || value[0] is not ('[' or '(' or '{'))
+        {
+            return false;
+        }
+
+        var depth = 0;
+        foreach (var character in value)
+        {
+            depth += character is '[' or '(' or '{' ? 1 : character is ']' or ')' or '}' ? -1 : 0;
+            if (depth == 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // "ct)).Value;": more closers than openers means the value is the tail of a call around it.
+    private static bool HasUnmatchedCloser(string value) =>
+        value.Count(character => character == ')') > value.Count(character => character == '(')
+        || value.Count(character => character == ']') > value.Count(character => character == '[');
+
+    // "{ Password = null }": a closer whose opener sits before the value belongs to the code around it.
+    private static string WithoutUnmatchedClosers(string value)
+    {
+        while (value.Length > 0 && value[^1] is ')' or '}' or ']' && value.Count(character => character == Opener(value[^1])) < value.Count(character => character == value[^1]))
+        {
+            value = value[..^1].TrimEnd();
+        }
+
+        return value;
+
+        static char Opener(char closer) => closer switch { ')' => '(', '}' => '{', _ => '[' };
     }
 
     private static (int Start, int Length)? JudgeConnectionString(Match match, CopyText copy)
@@ -481,96 +647,110 @@ public sealed partial class SecretScanner
         }
     }
 
-    // A secret read back from Key Vault is any value whose object also holds a Key Vault secret id.
-    private static IEnumerable<(int Start, int Length)?> KeyVaultValues(CopyText copy)
+    // One pass over the JSON objects of the text, nested ones included: a "value" is judged by the "name" or "key" beside it
+    // in the same object, and any "value" whose object holds a Key Vault secret id is a secret read back from Key Vault.
+    private static IEnumerable<(int Start, int Length)?> ObjectValues(CopyText copy)
     {
         var text = copy.Text;
-        foreach (Match id in KeyVaultSecretId().Matches(text))
+        var objects = new Stack<ObjectFields>();
+        for (var at = 0; at < text.Length; at++)
         {
-            var from = Math.Max(0, id.Index - KeyVaultObjectReach);
-            var to = Math.Min(text.Length, id.Index + id.Length + KeyVaultObjectReach);
-            var opened = new Stack<int>();
-            var values = new List<(int At, int Owner)>();
-            var idOwner = -1;
-            var inString = false;
-            for (var at = from; at < to; at++)
+            switch (text[at])
             {
-                var character = text[at];
-                if (inString)
-                {
-                    if (character == '\\')
+                case '{':
+                    objects.Push(new ObjectFields());
+                    break;
+                case '}' when objects.Count > 0:
+                    var closed = objects.Pop();
+                    foreach (var value in closed.Values)
                     {
-                        at++;
+                        var secret = text.Substring(value.Start, value.Length);
+                        yield return closed.Keyword is { } keyword && secret.Length > 0 && (keyword.Accepts(secret) || keyword.AcceptsWord(secret)) ? value : null;
                     }
-                    else if (character == '"')
+
+                    break;
+                case '"':
+                    var property = JsonStringPropertyAt().Match(text, at);
+                    if (property.Success && property.Index == at && objects.Count > 0)
                     {
-                        inString = false;
-                    }
-
-                    continue;
-                }
-
-                var owner = opened.Count > 0 ? opened.Peek() : -1;
-                if (at == id.Index)
-                {
-                    idOwner = owner;
-                }
-
-                switch (character)
-                {
-                    case '"':
-                        if (string.CompareOrdinal(text, at, "\"value\"", 0, 7) == 0)
+                        var fields = objects.Peek();
+                        var name = property.Groups["name"].Value;
+                        var content = property.Groups["q"];
+                        if (name is "value" or "Value")
                         {
-                            values.Add((at, owner));
+                            fields.Values.Add((content.Index, content.Length));
+                        }
+                        else if (name is "name" or "Name" or "key" or "Key" && fields.Keyword is null)
+                        {
+                            fields.Keyword = Keyword.OfName(content.Value);
+                        }
+                        else if (name == "id" && KeyVaultSecretUrl().IsMatch(content.Value))
+                        {
+                            fields.Keyword = Keyword.AnyValue;
                         }
 
-                        inString = true;
-                        break;
-                    case '{':
-                        opened.Push(at);
-                        break;
-                    case '}' when opened.Count > 0:
-                        opened.Pop();
-                        break;
-                    default:
-                        break;
-                }
-            }
+                        at = property.Index + property.Length - 1;
+                    }
+                    else
+                    {
+                        at = EndOfString(text, at);
+                    }
 
-            foreach (var (at, owner) in values)
-            {
-                if (owner == idOwner && JsonStringProperty().Match(text, at) is { Success: true } property && property.Index == at
-                    && Keyword.AnyValue.Accepts(property.Groups["q"].Value))
-                {
-                    yield return (property.Groups["q"].Index, property.Groups["q"].Length);
-                }
+                    break;
+                default:
+                    break;
             }
         }
     }
 
+    private static int EndOfString(string text, int open)
+    {
+        for (var at = open + 1; at < text.Length; at++)
+        {
+            if (text[at] == '\\')
+            {
+                at++;
+            }
+            else if (text[at] is '"' or '\n')
+            {
+                return at;
+            }
+        }
+
+        return text.Length;
+    }
+
+    // Terraform state lists, after an instance's attributes, the ones that are sensitive. One pass: the string properties
+    // since the previous list are kept, and each list names which of them to judge.
     private static IEnumerable<(int Start, int Length)?> TerraformSensitiveValues(CopyText copy)
     {
         var text = copy.Text;
+        var properties = new List<(string Name, int Start, int Length)>();
+        var at = 0;
         foreach (Match list in TerraformSensitiveAttributes().Matches(text))
         {
-            var start = list.Index + list.Length;
-            var close = text.IndexOf(']', start);
-            var paths = text[start..Math.Min(close < 0 ? text.Length : close, start + TerraformPathReach)];
-            var names = TerraformAttributePath().Matches(paths).Select(path => path.Groups["name"].Value).ToHashSet(StringComparer.Ordinal);
-            if (names.Count == 0)
+            properties.Clear();
+            for (var property = JsonStringProperty().Match(text, at); property.Success && property.Index < list.Index; property = property.NextMatch())
             {
-                continue;
+                properties.Add((property.Groups["name"].Value, property.Groups["q"].Index, property.Groups["q"].Length));
             }
 
-            var from = Math.Max(0, list.Index - TerraformStateReach);
-            foreach (Match property in JsonStringProperty().Matches(text[from..list.Index]))
+            var start = list.Index + list.Length;
+            var close = text.IndexOf(']', start);
+            var end = Math.Min(close < 0 ? text.Length : close, start + TerraformPathReach);
+            var names = TerraformAttributePath().Matches(text[start..end])
+                .Select(path => path.Groups["name"].Value).ToHashSet(StringComparer.Ordinal);
+            foreach (var (name, valueStart, length) in properties)
             {
-                var secret = property.Groups["q"];
-                if (names.Contains(property.Groups["name"].Value) && Keyword.AnyValue.Accepts(secret.Value))
+                var secret = text.Substring(valueStart, length);
+                if (names.Contains(name) && Keyword.AnyValue.Accepts(secret))
                 {
-                    yield return (from + secret.Index, secret.Length);
+                    yield return (valueStart, length);
                 }
             }
+
+            yield return null;
+            at = end;
         }
     }
 
@@ -586,6 +766,7 @@ public sealed partial class SecretScanner
             var shape = header.Contains('|') && MarkdownRule().IsMatch(rule) ? TableShape.Markdown
                 : DashRule().IsMatch(rule) ? TableShape.Fixed
                 : header.Contains('\t') ? TableShape.Tabs
+                : header.Contains(';') ? TableShape.Semicolons
                 : header.Contains(',') ? TableShape.Commas
                 : TableShape.None;
             if (shape == TableShape.None)
@@ -596,8 +777,8 @@ public sealed partial class SecretScanner
             var ruleStart = lines[index + 1].Start;
             var columns = shape == TableShape.Fixed ? Cells(rule, shape, ruleStart) : Cells(header, shape, lines[index].Start);
             var headerCells = shape == TableShape.Fixed ? FixedSpans(header, columns, ruleStart, lines[index].Start) : columns;
-            var names = headerCells.Select(cell => CellText(copy.Text, cell).Trim('*', '`', '"')).ToList();
-            if (names.Count < 2 || !names.All(name => ColumnName().IsMatch(name)))
+            var names = headerCells.Select(cell => CellText(copy.Text, cell).Trim('*', '`', '"', '?', ':').Trim()).ToList();
+            if (names.Count < 2 || !names.All(name => name.Length == 0 || name == "#" || ColumnName().IsMatch(name)))
             {
                 continue;
             }
@@ -611,7 +792,7 @@ public sealed partial class SecretScanner
                 continue;
             }
 
-            var separator = shape switch { TableShape.Markdown => '|', TableShape.Tabs => '\t', TableShape.Commas => ',', _ => ' ' };
+            var separator = shape switch { TableShape.Markdown => '|', TableShape.Tabs => '\t', TableShape.Semicolons => ';', TableShape.Commas => ',', _ => ' ' };
             var row = index + (shape is TableShape.Markdown or TableShape.Fixed ? 2 : 1);
             for (; row < lines.Count && row < index + MostTableRows; row++)
             {
@@ -669,7 +850,7 @@ public sealed partial class SecretScanner
             return cells;
         }
 
-        var separator = shape switch { TableShape.Markdown => '|', TableShape.Tabs => '\t', _ => ',' };
+        var separator = shape switch { TableShape.Markdown => '|', TableShape.Tabs => '\t', TableShape.Semicolons => ';', _ => ',' };
         var first = 0;
         if (shape == TableShape.Markdown)
         {
@@ -823,12 +1004,14 @@ public sealed partial class SecretScanner
             || (value.Length >= MinimumSingleClassPasswordLength && classes == 1 && Entropy(value) >= MinimumSingleClassPasswordEntropy && !IdentifierShaped().IsMatch(value));
     }
 
-    // A secret, token or key is machine-made: a name made only of letters ("order_id", "DefaultAzureCredential") is a reference.
+    // A secret, token or key is machine-made: a name made only of letters ("order_id", "DefaultAzureCredential") is a reference,
+    // and it holds no space.
     private static bool IsSecretValue(string value)
     {
         value = value.Trim();
         return !IsNotAValue(value)
-            && !LettersOnlyName().IsMatch(value)
+            && !WordsOnly().IsMatch(value)
+            && !UnicodeLettersOnlyName().IsMatch(value)
             && value.Length >= MinimumSecretLength
             && Classes(value, countSeparators: true) >= 2
             && Entropy(value) >= MinimumSecretEntropy;
@@ -850,7 +1033,7 @@ public sealed partial class SecretScanner
         value = value.Trim();
         return value.Length >= MinimumWordPasswordLength
             && !value.Any(char.IsWhiteSpace)
-            && value[^1] is not (';' or ',' or ')' or '(')
+            && value[^1] is not (',' or ')' or '(')
             && !IsNotAValue(value)
             && !LabelWords.Contains(value)
             && !KeywordInName().IsMatch(value)
@@ -921,6 +1104,30 @@ public sealed partial class SecretScanner
         });
     }
 
+    [GeneratedRegex(@"[ \t](?<verb>is|are|was|were|be|es|era|ser\u00E1|sera|to|a|en|como|qued\u00F3|quedo)[ \t]*:?[ \t]+(?<token>[^\s]+)|:[ \t]+(?<token>[^\s]+)", IgnoreCase, RegexTimeoutMilliseconds)]
+    private static partial Regex LaterVerb();
+
+    [GeneratedRegex(@"\G""(?<name>[^""\\\r\n]{1,128})""[ \t]*:[ \t]*""(?<q>(?:[^""\\\r\n]|\\.)*)""", Options, RegexTimeoutMilliseconds)]
+    private static partial Regex JsonStringPropertyAt();
+
+    [GeneratedRegex(@"^[A-Z]{12,64}$", Options, RegexTimeoutMilliseconds)]
+    private static partial Regex ShoutedWord();
+
+    [GeneratedRegex(@"^[\p{L} ]+$", Options, RegexTimeoutMilliseconds)]
+    private static partial Regex WordsOnly();
+
+    [GeneratedRegex(@"^[a-z][a-z0-9]*(?:-[a-z0-9]+)+[?.!,]*$", Options, RegexTimeoutMilliseconds)]
+    private static partial Regex ResourceName();
+
+    [GeneratedRegex(@"^[\p{L}\p{N}'-]+$", Options, RegexTimeoutMilliseconds)]
+    private static partial Regex PassphraseWord();
+
+    [GeneratedRegex(@"^(?:v?[0-9]+(?:\.[0-9]+){1,3}(?:[-+][\w.]+)?|[0-9]{4}-[0-9]{2}-[0-9]{2}\w*|[0-9]{1,2}/[0-9]{1,2}/[0-9]{2,4})$", Options, RegexTimeoutMilliseconds)]
+    private static partial Regex VersionOrDate();
+
+    [GeneratedRegex(@"^\p{L}[\p{L}_.-]*$", Options, RegexTimeoutMilliseconds)]
+    private static partial Regex UnicodeLettersOnlyName();
+
     [GeneratedRegex(@"^(?:primary|secondary)?key[0-9]?$", IgnoreCase, RegexTimeoutMilliseconds)]
     private static partial Regex KeyColumn();
 
@@ -951,6 +1158,8 @@ public sealed partial class SecretScanner
 
         public bool NameLike { get; } = nameLike;
 
+        public bool TakesPasswords => password && !NameLike && accept is null;
+
         public bool Accepts(string value) => accept?.Invoke(value) ?? (NameLike ? IsStrong(value) : password ? IsPassword(value) : IsSecretValue(value));
 
         public bool AcceptsWord(string value) => password && !NameLike && accept is null && IsPlainWord(value);
@@ -972,6 +1181,13 @@ public sealed partial class SecretScanner
             var bare = flag.TrimStart('-');
             return bare.Length == 0 || flag.Length == bare.Length ? null : OfName(bare);
         }
+    }
+
+    private sealed class ObjectFields
+    {
+        public Keyword? Keyword { get; set; }
+
+        public List<(int Start, int Length)> Values { get; } = [];
     }
 
     /// <summary>A copy's text, with the lines a rule asks for worked out once.</summary>

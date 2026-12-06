@@ -221,6 +221,9 @@ public sealed class CanaryTests
         ["esc 7 inside", (Func<string, string>)(canary => canary[..10] + "\u001B7" + canary[10..])],
         ["esc ( B inside", (Func<string, string>)(canary => canary[..10] + "\u001B(B" + canary[10..])],
         ["tput sgr0 inside", (Func<string, string>)(canary => canary[..10] + "\u001B(B\u001B[m" + canary[10..])],
+        ["decimal character codes over lines", (Func<string, string>)(canary => string.Join(",\n", canary.Chunk(6).Select(chunk => string.Join(", ", chunk.Select(character => ((int)character).ToString(System.Globalization.CultureInfo.InvariantCulture))))))],
+        ["decimal character codes separated by spaces", (Func<string, string>)(canary => string.Join(" ", canary.Select(character => ((int)character).ToString(System.Globalization.CultureInfo.InvariantCulture))))],
+        ["octal escapes", (Func<string, string>)(canary => string.Concat(canary.Select(character => "\\" + Convert.ToString(character, 8))))],
     ];
 
     [TestMethod]
