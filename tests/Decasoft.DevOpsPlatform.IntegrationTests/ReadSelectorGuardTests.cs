@@ -3,6 +3,7 @@ using System.Collections.Specialized;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Security;
@@ -202,6 +203,13 @@ public sealed class ReadSelectorGuardTests
     }
 
     [TestMethod]
+    public void AnEntityHeldThroughAGCHandleInANativeIntegerIsRejected()
+    {
+        AssertRejected(s => new Pair<HandleHolder>(new HandleHolder(s), 1).First);
+        AssertRejected(s => new Pair<UnsignedHandleHolder>(new UnsignedHandleHolder(s), 1).First);
+    }
+
+    [TestMethod]
     public void ValuesReadBackThroughAppTypesAreAccepted()
     {
         ReadSelectorGuard.EnsureNoEntity(Model, (Expression<Func<InventoryScan, Node?>>)(s => new Node(s.Id, null).Next));
@@ -348,6 +356,20 @@ public sealed class ReadSelectorGuardTests
     private sealed class OpenSub(object value) : OpenHolder
     {
         public object Value { get; } = value;
+    }
+
+    private sealed class HandleHolder(object value)
+    {
+        private readonly nint _handle = GCHandle.ToIntPtr(GCHandle.Alloc(value));
+
+        public object? Value => GCHandle.FromIntPtr(_handle).Target;
+    }
+
+    private sealed class UnsignedHandleHolder(object value)
+    {
+        private readonly nuint _handle = (nuint)GCHandle.ToIntPtr(GCHandle.Alloc(value));
+
+        public object? Value => GCHandle.FromIntPtr((nint)_handle).Target;
     }
 
     private sealed class FieldHolder(InventoryScan scan)

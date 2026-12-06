@@ -8,6 +8,7 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence;
 
 // Reads run with NoTracking, so a returned entity would silently lose every later change. Navigations read
 // inside the selector are fine; only what the selector can put into its result is checked.
+// Not covered: an entity read from a static field, or returned by a zero-argument method after a static store, leaves no trace here.
 internal static class ReadSelectorGuard
 {
     private static readonly ConditionalWeakTable<IModel, ModelEntities> Models = new();
@@ -127,6 +128,12 @@ internal static class ReadSelectorGuard
 
         private bool HoldsOnlyValues(Type type, HashSet<Type> visited)
         {
+            // nint and nuint count as primitive but can carry a GCHandle, and a pointer can address anything.
+            if (type == typeof(nint) || type == typeof(nuint) || type.IsPointer || type.IsFunctionPointer)
+            {
+                return false;
+            }
+
             if (type.IsPrimitive || type.IsEnum || PlainValues.Contains(type))
             {
                 return true;
