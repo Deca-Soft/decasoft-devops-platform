@@ -210,6 +210,41 @@ public sealed class InventoryPersistenceTests
     }
 
     [TestMethod]
+    public async Task TheTypeListHasEachTypeOnceIgnoringCaseInTypeOrder()
+    {
+        var services = RequireDatabase();
+        var ct = TestContext.CancellationToken;
+        var scope = ResourceGroupScope.Create(Scope.SubscriptionId, "rg-types");
+        var scan = await InScopeAsync<InventorySync, int>(services, s => s.StartAsync(scope, ct));
+        await InScopeAsync<InventorySync>(services, s => s.ApplyBatchAsync(scan, scope,
+            [Resource("b-one", "Aatypes.Beta/things", scope), Resource("a-one", "Aatypes.Alpha/things", scope),
+             Resource("a-two", "aatypes.alpha/things", scope), Resource("a-three", "Aatypes.Alpha/things", scope)], ct));
+
+        var types = await ReadAsViewerAsync<IReadOnlyList<string>>(services, q => q.ListTypesAsync(ct));
+
+        var ours = types.Where(type => type.StartsWith("Aatypes.", StringComparison.OrdinalIgnoreCase)).ToList();
+        Assert.HasCount(2, ours, string.Join(", ", ours));
+        Assert.AreEqual("aatypes.alpha/things", ours[0], ignoreCase: true);
+        Assert.AreEqual("Aatypes.Beta/things", ours[1]);
+        Assert.HasCount(types.Count, types.Distinct(StringComparer.OrdinalIgnoreCase), "A type differing only in case is listed twice.");
+    }
+
+    [TestMethod]
+    public async Task TheTypeListStopsAtItsCap()
+    {
+        var services = RequireDatabase();
+        var ct = TestContext.CancellationToken;
+        var scope = ResourceGroupScope.Create(Scope.SubscriptionId, "rg-many-types");
+        var scan = await InScopeAsync<InventorySync, int>(services, s => s.StartAsync(scope, ct));
+        await InScopeAsync<InventorySync>(services, s => s.ApplyBatchAsync(scan, scope,
+            [.. Enumerable.Range(0, InventoryItem.TypesMaxCount + 1).Select(n => Resource($"r-{n}", $"Captypes.T{n:D3}/things", scope))], ct));
+
+        var types = await ReadAsViewerAsync<IReadOnlyList<string>>(services, q => q.ListTypesAsync(ct));
+
+        Assert.HasCount(InventoryItem.TypesMaxCount, types);
+    }
+
+    [TestMethod]
     public async Task AReadSelectorThatReturnsAnEntityIsRejected()
     {
         var services = RequireDatabase();

@@ -170,6 +170,13 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
     public Task<IReadOnlyList<InventoryGroupCount>> CountPerGroupAsync(CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
+    public Task<IReadOnlyList<string>> ListTypesAsync(CancellationToken cancellationToken)
+    {
+        Reads++;
+        return Task.FromResult<IReadOnlyList<string>>([.. _items.Select(i => i.Type).Distinct(StringComparer.OrdinalIgnoreCase)
+            .Order(StringComparer.OrdinalIgnoreCase).Take(InventoryItem.TypesMaxCount)]);
+    }
+
     public Task<int> DeleteGroupAsync(Guid subscriptionId, string resourceGroup, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 

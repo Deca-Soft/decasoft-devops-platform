@@ -136,6 +136,22 @@ public sealed class ShellTests : BrowserTest
     }
 
     [TestMethod]
+    public async Task TheTypeFilterOffersTheInventorysOwnTypesUnknownOnesByTheirRawName()
+    {
+        var page = await OpenScreenAsync(Screen.InventoryViewer, DesktopWidth);
+        var filter = page.GetByTestId(TestIds.InventoryTypeFilter);
+
+        // The seeded types only: no Event Grid topic is in the inventory, and SQL servers have no friendly name.
+        await Expect(filter.Locator("option")).ToHaveTextAsync(
+            ["All types", "App Service plan", "Key vault", "Microsoft.Sql/servers", "Storage account", "Web or function app"]);
+
+        await filter.SelectOptionAsync(new SelectOptionValue { Label = "Microsoft.Sql/servers" });
+        await ApplyFilterAsync(page);
+
+        await NextPageRequestAsync(r => r.Filter.Type == "Microsoft.Sql/servers");
+    }
+
+    [TestMethod]
     public async Task AllTypesSendsNoTypeFilter()
     {
         var page = await OpenScreenAsync(Screen.InventoryViewer, DesktopWidth);

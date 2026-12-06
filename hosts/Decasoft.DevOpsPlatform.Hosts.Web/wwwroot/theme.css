@@ -90,8 +90,7 @@ fluent-badge[appearance="tint"] {
   height: var(--appBadgeHeight);
   min-width: 0;
   padding: 0 var(--spacingHorizontalSNudge);
-  border-width: var(--strokeWidthThin);
-  border-style: solid;
+  border: var(--strokeWidthThin) solid transparent;
   border-radius: var(--borderRadiusCircular);
   font-size: var(--fontSizeBase200);
   line-height: var(--lineHeightBase200);

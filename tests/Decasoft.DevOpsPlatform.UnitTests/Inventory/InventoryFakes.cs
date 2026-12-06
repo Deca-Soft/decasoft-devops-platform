@@ -115,6 +115,10 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
             .OrderBy(g => g.ResourceGroup, StringComparer.OrdinalIgnoreCase).ThenBy(g => g.SubscriptionId)
             .Take(InventoryItem.GroupsMaxCount)]);
 
+    public Task<IReadOnlyList<string>> ListTypesAsync(CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<string>>([.. Items.Select(i => i.Type).Distinct(StringComparer.OrdinalIgnoreCase)
+            .Order(StringComparer.OrdinalIgnoreCase).Take(InventoryItem.TypesMaxCount)]);
+
     public Task<int> DeleteGroupAsync(Guid subscriptionId, string resourceGroup, CancellationToken cancellationToken) =>
         Task.FromResult(Items.RemoveAll(i => i.SubscriptionId == subscriptionId && string.Equals(i.ResourceGroup, resourceGroup, StringComparison.OrdinalIgnoreCase)));
 

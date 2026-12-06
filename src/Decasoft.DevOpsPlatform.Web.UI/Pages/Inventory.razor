@@ -85,7 +85,7 @@ else
             <label for="inventory-type-filter">Type</label>
             <span class="select-wrap">
                 <select id="inventory-type-filter" class="select" @bind="typeText" data-testid="@TestIds.InventoryTypeFilter">
-                    @foreach (var option in TypeOptions)
+                    @foreach (var option in typeOptions)
                     {
                         <option value="@option.Type">@option.Text</option>
                     }
@@ -138,7 +138,8 @@ else
     private static readonly QuickGrids.GridSort<InventoryRowViewModel> ByName = QuickGrids.GridSort<InventoryRowViewModel>.ByAscending(r => r.Name);
 
     // An empty value is "All types"; the filter then sends no type.
-    private static readonly IReadOnlyList<ResourceTypeOption> TypeOptions = [new(string.Empty, "All types"), .. ResourceTypeLooks.FilterOptions];
+    private static readonly ResourceTypeOption AllTypes = new(string.Empty, "All types");
+    private IReadOnlyList<ResourceTypeOption> typeOptions = [AllTypes];
 
     // Decorative: the type is written out beside it, so screen readers skip the chip.
     private static RenderFragment TypeChip(string type)
@@ -223,6 +224,7 @@ else
         scanLine = string.Empty;
         groupLines = [];
         removalLine = null;
+        typeOptions = [AllTypes];
         access = new InventoryScanAccess(IsConfigured: false, CanRequest: false);
         accessLoaded = false;
         pageRows = [];
@@ -318,7 +320,9 @@ else
             var failed = await Runner.RunAsync<InventoryQueries, IReadOnlyList<InventoryScanDto>>((q, ct) => q.ListLatestFailedScanPerGroupAsync(ct), CancellationToken.None);
             var removalRun = await Runner.RunAsync<InventoryQueries, IReadOnlyList<InventoryScanDto>>((q, ct) => q.ListLatestRemovalRunAsync(ct), CancellationToken.None);
             var unscanned = await Runner.RunAsync<InventoryScanRequests, InventoryUnscannedGroupsDto>((s, ct) => s.ListUnscannedGroupsAsync(ct), CancellationToken.None);
+            var types = await Runner.RunAsync<InventoryQueries, IReadOnlyList<string>>((q, ct) => q.ListTypesAsync(ct), CancellationToken.None);
             access = scanAccess;
+            typeOptions = [AllTypes, .. ResourceTypeLooks.FilterOptionsFor(types)];
             accessLoaded = true;
             scanLine = InventoryViewModelMapper.DescribeScan(scan, unscanned, scanAccess.IsConfigured);
             groupLines = InventoryViewModelMapper.DescribeOtherGroups(scan, failed, unscanned, scanAccess.IsConfigured);

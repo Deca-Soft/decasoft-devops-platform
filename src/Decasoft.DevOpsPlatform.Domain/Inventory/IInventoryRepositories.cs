@@ -44,6 +44,9 @@ public interface IInventoryItemRepository
     /// <summary>Every group that has rows, at most <see cref="InventoryItem.GroupsMaxCount"/>.</summary>
     Task<IReadOnlyList<InventoryGroupCount>> CountPerGroupAsync(CancellationToken cancellationToken);
 
+    /// <summary>The distinct resource types that have rows, in type order, at most <see cref="InventoryItem.TypesMaxCount"/>.</summary>
+    Task<IReadOnlyList<string>> ListTypesAsync(CancellationToken cancellationToken);
+
     /// <summary>Deletes at once, not on save: call it inside <c>IUnitOfWork.ExecuteInTransactionAsync</c>.</summary>
     Task<int> DeleteGroupAsync(Guid subscriptionId, string resourceGroup, CancellationToken cancellationToken);
 }

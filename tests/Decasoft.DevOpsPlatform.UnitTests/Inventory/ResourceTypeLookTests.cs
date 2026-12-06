@@ -52,19 +52,25 @@ public sealed class ResourceTypeLookTests
     }
 
     [TestMethod]
-    public void TheTypeFilterOffersEachKnownTypeByItsFriendlyNameWithTheRawTypeAsItsValue()
+    public void TheTypeFilterOffersTheInventorysTypesByTextWithTheRawTypeAsTheValue()
     {
-        var options = ResourceTypeLooks.FilterOptions;
+        var options = ResourceTypeLooks.FilterOptionsFor(
+            ["Microsoft.Web/sites", "Microsoft.Sql/servers", "microsoft.keyvault/vaults", "Microsoft.Web/serverFarms"]);
 
         CollectionAssert.AreEqual(
             new[]
             {
                 new ResourceTypeOption("Microsoft.Web/serverFarms", "App Service plan"),
-                new ResourceTypeOption("Microsoft.EventGrid/systemTopics", "Event Grid system topic"),
-                new ResourceTypeOption("Microsoft.KeyVault/vaults", "Key vault"),
-                new ResourceTypeOption("Microsoft.Storage/storageAccounts", "Storage account"),
+                new ResourceTypeOption("microsoft.keyvault/vaults", "Key vault"),
+                new ResourceTypeOption("Microsoft.Sql/servers", "Microsoft.Sql/servers"),
                 new ResourceTypeOption("Microsoft.Web/sites", "Web or function app"),
             },
             options.ToArray());
+    }
+
+    [TestMethod]
+    public void AnEmptyInventoryOffersNoType()
+    {
+        Assert.IsEmpty(ResourceTypeLooks.FilterOptionsFor([]));
     }
 }

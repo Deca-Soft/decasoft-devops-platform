@@ -28,9 +28,15 @@ public static class ResourceTypeLooks
         ["Microsoft.EventGrid/systemTopics"] = new("E", ResourceTypeTone.Other, "Event Grid system topic"),
     };
 
-    /// <summary>The types the Type filter offers, by friendly name; the filter sends the raw type, which it matches exactly.</summary>
-    public static IReadOnlyList<ResourceTypeOption> FilterOptions { get; } =
-        [.. Known.Select(entry => new ResourceTypeOption(entry.Key, entry.Value.FriendlyName)).OrderBy(option => option.Text, StringComparer.Ordinal)];
+    /// <summary>The Type filter's options for the types in the inventory: friendly name as text, raw type as value, by text.</summary>
+    public static IReadOnlyList<ResourceTypeOption> FilterOptionsFor(IEnumerable<string> types)
+    {
+        ArgumentNullException.ThrowIfNull(types);
+        return [.. types
+            .Select(type => new ResourceTypeOption(type, Of(type).FriendlyName))
+            .OrderBy(option => option.Text, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(option => option.Type, StringComparer.Ordinal)];
+    }
 
     public static ResourceTypeLook Of(string type)
     {

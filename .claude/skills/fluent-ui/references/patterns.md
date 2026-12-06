@@ -125,8 +125,9 @@ service refuses them anyway (requester ≠ approver, invariant 12).
   draws its own top line and margin, which the page removes. The name cell leads with the resource-type
   chip (`tokens.md`), and the Type column shows the friendly name with the raw type in `title`.
 - A column is sortable only when the server sorts by what the column shows. Type shows a friendly name
-  while the server would order by the raw ARM type, so it is not sortable; the Type filter lists the
-  friendly names and sends the raw type, which the filter matches exactly.
+  while the server would order by the raw ARM type, so it is not sortable. The Type filter lists the types
+  the inventory holds (a distinct, capped read through `InventoryQueries.ListTypesAsync`), each by its
+  friendly name or, when it has none, its raw type, and sends the raw type, which the filter matches exactly.
 - Every row has the same height when virtualized (docs/17). A cell with `nowrap` in an auto-layout table
   grows to fit its text, so a long Azure name truncates only under a cap (`--appNameCellMaxWidth` on the
   name cell's content), ends in an ellipsis and keeps the full text in `title`. The phone card shows the
