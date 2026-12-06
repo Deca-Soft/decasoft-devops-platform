@@ -37,10 +37,17 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
         services.AddSingleton<IInventoryScanRepository>(this);
     }
 
+    public Exception? ListFailure { get; set; }
+
     public Task<IReadOnlyList<TResult>> ListPageAsync<TResult>(InventoryItemFilter filter, PageRequest<InventoryItemSort> page, Expression<Func<InventoryItem, TResult>> selector, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(page);
         Reads++;
+        if (ListFailure is { } failure)
+        {
+            throw failure;
+        }
+
         return Task.FromResult<IReadOnlyList<TResult>>([.. _items.OrderBy(i => i.Name, StringComparer.Ordinal)
             .Skip(page.EffectiveStartIndex).Take(page.EffectiveCount).AsQueryable().Select(selector)]);
     }

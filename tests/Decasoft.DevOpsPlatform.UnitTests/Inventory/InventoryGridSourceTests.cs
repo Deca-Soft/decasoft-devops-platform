@@ -97,11 +97,11 @@ public sealed class InventoryGridSourceTests
     }
 
     [TestMethod]
-    public async Task AReplacedRequestWhoseReadsSucceededIsCancelledAndKeepsNoCount()
+    public async Task ARequestReplacedAfterItsReadsAnsweredIsCancelledAndKeepsNoCount()
     {
         var (grid, runner, _) = await GridOverAsync(60);
         using var replaced = new CancellationTokenSource();
-        runner.BeforeNextOperation = replaced.Cancel;
+        runner.AfterNextList = replaced.Cancel;
 
         await Assert.ThrowsAsync<OperationCanceledException>(() => grid.LoadAsync(AllRows, Page(0), replaced.Token));
         await grid.LoadAsync(AllRows, Page(0), CancellationToken.None);
@@ -154,10 +154,13 @@ public sealed class InventoryGridSourceTests
 
         public Action? BeforeNextOperation { get; set; }
 
-        public Task<TResult> RunAsync<TService, TResult>(Func<TService, CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken)
+        public Action? AfterNextList { get; set; }
+
+        public async Task<TResult> RunAsync<TService, TResult>(Func<TService, CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken)
             where TService : notnull
         {
-            if (typeof(TResult) == typeof(int))
+            var isCount = typeof(TResult) == typeof(int);
+            if (isCount)
             {
                 Counts++;
             }
@@ -165,7 +168,14 @@ public sealed class InventoryGridSourceTests
             var before = BeforeNextOperation;
             BeforeNextOperation = null;
             before?.Invoke();
-            return operation((TService)(object)queries, cancellationToken);
+            var result = await operation((TService)(object)queries, cancellationToken);
+            if (!isCount && AfterNextList is { } after)
+            {
+                AfterNextList = null;
+                after();
+            }
+
+            return result;
         }
 
         public Task RunAsync<TService>(Func<TService, CancellationToken, Task> operation, CancellationToken cancellationToken)

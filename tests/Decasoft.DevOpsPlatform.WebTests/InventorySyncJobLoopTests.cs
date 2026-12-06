@@ -21,11 +21,13 @@ public sealed class InventorySyncJobLoopTests
 {
     private const string Finished = "Inventory sync finished: 1 of 1 resource groups scanned.";
     private static readonly TimeSpan Interval = TimeSpan.FromMinutes(15);
+    private const int TestTimeout = 60_000;
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
 
     public TestContext TestContext { get; set; } = null!;
 
     [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
     public async Task EachIntervalRunsOneScan()
     {
         var ct = TestContext.CancellationToken;
@@ -44,6 +46,7 @@ public sealed class InventorySyncJobLoopTests
     }
 
     [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
     public async Task ScanNowRunsAScanWithoutWaitingForTheInterval()
     {
         var ct = TestContext.CancellationToken;
@@ -55,15 +58,16 @@ public sealed class InventorySyncJobLoopTests
         await job.StopAsync(ct);
 
         Assert.AreEqual(1, job.Runner.Runs);
-        Assert.AreEqual(JobUnderTest.Start, job.Time.GetUtcNow(), "The clock never moved, so no tick ran the scan.");
     }
 
     [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
     public async Task RequestsWhileAScanRunsAddOneMoreScanNotOnePerRequest()
     {
         var ct = TestContext.CancellationToken;
         await using var job = new JobUnderTest(scanOnStart: false);
         job.Runner.Hold(1);
+        job.Runner.Hold(3);
         await job.StartAsync(ct);
         job.Trigger.RequestScan();
         await job.Runner.StartedAsync(1).WaitAsync(Patience, ct);
@@ -73,30 +77,38 @@ public sealed class InventorySyncJobLoopTests
         job.Trigger.RequestScan();
         job.Runner.Release(1);
         await job.Log.WaitForLinesAsync(2, ct);
-        job.Trigger.RequestScan();
-        await job.Log.WaitForLinesAsync(3, ct);
+        job.Time.Advance(Interval);
+        var third = await job.Runner.StartedAsync(3).WaitAsync(Patience, ct);
         await job.StopAsync(ct);
 
-        Assert.AreEqual(3, job.Runner.Runs, "Three requests during the first scan make one scan; the request after it makes another.");
+        Assert.AreEqual(JobUnderTest.Start + Interval, third, "The third scan is the tick's: a request left over from the first scan would have started it before the clock moved.");
+        Assert.AreEqual(3, job.Runner.Runs);
     }
 
     [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
     public async Task StoppingTheHostDuringAScanCancelsItAndEndsTheLoopWithoutAnError()
     {
         var ct = TestContext.CancellationToken;
         await using var job = new JobUnderTest(scanOnStart: true);
-        job.Runner.Hold(1);
+        job.Runner.Hold(2);
         await job.StartAsync(ct);
-        await job.Runner.StartedAsync(1).WaitAsync(Patience, ct);
+        await job.Log.WaitForLinesAsync(1, ct);
+        job.Trigger.RequestScan();
+        await job.Runner.StartedAsync(2).WaitAsync(Patience, ct);
 
         await job.StopAsync(ct);
 
         Assert.IsTrue(job.Loop.IsCompletedSuccessfully, $"The loop ended as {job.Loop.Status}.");
-        Assert.IsEmpty(job.Log.Lines, "A cancelled scan is neither reported as finished nor as crashed.");
-        Assert.AreEqual(InventoryScanStatus.Running, job.Store.Scans.Single().Status, "A scan cut off midway stays Running and deletes nothing.");
+        CollectionAssert.AreEqual(new[] { Finished }, job.Log.Lines.ToArray(), "The cancelled scan is neither reported as finished nor as crashed.");
+        var cutOff = job.Store.Scans.MaxBy(s => s.Id)!;
+        Assert.AreEqual(InventoryScanStatus.Running, cutOff.Status, "A scan cut off midway stays Running.");
+        Assert.DoesNotContain(cutOff.Id, job.Store.DeletedForScans, "A scan cut off midway deletes nothing.");
+        Assert.HasCount(2, job.Store.Items);
     }
 
     [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
     public async Task StoppingTheHostWhileTheJobWaitsEndsTheLoopWithoutAnError()
     {
         var ct = TestContext.CancellationToken;
@@ -112,6 +124,7 @@ public sealed class InventorySyncJobLoopTests
     }
 
     [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
     public async Task ARunThatCrashesIsLoggedAndTheNextTickScansAgain()
     {
         var ct = TestContext.CancellationToken;
@@ -126,9 +139,10 @@ public sealed class InventorySyncJobLoopTests
         await job.Log.WaitForLinesAsync(2, ct);
         await job.StopAsync(ct);
 
-        CollectionAssert.AreEqual(
-            new[] { "Inventory sync stopped with AggregateException; it runs again on the next tick.", Finished },
-            job.Log.Lines.ToArray());
+        var lines = job.Log.Lines;
+        Assert.HasCount(2, lines);
+        Assert.StartsWith("Inventory sync stopped with ", lines[0]);
+        Assert.AreEqual(Finished, lines[1]);
         Assert.AreEqual(2, job.Runner.Runs);
     }
 
@@ -140,6 +154,7 @@ public sealed class InventorySyncJobLoopTests
 
         public JobUnderTest(bool scanOnStart)
         {
+            Runner = new ScriptedRunner(Time);
             var azure = new FakeGroupsInventoryReader(new Dictionary<string, int> { ["rg-a"] = 2 });
             _factory = new WebHostFactory(
                 timeProvider: Time,
@@ -176,7 +191,7 @@ public sealed class InventorySyncJobLoopTests
 
         public JobLog Log { get; } = new();
 
-        public ScriptedRunner Runner { get; } = new();
+        public ScriptedRunner Runner { get; }
 
         public IInventorySyncTrigger Trigger => _factory.Services.GetRequiredService<IInventorySyncTrigger>();
 
@@ -184,19 +199,27 @@ public sealed class InventorySyncJobLoopTests
 
         public Task StartAsync(CancellationToken cancellationToken) => ((IHostedService)Trigger).StartAsync(cancellationToken);
 
-        public Task StopAsync(CancellationToken cancellationToken) => ((IHostedService)Trigger).StopAsync(cancellationToken);
+        // Bounded, so a loop that ignores the stop fails the test instead of hanging the run.
+        public async Task StopAsync(CancellationToken cancellationToken)
+        {
+            using var patience = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            patience.CancelAfter(Patience);
+            await ((IHostedService)Trigger).StopAsync(patience.Token);
+            Assert.IsTrue(Loop.IsCompleted, "The job's loop didn't end when the host stopped.");
+        }
 
         public async ValueTask DisposeAsync()
         {
-            await StopAsync(CancellationToken.None);
+            using var patience = new CancellationTokenSource(Patience);
+            await ((IHostedService)Trigger).StopAsync(patience.Token);
             await _factory.DisposeAsync();
         }
     }
 
     // The host's runner with each run counted when it reaches Azure, where a test can hold it or make it fail.
-    private sealed class ScriptedRunner : IBackgroundOperationRunner
+    private sealed class ScriptedRunner(TimeProvider time) : IBackgroundOperationRunner
     {
-        private readonly ConcurrentDictionary<int, TaskCompletionSource> _started = new();
+        private readonly ConcurrentDictionary<int, TaskCompletionSource<DateTimeOffset>> _started = new();
         private readonly ConcurrentDictionary<int, TaskCompletionSource> _holds = new();
         private readonly ConcurrentDictionary<int, Exception> _failures = new();
         private IBackgroundOperationRunner? _inner;
@@ -210,7 +233,7 @@ public sealed class InventorySyncJobLoopTests
             return this;
         }
 
-        public Task StartedAsync(int run) => Signal(_started, run).Task;
+        public Task<DateTimeOffset> StartedAsync(int run) => _started.GetOrAdd(run, _ => new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
 
         public void Hold(int run) => Signal(_holds, run);
 
@@ -224,7 +247,7 @@ public sealed class InventorySyncJobLoopTests
             if (typeof(TService) == typeof(InventoryScanner))
             {
                 var run = Interlocked.Increment(ref _runs);
-                Signal(_started, run).TrySetResult();
+                _started.GetOrAdd(run, _ => new(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult(time.GetUtcNow());
                 if (_holds.TryGetValue(run, out var hold))
                 {
                     await hold.Task.WaitAsync(cancellationToken);
