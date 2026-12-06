@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
@@ -12,6 +13,8 @@ public sealed class LayerReferenceTests
 {
     private const string Prefix = "Decasoft.DevOpsPlatform.";
     private static readonly string[] ProductionFolders = ["src", "hosts"];
+
+    public TestContext TestContext { get; set; } = null!;
 
     [TestMethod]
     public void DomainReferencesNoOtherProject() =>
@@ -114,6 +117,30 @@ public sealed class LayerReferenceTests
                     $"{Path.GetFileName(project)} references {hintPath} outside src/ and hosts/: tools and tests never ship with the app.");
             }
         }
+    }
+
+    [TestMethod]
+    public async Task NoProductionProjectCompilesOrImportsCodeFromOutsideSrcAndHosts()
+    {
+        var root = RepositoryRoot();
+        var productionProjects = ProductionFolders
+            .SelectMany(folder => Directory.EnumerateFiles(Path.Combine(root, folder), "*.csproj", SearchOption.AllDirectories))
+            .ToArray();
+        Assert.IsNotEmpty(productionProjects);
+        var offenders = new ConcurrentBag<string>();
+
+        await Parallel.ForEachAsync(
+            productionProjects,
+            new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = TestContext.CancellationToken },
+            async (project, cancellationToken) =>
+            {
+                foreach (var offender in await ProductionBuildFiles.CodeFromOutsideProductionAsync(root, project, restore: false, cancellationToken))
+                {
+                    offenders.Add(offender);
+                }
+            });
+
+        Assert.IsEmpty(offenders, string.Join(Environment.NewLine, offenders.Order(StringComparer.Ordinal)));
     }
 
     [TestMethod]
