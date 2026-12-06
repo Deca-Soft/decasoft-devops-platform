@@ -4,12 +4,6 @@
     <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
 
-  <!-- All tests are LocalOnly, so without the variable none run (exit code 8); a run with it set, in CI too, must run
-       some, so there a filter that matches none fails (https://learn.microsoft.com/dotnet/core/testing/microsoft-testing-platform-exit-codes). -->
-  <PropertyGroup Condition="'$(DEVOPSAPP_E2E_TESTS)' != '1'">
-    <TestingPlatformCommandLineArguments>$(TestingPlatformCommandLineArguments) --ignore-exit-code 8</TestingPlatformCommandLineArguments>
-  </PropertyGroup>
-
   <ItemGroup>
     <PackageReference Include="MSTest" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
@@ -20,6 +14,7 @@
 
   <ItemGroup>
     <Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />
+    <Using Include="Decasoft.DevOpsPlatform.IntegrationTests" />
   </ItemGroup>
 
   <ItemGroup>
@@ -30,6 +25,7 @@
   <ItemGroup>
     <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\InMemoryInventory.cs" Link="WebHost\InMemoryInventory.cs" />
     <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\InMemoryUserRepository.cs" Link="WebHost\InMemoryUserRepository.cs" />
+    <Compile Include="..\Decasoft.DevOpsPlatform.IntegrationTests\CIOptInConditionAttribute.cs" Link="CIOptInConditionAttribute.cs" />
   </ItemGroup>
 
 </Project>

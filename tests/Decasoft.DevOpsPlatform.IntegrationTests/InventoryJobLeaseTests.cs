@@ -16,7 +16,7 @@ namespace Decasoft.DevOpsPlatform.IntegrationTests;
 // Two service providers on one database play two Web instances (scale-out, a slot, or a deploy's overlap).
 [TestClass]
 [TestCategory("LocalOnly")]
-[CICondition(ConditionMode.Exclude)]
+[CIOptInCondition(TestSqlServer.EnabledVariable)]
 public sealed class InventoryJobLeaseTests
 {
     private static readonly Guid Subscription = Guid.Parse("77777777-7777-7777-7777-777777777777");
@@ -40,8 +40,7 @@ public sealed class InventoryJobLeaseTests
             Assert.Inconclusive("SQL integration tests are off. Set DEVOPSAPP_SQL_TESTS=1 to run them locally.");
         }
 
-        var server = Environment.GetEnvironmentVariable("DEVOPSAPP_TEST_SQL")
-            ?? @"Server=.\LOCALHOST;Trusted_Connection=True;TrustServerCertificate=True;Encrypt=True";
+        var server = TestSqlServer.ConnectionString;
         _connectionString = $"{server};Database=DevopsAppTest_{Guid.NewGuid():N}";
 
         // A test database only: production migrations run from a script or bundle, never from code (docs/18).
