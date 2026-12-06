@@ -87,6 +87,28 @@
     <script src="@Assets["_framework/blazor.web.js"]"></script>
     @* An enhanced navigation can replace the attributes the scripts set with the server's markup. *@
     <script>Blazor.addEventListener('enhancedload', () => window.devopsAppTheme.apply());</script>
+    @* FluentLayoutHamburger keeps the drawer's open state in aria-expanded on its wrapper, which nobody focuses; the
+       button inside is what a screen reader announces, so it gets the state and the drawer it controls. *@
+    <script>
+        (() => {
+            const sync = () => document.querySelectorAll('.fluent-layout-hamburger').forEach(wrapper => {
+                const button = wrapper.querySelector('fluent-button');
+                const drawer = document.getElementById(`${wrapper.id}-drawer`);
+                if (!button) {
+                    return;
+                }
+                const expanded = wrapper.getAttribute('aria-expanded') === 'true' ? 'true' : 'false';
+                if (button.getAttribute('aria-expanded') !== expanded) {
+                    button.setAttribute('aria-expanded', expanded);
+                }
+                if (drawer && button.getAttribute('aria-controls') !== drawer.id) {
+                    button.setAttribute('aria-controls', drawer.id);
+                }
+            });
+            new MutationObserver(sync).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-expanded'] });
+            sync();
+        })();
+    </script>
 </body>
 
 </html>

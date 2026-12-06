@@ -26,6 +26,32 @@ public sealed class ShellTests : BrowserTest
     }
 
     [TestMethod]
+    public async Task TheMenuButtonSaysWhetherTheDrawerIsOpenAndWhichDrawerItControls()
+    {
+        var page = await OpenScreenAsync(Screen.InventoryViewer, PhoneWidth);
+        var button = page.GetByTestId(TestIds.LayoutMenuButton).GetByRole(AriaRole.Button);
+        var navLink = page.GetByRole(AriaRole.Link, new() { Name = "Home", Exact = true }).Locator("visible=true");
+        await Expect(button).ToHaveAttributeAsync("aria-expanded", "false");
+        var drawerId = await button.GetAttributeAsync("aria-controls");
+        Assert.IsFalse(string.IsNullOrEmpty(drawerId), "The menu button names no drawer.");
+        await Expect(page.Locator($"[id='{drawerId}']")).ToHaveCountAsync(1);
+
+        await button.ClickAsync();
+        await Expect(navLink).ToBeVisibleAsync();
+        await Expect(button).ToHaveAttributeAsync("aria-expanded", "true");
+
+        await page.Keyboard.PressAsync("Escape");
+        await Expect(navLink).ToHaveCountAsync(0);
+        await Expect(button).ToHaveAttributeAsync("aria-expanded", "false");
+
+        await button.ClickAsync();
+        await Expect(button).ToHaveAttributeAsync("aria-expanded", "true");
+        await navLink.ClickAsync();
+        await WaitForPathAsync(page, "/");
+        await Expect(button).ToHaveAttributeAsync("aria-expanded", "false");
+    }
+
+    [TestMethod]
     public async Task AtDesktopWidthTheNavIsBesideTheContentAndTheInventoryIsAGrid()
     {
         var page = await OpenScreenAsync(Screen.InventoryViewer, DesktopWidth);

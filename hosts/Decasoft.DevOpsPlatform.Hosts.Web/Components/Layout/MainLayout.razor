@@ -9,7 +9,8 @@
     <div class="app-shell">
         <FluentLayout MobileBreakdownWidth="640">
             <FluentLayoutItem Area="LayoutArea.Header" Class="app-header" Height="var(--appHeaderHeight)">
-                @* The library toggles aria-expanded on this wrapper, not on its button; a plain div may not carry it (axe aria-allowed-attr). *@
+                @* The library still writes aria-expanded on this wrapper, which a plain div may not carry (axe aria-allowed-attr);
+                   App.razor copies it onto the button inside, the element that is focused and announced. *@
                 <FluentLayoutHamburger IconTitle="Navigation menu" PanelHeader="@ProductName" role="group" data-testid="@TestIds.LayoutMenuButton" />
                 @Brand
                 <AuthorizeView Policy="@AuthorizationPolicies.SignedIn">
