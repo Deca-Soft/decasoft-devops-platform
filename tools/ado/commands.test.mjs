@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { BlockedError, HttpError, createClient, handlers } from './commands.mjs';
+import { BlockedError, HttpError, createClient, getAzToken, handlers } from './commands.mjs';
 import * as lib from './lib.mjs';
 
 const REPO_ID = '0cb23e0e-1ac4-4db9-9cbe-55469d6f7a9d';
@@ -13,6 +13,8 @@ const target = {
   repositoryId: REPO_ID,
   ciPipelineDefinitionId: 8,
 };
+const config = { ...target };
+const noWait = { sleep: async () => {} };
 
 function fakeServer(routes) {
   const calls = [];
@@ -23,7 +25,8 @@ function fakeServer(routes) {
     if (!route) {
       throw new Error(`Unexpected ${method} ${path}`);
     }
-    return { body: route.body, headers: new Headers(route.headers ?? {}) };
+    const responseBody = route.bodies ? (route.bodies.length > 1 ? route.bodies.shift() : route.bodies[0]) : route.body;
+    return { body: responseBody, headers: new Headers(route.headers ?? {}) };
   }
   return { request, calls, writes: () => calls.filter((c) => c.method !== 'GET') };
 }
@@ -116,6 +119,120 @@ describe('pr complete', () => {
     const server = completeServer(pullRequest({ mergeStatus: 'conflicts' }));
     await assert.rejects(handlers['pr complete'](server.request, target, completeArgs()), BlockedError);
     assert.deepEqual(server.writes(), []);
+  });
+
+  it('prints the completed pull request with the same fields as before', async () => {
+    const server = completeServer(pullRequest());
+    const result = await handlers['pr complete'](server.request, target, completeArgs(), noWait);
+    assert.equal(result.status, 'completed');
+    assert.deepEqual(Object.keys(result), [
+      'id', 'title', 'status', 'isDraft', 'mergeStatus', 'source', 'target', 'createdBy', 'creationDate', 'closedDate',
+      'lastMergeSourceCommit', 'lastMergeCommit', 'url', 'completionQueueTime',
+    ]);
+  });
+
+  it('fails with the merge status when the pull request is still active after the completion request', async () => {
+    const stillActive = pullRequest({ mergeStatus: 'queued' });
+    const server = fakeServer([
+      { method: 'GET', path: '/pullrequests/15', bodies: [pullRequest(), stillActive] },
+      { method: 'GET', path: '/policy/evaluations', body: { value: [evaluation('approved')] } },
+      { method: 'PATCH', path: '/pullrequests/15', body: stillActive },
+    ]);
+    await assert.rejects(
+      handlers['pr complete'](server.request, target, completeArgs(), noWait),
+      (e) => e instanceof BlockedError && /still active/.test(e.message) && e.details.mergeStatus === 'queued');
+  });
+
+  it('succeeds when a re-read shows the queued merge finished', async () => {
+    const server = fakeServer([
+      { method: 'GET', path: '/pullrequests/15', bodies: [pullRequest(), pullRequest({ status: 'completed' })] },
+      { method: 'GET', path: '/policy/evaluations', body: { value: [evaluation('approved')] } },
+      { method: 'PATCH', path: '/pullrequests/15', body: pullRequest({ mergeStatus: 'queued' }) },
+    ]);
+    const result = await handlers['pr complete'](server.request, target, completeArgs(), noWait);
+    assert.equal(result.status, 'completed');
+    assert.deepEqual(server.writes().map((w) => w.method), ['PATCH']);
+  });
+});
+
+describe('target overrides', () => {
+  it('pipeline runs refuses, before any request, when no pipeline definition applies', async () => {
+    const server = fakeServer([{ method: 'GET', path: '/build/builds', body: { value: [] } }]);
+    const elsewhere = lib.resolveTarget(config, { org: 'other-org' });
+    await assert.rejects(handlers['pipeline runs'](server.request, elsewhere, { args: {}, values: {} }), (e) => e instanceof lib.UsageError && /--pipeline/.test(e.message));
+    assert.deepEqual(server.calls, []);
+  });
+
+  it('pipeline runs queries the definition given with --pipeline', async () => {
+    const server = fakeServer([{ method: 'GET', path: '/build/builds', body: { value: [] } }]);
+    const elsewhere = lib.resolveTarget(config, { project: 'other-project', pipeline: '12' });
+    await handlers['pipeline runs'](server.request, elsewhere, { args: {}, values: {} });
+    assert.equal(new URL(server.calls[0].url).searchParams.get('definitions'), '12');
+  });
+
+  it('policy set-build-validation refuses, before any request, when --project points elsewhere without --pipeline', async () => {
+    const server = policyServer([]);
+    const elsewhere = lib.resolveTarget(config, { project: 'other-project' });
+    await assert.rejects(handlers['policy set-build-validation'](server.request, elsewhere, { args: {}, values: {} }), /--pipeline/);
+    assert.deepEqual(server.calls, []);
+  });
+
+  it('policy list in another project looks the repository up by name instead of using the configured id', async () => {
+    const server = fakeServer([
+      { method: 'GET', path: '/git/repositories/repo', body: { id: 'other-repo-id' } },
+      { method: 'GET', path: '/policy/configurations', body: { value: [] } },
+    ]);
+    const elsewhere = lib.resolveTarget(config, { project: 'other-project' });
+    await handlers['policy list'](server.request, elsewhere, { args: {}, values: {} });
+    assert.equal(new URL(server.calls[0].url).pathname, '/org/other-project/_apis/git/repositories/repo');
+  });
+});
+
+describe('getAzToken', () => {
+  const COMSPEC = 'C:\\Windows\\system32\\cmd.exe';
+
+  function fakeExecFile(stdout = 'tok.en\n') {
+    const calls = [];
+    const execFileImpl = (file, args, options, callback) => {
+      calls.push({ file, args, options });
+      callback(null, stdout, '');
+    };
+    return { execFileImpl, calls };
+  }
+
+  it('on Windows, runs az through cmd.exe with the current directory left out of the command search', async () => {
+    const fake = fakeExecFile();
+    assert.equal(await getAzToken(fake.execFileImpl, 'win32', { ComSpec: COMSPEC, Path: 'C:\\tools' }), 'tok.en');
+    const [call] = fake.calls;
+    assert.equal(call.file, COMSPEC);
+    assert.deepEqual(call.args.slice(0, 3), ['/d', '/c', 'az']);
+    assert.equal(call.options.env.NoDefaultCurrentDirectoryInExePath, '1');
+    assert.equal(call.options.env.Path, 'C:\\tools');
+  });
+
+  it('overrides a differently cased NoDefaultCurrentDirectoryInExePath the caller set', async () => {
+    const fake = fakeExecFile();
+    await getAzToken(fake.execFileImpl, 'win32', { ComSpec: COMSPEC, nodefaultcurrentdirectoryinexepath: '0' });
+    const entries = Object.entries(fake.calls[0].options.env).filter(([k]) => k.toLowerCase() === 'nodefaultcurrentdirectoryinexepath');
+    assert.deepEqual(entries, [['NoDefaultCurrentDirectoryInExePath', '1']]);
+  });
+
+  it('falls back to the System32 cmd.exe, never a bare name searched from the current directory', async () => {
+    const fake = fakeExecFile();
+    await getAzToken(fake.execFileImpl, 'win32', { SystemRoot: 'C:\\Windows' });
+    assert.equal(fake.calls[0].file, 'C:\\Windows\\System32\\cmd.exe');
+  });
+
+  it('refuses to start anything when no absolute cmd.exe path is known', async () => {
+    const fake = fakeExecFile();
+    await assert.rejects(getAzToken(fake.execFileImpl, 'win32', { ComSpec: 'cmd.exe' }), /cmd\.exe/);
+    assert.deepEqual(fake.calls, []);
+  });
+
+  it('runs az directly elsewhere', async () => {
+    const fake = fakeExecFile();
+    await getAzToken(fake.execFileImpl, 'linux', { PATH: '/usr/bin' });
+    assert.equal(fake.calls[0].file, 'az');
   });
 });
 
