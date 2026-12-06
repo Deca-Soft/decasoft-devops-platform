@@ -14,7 +14,7 @@ namespace Decasoft.DevOpsPlatform.IntegrationTests;
 
 [TestClass]
 [TestCategory("LocalOnly")]
-[CICondition(ConditionMode.Exclude)]
+[CIOptInCondition(TestSqlServer.EnabledVariable)]
 public sealed class InventoryPersistenceTests
 {
     private static readonly ResourceGroupScope Scope = ResourceGroupScope.Create(Guid.Parse("22222222-2222-2222-2222-222222222222"), "rg-inventory");
@@ -30,8 +30,7 @@ public sealed class InventoryPersistenceTests
             return;
         }
 
-        var server = Environment.GetEnvironmentVariable("DEVOPSAPP_TEST_SQL")
-            ?? @"Server=.\LOCALHOST;Trusted_Connection=True;TrustServerCertificate=True;Encrypt=True";
+        var server = TestSqlServer.ConnectionString;
 
         var services = new ServiceCollection();
         services.AddLogging();

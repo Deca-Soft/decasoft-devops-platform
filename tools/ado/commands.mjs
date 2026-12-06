@@ -7,32 +7,41 @@ import {
   blockingEvaluations,
   buildBuildValidationPolicy,
   buildCompletePrBody,
+  buildCreatePipelineBody,
   buildCreatePrBody,
+  buildRunPipelineBody,
   buildUpdateDescriptionBody,
   completionRefusal,
   findBuildValidationPolicies,
   findOverlappingBuildValidationPolicies,
   httpErrorMessage,
+  inPipelineFolder,
   normaliseDescription,
   parseCommitSha,
   parsePathFilter,
+  parsePipelineName,
   parsePositiveInt,
   parsePrStatus,
   parseTop,
+  parseYamlPath,
   policiesForBranch,
   policyArtifactId,
   repoPath,
   requirePipelineDefinitionId,
+  samePipelineSource,
   summariseBuilds,
   summariseEvaluations,
+  summarisePipeline,
   summarisePolicies,
   summarisePullRequest,
   summarisePullRequestListItem,
+  summariseRun,
   toRefName,
   tokenFromAzOutput,
 } from './lib.mjs';
 
 const MAX_POLICY_PAGES = 20;
+const MAX_PIPELINE_PAGES = 20;
 const AZURE_DEVOPS_RESOURCE = '499b84ac-1321-427f-aa17-267ca6975798';
 const COMPLETION_CHECKS = 5;
 const COMPLETION_CHECK_DELAY_MS = 2000;
@@ -164,6 +173,20 @@ async function listPolicyConfigurations(request, target) {
   throw new Error(`More than ${MAX_POLICY_PAGES} pages of policy configurations; stopped.`);
 }
 
+async function listPipelines(request, target) {
+  const pipelines = [];
+  let continuationToken;
+  for (let page = 0; page < MAX_PIPELINE_PAGES; page++) {
+    const { body, headers } = await request('GET', apiUrl(target, 'pipelines', { $top: 100, continuationToken }));
+    pipelines.push(...(body.value ?? []));
+    continuationToken = headers.get('x-ms-continuationtoken') ?? undefined;
+    if (!continuationToken) {
+      return pipelines;
+    }
+  }
+  throw new Error(`More than ${MAX_PIPELINE_PAGES} pages of pipelines; stopped.`);
+}
+
 export const handlers = {
   async 'pr create'(request, target, { values }) {
     const description = await readDescription(values['description-file']);
@@ -239,6 +262,37 @@ export const handlers = {
       queryOrder: 'queueTimeDescending',
     }));
     return summariseBuilds(body.value ?? []);
+  },
+
+  async 'pipeline list'(request, target) {
+    return (await listPipelines(request, target)).map((p) => ({ id: p.id, name: p.name, folder: p.folder }));
+  },
+
+  async 'pipeline create'(request, target, { values }) {
+    const name = parsePipelineName(values.name);
+    const yamlPath = parseYamlPath(values.yaml);
+    const repositoryId = await resolveRepositoryId(request, target);
+    // Creating is not idempotent, so a name already taken is resolved first: the same file is reported, another refused.
+    const sameName = (await listPipelines(request, target)).filter((p) => inPipelineFolder(p) && p.name?.toLowerCase() === name.toLowerCase());
+    if (sameName.length > 1) {
+      throw new Error(`Found ${sameName.length} pipelines named ${name} (ids ${sameName.map((p) => p.id).join(', ')}); resolve them by hand.`);
+    }
+    if (sameName.length === 1) {
+      const { body: existing } = await request('GET', apiUrl(target, `pipelines/${sameName[0].id}`));
+      if (!samePipelineSource(existing, { yamlPath, repositoryId })) {
+        throw new Error(`Pipeline ${existing.id} is already named ${name} but runs ${existing.configuration?.path ?? 'another definition'}; pick another name.`);
+      }
+      return { action: 'exists', pipeline: summarisePipeline(existing) };
+    }
+    const { body } = await request('POST', apiUrl(target, 'pipelines'), buildCreatePipelineBody({ name, yamlPath, repositoryId }));
+    return { action: 'created', pipeline: summarisePipeline(body) };
+  },
+
+  async 'pipeline run'(request, target, { values }) {
+    const pipelineId = parsePositiveInt('--pipeline', values.pipeline);
+    const refName = toRefName(values.branch ?? 'main');
+    const { body } = await request('POST', apiUrl(target, `pipelines/${pipelineId}/runs`), buildRunPipelineBody(refName));
+    return summariseRun(body);
   },
 
   async 'policy list'(request, target, { values }) {

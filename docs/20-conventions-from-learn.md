@@ -181,7 +181,7 @@ Links are relative to `https://learn.microsoft.com/`.
 | Blazor Server: `CircuitHandler` copies the circuit user into a scoped service | Documented pattern | blazor/security/additional-scenarios#circuit-handler-to-capture-users-for-custom-services |
 | Blazor Server: don't render sensitive data in the same batch as untrusted data | WebSocket compression leak risk | interactive-server-side-rendering#interactive-server-components-with-websocket-compression-enabled |
 | Tests: MSTest on Microsoft.Testing.Platform (18); local-only tests carry `[TestCategory("LocalOnly")]`, CI runs `--filter "TestCategory!=LocalOnly"` | One mechanism for every test that needs a person or real credentials | dotnet/core/testing/unit-testing-mstest-writing-tests-organizing |
-| Tests: second guard `[CICondition(ConditionMode.Exclude)]` on each local-only class itself (MSTest 3.10+) | Skipped on any CI provider; condition attributes aren't inherited | dotnet/core/testing/unit-testing-mstest-writing-tests-controlling-execution#conditional-execution-attributes |
+| Tests: second guard on each local-only class itself (MSTest 3.10+): `[CICondition(ConditionMode.Exclude)]`, or for the SQL and end-to-end classes the nightly pipeline runs, our `[CIOptInCondition(<variable>)]` (a `ConditionBaseAttribute`, DOP-50) | Skipped on any CI provider unless, for the opt-in, the run sets the variable to 1; condition attributes aren't inherited | dotnet/core/testing/unit-testing-mstest-writing-tests-controlling-execution#conditional-execution-attributes |
 
 ## 6. Conflicts and cautions (Learn vs docs 17 and 18)
 

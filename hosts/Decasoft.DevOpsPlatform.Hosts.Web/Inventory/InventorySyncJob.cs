@@ -1,11 +1,12 @@
 using System.Threading.Channels;
 using Decasoft.DevOpsPlatform.Application.Inventory;
+using Decasoft.DevOpsPlatform.Application.Jobs;
 using Microsoft.Extensions.Options;
 
 namespace Decasoft.DevOpsPlatform.Hosts.Web.Inventory;
 
-// Single Web instance only (docs/17, "Background jobs restarting or overlapping"): two instances or a slot with
-// different Inventory:ResourceGroups on one database would delete each other's groups.
+// Every instance and slot runs this loop; the job lease lets one run at a time (docs/17, "Background jobs restarting or
+// overlapping"). They must share Inventory:ResourceGroups: each run removes the groups its own configuration lacks.
 internal sealed partial class InventorySyncJob(
     InventorySyncCoordinator coordinator,
     IOptions<InventorySyncOptions> options,
@@ -40,50 +41,104 @@ internal sealed partial class InventorySyncJob(
         }
 
         var scopes = settings.ToScopes();
+        var leaseTiming = new JobLeaseTiming(settings.LeaseDuration, settings.LeaseRenewAfter);
         if (settings.ScanOnStart)
         {
             RequestScan();
         }
 
         using var timer = new PeriodicTimer(settings.Interval, time);
-        // Both waits live across iterations: only the one that finished is replaced, so no waits pile up.
+        // The waits live across iterations: only the one that finished is replaced, so no waits pile up.
         var tick = timer.WaitForNextTickAsync(stoppingToken).AsTask();
         var request = _requests.Reader.WaitToReadAsync(stoppingToken).AsTask();
-        while (!stoppingToken.IsCancellationRequested)
+        CancellationTokenSource? retryCancel = null;
+        Task? retry = null;
+        try
         {
-            var winner = await Task.WhenAny(tick, request).ConfigureAwait(false);
-            if (winner == tick)
+            while (!stoppingToken.IsCancellationRequested)
             {
-                if (!await tick.ConfigureAwait(false))
+                var winner = retry is null
+                    ? await Task.WhenAny(tick, request).ConfigureAwait(false)
+                    : await Task.WhenAny(tick, request, retry).ConfigureAwait(false);
+                var isRequest = false;
+                var isRetry = winner == retry;
+                if (winner == tick)
+                {
+                    if (!await tick.ConfigureAwait(false))
+                    {
+                        return;
+                    }
+
+                    tick = timer.WaitForNextTickAsync(stoppingToken).AsTask();
+                }
+                else if (isRetry)
+                {
+                    if (stoppingToken.IsCancellationRequested)
+                    {
+                        return;
+                    }
+                }
+                else if (!await request.ConfigureAwait(false))
                 {
                     return;
                 }
+                else
+                {
+                    isRequest = true;
+                }
 
-                tick = timer.WaitForNextTickAsync(stoppingToken).AsTask();
-            }
-            else if (!await request.ConfigureAwait(false))
-            {
-                return;
-            }
+                // A request that arrived meanwhile, and a pending retry, are merged into this run.
+                _requests.Reader.TryRead(out _);
+                CancelRetry();
+                var result = await RunOnceAsync(scopes, settings.ScanRetention, leaseTiming, stoppingToken).ConfigureAwait(false);
+                if (result is { End: not InventoryRunEnd.Ran, RetryAtUtc: { } retryAt })
+                {
+                    if (isRetry)
+                    {
+                        LogRetryGaveUp(logger, result.End);
+                    }
+                    else if (isRequest || result.End == InventoryRunEnd.LeaseLost)
+                    {
+                        // At least a second: a lease released between the attempt and the read reports a time already past.
+                        var delay = TimeSpan.FromTicks(Math.Max((retryAt - time.GetUtcNow()).Ticks, TimeSpan.FromSeconds(1).Ticks));
+                        retryCancel = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+                        retry = Task.Delay(delay, time, retryCancel.Token);
+                        LogWillRetry(logger, result.End, retryAt);
+                    }
+                }
 
-            // A request that arrived meanwhile is merged into this run.
-            _requests.Reader.TryRead(out _);
-            await RunOnceAsync(scopes, stoppingToken).ConfigureAwait(false);
-
-            if (request.IsCompleted)
-            {
-                request = _requests.Reader.WaitToReadAsync(stoppingToken).AsTask();
+                if (request.IsCompleted)
+                {
+                    request = _requests.Reader.WaitToReadAsync(stoppingToken).AsTask();
+                }
             }
+        }
+        finally
+        {
+            CancelRetry();
+        }
+
+        void CancelRetry()
+        {
+            retryCancel?.Cancel();
+            retryCancel?.Dispose();
+            retryCancel = null;
+            retry = null;
         }
     }
 
-    private async Task RunOnceAsync(IReadOnlyList<Application.Azure.ResourceGroupScope> scopes, CancellationToken stoppingToken)
+    private async Task<InventoryRunResult?> RunOnceAsync(IReadOnlyList<Application.Azure.ResourceGroupScope> scopes, TimeSpan scanRetention, JobLeaseTiming leaseTiming, CancellationToken stoppingToken)
     {
         try
         {
-            var outcomes = await coordinator.RunAsync(scopes, stoppingToken).ConfigureAwait(false);
-            var succeeded = outcomes.Count(o => o.Succeeded);
-            LogScanFinished(logger, succeeded, outcomes.Count);
+            var result = await coordinator.RunAsync(scopes, scanRetention, leaseTiming, stoppingToken).ConfigureAwait(false);
+            if (result.End == InventoryRunEnd.Ran)
+            {
+                var succeeded = result.Outcomes.Count(o => o.Succeeded);
+                LogScanFinished(logger, succeeded, result.Outcomes.Count);
+            }
+
+            return result;
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -94,7 +149,15 @@ internal sealed partial class InventorySyncJob(
         {
             LogScanCrashed(logger, error.GetType().Name);
         }
+
+        return null;
     }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Inventory sync did not run ({End}); it tries once more at {RetryAtUtc}.")]
+    private static partial void LogWillRetry(ILogger logger, InventoryRunEnd end, DateTimeOffset retryAtUtc);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Inventory sync did not run ({End}) on its retry; the next tick runs it.")]
+    private static partial void LogRetryGaveUp(ILogger logger, InventoryRunEnd end);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Inventory sync is idle: no resource group is configured in Inventory:ResourceGroups.")]
     private static partial void LogNotConfigured(ILogger logger);

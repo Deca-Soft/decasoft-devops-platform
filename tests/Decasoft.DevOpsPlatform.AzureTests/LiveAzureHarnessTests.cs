@@ -2,7 +2,9 @@ using Decasoft.DevOpsPlatform.Application.Azure.Changes;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Azure.Previews;
 using Decasoft.DevOpsPlatform.Domain.Changes;
+using Decasoft.DevOpsPlatform.Infrastructure.Azure;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Decasoft.DevOpsPlatform.AzureTests;
 
@@ -31,5 +33,41 @@ public sealed class LiveAzureHarnessTests
             scope.ServiceProvider.GetRequiredService<InMemoryChangeStore>(),
             scope.ServiceProvider.GetRequiredService<IResourceChangeRecordRepository>());
         Assert.IsNotNull(services.GetRequiredService<IPreviewService>());
+        Assert.IsNull(services.GetRequiredService<ChangeNoiseRule>().DeliveryPrincipalId, "Unset by default: nothing is discarded.");
+    }
+
+    [TestMethod]
+    public async Task TheConfiguredDeliveryPrincipalReachesTheNoiseRule()
+    {
+        await using var services = LiveAzure.BuildServicesFrom(new Dictionary<string, string?>(PlaceholderSettings)
+        {
+            ["Azure:ChangeFeedDeliveryPrincipalId"] = "11111111-1111-1111-1111-111111111111",
+        });
+
+        var rule = services.GetRequiredService<ChangeNoiseRule>();
+        Assert.AreEqual(Guid.Parse("11111111-1111-1111-1111-111111111111"), rule.DeliveryPrincipalId);
+        Assert.AreEqual("placeholder", rule.QueueStorageAccount, "The account of Azure:ChangeQueueUri.");
+    }
+
+    [TestMethod]
+    public async Task ADeliveryPrincipalThatIsNotAGuidFailsTheOptions()
+    {
+        await using var services = LiveAzure.BuildServicesFrom(new Dictionary<string, string?>(PlaceholderSettings)
+        {
+            ["Azure:ChangeFeedDeliveryPrincipalId"] = "not-a-guid",
+        });
+
+        Assert.ThrowsExactly<InvalidOperationException>(() => services.GetRequiredService<IOptions<AzureAdapterOptions>>().Value);
+    }
+
+    [TestMethod]
+    public async Task AnEmptyDeliveryPrincipalFailsTheOptions()
+    {
+        await using var services = LiveAzure.BuildServicesFrom(new Dictionary<string, string?>(PlaceholderSettings)
+        {
+            ["Azure:ChangeFeedDeliveryPrincipalId"] = "00000000-0000-0000-0000-000000000000",
+        });
+
+        Assert.ThrowsExactly<OptionsValidationException>(() => services.GetRequiredService<IOptions<AzureAdapterOptions>>().Value);
     }
 }

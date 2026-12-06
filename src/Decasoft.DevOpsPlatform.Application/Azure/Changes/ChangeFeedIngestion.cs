@@ -10,11 +10,13 @@ namespace Decasoft.DevOpsPlatform.Application.Azure.Changes;
 /// (Idempotent Consumer pattern: https://learn.microsoft.com/azure/architecture/patterns/idempotent-consumer).
 /// Order per message: record → save → remove from the queue. A repeated event (same source and id) is
 /// skipped; a unique-key violation on save means another run or a retried commit already stored it.
+/// An event the <see cref="ChangeNoiseRule"/> matches is removed from the queue without a row.
 /// </summary>
 public sealed partial class ChangeFeedIngestion(
     IChangeFeed feed,
     IResourceChangeRecordRepository records,
     IUnitOfWork unitOfWork,
+    ChangeNoiseRule noise,
     TimeProvider time,
     ILogger<ChangeFeedIngestion> logger)
 {
@@ -27,7 +29,7 @@ public sealed partial class ChangeFeedIngestion(
         ArgumentOutOfRangeException.ThrowIfGreaterThan(maxMessages, MaxBatchSize);
 
         var messages = await feed.ReceiveAsync(maxMessages, cancellationToken).ConfigureAwait(false);
-        int recorded = 0, duplicates = 0, poisoned = 0;
+        int recorded = 0, duplicates = 0, poisoned = 0, discarded = 0;
 
         foreach (var message in messages)
         {
@@ -36,6 +38,14 @@ public sealed partial class ChangeFeedIngestion(
                 await feed.MoveToPoisonAsync(message, cancellationToken).ConfigureAwait(false);
                 LogPoisoned(logger, message.MessageId);
                 poisoned++;
+                continue;
+            }
+
+            if (noise.IsNoise(message.Change))
+            {
+                await feed.CompleteAsync(message, cancellationToken).ConfigureAwait(false);
+                LogDiscarded(logger, message.MessageId, message.Change.OperationName);
+                discarded++;
                 continue;
             }
 
@@ -51,7 +61,7 @@ public sealed partial class ChangeFeedIngestion(
             await feed.CompleteAsync(message, cancellationToken).ConfigureAwait(false);
         }
 
-        return new ChangeIngestionResult(messages.Count, recorded, duplicates, poisoned);
+        return new ChangeIngestionResult(messages.Count, recorded, duplicates, poisoned, discarded);
     }
 
     /// <returns>False when the event was already recorded.</returns>
@@ -87,6 +97,9 @@ public sealed partial class ChangeFeedIngestion(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Change feed message {MessageId} is not a resource event; moved to the poison queue.")]
     private static partial void LogPoisoned(ILogger logger, string messageId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Change feed message {MessageId} ({OperationName}) is delivery noise; removed without a record.")]
+    private static partial void LogDiscarded(ILogger logger, string messageId, string operationName);
 }
 
-public sealed record ChangeIngestionResult(int Received, int Recorded, int Duplicates, int Poisoned);
+public sealed record ChangeIngestionResult(int Received, int Recorded, int Duplicates, int Poisoned, int Discarded);
