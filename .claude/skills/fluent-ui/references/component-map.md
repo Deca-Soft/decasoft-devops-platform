@@ -29,10 +29,10 @@ the shell must scroll its content area, and the plain layout of the static pages
 
 #### Injection
 
-Components may inject `IDialogService`, `INotificationService` and `IThemeService`, and derive from
-Fluent base classes that bring `IFluentLocalizer` or a `LibraryConfiguration` constructor parameter, as
-decided in docs/17 "UI component library". Nothing else beyond the operation runner, `NavigationManager`
-and `ILogger<T>`; never a service with data or Azure access.
+What a component may inject and which Fluent base class it may derive from are decided in docs/17 "UI
+component library"; read the list there. In practice: compose Fluent components inside an app component
+derived from `ComponentBase`, never derive from `FluentComponentBase`, and a dialog's content component is
+the one place a Fluent base class appears.
 
 #### Shell and navigation
 

@@ -52,10 +52,26 @@ a value for every theme, never a literal in the component.
 
 How v5 themes ([themes](https://github.com/microsoft/fluentui-blazor/blob/dev/examples/Demo/FluentUI.Demo.Client/Documentation/General/Theme/Themes.md),
 [styles](https://github.com/microsoft/fluentui-blazor/blob/dev/examples/Demo/FluentUI.Demo.Client/Documentation/General/Styles.md)):
-`FluentDesignTheme` is gone; the library writes the tokens as CSS variables and switches mode and brand
-through `data-theme` (`dark`, `light`, `system`) and `data-theme-color` on `<body>`, or through
-`IThemeService.SetThemeAsync(new ThemeSettings { Mode = ..., Color = ... })` after the first render. A
-single brand colour generates the 16-step brand ramp.
+`FluentDesignTheme` is gone; the library writes the tokens as CSS variables. It takes mode and brand from
+`data-theme` (`dark`, `light`, `system`) and `data-theme-color` on `<body>` once, at start-up, and from
+`IThemeService` calls after that. A single brand colour generates the 16-step brand ramp.
+
+Checked in the source at the `v5.1.0` tag
+([Theme.ts](https://github.com/microsoft/fluentui-blazor/blob/v5.1.0/src/Core.Scripts/src/Utilities/Theme.ts),
+[ThemeService.cs](https://github.com/microsoft/fluentui-blazor/blob/v5.1.0/src/Core/Components/Theme/Services/ThemeService.cs)):
+
+- `initializeThemeSettings` runs in the library's Blazor JS initializer (`beforeStart`), so it runs when
+  `blazor.web.js` starts, after the `<body>` markup above that script has been parsed.
+- It resolves the mode as: the `mode` field of the library's `localStorage` entry
+  `fluentui-blazor:theme-settings`, else `<body data-theme>`, else the system setting. The stored entry
+  wins over the attribute. (The library's own ReadMe calls the field `theme`; the code reads `mode`.)
+- It reads `<body data-theme>` only then; nothing watches the attribute afterwards, so changing it later
+  does not change the library's tokens.
+- After applying a mode it sets `<body data-theme="dark">` in dark and removes the attribute in light.
+- `SetThemeAsync(ThemeMode)`, `SetThemeAsync(ThemeColorVariant, ThemeMode)` and
+  `SetThemeAsync(ThemeColorVariant)` write the stored entry; so do `SetThemeAsync(ThemeSettings)` and
+  `SetThemeAsync(string color, ...)` (base `brand`). `SetThemeAsync(Theme)` and `SetThemeToElementAsync`
+  apply tokens without writing it.
 
 How the app uses it:
 
@@ -77,13 +93,24 @@ Mapping the app's three themes onto the library's attributes (the prototype's si
 | Dark DS | `dark` | `data-app-theme="dark-ds"` | `[data-app-theme="dark-ds"]` neutrals, brand, status |
 | Light | `light` | `data-app-theme="light"` | None: library values |
 
-- The app keeps its own `localStorage` key (`dark`, `dark-ds`, `light`); one inline script in `<head>`
-  reads it and sets both attributes before first paint, so a reload never flashes the wrong theme.
-- The library prefers its own `localStorage` entry when one exists. So the app does not call the caching
-  `IThemeService.SetThemeAsync(ThemeSettings)` overload; to switch at run time it sets the two attributes
-  (or uses the non-caching call) and writes its own key. If the library's entry exists anyway, the
-  inline script keeps its mode equal to the app's choice, so the two never disagree. The library's key
-  name and exact precedence are unchecked: confirm them in the installed package when the shell lands.
+- The app keeps its own `localStorage` key (`dark`, `dark-ds`, `light`; missing means `dark`).
+- An inline script in `<head>` reads that key and sets `<html data-app-theme>` before first paint, so the
+  Dark DS block applies from the first frame. The same script makes the library's stored entry agree
+  with the app's choice: if `fluentui-blazor:theme-settings` exists, it sets its `mode` to the library
+  mode of the app theme (`dark` for Dark and Dark DS), because the stored entry beats the body attribute.
+- An inline script as the **first child of `<body>`**, before `blazor.web.js`, sets `<body data-theme>`
+  from the same key. A `<head>` script cannot do it: `<body>` does not exist yet. While only Dark and Dark
+  DS are offered, static `<body data-theme="dark">` in `App.razor` does the same.
+- Switching between Dark and Dark DS at run time only changes `data-app-theme` and the app's key: both
+  are library dark, so the library needs no call.
+- Light is not offered now. If it is, switching to or from Light either writes the app's key and
+  reloads the page, or calls `IThemeService.SetThemeAsync(ThemeMode.Light)` (or `ThemeMode.Dark`), which
+  applies the library's web tokens and writes the library's stored `mode`, so the app's key must be
+  written in the same step. Never `SetThemeAsync(ThemeSettings)` or the colour overload: they store base
+  `brand`.
+- Unverified: whether a Blazor enhanced navigation between static SSR pages resets the attributes the
+  scripts set on `<html>` and `<body>` to the server markup, and whether the library's tokens flash before
+  the initializer runs. Check both in the browser when the shell lands.
 - The app's blocks, plus app tokens such as `--attnIcon` and the diff colours, live in one theme
   stylesheet in the Web host's `wwwroot`, loaded after the library's; the override selector must win
   over the values the library writes at run time (check specificity and order in the browser).

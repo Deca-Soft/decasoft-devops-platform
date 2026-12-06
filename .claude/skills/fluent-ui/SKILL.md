@@ -29,11 +29,11 @@ inject, `data-testid` on hosts and the planned DOP-55 and DOP-56 are decided in 
 "UI component library". Read it there; this skill applies it. E2E visual baselines are re-approved when
 the shell lands.
 
-Component injection is wider than the architecture test enforces today: the UI-only Fluent services
-(`IDialogService`, `INotificationService`, `IThemeService`) and what Fluent base classes need
-(`IFluentLocalizer`, a `LibraryConfiguration` constructor parameter) are allowed by that decision, and the
-app-shell ticket widens `ComponentInjectionTests` to match. Before that ticket lands, a component that
-needs one of them fails the test: that is the ticket's work, not a reason to weaken the test elsewhere.
+What a component may inject, and the one Fluent base class it may derive from, are in that same section;
+Fluent components are used by composition, never as a base class. The decision is wider than
+`ComponentInjectionTests` enforces today, and the app-shell ticket widens the test to match. Before that
+ticket lands, a component that needs one of those services fails the test: that is the ticket's work, not
+a reason to weaken the test elsewhere.
 
 ### Why Fluent 2
 

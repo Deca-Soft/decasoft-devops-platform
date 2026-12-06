@@ -29,8 +29,8 @@ Walk it against the diff. Each line is a yes/no; a "no" is a finding with file a
 - [ ] Grids are QuickGrid styled with tokens; no `FluentDataGrid` without a decision recorded in docs/17.
 - [ ] Static SSR pages (AccessDenied, SignedOut, Error, NotFound) use only CSS and tokens, no component
       that needs interactivity, and do not render through the Fluent shell layout.
-- [ ] Components inject nothing beyond docs/17's list (runner, `NavigationManager`, `ILogger<T>`, and the
-      UI-only `IDialogService`, `INotificationService`, `IThemeService`); never a data or Azure service.
+- [ ] Each component's injections and base class are within docs/17 "UI component library" (no
+      `FluentComponentBase` subclass; `ComponentInjectionTests` passes).
 - [ ] One primary button per view or dialog; destructive or approving actions go through a confirmation
       dialog that names the object, with the footer labels set (not the default "OK").
 - [ ] Sign-out is still a form POST with antiforgery.
