@@ -11,6 +11,7 @@ internal sealed class ReadableText
 {
     private const char Escape = '\u001B';
     private const int LongestOperatingSystemCommand = 512;
+    private const int MostIntermediateBytes = 4;
 
     private static readonly Dictionary<int, char> Skeletons = BuildSkeletons();
 
@@ -131,8 +132,9 @@ internal sealed class ReadableText
         ends.Add(end);
     }
 
-    // A complete CSI (ESC [ parameters final) or a terminated OSC (ESC ] ... BEL or ESC \) is dropped whole; anything else
-    // drops only the ESC, so a broken sequence can never swallow the text after it.
+    // A complete CSI (ESC [ parameters final), a terminated OSC (ESC ] ... BEL or ESC \) and any other complete sequence
+    // (ESC, intermediates, final: "ESC 7", "ESC ( B") are dropped whole; otherwise only the ESC goes. A sequence that swallows
+    // a letter a terminal would show is still read in the control-stripped copy.
     private static int AfterEscapeSequence(string text, int index, int[] terminators)
     {
         var next = index + 1;
@@ -152,7 +154,13 @@ internal sealed class ReadableText
             return end;
         }
 
-        return next;
+        var final = next;
+        while (final < text.Length && final - next < MostIntermediateBytes && text[final] is >= '\u0020' and <= '\u002F')
+        {
+            final++;
+        }
+
+        return final < text.Length && text[final] is >= '\u0030' and <= '\u007E' ? final + 1 : next;
     }
 
     /// <summary>For each position, where the nearest OSC terminator at or after it ends, or 0: one pass, so many openings cost no more than one.</summary>
@@ -176,6 +184,7 @@ internal sealed class ReadableText
 
         return ends;
     }
+
     // UTS #39 maps a capital I look-alike to 'l', since the skeleton of "I" is "l"; the detectors read capitals as written.
     private static Dictionary<int, char> BuildSkeletons()
     {

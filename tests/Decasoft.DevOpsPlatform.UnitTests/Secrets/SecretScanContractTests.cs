@@ -74,6 +74,7 @@ public sealed class SecretScanContractTests
             [SecretKind.KeyField] = 20,
             [SecretKind.UrlCredential] = 21,
             [SecretKind.SqlPassword] = 22,
+            [SecretKind.VendorToken] = 23,
         };
 
         Assert.HasCount(pinned.Count, Enum.GetValues<SecretKind>());

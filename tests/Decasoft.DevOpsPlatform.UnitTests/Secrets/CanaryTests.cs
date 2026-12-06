@@ -207,6 +207,20 @@ public sealed class CanaryTests
         ["separators changed", (Func<string, string>)(canary => canary.Replace('-', '_') + "")],
         ["dotted", (Func<string, string>)(canary => string.Join('.', canary.Chunk(4).Select(chunk => new string(chunk))))],
         ["mixed case without separators", (Func<string, string>)(canary => canary.Replace("-", string.Empty, StringComparison.Ordinal).ToUpperInvariant())],
+        ["base32", (Func<string, string>)(canary => FakeSecrets.Base32Of(canary))],
+        ["lower-case base32", (Func<string, string>)(canary => FakeSecrets.Base32Of(canary).ToLowerInvariant())],
+        ["base32 after one byte", (Func<string, string>)(canary => FakeSecrets.Base32Of("x" + canary))],
+        ["base32 after two bytes", (Func<string, string>)(canary => FakeSecrets.Base32Of("xy" + canary))],
+        ["base32 after three bytes", (Func<string, string>)(canary => FakeSecrets.Base32Of("xyz" + canary))],
+        ["base32 after four bytes", (Func<string, string>)(canary => FakeSecrets.Base32Of("wxyz" + canary))],
+        ["utf-16 base64", (Func<string, string>)(canary => FakeSecrets.Utf16Base64Of(canary))],
+        ["utf-16 base64 after one character", (Func<string, string>)(canary => FakeSecrets.Utf16Base64Of("x" + canary))],
+        ["utf-16 base64 after two characters", (Func<string, string>)(canary => FakeSecrets.Utf16Base64Of("xy" + canary))],
+        ["decimal character codes", (Func<string, string>)(canary => "[" + string.Join(", ", canary.Select(character => ((int)character).ToString(System.Globalization.CultureInfo.InvariantCulture))) + "]")],
+        ["hexadecimal character codes", (Func<string, string>)(canary => string.Join(",", canary.Select(character => "0x" + ((int)character).ToString("x2", System.Globalization.CultureInfo.InvariantCulture))))],
+        ["esc 7 inside", (Func<string, string>)(canary => canary[..10] + "\u001B7" + canary[10..])],
+        ["esc ( B inside", (Func<string, string>)(canary => canary[..10] + "\u001B(B" + canary[10..])],
+        ["tput sgr0 inside", (Func<string, string>)(canary => canary[..10] + "\u001B(B\u001B[m" + canary[10..])],
     ];
 
     [TestMethod]

@@ -1,7 +1,10 @@
 # Writes src/Decasoft.DevOpsPlatform.Application/Secrets/Confusables.cs from Unicode's confusables.txt (UTS #39).
 # Usage: pwsh tools/unicode/Generate-Confusables.ps1 -Source <path to confusables.txt>
-# Keeps every non-ASCII code point whose skeleton is one ASCII letter, digit, '-' or '_'.
+# Keeps every non-ASCII code point whose skeleton is one ASCII letter, digit, '-' or '_'. The skeleton of the k look-alikes
+# (Cyrillic ka, Greek kappa) is the Latin kra, which no token is written with, so it and kra itself are kept as 'k'.
 param([Parameter(Mandatory)] [string] $Source)
+
+$postMap = @{ 0x0138 = 0x6B }
 
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $target = Join-Path $root 'src/Decasoft.DevOpsPlatform.Application/Secrets/Confusables.cs'
@@ -14,11 +17,13 @@ foreach ($line in $lines) {
     if ($line -notmatch '^([0-9A-F]+)\s*;\s*([0-9A-F]+)\s*;') { continue }
     $from = [Convert]::ToInt32($Matches[1], 16)
     $to = [Convert]::ToInt32($Matches[2], 16)
+    if ($postMap.ContainsKey($to)) { $to = $postMap[$to] }
     $isAsciiTarget = ($to -ge 0x30 -and $to -le 0x39) -or ($to -ge 0x41 -and $to -le 0x5A) -or ($to -ge 0x61 -and $to -le 0x7A) -or $to -eq 0x2D -or $to -eq 0x5F
     if ($from -lt 0x80 -or -not $isAsciiTarget) { continue }
     $pairs[$from] = $to
 }
 
+foreach ($kept in $postMap.GetEnumerator()) { $pairs[$kept.Key] = $kept.Value }
 $rows = foreach ($pair in $pairs.GetEnumerator()) { '        0x{0:X4}, 0x{1:X2},' -f $pair.Key, $pair.Value }
 $code = @"
 namespace Decasoft.DevOpsPlatform.Application.Secrets;

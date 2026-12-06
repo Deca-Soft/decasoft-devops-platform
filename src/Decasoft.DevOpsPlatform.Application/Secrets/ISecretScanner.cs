@@ -43,6 +43,7 @@ public enum SecretKind
     KeyField = 20,
     UrlCredential = 21,
     SqlPassword = 22,
+    VendorToken = 23,
 }
 
 /// <param name="Start">Offset in the scanned text, in UTF-16 code units, hidden characters included.</param>

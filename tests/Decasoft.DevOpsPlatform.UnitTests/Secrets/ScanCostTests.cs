@@ -22,7 +22,38 @@ public sealed class ScanCostTests
         ["html escapes", "&amp;", 125],
         ["base64 run", "QUJD", 125],
         ["begin private key", "-----BEGIN PRIVATE KEY-----", 125],
+        ["flag soup", " -password-token-secret-", 125],
+        ["blank runs before a name", new string(' ', 4096) + "name password\n", 125],
+        ["password labels", "Password:\n", 125],
+        ["objects", "{name: x, value: y} ", 125],
+        ["argument arrays", "[\"mysql\",\"-p\",", 125],
+        ["key vault ids", "\"id\": \"https://kv.vault.azure.net/secrets/a\", ", 125],
+        ["base64 fields", "auth: QUJDREVGR0hJSktMTU5PUA== ", 125],
+        ["table headers", "user\tpassword\n", 125],
     ];
+
+    // A quarter megabyte of an IIS log, read with a clock that runs twice as fast as the real one.
+    [TestMethod]
+    public void AQuarterMegabyteWebLogFinishesWithinTheBudgetOfAClockRunningTwiceAsFast()
+    {
+        var line = "2026-12-06 10:15:23 10.0.0.4 GET /search q=storage%20account&amp;page=2 443 - \"Mozilla/5.0\" C:\\inetpub\\logs\\LogFiles\\W3SVC1\\u_ex261206.log 200 0 0 182\n";
+        var log = string.Concat(Enumerable.Repeat(line, 250 * 1024 / line.Length));
+
+        var scan = new SecretScanner(CanarySet.FromValues([Canary("weblog")]), new ScaledTimeProvider(2)).Scan(log);
+
+        Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
+    }
+
+    [TestMethod]
+    public void AQuarterMegabyteOfFlagSoupFinishesWithinTheBudgetOfAClockRunningTwiceAsFast()
+    {
+        const string piece = " -password-token-secret-";
+        var soup = string.Concat(Enumerable.Repeat(piece, 250 * 1024 / piece.Length));
+
+        var scan = new SecretScanner(CanarySet.None, new ScaledTimeProvider(2)).Scan(soup);
+
+        Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
+    }
 
     [TestMethod]
     [DynamicData(nameof(Repetitions))]
@@ -34,7 +65,8 @@ public sealed class ScanCostTests
         var (scan, elapsed) = Fastest(() => scanner.Scan(text));
 
         Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList(), label);
-        Assert.IsLessThan(TimeSpan.FromMilliseconds(milliseconds), elapsed, $"{label} took {elapsed.TotalMilliseconds} ms");    }
+        Assert.IsLessThan(TimeSpan.FromMilliseconds(milliseconds), elapsed, $"{label} took {elapsed.TotalMilliseconds} ms");
+    }
 
     [TestMethod]
     public void SixteenCanaryLengthsOverSixtyFourKilobytesOfJsonFinishWellUnderTheBudget()
@@ -80,6 +112,13 @@ public sealed class ScanCostTests
         }
 
         return fastest;
+    }
+
+    private sealed class ScaledTimeProvider(long factor) : TimeProvider
+    {
+        public override long TimestampFrequency => System.TimestampFrequency;
+
+        public override long GetTimestamp() => System.GetTimestamp() * factor;
     }
 
     /// <summary>The first readings each jump the clock, as a pause would; after them the clock stands still.</summary>

@@ -20,6 +20,12 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
     public static readonly TimeSpan TimeBudget = TimeSpan.FromMilliseconds(250);
 
     private const int DecodingRounds = 2;
+    private const int UnpackDepth = 2;
+    private const int MinimumBase64RunLength = 40;
+    private const int MinimumBase64FieldLength = 16;
+    private const int LongestFieldName = 64;
+    private const int LongestDecodedRun = 400;
+    private const int MostBasicCredentials = 16;
 
     public SecretScan Scan(string text)
     {
@@ -99,17 +105,20 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
                     break;
                 case JsonValueKind.Array:
                     Keyword? flag = null;
+                    string? command = null;
                     foreach (var item in element.EnumerateArray())
                     {
                         if (item.ValueKind == JsonValueKind.String)
                         {
                             var value = item.GetString()!;
                             Add(value, inPropertyName: false, flag);
-                            flag = Keyword.OfFlag(value);
+                            flag = Keyword.OfFlag(value) ?? (command is null ? null : ArgumentFlag(command, value));
+                            command ??= CommandName(value);
                         }
                         else
                         {
                             flag = null;
+                            command ??= string.Empty;
                             Walk(item);
                         }
                     }
@@ -143,7 +152,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         void Add(string text, bool inPropertyName, Keyword? keyword)
         {
             hits.AddRange(Scan(text).Hits.Select(hit => new JsonSecretHit(index, inPropertyName, hit.Kind, hit.Start, hit.Length)));
-            if (keyword is not null && keyword.Accepts(text))
+            if (keyword is not null && (keyword.Accepts(text) || keyword.AcceptsWord(text)))
             {
                 hits.Add(new JsonSecretHit(index, inPropertyName, SecretKind.KeywordToken, 0, text.Length));
             }
@@ -152,9 +161,15 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         }
     }
 
-    // {"name": "DB_PASSWORD", "value": "\u2026"}: app settings and Kubernetes env entries name the secret in a sibling field.
+    // {"name": "DB_PASSWORD", "value": "\u2026"}: app settings and Kubernetes env entries name the secret in a sibling field;
+    // a secret read back from Key Vault carries its id.
     private static Keyword? SiblingName(JsonElement element)
     {
+        if (element.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String && KeyVaultSecretUrl().IsMatch(id.GetString()!))
+        {
+            return Keyword.AnyValue;
+        }
+
         foreach (var name in (string[])["name", "Name", "key", "Key"])
         {
             if (element.TryGetProperty(name, out var named) && named.ValueKind == JsonValueKind.String
@@ -208,9 +223,10 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             copies.Add(new Copy(stripped.Text, stripped.Original, DetectorSet.All));
         }
 
-        foreach (var decoded in Decodings(text))
+        var decoded = Decodings(text);
+        if (decoded.Count > 0)
         {
-            copies.Add(new Copy(ReadableText.From(decoded).Text, whole, DetectorSet.All));
+            copies.Add(new Copy(decoded.Text, decoded.ToOriginal, DetectorSet.All));
         }
 
         var joined = Joined().Replace(readable.Text, string.Empty);
@@ -219,65 +235,203 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             copies.Add(new Copy(joined, whole, DetectorSet.TokenShapes));
         }
 
-        foreach (Match run in Base64Run().Matches(readable.Text))
+        var unpacked = new Segments();
+        Unpack(readable.Text, readable.Original, unpacked, depth: 0);
+        if (unpacked.Count > 0)
         {
-            if (Base64Text(run.Value) is { } decoded)
-            {
-                copies.Add(new Copy(decoded, (_, _) => readable.Original(run.Index, run.Length), DetectorSet.TokenShapes));
-            }
+            copies.Add(new Copy(unpacked.Text, unpacked.ToOriginal, DetectorSet.All));
         }
 
-        foreach (Match basic in BasicCredential().Matches(readable.Text))
+        foreach (var basic in BasicCredential().Matches(readable.Text).Take(MostBasicCredentials))
         {
             var value = basic.Groups["value"];
-            if (Base64Text(value.Value) is { } decoded)
+            if (Base64Text(value.Value) is { } credential)
             {
-                copies.Add(new Copy(decoded, (_, _) => readable.Original(value.Index, value.Length), DetectorSet.All, BasicCredential: true));
+                copies.Add(new Copy(credential, (_, _) => readable.Original(value.Index, value.Length), DetectorSet.All, BasicCredential: true));
             }
         }
 
         return copies;
     }
 
-    /// <summary>URL and HTML decoding repeated until nothing changes, at most twice, and string escapes decoded.</summary>
-    private static HashSet<string> Decodings(string text)
+    /// <summary>
+    /// Each line holding an escape, URL- and HTML-decoded up to twice and string-unescaped, each reading placed on its own
+    /// line: a decoded copy costs about what its lines cost, not a whole copy of the text per way of decoding.
+    /// </summary>
+    private static Segments Decodings(string text)
     {
-        var decodings = new HashSet<string>(StringComparer.Ordinal);
-        if (text.Contains('%', StringComparison.Ordinal) || text.Contains('&', StringComparison.Ordinal))
+        var segments = new Segments();
+        for (var start = 0; start <= text.Length;)
         {
-            var current = new List<string> { text };
-            for (var round = 0; round < DecodingRounds && current.Count > 0; round++)
+            var end = text.IndexOf('\n', start);
+            end = end < 0 ? text.Length : end;
+            var line = text[start..end];
+            if (line.AsSpan().IndexOfAny('%', '&', '\\') >= 0)
             {
-                var next = new List<string>();
-                foreach (var source in current)
+                foreach (var reading in LineDecodings(line))
                 {
-                    foreach (var decoded in (string[])[UrlDecoded(source), WebUtility.HtmlDecode(source), WebUtility.HtmlDecode(UrlDecoded(source))])
-                    {
-                        if (!string.Equals(decoded, source, StringComparison.Ordinal) && decodings.Add(decoded))
-                        {
-                            next.Add(decoded);
-                        }
-                    }
+                    segments.Add(ReadableText.From(reading).Text, (start, end - start));
                 }
+            }
 
-                current = next;
+            start = end + 1;
+        }
+
+        return segments;
+    }
+
+    private static HashSet<string> LineDecodings(string line)
+    {
+        var html = line;
+        var full = line;
+        for (var round = 0; round < DecodingRounds; round++)
+        {
+            html = WebUtility.HtmlDecode(html);
+            full = WebUtility.HtmlDecode(UrlDecoded(full));
+        }
+
+        var readings = new HashSet<string>(StringComparer.Ordinal) { html };
+        if (line.Contains('%', StringComparison.Ordinal))
+        {
+            readings.Add(full);
+        }
+
+        if (line.Contains('\\', StringComparison.Ordinal))
+        {
+            foreach (var source in readings.Append(line).ToList())
+            {
+                readings.Add(StringEscape().Replace(source, Unescape));
             }
         }
 
-        if (text.Contains('\\', StringComparison.Ordinal))
+        readings.Remove(line);
+        return readings;
+    }
+
+    // Base64 runs (the first 400 characters of a longer one), short base64 values under a name, and lists of character codes,
+    // decoded; what they decode to is unpacked once more (.dockerconfigjson holds "auth" fields).
+    private static void Unpack(string text, Func<int, int, (int Start, int Length)> toOriginal, Segments into, int depth)
+    {
+        var found = new List<(string Text, (int Start, int Length) Original)>();
+        foreach (var (start, length) in Base64Runs(text))
         {
-            foreach (var source in decodings.Append(text).ToList())
+            var name = FieldNameBefore(text, start);
+            if ((length < MinimumBase64RunLength && name is null)
+                || Base64Text(text.Substring(start, Math.Min(length, LongestDecodedRun))) is not { } decoded)
             {
-                var unescaped = StringEscape().Replace(source, Unescape);
-                if (!string.Equals(unescaped, source, StringComparison.Ordinal))
-                {
-                    decodings.Add(unescaped);
-                }
+                continue;
+            }
+
+            var colon = decoded.IndexOf(':', StringComparison.Ordinal);
+            var reading = name is null ? decoded
+                : name.TrimStart('_').Equals("auth", StringComparison.OrdinalIgnoreCase) && colon > 0 ? "password: " + decoded[(colon + 1)..]
+                : name + ": " + decoded;
+            found.Add((reading, toOriginal(start, length)));
+        }
+
+        foreach (Match codes in CharacterCodes().Matches(text))
+        {
+            if (CharacterCodesText(codes.Value) is { } decoded)
+            {
+                found.Add((decoded, toOriginal(codes.Index, codes.Length)));
             }
         }
 
-        decodings.Remove(text);
-        return decodings;
+        foreach (var (decoded, original) in found)
+        {
+            into.Add(decoded, original);
+            if (depth + 1 < UnpackDepth)
+            {
+                Unpack(decoded, (_, _) => original, into, depth + 1);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Runs of base64 characters (either alphabet) long enough to decode, with their padding: one pass over the text, as a
+    /// pattern tried at every position costs more than the rest of the unpacking.
+    /// </summary>
+    private static IEnumerable<(int Start, int Length)> Base64Runs(string text)
+    {
+        for (var at = 0; at < text.Length;)
+        {
+            if (!IsBase64Character(text[at]))
+            {
+                at++;
+                continue;
+            }
+
+            var start = at;
+            while (at < text.Length && IsBase64Character(text[at]))
+            {
+                at++;
+            }
+
+            var end = at;
+            while (at < text.Length && at - end < 2 && text[at] == '=')
+            {
+                at++;
+            }
+
+            var bounded = at == text.Length || (!IsBase64Character(text[at]) && text[at] != '=');
+            if (bounded && end - start >= MinimumBase64FieldLength)
+            {
+                yield return (start, at - start);
+            }
+        }
+    }
+
+    /// <summary>The name a value sits under ("auth": "\u2026", data: password: \u2026, _auth=\u2026), or null.</summary>
+    private static string? FieldNameBefore(string text, int start)
+    {
+        var at = start - 1;
+        at -= at >= 0 && text[at] is '"' or '\'' ? 1 : 0;
+        while (at >= 0 && text[at] is ' ' or '\t')
+        {
+            at--;
+        }
+
+        if (at < 0 || text[at] is not (':' or '='))
+        {
+            return null;
+        }
+
+        at--;
+        while (at >= 0 && text[at] is ' ' or '\t')
+        {
+            at--;
+        }
+
+        at -= at >= 0 && text[at] is '"' or '\'' ? 1 : 0;
+        var end = at + 1;
+        while (at >= 0 && end - at <= LongestFieldName && (char.IsLetterOrDigit(text[at]) || text[at] is '_' or '.' or '-'))
+        {
+            at--;
+        }
+
+        return end - at > 1 ? text[(at + 1)..end] : null;
+    }
+
+    private static bool IsBase64Character(char character) => char.IsAsciiLetterOrDigit(character) || character is '+' or '/' or '_' or '-';
+
+    private static string? CharacterCodesText(string list)
+    {
+        var characters = new StringBuilder();
+        foreach (var code in list.Split(','))
+        {
+            var trimmed = code.Trim();
+            var value = trimmed.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                ? Convert.ToInt32(trimmed[2..], 16)
+                : int.Parse(trimmed, System.Globalization.CultureInfo.InvariantCulture);
+            if (value is < 0x20 or > 0x7E)
+            {
+                return null;
+            }
+
+            characters.Append((char)value);
+        }
+
+        return characters.ToString();
     }
 
     private static string Unescape(Match escape)
@@ -320,7 +474,11 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         string decoded;
         try
         {
-            decoded = new UTF8Encoding(false, true).GetString(bytes, 0, written);
+            // PowerShell's -EncodedCommand is UTF-16: every second byte of ASCII text is zero.
+            var oddZeros = Enumerable.Range(0, written / 2).Count(pair => bytes[(2 * pair) + 1] == 0);
+            decoded = written >= 4 && written % 2 == 0 && oddZeros >= written / 2 * 0.9
+                ? Encoding.Unicode.GetString(bytes, 0, written)
+                : new UTF8Encoding(false, true).GetString(bytes, 0, written);
         }
         catch (DecoderFallbackException)
         {
@@ -356,14 +514,14 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
                         return false;
                     }
 
-                    foreach (var match in detector.Matches(copy.Text))
+                    foreach (var found in detector.Find(copyText))
                     {
                         if (OutOfTime(started))
                         {
                             return false;
                         }
 
-                        if (detector.Judge(match, copyText) is var (start, length))
+                        if (found is var (start, length))
                         {
                             hits.Add(copy.Hit(detector.Kind, start, length));
                         }
@@ -394,6 +552,44 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         {
             var (originalStart, originalLength) = ToOriginal(start, length);
             return new SecretHit(kind, originalStart, originalLength);
+        }
+    }
+
+    /// <summary>Decoded pieces of the text in one copy, each knowing the stretch of the text it came from.</summary>
+    private sealed class Segments
+    {
+        private readonly StringBuilder _text = new();
+        private readonly List<int> _starts = [];
+        private readonly List<(int Start, int Length)> _originals = [];
+
+        public int Count => _starts.Count;
+
+        public string Text => _text.ToString();
+
+        public void Add(string text, (int Start, int Length) original)
+        {
+            if (_text.Length > 0)
+            {
+                _text.Append("\n\n");
+            }
+
+            _starts.Add(_text.Length);
+            _originals.Add(original);
+            _text.Append(text);
+        }
+
+        public (int Start, int Length) ToOriginal(int start, int length)
+        {
+            var first = _originals[Piece(start)];
+            var last = _originals[Piece(start + Math.Max(1, length) - 1)];
+            var from = Math.Min(first.Start, last.Start);
+            return (from, Math.Max(first.Start + first.Length, last.Start + last.Length) - from);
+        }
+
+        private int Piece(int at)
+        {
+            var piece = _starts.BinarySearch(at);
+            return piece >= 0 ? piece : Math.Max(0, ~piece - 1);
         }
     }
 

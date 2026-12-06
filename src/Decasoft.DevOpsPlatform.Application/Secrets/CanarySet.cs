@@ -20,6 +20,7 @@ public sealed class CanarySet
 
     private const int Gram = MinimumLength;
     private const int PrefilterBits = 16;
+    private const string Base32Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
     private readonly byte[] _key;
     private readonly ulong _base;
@@ -85,7 +86,11 @@ public sealed class CanarySet
         var hex = Convert.ToHexString(bytes);
         var skeleton = string.Concat(canary.Where(IsSkeletonCharacter)).ToLowerInvariant();
 
-        foreach (var form in new[] { canary, canary.ToLowerInvariant(), canary.ToUpperInvariant(), Reversed(canary), hex, hex.ToLowerInvariant() }.Concat(Base64Forms(bytes)))
+        var written = new[] { canary, canary.ToLowerInvariant(), canary.ToUpperInvariant(), Reversed(canary), hex, hex.ToLowerInvariant() }
+            .Concat(Base64Forms(bytes))
+            .Concat(Base64Forms(Encoding.Unicode.GetBytes(canary)))
+            .Concat(Base32Forms(bytes));
+        foreach (var form in written)
         {
             Add(_written, form);
         }
@@ -109,6 +114,30 @@ public sealed class CanarySet
             var stable = encoded[start..(4 * (padded.Length / 3))];
             yield return stable;
             yield return stable.Replace('+', '-').Replace('/', '_');
+        }
+    }
+
+    // Base32 reads five bytes at a time: five starting places, each in upper and lower case.
+    private static IEnumerable<string> Base32Forms(byte[] bytes)
+    {
+        for (var offset = 0; offset < 5; offset++)
+        {
+            var bits = (offset + bytes.Length) * 8;
+            var encoded = new StringBuilder(bits / 5);
+            for (var at = (offset * 8 + 4) / 5 * 5; at + 5 <= bits; at += 5)
+            {
+                var value = 0;
+                for (var bit = 0; bit < 5; bit++)
+                {
+                    var index = at + bit - (offset * 8);
+                    value = (value << 1) | ((bytes[index / 8] >> (7 - (index % 8))) & 1);
+                }
+
+                encoded.Append(Base32Alphabet[value]);
+            }
+
+            yield return encoded.ToString();
+            yield return encoded.ToString().ToLowerInvariant();
         }
     }
 

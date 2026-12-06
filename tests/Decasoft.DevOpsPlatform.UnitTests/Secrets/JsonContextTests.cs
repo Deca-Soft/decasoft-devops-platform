@@ -21,6 +21,12 @@ public sealed class JsonContextTests
         ["arm parameter wrapped in value", "{\"adminPassword\":{\"value\":\"" + Pw + "\"}}", 2],
         ["escaped characters in the value", "{\"password\":\"Xk9\\u0023" + Chars(Alphanumeric, 8, "json-escaped") + "\\u0021q\"}", 1],
         ["a password a person typed", "{\"settings\":{\"dbPassword\":\"hunter2x\"}}", 2],
+        ["key vault secret named by its id", "{\"id\":\"https://kv-fake.vault.azure.net/secrets/db/1\",\"value\":\"blue-ocean-7\"}", 3],
+        ["key vault value before its id", "{\"value\":\"blue-ocean-7\",\"id\":\"https://kv-fake.vault.azure.net/secrets/db\"}", 1],
+        ["argument array with mysql -p", "[\"mysql\",\"-u\",\"root\",\"-p\",\"" + Pw + "\"]", 4],
+        ["argument array with sqlcmd -P", "{\"command\":[\"sqlcmd\",\"-S\",\"db\",\"-U\",\"sa\",\"-P\",\"" + Pw + "\"]}", 7],
+        ["argument array with curl -u", "[\"curl\",\"-u\",\"admin:" + Pw + "\",\"https://fake.invalid\"]", 2],
+        ["a single word under a password name", "{\"password\":\"sunshine\"}", 1],
     ];
 
     [TestMethod]
