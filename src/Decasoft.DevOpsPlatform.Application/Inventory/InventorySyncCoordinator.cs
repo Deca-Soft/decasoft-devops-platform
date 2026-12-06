@@ -47,13 +47,22 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
         }
         catch (Exception error) when (!cancellationToken.IsCancellationRequested)
         {
-            LogScanNotStarted(logger, scope.ResourceGroupName, error.GetType().Name);
+            if (error is DomainException domainError)
+            {
+                LogScanNotStartedWithCode(logger, scope.ResourceGroupName, domainError.Code);
+            }
+            else
+            {
+                LogScanNotStarted(logger, scope.ResourceGroupName, error.GetType().Name);
+            }
+
             return new InventoryScanOutcome(scope, ScanId: null, Succeeded: false, 0, 0);
         }
 
         var seen = 0;
         try
         {
+            await runner.RunAsync<InventorySync>((sync, ct) => sync.EnsureNewestAsync(scanId, scope, ct), cancellationToken).ConfigureAwait(false);
             seen = await runner.RunAsync<InventoryScanner, int>((scanner, ct) => WriteBatchesAsync(scanner, scanId, scope, ct), cancellationToken).ConfigureAwait(false);
             var removed = await runner.RunAsync<InventorySync, int>((sync, ct) => sync.CompleteAsync(scanId, scope, seen, ct), cancellationToken).ConfigureAwait(false);
             return new InventoryScanOutcome(scope, scanId, Succeeded: true, seen, removed);
@@ -65,7 +74,11 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
             if (error is DomainException { Code.Length: <= InventoryScan.FailureCodeMaxLength } domainError)
             {
                 failureCode = domainError.Code;
-                if (domainError.Kind == DomainErrorKind.Rule)
+                if (failureCode == InventoryScan.ScanIdNotNewerCode)
+                {
+                    LogScanRefusedNeedsAdministrator(logger, scope.ResourceGroupName, scanId, failureCode);
+                }
+                else if (domainError.Kind == DomainErrorKind.Rule)
                 {
                     LogScanRefused(logger, scope.ResourceGroupName, scanId, failureCode);
                 }
@@ -161,11 +174,17 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Inventory scan {ScanId} of resource group {ResourceGroup} was refused with {ErrorCode}; nothing was deleted.")]
     private static partial void LogScanRefused(ILogger logger, string resourceGroup, int scanId, string errorCode);
 
+    [LoggerMessage(Level = LogLevel.Error, Message = "Inventory scan {ScanId} of resource group {ResourceGroup} was refused with {ErrorCode}; nothing was deleted, and scans stay refused until an administrator fixes the scan id counter (docs/17, \"Database\").")]
+    private static partial void LogScanRefusedNeedsAdministrator(ILogger logger, string resourceGroup, int scanId, string errorCode);
+
     [LoggerMessage(Level = LogLevel.Warning, Message = "Inventory scan {ScanId} of resource group {ResourceGroup} failed with {ErrorCode}; nothing was deleted.")]
     private static partial void LogScanFailedWithCode(ILogger logger, string resourceGroup, int scanId, string errorCode);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Inventory scan of resource group {ResourceGroup} could not be started: {ErrorType}; nothing was deleted.")]
     private static partial void LogScanNotStarted(ILogger logger, string resourceGroup, string errorType);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Inventory scan of resource group {ResourceGroup} could not be started: {ErrorCode}; nothing was deleted.")]
+    private static partial void LogScanNotStartedWithCode(ILogger logger, string resourceGroup, string errorCode);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Inventory scan {ScanId} of resource group {ResourceGroup} failed and could not be marked Failed: {ErrorType}.")]
     private static partial void LogScanNotMarkedFailed(ILogger logger, string resourceGroup, int scanId, string errorType);

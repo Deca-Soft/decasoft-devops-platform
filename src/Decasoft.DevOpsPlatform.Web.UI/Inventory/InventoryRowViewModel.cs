@@ -40,16 +40,21 @@ public static class InventoryViewModelMapper
             return "Not scanned yet. The first scan starts with the app.";
         }
 
-        return scan.Status switch
+        return Describe(scan, scan.ResourceGroup);
+    }
+
+    private static string Describe(InventoryScanDto scan, string group) =>
+        scan.Status switch
         {
-            InventoryScanStatus.Running => $"Scanning {scan.ResourceGroup} since {FormatUtc(scan.StartedAtUtc)}…",
+            InventoryScanStatus.Running => $"Scanning {group} since {FormatUtc(scan.StartedAtUtc)}…",
             // The latest scan covers one resource group only, so its counts would mislead next to the whole list.
             InventoryScanStatus.Completed => $"Read from Azure Resource Graph · last scan {FormatUtc(scan.FinishedAtUtc ?? scan.StartedAtUtc)}",
             InventoryScanStatus.Failed when scan.FailureCode == InventoryScan.RemovalImplausibleCode =>
-                $"The last scan of {scan.ResourceGroup} stopped at {FormatUtc(scan.FinishedAtUtc ?? scan.StartedAtUtc)}: it would have removed most or all of the group's resources, which usually means lost read access. Nothing was deleted.",
-            _ => $"The last scan of {scan.ResourceGroup} failed at {FormatUtc(scan.FinishedAtUtc ?? scan.StartedAtUtc)}; the list shows the previous data.",
+                $"The last scan of {group} stopped at {FormatUtc(scan.FinishedAtUtc ?? scan.StartedAtUtc)}: it would have removed most or all of the group's resources, which usually means lost read access. Nothing was deleted.",
+            InventoryScanStatus.Failed when scan.FailureCode == InventoryScan.ScanIdNotNewerCode =>
+                $"The last scan of {group} stopped at {FormatUtc(scan.FinishedAtUtc ?? scan.StartedAtUtc)}: the inventory's scan id counter went back, so a scan can't tell which resources are gone. Nothing was deleted; an administrator must fix the scan id counter (see docs/17, \"Database\").",
+            _ => $"The last scan of {group} failed at {FormatUtc(scan.FinishedAtUtc ?? scan.StartedAtUtc)}; the list shows the previous data.",
         };
-    }
 
     public static IReadOnlyList<string> DescribeOtherFailedGroups(InventoryScanDto? latest, IReadOnlyList<InventoryScanDto> failedPerGroup, bool isConfigured)
     {
@@ -59,10 +64,13 @@ public static class InventoryViewModelMapper
             return [];
         }
 
-        List<string> lines = [.. failedPerGroup
+        var shown = failedPerGroup
             .Take(InventoryScan.LatestPerGroupMaxCount)
             .Where(s => s.Status == InventoryScanStatus.Failed && s != latest)
-            .Select(s => DescribeScan(s, isConfigured))];
+            .ToList();
+        // The latest scan's line, shown on the same page, names its group too (unless it completed).
+        var repeated = RepeatedNames(latest is { Status: not InventoryScanStatus.Completed } ? [.. shown, latest] : shown);
+        List<string> lines = [.. shown.Select(s => Describe(s, Label(s, repeated)))];
         if (failedPerGroup.Count > InventoryScan.LatestPerGroupMaxCount)
         {
             lines.Add($"Only the first {InventoryScan.LatestPerGroupMaxCount} failed resource groups are listed; more have failed.");
@@ -88,9 +96,11 @@ public static class InventoryViewModelMapper
 
         // One run records every group it removes with the same time.
         var at = removals.Max(s => s.StartedAtUtc);
-        var run = removals.Where(s => s.StartedAtUtc == at).OrderBy(s => s.ResourceGroup, StringComparer.Ordinal).ToList();
+        var run = removals.Where(s => s.StartedAtUtc == at)
+            .OrderBy(s => s.ResourceGroup, StringComparer.OrdinalIgnoreCase).ThenBy(s => s.SubscriptionId).ToList();
+        var repeated = RepeatedNames(run);
         var atLeast = truncated ? "at least " : string.Empty;
-        var names = string.Join(", ", run.Take(RemovedGroupsNamedMax).Select(s => s.ResourceGroup));
+        var names = string.Join(", ", run.Take(RemovedGroupsNamedMax).Select(s => Label(s, repeated)));
         if (run.Count > RemovedGroupsNamedMax)
         {
             names += $" and {atLeast}{run.Count - RemovedGroupsNamedMax} more";
@@ -98,6 +108,14 @@ public static class InventoryViewModelMapper
 
         return $"Removed {atLeast}{run.Sum(s => s.ItemsRemoved)} resources of {names} at {FormatUtc(at)} (no longer configured in Inventory:ResourceGroups).";
     }
+
+    // Resource group names ignore case in Azure, so "rg-a" and "RG-A" in two subscriptions are the same name twice.
+    private static HashSet<string> RepeatedNames(IEnumerable<InventoryScanDto> scans) =>
+        scans.GroupBy(s => s.ResourceGroup, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1)
+            .Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    private static string Label(InventoryScanDto scan, HashSet<string> repeated) =>
+        repeated.Contains(scan.ResourceGroup) ? $"{scan.ResourceGroup} (subscription {scan.SubscriptionId})" : scan.ResourceGroup;
 
     // The server doesn't know the viewer's time zone yet, so times are shown in UTC and say so.
     private static string FormatUtc(DateTimeOffset value) =>

@@ -47,6 +47,27 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
         return Task.FromResult((group.Count, group.Count(i => i.LastScanId < scanId)));
     }
 
+    public Exception? NewestCheckFailure { get; init; }
+
+    public Task<bool> AnySeenByScanOrLaterAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken) =>
+        NewestCheckFailure is { } failure
+            ? Task.FromException<bool>(failure)
+            : Task.FromResult(Items.Any(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup && i.LastScanId >= scanId));
+
+    // Case-insensitive, like the database collation.
+    public Task<bool> AnyNewerInGroupAsync(Guid subscriptionId, string resourceGroup, int inventoryScanId, CancellationToken cancellationToken) =>
+        Task.FromResult(Scans.Any(s => s.SubscriptionId == subscriptionId && string.Equals(s.ResourceGroup, resourceGroup, StringComparison.OrdinalIgnoreCase) && s.Id > inventoryScanId));
+
+    /// <summary>Plays TRUNCATE TABLE: the scans go and the IDENTITY counter starts again at its seed.</summary>
+    public void TruncateScans()
+    {
+        Scans.Clear();
+        _nextScanId = 1;
+    }
+
+    /// <summary>Plays DBCC CHECKIDENT RESEED on a table that keeps its rows: the next scan gets <paramref name="nextScanId"/>.</summary>
+    public void ReseedScans(int nextScanId) => _nextScanId = nextScanId;
+
     /// <summary>Plays the transaction: if the operation or the save throws, the rows deleted inside it come back.</summary>
     public async Task ExecuteInTransactionAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken)
     {
@@ -114,13 +135,15 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
 
     public Task<IReadOnlyList<TResult>> ListLatestRemovalRunAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
     {
-        var removals = Latest().Where(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0).ToList();
-        return LatestPerGroup(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0 && s.StartedAtUtc == removals.Max(r => r.StartedAtUtc), selector);
+        var runAt = Scans.Where(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0).MaxBy(s => s.Id)?.StartedAtUtc;
+        return LatestPerGroup(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0 && s.StartedAtUtc == runAt, selector);
     }
 
     // Grouped case-insensitively, like the database collation.
     private IEnumerable<InventoryScan> Latest() => Scans.GroupBy(s => (s.SubscriptionId, ResourceGroup: s.ResourceGroup.ToUpperInvariant())).Select(g => g.MaxBy(s => s.Id)!);
 
+    // OrdinalIgnoreCase differs from the SQL collation around punctuation (SQL puts "rg-b" after "rga", this puts it
+    // before), so no test may rely on the order of names that differ there.
     private Task<IReadOnlyList<TResult>> LatestPerGroup<TResult>(Func<InventoryScan, bool> filter, Expression<Func<InventoryScan, TResult>> selector) =>
         Task.FromResult<IReadOnlyList<TResult>>([.. Latest().Where(filter)
             .OrderBy(s => s.ResourceGroup, StringComparer.OrdinalIgnoreCase).ThenBy(s => s.SubscriptionId).ThenBy(s => s.Id)

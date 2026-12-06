@@ -28,6 +28,21 @@ public sealed class InventorySync(
         return scan.Id;
     }
 
+    /// <summary>
+    /// Refuses a scan whose id doesn't come after everything of its group: deletions and the group's newest record are
+    /// decided by id order (docs/17 "Database"). Changes nothing; the caller marks the scan failed.
+    /// </summary>
+    public async Task EnsureNewestAsync(int inventoryScanId, ResourceGroupScope scope, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+
+        if (await items.AnySeenByScanOrLaterAsync(scope.SubscriptionId, scope.ResourceGroupName, inventoryScanId, cancellationToken).ConfigureAwait(false)
+            || await scans.AnyNewerInGroupAsync(scope.SubscriptionId, scope.ResourceGroupName, inventoryScanId, cancellationToken).ConfigureAwait(false))
+        {
+            throw new DomainException(InventoryScan.ScanIdNotNewerCode, DomainErrorKind.Rule, "The scan's id is not newer than its group's rows and records, so it did not run and nothing was deleted.");
+        }
+    }
+
     public async Task<InventoryBatchResult> ApplyBatchAsync(
         int inventoryScanId,
         ResourceGroupScope scope,

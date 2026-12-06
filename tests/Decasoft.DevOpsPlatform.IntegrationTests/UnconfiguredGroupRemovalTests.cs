@@ -162,7 +162,7 @@ public sealed class UnconfiguredGroupRemovalTests
         return await scope.ServiceProvider.GetRequiredService<PlatformDbContext>().Set<InventoryScan>()
             .Where(s => s.ResourceGroup == group)
             .OrderByDescending(s => s.Id)
-            .Select(s => new InventoryScanDto(s.ResourceGroup, s.Status, s.StartedAtUtc, s.FinishedAtUtc, s.ItemsSeen, s.ItemsRemoved, s.FailureCode, s.Kind))
+            .Select(s => new InventoryScanDto(s.SubscriptionId, s.ResourceGroup, s.Status, s.StartedAtUtc, s.FinishedAtUtc, s.ItemsSeen, s.ItemsRemoved, s.FailureCode, s.Kind))
             .FirstAsync(TestContext.CancellationToken);
     }
 

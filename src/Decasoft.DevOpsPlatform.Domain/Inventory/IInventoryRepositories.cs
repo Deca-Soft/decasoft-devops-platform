@@ -34,6 +34,8 @@ public interface IInventoryItemRepository
 
     Task<(int Total, int NotSeen)> CountForScanAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken);
 
+    Task<bool> AnySeenByScanOrLaterAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken);
+
     /// <summary>Deletes at once, not on save: call it inside <c>IUnitOfWork.ExecuteInTransactionAsync</c>.</summary>
     Task<int> DeleteNotSeenAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken);
 
@@ -49,6 +51,9 @@ public interface IInventoryScanRepository
     void Add(InventoryScan scan);
 
     Task<InventoryScan?> GetForUpdateAsync(int inventoryScanId, CancellationToken cancellationToken);
+
+    /// <summary>Removal records count: they also take part in which record is the group's newest.</summary>
+    Task<bool> AnyNewerInGroupAsync(Guid subscriptionId, string resourceGroup, int inventoryScanId, CancellationToken cancellationToken);
 
     /// <summary>The newest read of Azure: removal records are skipped.</summary>
     Task<TResult?> GetLatestAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken);
@@ -66,8 +71,9 @@ public interface IInventoryScanRepository
     Task<IReadOnlyList<TResult>> ListLatestNotCompletedPerGroupAsync<TResult>(int afterInventoryScanId, Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken);
 
     /// <summary>
-    /// The removal records, still the newest of their group, that deleted rows at the latest time any such record was
-    /// written, in group order; at most one more than <see cref="InventoryScan.LatestPerGroupMaxCount"/>.
+    /// The records of the latest removal run that are still the newest of their group, in group order. The run is the
+    /// time of the removal record with the highest id that deleted rows, newest of its group or not; the result is empty
+    /// once every group of that run was scanned again. At most one more than <see cref="InventoryScan.LatestPerGroupMaxCount"/>.
     /// </summary>
     Task<IReadOnlyList<TResult>> ListLatestRemovalRunAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken);
 }

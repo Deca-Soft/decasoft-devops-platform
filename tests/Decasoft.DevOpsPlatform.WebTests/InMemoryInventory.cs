@@ -88,13 +88,15 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
 
     public Task<IReadOnlyList<TResult>> ListLatestRemovalRunAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
     {
-        var removals = Latest().Where(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0).ToList();
-        return LatestPerGroup(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0 && s.StartedAtUtc == removals.Max(r => r.StartedAtUtc), selector);
+        var runAt = _scans.LastOrDefault(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0)?.StartedAtUtc;
+        return LatestPerGroup(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0 && s.StartedAtUtc == runAt, selector);
     }
 
     // Grouped case-insensitively, like the database collation.
     private IEnumerable<InventoryScan> Latest() => _scans.GroupBy(s => (s.SubscriptionId, s.ResourceGroup.ToUpperInvariant())).Select(g => g.Last());
 
+    // OrdinalIgnoreCase differs from the SQL collation around punctuation (SQL puts "rg-b" after "rga", this puts it
+    // before), so no test may rely on the order of names that differ there.
     private Task<IReadOnlyList<TResult>> LatestPerGroup<TResult>(Func<InventoryScan, bool> filter, Expression<Func<InventoryScan, TResult>> selector)
     {
         Reads++;
@@ -111,6 +113,9 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
     public Task<(int Total, int NotSeen)> CountForScanAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
+    public Task<bool> AnySeenByScanOrLaterAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
     public Task<int> DeleteNotSeenAsync(Guid subscriptionId, string resourceGroup, int scanId, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
@@ -123,5 +128,8 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
     public void Add(InventoryScan scan) => throw new NotSupportedException();
 
     public Task<InventoryScan?> GetForUpdateAsync(int inventoryScanId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<bool> AnyNewerInGroupAsync(Guid subscriptionId, string resourceGroup, int inventoryScanId, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 }
