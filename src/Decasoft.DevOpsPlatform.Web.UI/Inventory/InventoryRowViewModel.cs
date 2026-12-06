@@ -68,7 +68,7 @@ public static class InventoryViewModelMapper
             .Take(InventoryScan.LatestPerGroupMaxCount)
             .Where(s => s.Status == InventoryScanStatus.Failed && s != latest)
             .ToList();
-        // The latest scan's line, shown above these, names its group too (unless it completed).
+        // The latest scan's line, shown on the same page, names its group too (unless it completed).
         var repeated = RepeatedNames(latest is { Status: not InventoryScanStatus.Completed } ? [.. shown, latest] : shown);
         List<string> lines = [.. shown.Select(s => Describe(s, Label(s, repeated)))];
         if (failedPerGroup.Count > InventoryScan.LatestPerGroupMaxCount)

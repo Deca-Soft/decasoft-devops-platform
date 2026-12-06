@@ -174,7 +174,7 @@ public sealed class InventoryScanDescriptionTests
         Assert.AreEqual(
             "The last scan of rg-dup (subscription 22222222-2222-2222-2222-222222222222) failed at Dec 5, 08:01 UTC; the list shows the previous data.",
             Assert.ContainsSingle(lines),
-            "Only the latest scan's own record is left out; its line above names the same group, so this one names its subscription.");
+            "Only the latest scan's own record is left out; its own line names the same group, so this one names its subscription.");
     }
 
     [TestMethod]
