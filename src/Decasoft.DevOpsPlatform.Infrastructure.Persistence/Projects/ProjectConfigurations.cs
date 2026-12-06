@@ -14,10 +14,12 @@ internal sealed class ProjectConfiguration : IEntityTypeConfiguration<Project>
 
         builder.Property(p => p.Key).HasMaxLength(Project.KeyMaxLength).IsRequired();
         builder.Property(p => p.Name).HasMaxLength(Project.NameMaxLength).IsRequired();
+        builder.Property(p => p.NameKey).HasMaxLength(Project.NameMaxLength).UseCollation(Collations.Binary).IsRequired();
         builder.Property(p => p.Version).IsConcurrencyToken();
 
         builder.HasIndex(p => p.CreationKey).IsUnique().HasDatabaseName("UX_Projects_CreationKey");
         builder.HasIndex(p => p.Key).IsUnique().HasDatabaseName("UX_Projects_Key");
+        builder.HasIndex(p => p.NameKey).IsUnique().HasDatabaseName("UX_Projects_NameKey");
 
         builder.HasOne<User>().WithMany().HasForeignKey(p => p.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<User>().WithMany().HasForeignKey(p => p.ModifiedByUserId).OnDelete(DeleteBehavior.Restrict);
@@ -33,13 +35,13 @@ internal sealed class ProjectEnvironmentConfiguration : IEntityTypeConfiguration
 
         builder.Property(e => e.Name).HasMaxLength(ProjectEnvironment.NameMaxLength).IsRequired();
         builder.Property(e => e.ResourceGroup).HasMaxLength(ProjectEnvironment.ResourceGroupMaxLength).IsRequired();
+        builder.Property(e => e.ResourceGroupKey).HasMaxLength(ProjectEnvironment.ResourceGroupMaxLength).UseCollation(Collations.Binary).IsRequired();
         builder.Property(e => e.Version).IsConcurrencyToken();
 
         builder.HasIndex(e => e.CreationKey).IsUnique().HasDatabaseName("UX_Environments_CreationKey");
 
-        // One environment per group, ignoring case through the database's case-insensitive collation; also the seek of every
-        // inventory visibility check.
-        builder.HasIndex(e => new { e.SubscriptionId, e.ResourceGroup }).IsUnique().HasDatabaseName("UX_Environments_SubscriptionId_ResourceGroup");
+        // One environment per group by the normalized key; also the seek of every inventory visibility check.
+        builder.HasIndex(e => new { e.SubscriptionId, e.ResourceGroupKey }).IsUnique().HasDatabaseName("UX_Environments_SubscriptionId_ResourceGroupKey");
 
         builder.HasOne<Project>().WithMany().HasForeignKey(e => e.ProjectId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<User>().WithMany().HasForeignKey(e => e.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);

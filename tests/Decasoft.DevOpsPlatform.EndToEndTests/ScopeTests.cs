@@ -104,7 +104,7 @@ public sealed class ScopeTests : BrowserTest
         await FillAsync(dialog, 1, "not-a-guid");
         await FooterButton(dialog, "Add environment").ClickAsync();
 
-        await Expect(dialog).ToContainTextAsync("Enter an environment name of 1 to 64 characters.");
+        await Expect(dialog).ToContainTextAsync("Enter an environment name of 1 to 64 characters, with no control or formatting characters.");
         await Expect(dialog).ToContainTextAsync("Enter the subscription ID, a GUID");
         await Expect(dialog).ToContainTextAsync("Enter a resource group name of 1 to 90");
         Assert.HasCount(environments, Inventory.Projects.Environments);
@@ -146,7 +146,7 @@ public sealed class ScopeTests : BrowserTest
         }
 
         var dialog = ProjectsDialog(page);
-        await Expect(dialog).ToContainTextAsync($"{ViewerObjectId:D} stops being a member of platform");
+        await Expect(dialog).ToContainTextAsync($"{ViewerObjectId:D} stops being a member of platform (key platform)");
         await FooterButton(dialog, "Remove member").ClickAsync();
 
         await Expect(member).ToHaveCountAsync(0);
@@ -161,7 +161,7 @@ public sealed class ScopeTests : BrowserTest
         await ChooseProjectActionAsync(page, ProjectCard(page, "billing"), "Delete project");
 
         var dialog = ProjectsDialog(page);
-        await Expect(dialog).ToContainTextAsync("billing still has 1 environment and 0 members. Remove them before you delete the project.");
+        await Expect(dialog).ToContainTextAsync("billing (key billing) still has 1 environment and 0 members. Remove them before you delete the project.");
         await AssertStaysAbsentAsync(FooterButton(dialog, "Delete project"), TimeSpan.FromSeconds(1));
         await FooterButton(dialog, "Close").ClickAsync();
         await Expect(page.GetByTestId(TestIds.ProjectCard)).ToHaveCountAsync(2);

@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
@@ -18,6 +20,7 @@ public static class ProjectErrorCodes
     public const string ProjectNotFound = "projects.project_not_found";
     public const string EnvironmentNotFound = "projects.environment_not_found";
     public const string MemberNotFound = "projects.member_not_found";
+    public const string NameTaken = "projects.name_taken";
 
     internal static DomainException Conflict() =>
         new(VersionConflict, DomainErrorKind.Conflict, "The project changed after it was read.");
@@ -30,10 +33,15 @@ public static class ProjectErrorCodes
         }
     }
 
+    // Control and format characters (Cc, Cf: zero-width and bidi overrides among them) could make two names look alike or
+    // reorder what is shown around them.
     internal static string RequireText(string? value, int maxLength, string code, string message) =>
-        string.IsNullOrWhiteSpace(value) || value.Trim().Length > maxLength
+        string.IsNullOrWhiteSpace(value) || value.Trim().Length > maxLength || value.EnumerateRunes().Any(IsControlOrFormat)
             ? throw new DomainException(code, DomainErrorKind.Validation, message)
             : value.Trim();
+
+    private static bool IsControlOrFormat(Rune rune) =>
+        Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format;
 }
 
 /// <summary>
@@ -58,6 +66,15 @@ public sealed partial class Project : AuditableEntity
 
     public string Name { get; private set; } = string.Empty;
 
+    /// <summary>The name upper-cased invariantly: unique, compared with a binary collation, so names differ by more than case.</summary>
+    public string NameKey { get; private set; } = string.Empty;
+
+    public static string NameKeyOf(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        return name.Trim().ToUpperInvariant();
+    }
+
     public static Project Create(Guid creationKey, string key, string name)
     {
         ProjectErrorCodes.RequireKey(creationKey);
@@ -66,11 +83,13 @@ public sealed partial class Project : AuditableEntity
             throw new DomainException(ProjectErrorCodes.KeyInvalid, DomainErrorKind.Validation, "A project key is 2 to 32 lower-case letters, digits or hyphens, starting and ending with a letter or digit.");
         }
 
+        var validName = ValidName(name);
         return new Project
         {
             CreationKey = creationKey,
             Key = key,
-            Name = ValidName(name),
+            Name = validName,
+            NameKey = NameKeyOf(validName),
         };
     }
 
@@ -78,6 +97,7 @@ public sealed partial class Project : AuditableEntity
     {
         RequireVersion(expectedVersion);
         Name = ValidName(name);
+        NameKey = NameKeyOf(Name);
         Touch();
     }
 
@@ -123,8 +143,8 @@ public sealed partial class Project : AuditableEntity
 }
 
 /// <summary>
-/// One Azure resource group of a project. The (subscription, group) pair belongs to one environment at most, compared
-/// ignoring case as Azure does. An environment never changes what the sync scans: that stays Inventory:ResourceGroups.
+/// One Azure resource group of a project. The (subscription, group) pair belongs to one environment at most, compared by
+/// <see cref="ResourceGroupNames"/>. An environment never changes what the sync scans: that stays Inventory:ResourceGroups.
 /// </summary>
 public sealed class ProjectEnvironment : AuditableEntity
 {
@@ -146,6 +166,9 @@ public sealed class ProjectEnvironment : AuditableEntity
     public Guid SubscriptionId { get; private set; }
 
     public string ResourceGroup { get; private set; } = string.Empty;
+
+    /// <summary><see cref="ResourceGroupNames.KeyOf"/> of <see cref="ResourceGroup"/>: unique per subscription, and what visibility matches.</summary>
+    public string ResourceGroupKey { get; private set; } = string.Empty;
 
     internal static ProjectEnvironment Create(int projectId, Guid creationKey, string name, Guid subscriptionId, string resourceGroup)
     {
@@ -186,6 +209,7 @@ public sealed class ProjectEnvironment : AuditableEntity
         Name = validName;
         SubscriptionId = subscriptionId;
         ResourceGroup = resourceGroup;
+        ResourceGroupKey = ResourceGroupNames.KeyOf(resourceGroup);
     }
 }
 

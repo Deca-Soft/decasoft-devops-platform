@@ -9,7 +9,7 @@ namespace Decasoft.DevOpsPlatform.WebTests;
 
 /// <summary>
 /// Projects, environments and members as the SQL repositories keep them: ids as IDENTITY gives them, the unique indexes
-/// refused as a duplicate key, group names compared ignoring case like the database collation.
+/// refused as a duplicate key, group names compared by <see cref="ResourceGroupNames"/> like the database's key columns.
 /// </summary>
 internal sealed class InMemoryProjects : IProjectRepository, IProjectEnvironmentRepository, IProjectMemberRepository
 {
@@ -92,7 +92,7 @@ internal sealed class InMemoryProjects : IProjectRepository, IProjectEnvironment
     {
         lock (_lock)
         {
-            if (_projects.Any(p => p.CreationKey == project.CreationKey || p.Key == project.Key))
+            if (_projects.Any(p => p.CreationKey == project.CreationKey || p.Key == project.Key || p.NameKey == project.NameKey))
             {
                 throw Duplicate();
             }
@@ -175,6 +175,9 @@ internal sealed class InMemoryProjects : IProjectRepository, IProjectEnvironment
     Task<Project?> IProjectRepository.GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) =>
         Task.FromResult(Locked(() => _projects.FirstOrDefault(p => p.CreationKey == creationKey)));
 
+    public Task<bool> AnyNamedAsync(string name, int exceptProjectId, CancellationToken cancellationToken) =>
+        Task.FromResult(Locked(() => _projects.Any(p => p.NameKey == Project.NameKeyOf(name) && p.Id != exceptProjectId)));
+
     public Task<IReadOnlyList<TResult>> ListAsync<TResult>(Expression<Func<Project, TResult>> selector, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<TResult>>(Locked(() => _projects.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.Id)
             .Take(Project.ListMaxCount + 1).AsQueryable().Select(selector).ToList()));
@@ -224,7 +227,7 @@ internal sealed class InMemoryProjects : IProjectRepository, IProjectEnvironment
         _members.Any(m => m.ProjectId == projectId && m.MemberObjectId == scope.MemberObjectId);
 
     private static bool SameGroup(ProjectEnvironment environment, Guid subscriptionId, string resourceGroup) =>
-        environment.SubscriptionId == subscriptionId && string.Equals(environment.ResourceGroup, resourceGroup, StringComparison.OrdinalIgnoreCase);
+        environment.SubscriptionId == subscriptionId && ResourceGroupNames.Same(environment.ResourceGroup, resourceGroup);
 
     private T Locked<T>(Func<T> read)
     {

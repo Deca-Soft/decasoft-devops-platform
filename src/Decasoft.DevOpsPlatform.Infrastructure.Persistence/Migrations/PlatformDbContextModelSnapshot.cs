@@ -191,6 +191,12 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .HasMaxLength(90)
                         .HasColumnType("nvarchar(90)");
 
+                    b.Property<string>("ResourceGroupKey")
+                        .IsRequired()
+                        .HasMaxLength(90)
+                        .HasColumnType("nvarchar(90)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
                     b.Property<string>("ResourceId")
                         .IsRequired()
                         .HasMaxLength(2048)
@@ -232,11 +238,11 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.HasIndex("Type", "Id")
                         .HasDatabaseName("IX_InventoryItems_Type_Id");
 
-                    b.HasIndex("ResourceGroup", "Name", "Id")
-                        .HasDatabaseName("IX_InventoryItems_ResourceGroup_Name_Id");
+                    b.HasIndex("ResourceGroupKey", "Name", "Id")
+                        .HasDatabaseName("IX_InventoryItems_ResourceGroupKey_Name_Id");
 
-                    b.HasIndex("SubscriptionId", "ResourceGroup", "LastScanId")
-                        .HasDatabaseName("IX_InventoryItems_SubscriptionId_ResourceGroup_LastScanId");
+                    b.HasIndex("SubscriptionId", "ResourceGroupKey", "LastScanId")
+                        .HasDatabaseName("IX_InventoryItems_SubscriptionId_ResourceGroupKey_LastScanId");
 
                     b.HasIndex("Type", "Name", "Id")
                         .HasDatabaseName("IX_InventoryItems_Type_Name_Id");
@@ -304,6 +310,11 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .HasMaxLength(90)
                         .HasColumnType("nvarchar(90)");
 
+                    b.Property<string>("ResourceGroupKey")
+                        .HasMaxLength(90)
+                        .HasColumnType("nvarchar(90)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(16)
@@ -330,7 +341,7 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("UX_InventoryRemovalRefusals_CreationKey");
 
-                    b.HasIndex("Guard", "SubscriptionId", "ResourceGroup")
+                    b.HasIndex("Guard", "SubscriptionId", "ResourceGroupKey")
                         .IsUnique()
                         .HasDatabaseName("UX_InventoryRemovalRefusals_Target");
 
@@ -401,6 +412,12 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .HasMaxLength(90)
                         .HasColumnType("nvarchar(90)");
 
+                    b.Property<string>("ResourceGroupKey")
+                        .IsRequired()
+                        .HasMaxLength(90)
+                        .HasColumnType("nvarchar(90)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
                     b.Property<DateTimeOffset>("StartedAtUtc")
                         .HasColumnType("datetimeoffset");
 
@@ -419,18 +436,18 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.HasIndex("StartedAtUtc", "Id")
                         .HasDatabaseName("IX_InventoryScans_StartedAtUtc_Id");
 
-                    b.HasIndex("SubscriptionId", "ResourceGroup", "Id")
-                        .HasDatabaseName("IX_InventoryScans_SubscriptionId_ResourceGroup_Id");
+                    b.HasIndex("SubscriptionId", "ResourceGroupKey", "Id")
+                        .HasDatabaseName("IX_InventoryScans_SubscriptionId_ResourceGroupKey_Id");
 
-                    b.HasIndex(new[] { "SubscriptionId", "ResourceGroup", "Id" }, "IX_InventoryScans_NotCompleted")
+                    b.HasIndex(new[] { "SubscriptionId", "ResourceGroupKey", "Id" }, "IX_InventoryScans_NotCompleted")
                         .HasFilter("[Status] <> N'Completed'");
 
-                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "SubscriptionId", "ResourceGroup", "Id" }, "IX_InventoryScans_NotCompleted"), new[] { "Status", "Kind", "StartedAtUtc", "FinishedAtUtc", "ItemsSeen", "ItemsRemoved", "FailureCode" });
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "SubscriptionId", "ResourceGroupKey", "Id" }, "IX_InventoryScans_NotCompleted"), new[] { "ResourceGroup", "Status", "Kind", "StartedAtUtc", "FinishedAtUtc", "ItemsSeen", "ItemsRemoved", "FailureCode" });
 
                     b.HasIndex(new[] { "Id" }, "IX_InventoryScans_RemovalsWithRows")
                         .HasFilter("[Kind] = N'Removal' AND [ItemsRemoved] > 0");
 
-                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "Id" }, "IX_InventoryScans_RemovalsWithRows"), new[] { "StartedAtUtc", "SubscriptionId", "ResourceGroup" });
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "Id" }, "IX_InventoryScans_RemovalsWithRows"), new[] { "StartedAtUtc", "SubscriptionId", "ResourceGroup", "ResourceGroupKey" });
 
                     b.ToTable("InventoryScans", (string)null);
                 });
@@ -500,6 +517,12 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
 
+                    b.Property<string>("NameKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
                     b.Property<DateTime>("PeriodEnd")
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("datetime2")
@@ -527,6 +550,10 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("UX_Projects_Key");
 
                     b.HasIndex("ModifiedByUserId");
+
+                    b.HasIndex("NameKey")
+                        .IsUnique()
+                        .HasDatabaseName("UX_Projects_NameKey");
 
                     b.ToTable("Projects", (string)null);
 
@@ -588,6 +615,12 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .HasMaxLength(90)
                         .HasColumnType("nvarchar(90)");
 
+                    b.Property<string>("ResourceGroupKey")
+                        .IsRequired()
+                        .HasMaxLength(90)
+                        .HasColumnType("nvarchar(90)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
                     b.Property<Guid>("SubscriptionId")
                         .HasColumnType("uniqueidentifier");
 
@@ -607,9 +640,9 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("ProjectId");
 
-                    b.HasIndex("SubscriptionId", "ResourceGroup")
+                    b.HasIndex("SubscriptionId", "ResourceGroupKey")
                         .IsUnique()
-                        .HasDatabaseName("UX_Environments_SubscriptionId_ResourceGroup");
+                        .HasDatabaseName("UX_Environments_SubscriptionId_ResourceGroupKey");
 
                     b.ToTable("Environments", (string)null);
 

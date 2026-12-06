@@ -16,12 +16,38 @@ public sealed class ProjectDomainTests
     [DataRow("payments-")]
     [DataRow("pay ments")]
     [DataRow("payments-and-billing-for-europe-1")]
+    [DataRow("pay‮ments")]
+    [DataRow("pay​ments")]
+    [DataRow("pay\u0007ments")]
     public void AKeyThatIsNotAShortLowerCaseSlugIsRefused(string key)
     {
         var error = Assert.ThrowsExactly<DomainException>(() => Project.Create(Guid.NewGuid(), key, "Payments"));
 
         Assert.AreEqual(ProjectErrorCodes.KeyInvalid, error.Code);
     }
+
+    [TestMethod]
+    [DataRow("Pay‮ments", DisplayName = "Right-to-left override (Cf)")]
+    [DataRow("Pay⁦ments⁩", DisplayName = "Left-to-right isolate (Cf)")]
+    [DataRow("Pay​ments", DisplayName = "Zero-width space (Cf)")]
+    [DataRow("Pay­ments", DisplayName = "Soft hyphen (Cf)")]
+    [DataRow("Pay\u0007ments", DisplayName = "Bell (Cc)")]
+    [DataRow("Pay\u0085ments", DisplayName = "Next line (Cc)")]
+    [DataRow("Pay\U000E0041ments", DisplayName = "Tag letter, outside the BMP (Cf)")]
+    public void ANameWithAControlOrFormatCharacterIsRefused(string name)
+    {
+        var project = Project.Create(Guid.NewGuid(), "payments", "Payments");
+
+        Assert.AreEqual(ProjectErrorCodes.NameInvalid, Assert.ThrowsExactly<DomainException>(() => Project.Create(Guid.NewGuid(), "billing", name)).Code);
+        Assert.AreEqual(ProjectErrorCodes.NameInvalid, Assert.ThrowsExactly<DomainException>(() => project.Rename(0, name)).Code);
+        Assert.AreEqual(ProjectErrorCodes.EnvironmentNameInvalid,
+            Assert.ThrowsExactly<DomainException>(() => project.AddEnvironment(0, Guid.NewGuid(), name, Subscription, "rg-payments")).Code);
+        Assert.AreEqual("Payments|0", $"{project.Name}|{project.Version}");
+    }
+
+    [TestMethod]
+    public void TwoNamesThatDifferOnlyInCaseShareANameKey() =>
+        Assert.AreEqual(Project.Create(Guid.NewGuid(), "a1", "Payments EU").NameKey, Project.Create(Guid.NewGuid(), "b1", "PAYMENTS eu").NameKey);
 
     [TestMethod]
     public void ANewProjectStartsAtVersionZeroWithItsNameTrimmed()

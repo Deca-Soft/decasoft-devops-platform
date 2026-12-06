@@ -197,7 +197,7 @@ public sealed class UnconfiguredGroupRemovalTests
     [TestMethod]
     public async Task AGroupNameThatDiffersOnlyInCaseIsStillConfigured()
     {
-        // Azure resource group names ignore case, and so does the database collation.
+        // Resource group names compare by ResourceGroupNames: case alone never makes another group.
         var store = new FakeInventoryStore();
         await RunAsync(store, Azure(("rg-a", 2)), [GroupA]);
         var logger = new RecordingLogger<InventorySyncCoordinator>();

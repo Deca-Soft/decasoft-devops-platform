@@ -21,13 +21,15 @@ public sealed record ProjectMemberDto(int ProjectMemberId, int Version, int Proj
 /// <summary>A configured resource group that no environment maps: only an Admin sees its inventory.</summary>
 public sealed record UnmappedGroupDto(Guid SubscriptionId, string ResourceGroup);
 
-/// <param name="MoreThanListed">A list reached its cap: the page says it shows only the first ones.</param>
+/// <param name="MoreThanListed">The projects, environments or members reached their cap.</param>
+/// <param name="MoreUnmappedThanListed">The unmapped groups reached their cap.</param>
 public sealed record ProjectsOverviewDto(
     IReadOnlyList<ProjectDto> Projects,
     IReadOnlyList<ProjectEnvironmentDto> Environments,
     IReadOnlyList<ProjectMemberDto> Members,
     IReadOnlyList<UnmappedGroupDto> UnmappedGroups,
-    bool MoreThanListed);
+    bool MoreThanListed,
+    bool MoreUnmappedThanListed);
 
 /// <param name="CommandKey">Created by the page once per click: a retry of the same command does nothing twice.</param>
 public sealed record CreateProjectCommand(Guid CommandKey, string Key, string Name);
@@ -83,8 +85,8 @@ public sealed class ProjectAdministration(
             unmapped,
             MoreThanListed: listedProjects.Count > Project.ListMaxCount
                 || listedEnvironments.Count > ProjectEnvironment.ListMaxCount
-                || listedMembers.Count > ProjectMember.ListMaxCount
-                || moreUnmapped);
+                || listedMembers.Count > ProjectMember.ListMaxCount,
+            MoreUnmappedThanListed: moreUnmapped);
     }
 
     public async Task<int> CreateProjectAsync(CreateProjectCommand command, CancellationToken cancellationToken)
@@ -104,6 +106,7 @@ public sealed class ProjectAdministration(
                 }
 
                 var project = Project.Create(command.CommandKey, command.Key, command.Name);
+                await RequireUnusedNameAsync(project, ct).ConfigureAwait(false);
                 projects.Add(project);
                 await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
                 Audit(command.CommandKey, AuditEntry.ProjectCreated, actor, AuditSubject.Project, project.Id, before: null, after: Values(project));
@@ -129,6 +132,7 @@ public sealed class ProjectAdministration(
                 var project = await projects.GetForUpdateAsync(command.ProjectId, ct).ConfigureAwait(false) ?? throw ProjectNotFound();
                 var before = Values(project);
                 project.Rename(command.ExpectedVersion, command.Name);
+                await RequireUnusedNameAsync(project, ct).ConfigureAwait(false);
                 Audit(command.CommandKey, AuditEntry.ProjectRenamed, actor, AuditSubject.Project, project.Id, before, Values(project));
             },
             cancellationToken).ConfigureAwait(false);
@@ -274,6 +278,15 @@ public sealed class ProjectAdministration(
             cancellationToken).ConfigureAwait(false);
     }
 
+    // The unique index on NameKey still stops two concurrent saves; this check names the field for the common case.
+    private async Task RequireUnusedNameAsync(Project project, CancellationToken cancellationToken)
+    {
+        if (await projects.AnyNamedAsync(project.Name, project.Id, cancellationToken).ConfigureAwait(false))
+        {
+            throw new DomainException(ProjectErrorCodes.NameTaken, DomainErrorKind.Validation, "Another project has this name.");
+        }
+    }
+
     private void Audit(Guid commandKey, string action, int actor, AuditSubject subject, int subjectId, object? before, object? after) =>
         audit.Add(AuditEntry.ProjectChange(
             commandKey, action, actor, subject, subjectId, JsonSerializer.Serialize(new { before, after }, ChangeJsonOptions), time.GetUtcNow()));
@@ -292,7 +305,7 @@ public sealed class ProjectAdministration(
         }
 
         return (
-            [.. unmapped.OrderBy(g => g.ResourceGroup, StringComparer.OrdinalIgnoreCase).ThenBy(g => g.SubscriptionId).Take(InventoryScan.LatestPerGroupMaxCount)],
+            [.. unmapped.OrderBy(g => g.ResourceGroup, ResourceGroupNames.Comparer).ThenBy(g => g.SubscriptionId).Take(InventoryScan.LatestPerGroupMaxCount)],
             unmapped.Count > InventoryScan.LatestPerGroupMaxCount);
     }
 
@@ -301,7 +314,8 @@ public sealed class ProjectAdministration(
     private static object Values(ProjectEnvironment environment) =>
         new { environment.ProjectId, environment.Name, environment.SubscriptionId, environment.ResourceGroup };
 
-    private static object Values(ProjectMember member) => new { member.ProjectId, member.MemberObjectId };
+    // The ledger is append-only and kept for good: the person's object ID stays in the purgeable temporal history only.
+    private static object Values(ProjectMember member) => new { member.ProjectId };
 
     private static DomainException ProjectNotFound() =>
         new(ProjectErrorCodes.ProjectNotFound, DomainErrorKind.NotFound, "The project doesn't exist.");

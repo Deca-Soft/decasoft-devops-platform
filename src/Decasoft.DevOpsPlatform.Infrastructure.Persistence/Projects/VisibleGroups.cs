@@ -4,8 +4,8 @@ using Decasoft.DevOpsPlatform.Domain.Projects;
 namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Projects;
 
 /// <summary>
-/// Applies an <see cref="InventoryScope"/> in SQL, as an EXISTS against Environments (and ProjectMembers for a member). Group
-/// names match through the database's case-insensitive collation, as Azure compares them (docs/17 "Grids and large reads").
+/// Applies an <see cref="InventoryScope"/> in SQL, as an EXISTS against Environments (and ProjectMembers for a member). Groups
+/// match on <c>ResourceGroupKey</c> under a binary collation, the rule of <see cref="ResourceGroupNames"/> (docs/17 "Grids and large reads").
 /// </summary>
 internal static class VisibleGroups
 {
@@ -17,9 +17,9 @@ internal static class VisibleGroups
         return scope switch
         {
             { Kind: InventoryScopeKind.All } => items,
-            { Kind: InventoryScopeKind.Mapped } => items.Where(i => environments.Any(e => e.SubscriptionId == i.SubscriptionId && e.ResourceGroup == i.ResourceGroup)),
+            { Kind: InventoryScopeKind.Mapped } => items.Where(i => environments.Any(e => e.SubscriptionId == i.SubscriptionId && e.ResourceGroupKey == i.ResourceGroupKey)),
             { Kind: InventoryScopeKind.Member, MemberObjectId: { } objectId } => items.Where(i => environments.Any(e =>
-                e.SubscriptionId == i.SubscriptionId && e.ResourceGroup == i.ResourceGroup
+                e.SubscriptionId == i.SubscriptionId && e.ResourceGroupKey == i.ResourceGroupKey
                 && members.Any(m => m.ProjectId == e.ProjectId && m.MemberObjectId == objectId))),
             _ => items.Where(_ => false),
         };
@@ -33,9 +33,9 @@ internal static class VisibleGroups
         return scope switch
         {
             { Kind: InventoryScopeKind.All } => scans,
-            { Kind: InventoryScopeKind.Mapped } => scans.Where(s => environments.Any(e => e.SubscriptionId == s.SubscriptionId && e.ResourceGroup == s.ResourceGroup)),
+            { Kind: InventoryScopeKind.Mapped } => scans.Where(s => environments.Any(e => e.SubscriptionId == s.SubscriptionId && e.ResourceGroupKey == s.ResourceGroupKey)),
             { Kind: InventoryScopeKind.Member, MemberObjectId: { } objectId } => scans.Where(s => environments.Any(e =>
-                e.SubscriptionId == s.SubscriptionId && e.ResourceGroup == s.ResourceGroup
+                e.SubscriptionId == s.SubscriptionId && e.ResourceGroupKey == s.ResourceGroupKey
                 && members.Any(m => m.ProjectId == e.ProjectId && m.MemberObjectId == objectId))),
             _ => scans.Where(_ => false),
         };

@@ -4,6 +4,7 @@
 @using Decasoft.DevOpsPlatform.Application.Projects
 @using Decasoft.DevOpsPlatform.Application.Security
 @using Decasoft.DevOpsPlatform.Domain.Common
+@using Decasoft.DevOpsPlatform.Domain.Inventory
 @using Decasoft.DevOpsPlatform.Domain.Projects
 @using Decasoft.DevOpsPlatform.Web.UI.Projects
 @using Microsoft.AspNetCore.Authorization
@@ -46,7 +47,11 @@ else
         }
         @if (view.MoreThanListed)
         {
-            <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false">Showing the first @Project.ListMaxCount projects and the first @ProjectEnvironment.ListMaxCount environments and members.</FluentMessageBar>
+            <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false" data-testid="@TestIds.ProjectsCapped">Showing the first @Project.ListMaxCount projects and the first @ProjectEnvironment.ListMaxCount environments and members.</FluentMessageBar>
+        }
+        @if (view.MoreUnmappedThanListed)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false" data-testid="@TestIds.ProjectsUnmappedCapped">Showing the first @InventoryScan.LatestPerGroupMaxCount unmapped resource groups.</FluentMessageBar>
         }
     </div>
 
@@ -235,7 +240,7 @@ else
             return OpenAsync(primary: null, new DialogForm
             {
                 Title = $"Delete {project.Name}",
-                Message = $"{project.Name} still has {Count(project.Environments.Count, "environment")} and {Count(project.Members.Count, "member")}. Remove them before you delete the project.",
+                Message = $"{project.Name} (key {project.Key}) still has {Count(project.Environments.Count, "environment")} and {Count(project.Members.Count, "member")}. Remove them before you delete the project.",
                 SaveAsync = _ => Task.FromResult(DialogOutcome.Closed),
             });
         }
@@ -243,7 +248,7 @@ else
         return OpenAsync("Delete project", new DialogForm
         {
             Title = $"Delete {project.Name}",
-            Message = $"The project {project.Name} goes away. Its history stays in the audit log.",
+            Message = $"The project {project.Name} (key {project.Key}) goes away. Its history stays in the audit log.",
             SaveAsync = _ =>
             {
                 var command = new DeleteProjectCommand(Guid.NewGuid(), project.ProjectId, project.Version);
@@ -291,7 +296,7 @@ else
 
     private Task AddMemberAsync(ProjectViewModel project) => OpenAsync("Add member", new DialogForm
     {
-        Title = $"Add a member to {project.Name}",
+        Title = $"Add a member to {project.Name} (key {project.Key})",
         Fields =
         [
             new DialogField(ProjectField.ObjectId, "Microsoft Entra object ID", 36, ProjectsViewModelMapper.MemberInvalid)
@@ -309,8 +314,8 @@ else
 
     private Task RemoveMemberAsync(ProjectViewModel project, MemberViewModel member) => OpenAsync("Remove member", new DialogForm
     {
-        Title = $"Remove a member from {project.Name}",
-        Message = $"{member.ObjectId} stops being a member of {project.Name} and stops seeing its resources.",
+        Title = $"Remove a member from {project.Name} (key {project.Key})",
+        Message = $"{member.ObjectId} stops being a member of {project.Name} (key {project.Key}) and stops seeing its resources.",
         SaveAsync = _ =>
         {
             var command = new RemoveMemberCommand(Guid.NewGuid(), member.ProjectMemberId, member.Version);

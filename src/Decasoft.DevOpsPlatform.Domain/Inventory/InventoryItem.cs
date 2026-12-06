@@ -33,6 +33,9 @@ public sealed class InventoryItem
 
     public string ResourceGroup { get; private set; } = string.Empty;
 
+    /// <summary><see cref="ResourceGroupNames.KeyOf"/> of <see cref="ResourceGroup"/>: every match by group compares this.</summary>
+    public string ResourceGroupKey { get; private set; } = string.Empty;
+
     public string Name { get; private set; } = string.Empty;
 
     public string Type { get; private set; } = string.Empty;
@@ -66,6 +69,7 @@ public sealed class InventoryItem
             ResourceIdHash = HashResourceId(resourceId),
             SubscriptionId = subscriptionId,
             ResourceGroup = Required(resourceGroup, ResourceGroupMaxLength, nameof(resourceGroup)),
+            ResourceGroupKey = ResourceGroupNames.KeyOf(resourceGroup),
             FirstSeenAtUtc = seenAtUtc.ToUniversalTime(),
         };
         item.Refresh(name, type, location, tagsJson, scanId, seenAtUtc);

@@ -7,6 +7,7 @@ using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Hosts.Web.Components;
 using Decasoft.DevOpsPlatform.Web.UI;
 using Decasoft.DevOpsPlatform.Web.UI.Pages;
+using Decasoft.DevOpsPlatform.Web.UI.Projects;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -85,6 +86,57 @@ public sealed class ProjectsPageTests
         Assert.AreEqual(environmentId, inventory.Audit[2].SubjectId);
         Assert.AreEqual("""{"before":{"key":"payments","name":"Payments"},"after":{"key":"payments","name":"Payments team"}}""", inventory.Audit[1].ChangeJson);
         Assert.AreEqual("rg-test", inventory.Projects.Environments.Single().ResourceGroup, "The group is stored trimmed.");
+    }
+
+    [TestMethod]
+    public async Task AMembersObjectIdNeverEntersTheLedger()
+    {
+        var inventory = new InMemoryInventory().WithProject("payments", ["rg-test"]);
+        using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
+        await using var factory = Factory(entra, inventory);
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+        var project = inventory.Projects.Projects.Single();
+
+        var memberId = await RunAsync(circuit, (s, ct) => s.AddMemberAsync(new AddMemberCommand(Guid.NewGuid(), project.Id, project.Version, Member), ct));
+        await RunAsync(circuit, (s, ct) => s.RemoveMemberAsync(new RemoveMemberCommand(Guid.NewGuid(), memberId, 0), ct));
+
+        Assert.AreEqual(
+            $$$"""Member|{{{memberId}}}|{"before":null,"after":{"projectId":{{{project.Id}}}}};Member|{{{memberId}}}|{"before":{"projectId":{{{project.Id}}}},"after":null}""",
+            string.Join(';', inventory.Audit.Select(a => $"{a.Subject}|{a.SubjectId}|{a.ChangeJson}")));
+        Assert.IsFalse(inventory.Audit.Any(a => a.ChangeJson!.Contains(Member.ToString("D"), StringComparison.OrdinalIgnoreCase)));
+    }
+
+    [TestMethod]
+    public async Task OnlyTheUnmappedListBeingCutIsSaidWhenOnlyItIs()
+    {
+        var inventory = new InMemoryInventory().WithProject("payments", ["rg-test"]);
+        using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
+        await using var factory = Factory(entra, inventory, settings: Configured([.. Enumerable.Range(0, 101).Select(i => $"rg-{i:000}")]));
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+
+        await using var page = await RenderedPage.RenderAsync<Projects>(circuit, "/projects");
+        var html = WebUtility.HtmlDecode(await page.HtmlAsync());
+
+        Assert.Contains($"data-testid=\"{TestIds.ProjectsUnmappedCapped}\"", html);
+        Assert.Contains("Showing the first 100 unmapped resource groups.", html);
+        Assert.DoesNotContain($"data-testid=\"{TestIds.ProjectsCapped}\"", html, "No project, environment or member list was cut.");
+    }
+
+    [TestMethod]
+    public async Task ANameTakenByAnotherProjectInAnyCaseIsRefusedUnderTheName()
+    {
+        var inventory = new InMemoryInventory().WithProject("payments", ["rg-test"]);
+        using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
+        await using var factory = Factory(entra, inventory);
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+
+        var refused = await Assert.ThrowsExactlyAsync<DomainException>(() =>
+            RunAsync(circuit, (s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "billing", "PAYMENTS"), ct)));
+
+        Assert.AreEqual(ProjectErrorCodes.NameTaken, refused.Code);
+        Assert.AreEqual(ProjectField.Name, ProjectsViewModelMapper.FieldOf(refused.Code));
+        Assert.ContainsSingle(inventory.Projects.Projects);
+        Assert.IsEmpty(inventory.Audit);
     }
 
     [TestMethod]

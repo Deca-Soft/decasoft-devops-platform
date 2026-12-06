@@ -33,6 +33,8 @@ public static class TestIds
     public const string ProjectNotInventoried = "project-not-inventoried";
     public const string ProjectsUnmappedGroups = "projects-unmapped-groups";
     public const string ProjectsEmpty = "projects-empty";
+    public const string ProjectsCapped = "projects-capped";
+    public const string ProjectsUnmappedCapped = "projects-unmapped-capped";
     public const string AccessMessage = "access-message";
     public const string LayoutUserName = "layout-user-name";
     public const string LayoutEnvironment = "layout-environment";

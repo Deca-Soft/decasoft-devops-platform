@@ -20,13 +20,14 @@ internal sealed class InventoryRemovalRefusalConfiguration : IEntityTypeConfigur
         builder.Property(r => r.Reason).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.Property(r => r.RemovalHash).HasMaxLength(InventoryRemovalRefusal.RemovalHashLength).IsFixedLength();
         builder.Property(r => r.ResourceGroup).HasMaxLength(InventoryItem.ResourceGroupMaxLength);
+        builder.Property(r => r.ResourceGroupKey).HasMaxLength(InventoryItem.ResourceGroupMaxLength).UseCollation(Collations.Binary);
 
         builder.HasIndex(r => r.CreationKey)
             .IsUnique()
             .HasDatabaseName("UX_InventoryRemovalRefusals_CreationKey");
 
         // One row per target. Unfiltered, so the unconfigured groups' row, with both columns NULL, is unique too.
-        builder.HasIndex(r => new { r.Guard, r.SubscriptionId, r.ResourceGroup })
+        builder.HasIndex(r => new { r.Guard, r.SubscriptionId, r.ResourceGroupKey })
             .IsUnique()
             .HasFilter(null)
             .HasDatabaseName("UX_InventoryRemovalRefusals_Target");

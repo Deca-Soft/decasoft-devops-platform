@@ -92,14 +92,14 @@ public sealed class InventoryQueries(
     }
 }
 
-/// <summary>Azure resource group names ignore case, and so does the database collation environments are matched with.</summary>
+/// <summary>Same subscription, and the same group by <see cref="ResourceGroupNames"/>, the rule the database applies too.</summary>
 internal sealed class GroupKeyComparer : IEqualityComparer<InventoryGroupKey>
 {
     public static GroupKeyComparer Instance { get; } = new();
 
     public bool Equals(InventoryGroupKey? x, InventoryGroupKey? y) =>
-        x is not null && y is not null && x.SubscriptionId == y.SubscriptionId && string.Equals(x.ResourceGroup, y.ResourceGroup, StringComparison.OrdinalIgnoreCase);
+        x is not null && y is not null && x.SubscriptionId == y.SubscriptionId && ResourceGroupNames.Same(x.ResourceGroup, y.ResourceGroup);
 
     public int GetHashCode(InventoryGroupKey obj) =>
-        HashCode.Combine(obj.SubscriptionId, StringComparer.OrdinalIgnoreCase.GetHashCode(obj.ResourceGroup));
+        HashCode.Combine(obj.SubscriptionId, ResourceGroupNames.Comparer.GetHashCode(obj.ResourceGroup));
 }

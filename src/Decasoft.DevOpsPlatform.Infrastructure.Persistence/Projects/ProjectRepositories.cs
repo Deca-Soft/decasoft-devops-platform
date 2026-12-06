@@ -17,6 +17,9 @@ internal sealed class ProjectRepository(PlatformDbContext db) : IProjectReposito
     public Task<Project?> GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) =>
         db.Set<Project>().AsTracking().FirstOrDefaultAsync(p => p.CreationKey == creationKey, cancellationToken);
 
+    public Task<bool> AnyNamedAsync(string name, int exceptProjectId, CancellationToken cancellationToken) =>
+        db.Set<Project>().AnyAsync(p => p.NameKey == Project.NameKeyOf(name) && p.Id != exceptProjectId, cancellationToken);
+
     public async Task<IReadOnlyList<TResult>> ListAsync<TResult>(Expression<Func<Project, TResult>> selector, CancellationToken cancellationToken)
     {
         ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
@@ -65,15 +68,15 @@ internal sealed class ProjectEnvironmentRepository(PlatformDbContext db) : IProj
             return [.. groups];
         }
 
-        // One seek per pair on the unique (SubscriptionId, ResourceGroup) index, joined by UNION ALL, as the scans' latest-per-group read does.
+        // One seek per pair on the unique (SubscriptionId, ResourceGroupKey) index, joined by UNION ALL, as the scans' latest-per-group read does.
         var visible = db.Set<ProjectEnvironment>().Visible(db, scope);
         IQueryable<VisiblePair>? matched = null;
         foreach (var group in groups)
         {
             var subscriptionId = group.SubscriptionId;
-            var resourceGroup = group.ResourceGroup;
-            var one = visible.Where(e => e.SubscriptionId == subscriptionId && e.ResourceGroup == resourceGroup)
-                .Select(e => new VisiblePair { SubscriptionId = e.SubscriptionId, ResourceGroup = e.ResourceGroup });
+            var key = ResourceGroupNames.KeyOf(group.ResourceGroup);
+            var one = visible.Where(e => e.SubscriptionId == subscriptionId && e.ResourceGroupKey == key)
+                .Select(e => new VisiblePair { SubscriptionId = e.SubscriptionId, ResourceGroupKey = e.ResourceGroupKey });
             matched = matched is null ? one : matched.Concat(one);
         }
 
@@ -83,11 +86,11 @@ internal sealed class ProjectEnvironmentRepository(PlatformDbContext db) : IProj
         }
 
         var found = await matched
-            .OrderBy(p => p.ResourceGroup).ThenBy(p => p.SubscriptionId)
+            .OrderBy(p => p.ResourceGroupKey).ThenBy(p => p.SubscriptionId)
             .Take(InventoryScan.LatestPerGroupMaxCount)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
-        return [.. groups.Where(g => found.Any(f => f.SubscriptionId == g.SubscriptionId && string.Equals(f.ResourceGroup, g.ResourceGroup, StringComparison.OrdinalIgnoreCase)))];
+        return [.. groups.Where(g => found.Any(f => f.SubscriptionId == g.SubscriptionId && f.ResourceGroupKey == ResourceGroupNames.KeyOf(g.ResourceGroup)))];
     }
 
     public Task<bool> AnyVisibleAsync(InventoryScope scope, CancellationToken cancellationToken) =>
@@ -97,7 +100,7 @@ internal sealed class ProjectEnvironmentRepository(PlatformDbContext db) : IProj
     {
         public Guid SubscriptionId { get; init; }
 
-        public string ResourceGroup { get; init; } = string.Empty;
+        public string ResourceGroupKey { get; init; } = string.Empty;
     }
 }
 

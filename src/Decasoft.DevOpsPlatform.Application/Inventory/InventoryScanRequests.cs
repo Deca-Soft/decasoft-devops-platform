@@ -78,7 +78,7 @@ public sealed class InventoryScanRequests(
         }
 
         return new InventoryUnscannedGroupsDto(
-            [.. groups.OrderBy(g => g.ResourceGroup, StringComparer.OrdinalIgnoreCase).ThenBy(g => g.SubscriptionId)],
+            [.. groups.OrderBy(g => g.ResourceGroup, ResourceGroupNames.Comparer).ThenBy(g => g.SubscriptionId)],
             MoreConfiguredThanChecked: moreThanChecked);
     }
 
@@ -104,7 +104,6 @@ public sealed class InventoryScanRequests(
         return ([.. visible.Take(InventoryScan.LatestPerGroupMaxCount)], visible.Count > InventoryScan.LatestPerGroupMaxCount);
     }
 
-    // Azure resource group names ignore case, and so does the database collation the records were matched with.
     private static bool SameGroup(InventoryScanInRun scan, InventoryGroupKey group) =>
-        scan.Scan.SubscriptionId == group.SubscriptionId && string.Equals(scan.Scan.ResourceGroup, group.ResourceGroup, StringComparison.OrdinalIgnoreCase);
+        scan.Scan.SubscriptionId == group.SubscriptionId && ResourceGroupNames.Same(scan.Scan.ResourceGroup, group.ResourceGroup);
 }

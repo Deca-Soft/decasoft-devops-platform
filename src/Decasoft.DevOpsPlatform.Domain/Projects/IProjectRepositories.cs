@@ -13,6 +13,9 @@ public interface IProjectRepository
 
     Task<Project?> GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken);
 
+    /// <summary>Whether a project other than <paramref name="exceptProjectId"/> has this name by <see cref="Project.NameKeyOf"/>.</summary>
+    Task<bool> AnyNamedAsync(string name, int exceptProjectId, CancellationToken cancellationToken);
+
     /// <summary>In name order; at most one more than <see cref="Project.ListMaxCount"/>, so the caller knows when the list is cut.</summary>
     Task<IReadOnlyList<TResult>> ListAsync<TResult>(Expression<Func<Project, TResult>> selector, CancellationToken cancellationToken);
 }

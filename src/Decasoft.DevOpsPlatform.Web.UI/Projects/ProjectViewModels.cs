@@ -1,6 +1,7 @@
 using Decasoft.DevOpsPlatform.Application.Projects;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 
 namespace Decasoft.DevOpsPlatform.Web.UI.Projects;
@@ -21,9 +22,9 @@ public sealed record ProjectViewModel(
     public string? KeyCaption => string.Equals(Key, Name, StringComparison.OrdinalIgnoreCase) ? null : $"Key: {Key}";
 }
 
-public sealed record ProjectsViewModel(IReadOnlyList<ProjectViewModel> Projects, IReadOnlyList<string> UnmappedGroups, bool MoreThanListed)
+public sealed record ProjectsViewModel(IReadOnlyList<ProjectViewModel> Projects, IReadOnlyList<string> UnmappedGroups, bool MoreThanListed, bool MoreUnmappedThanListed)
 {
-    public static ProjectsViewModel Empty { get; } = new([], [], MoreThanListed: false);
+    public static ProjectsViewModel Empty { get; } = new([], [], MoreThanListed: false, MoreUnmappedThanListed: false);
 }
 
 public static class ProjectField
@@ -118,19 +119,20 @@ public sealed class DialogForm
 public static class ProjectsViewModelMapper
 {
     public const string KeyInvalid = "Enter a key of 2 to 32 lower-case letters, digits or hyphens, starting and ending with a letter or digit.";
-    public const string NameInvalid = "Enter a project name of 1 to 100 characters.";
-    public const string EnvironmentNameInvalid = "Enter an environment name of 1 to 64 characters.";
+    public const string NameInvalid = "Enter a project name of 1 to 100 characters, with no control or formatting characters.";
+    public const string EnvironmentNameInvalid = "Enter an environment name of 1 to 64 characters, with no control or formatting characters.";
     public const string SubscriptionInvalid = "Enter the subscription ID, a GUID such as 00000000-0000-0000-0000-000000000000.";
     public const string ResourceGroupInvalid = "Enter a resource group name of 1 to 90 letters, digits, underscores, hyphens, periods or parentheses, not ending in a period.";
     public const string MemberInvalid = "Enter the person's Microsoft Entra object ID, a GUID.";
+    public const string NameTaken = "Another project has this name. Choose a name that differs by more than upper and lower case.";
 
     public static ProjectsViewModel ToViewModel(this ProjectsOverviewDto dto)
     {
         ArgumentNullException.ThrowIfNull(dto);
         var environments = dto.Environments.ToLookup(e => e.ProjectId);
         var members = dto.Members.ToLookup(m => m.ProjectId);
-        var repeated = dto.UnmappedGroups.GroupBy(g => g.ResourceGroup, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1)
-            .Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var repeated = dto.UnmappedGroups.GroupBy(g => g.ResourceGroup, ResourceGroupNames.Comparer).Where(g => g.Count() > 1)
+            .Select(g => g.Key).ToHashSet(ResourceGroupNames.Comparer);
         return new ProjectsViewModel(
             [.. dto.Projects.Select(p => new ProjectViewModel(
                 p.ProjectId,
@@ -140,7 +142,8 @@ public static class ProjectsViewModelMapper
                 [.. environments[p.ProjectId].Select(e => new EnvironmentViewModel(e.EnvironmentId, e.Version, e.Name, e.SubscriptionId.ToString("D"), e.ResourceGroup, e.Inventoried))],
                 [.. members[p.ProjectId].Select(m => new MemberViewModel(m.ProjectMemberId, m.Version, m.MemberObjectId.ToString("D")))]))],
             [.. dto.UnmappedGroups.Select(g => repeated.Contains(g.ResourceGroup) ? $"{g.ResourceGroup} (subscription {g.SubscriptionId:D})" : g.ResourceGroup)],
-            dto.MoreThanListed);
+            dto.MoreThanListed,
+            dto.MoreUnmappedThanListed);
     }
 
     /// <param name="duplicate">What a duplicate key means for this command.</param>
@@ -163,6 +166,7 @@ public static class ProjectsViewModelMapper
                 "It was deleted after the page loaded it. The page now shows what is left.",
             ProjectErrorCodes.KeyInvalid => KeyInvalid,
             ProjectErrorCodes.NameInvalid => NameInvalid,
+            ProjectErrorCodes.NameTaken => NameTaken,
             ProjectErrorCodes.EnvironmentNameInvalid => EnvironmentNameInvalid,
             ProjectErrorCodes.SubscriptionInvalid or "scope.subscription_required" => SubscriptionInvalid,
             ProjectErrorCodes.ResourceGroupInvalid or "scope.resource_group_invalid" => ResourceGroupInvalid,
@@ -176,7 +180,7 @@ public static class ProjectsViewModelMapper
     public static string? FieldOf(string code) => code switch
     {
         ProjectErrorCodes.KeyInvalid => ProjectField.Key,
-        ProjectErrorCodes.NameInvalid or ProjectErrorCodes.EnvironmentNameInvalid => ProjectField.Name,
+        ProjectErrorCodes.NameInvalid or ProjectErrorCodes.NameTaken or ProjectErrorCodes.EnvironmentNameInvalid => ProjectField.Name,
         ProjectErrorCodes.SubscriptionInvalid or "scope.subscription_required" => ProjectField.Subscription,
         ProjectErrorCodes.ResourceGroupInvalid or "scope.resource_group_invalid" => ProjectField.ResourceGroup,
         ProjectErrorCodes.MemberInvalid => ProjectField.ObjectId,

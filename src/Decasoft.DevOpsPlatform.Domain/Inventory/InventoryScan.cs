@@ -44,6 +44,9 @@ public sealed class InventoryScan
 
     public string ResourceGroup { get; private set; } = string.Empty;
 
+    /// <summary><see cref="ResourceGroupNames.KeyOf"/> of <see cref="ResourceGroup"/>: every match by group compares this.</summary>
+    public string ResourceGroupKey { get; private set; } = string.Empty;
+
     public InventoryScanKind Kind { get; private set; }
 
     public InventoryScanStatus Status { get; private set; }
@@ -94,6 +97,7 @@ public sealed class InventoryScan
         {
             SubscriptionId = subscriptionId,
             ResourceGroup = resourceGroup,
+            ResourceGroupKey = ResourceGroupNames.KeyOf(resourceGroup),
             Kind = InventoryScanKind.Scan,
             Status = InventoryScanStatus.Running,
             StartedAtUtc = startedAtUtc.ToUniversalTime(),

@@ -41,10 +41,10 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
     Task<InventoryRemovalRefusal?> IInventoryRemovalRefusalRepository.GetForUpdateAsync(int inventoryRemovalRefusalId, CancellationToken cancellationToken) =>
         Task.FromResult(Refusals.FirstOrDefault(r => r.Id == inventoryRemovalRefusalId) is { } refusal ? Track(refusal) : null);
 
-    // Case-insensitive, like the database collation.
+    // By the group key, like the SQL repository.
     public Task<InventoryRemovalRefusal?> GetForUpdateByTargetAsync(InventoryRemovalGuard guard, Guid? subscriptionId, string? resourceGroup, CancellationToken cancellationToken) =>
         Task.FromResult(Refusals.FirstOrDefault(r => r.Guard == guard && r.SubscriptionId == subscriptionId
-            && string.Equals(r.ResourceGroup, resourceGroup, StringComparison.OrdinalIgnoreCase)) is { } refusal ? Track(refusal) : null);
+            && ResourceGroupNames.Same(r.ResourceGroup, resourceGroup)) is { } refusal ? Track(refusal) : null);
 
     public Task<IReadOnlyList<TResult>> ListOpenAsync<TResult>(Expression<Func<InventoryRemovalRefusal, TResult>> selector, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<TResult>>([.. Refusals
@@ -77,7 +77,7 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
 
     public Action? OnScanLoaded { get; init; }
 
-    // Filter and name order as the SQL repository applies them (case-insensitive, like the database collation).
+    // Filter and name order as the SQL repository applies them: the group by its key, type and name case-insensitively like the collation.
     public Task<IReadOnlyList<TResult>> ListPageAsync<TResult>(InventoryItemFilter filter, InventoryScope scope, PageRequest<InventoryItemSort> page, Expression<Func<InventoryItem, TResult>> selector, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<TResult>>([.. Filter(filter).Where(i => Sees(scope, i.SubscriptionId, i.ResourceGroup)).OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase).ThenBy(i => i.Id)
             .Skip(page.EffectiveStartIndex).Take(page.EffectiveCount).AsQueryable().Select(selector)]);
@@ -91,7 +91,7 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
     /// <summary>The members' object IDs and their projects, as the ProjectMembers table holds them.</summary>
     public List<(int ProjectId, Guid MemberObjectId)> Members { get; } = [];
 
-    // The scope as the SQL repositories apply it; group names ignore case, like the database collation.
+    // The scope as the SQL repositories apply it, groups matched by ResourceGroupNames like the key columns.
     public bool Sees(InventoryScope scope, Guid subscriptionId, string resourceGroup) => scope.Kind switch
     {
         InventoryScopeKind.All => true,
@@ -102,7 +102,7 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
     };
 
     private static bool SameGroup(InventoryGroupKey group, Guid subscriptionId, string resourceGroup) =>
-        group.SubscriptionId == subscriptionId && string.Equals(group.ResourceGroup, resourceGroup, StringComparison.OrdinalIgnoreCase);
+        group.SubscriptionId == subscriptionId && ResourceGroupNames.Same(group.ResourceGroup, resourceGroup);
 
     public Task<IReadOnlyList<InventoryGroupKey>> ListVisibleAmongAsync(InventoryScope scope, IReadOnlyCollection<InventoryGroupKey> groups, CancellationToken cancellationToken)
     {
@@ -142,9 +142,9 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
             ? Task.FromException<bool>(failure)
             : Task.FromResult(Items.Any(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup && i.LastScanId >= scanId));
 
-    // Case-insensitive, like the database collation.
+    // By the group key, like the SQL repository.
     public Task<bool> AnyNewerInGroupAsync(Guid subscriptionId, string resourceGroup, int inventoryScanId, CancellationToken cancellationToken) =>
-        Task.FromResult(Scans.Any(s => s.SubscriptionId == subscriptionId && string.Equals(s.ResourceGroup, resourceGroup, StringComparison.OrdinalIgnoreCase) && s.Id > inventoryScanId));
+        Task.FromResult(Scans.Any(s => s.SubscriptionId == subscriptionId && ResourceGroupNames.Same(s.ResourceGroup, resourceGroup) && s.Id > inventoryScanId));
 
     /// <summary>Plays TRUNCATE TABLE: the scans go and the IDENTITY counter starts again at its seed.</summary>
     public void TruncateScans()
@@ -203,7 +203,7 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
     }
 
     private IEnumerable<InventoryItem> Filter(InventoryItemFilter filter) => Items.Where(i =>
-        (filter.ResourceGroup is null || string.Equals(i.ResourceGroup, filter.ResourceGroup, StringComparison.OrdinalIgnoreCase))
+        (filter.ResourceGroup is null || ResourceGroupNames.Same(i.ResourceGroup, filter.ResourceGroup))
         && (filter.Type is null || string.Equals(i.Type, filter.Type, StringComparison.OrdinalIgnoreCase))
         && (filter.NameContains is null || i.Name.Contains(filter.NameContains, StringComparison.OrdinalIgnoreCase)));
 
@@ -214,7 +214,7 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
 
     public Task<IReadOnlyList<byte[]>> ListNotSeenHashesAsync(Guid subscriptionId, string resourceGroup, int scanId, int maxCount, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<byte[]>>([.. Items
-            .Where(i => i.SubscriptionId == subscriptionId && string.Equals(i.ResourceGroup, resourceGroup, StringComparison.OrdinalIgnoreCase) && i.LastScanId < scanId)
+            .Where(i => i.SubscriptionId == subscriptionId && ResourceGroupNames.Same(i.ResourceGroup, resourceGroup) && i.LastScanId < scanId)
             .Select(i => i.ResourceIdHash)
             .Order(Comparer<byte[]>.Create((a, b) => a.AsSpan().SequenceCompareTo(b)))
             .Take(maxCount)]);
@@ -227,10 +227,10 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
         return Task.FromResult(removed);
     }
 
-    // Grouped case-insensitively, like the database collation.
+    // Grouped by the group key, like the SQL repository.
     public Task<IReadOnlyList<InventoryGroupCount>> CountPerGroupAsync(CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<InventoryGroupCount>>([.. Items
-            .GroupBy(i => (i.SubscriptionId, ResourceGroup: i.ResourceGroup.ToUpperInvariant()))
+            .GroupBy(i => (i.SubscriptionId, ResourceGroup: ResourceGroupNames.KeyOf(i.ResourceGroup)))
             .Select(g => new InventoryGroupCount(g.Key.SubscriptionId, g.First().ResourceGroup, g.Count()))
             .OrderBy(g => g.ResourceGroup, StringComparer.OrdinalIgnoreCase).ThenBy(g => g.SubscriptionId)
             .Take(InventoryItem.GroupsMaxCount)]);
@@ -240,7 +240,7 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
             .Order(StringComparer.OrdinalIgnoreCase).Take(InventoryItem.TypesMaxCount)]);
 
     public Task<int> DeleteGroupAsync(Guid subscriptionId, string resourceGroup, CancellationToken cancellationToken) =>
-        Task.FromResult(Items.RemoveAll(i => i.SubscriptionId == subscriptionId && string.Equals(i.ResourceGroup, resourceGroup, StringComparison.OrdinalIgnoreCase)));
+        Task.FromResult(Items.RemoveAll(i => i.SubscriptionId == subscriptionId && ResourceGroupNames.Same(i.ResourceGroup, resourceGroup)));
 
     public void Add(InventoryScan scan) => _pendingScans.Add(scan);
 
@@ -276,8 +276,8 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
     {
         ArgumentOutOfRangeException.ThrowIfGreaterThan(groups.Count, InventoryScan.LatestPerGroupMaxCount);
         IReadOnlyList<TResult> found = [.. Scans
-            .Where(s => groups.Any(g => g.SubscriptionId == s.SubscriptionId && string.Equals(g.ResourceGroup, s.ResourceGroup, StringComparison.OrdinalIgnoreCase)))
-            .GroupBy(s => (s.SubscriptionId, ResourceGroup: s.ResourceGroup.ToUpperInvariant()))
+            .Where(s => groups.Any(g => g.SubscriptionId == s.SubscriptionId && ResourceGroupNames.Same(g.ResourceGroup, s.ResourceGroup)))
+            .GroupBy(s => (s.SubscriptionId, ResourceGroup: ResourceGroupNames.KeyOf(s.ResourceGroup)))
             .Select(g => g.MaxBy(s => s.Id)!)
             .OrderBy(s => s.ResourceGroup, StringComparer.OrdinalIgnoreCase).ThenBy(s => s.SubscriptionId).ThenBy(s => s.Id)
             .AsQueryable().Select(selector)];
@@ -342,8 +342,8 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
         }
     }
 
-    // Grouped case-insensitively, like the database collation.
-    private IEnumerable<InventoryScan> Latest() => Scans.GroupBy(s => (s.SubscriptionId, ResourceGroup: s.ResourceGroup.ToUpperInvariant())).Select(g => g.MaxBy(s => s.Id)!);
+    // Grouped by the group key, like the SQL repository.
+    private IEnumerable<InventoryScan> Latest() => Scans.GroupBy(s => (s.SubscriptionId, ResourceGroup: ResourceGroupNames.KeyOf(s.ResourceGroup))).Select(g => g.MaxBy(s => s.Id)!);
 
     // OrdinalIgnoreCase differs from the SQL collation around punctuation (SQL puts "rg-b" after "rga", this puts it
     // before), so no test may rely on the order of names that differ there.

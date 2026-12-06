@@ -110,6 +110,52 @@ public sealed class ProjectPersistenceTests
             ledger[3].ChangeJson);
         Assert.AreEqual(0, await CountAsync<Project>() + await CountAsync<ProjectEnvironment>() + await CountAsync<ProjectMember>());
         Assert.AreEqual(4, await ScalarAsync<int>("SELECT COUNT(*) AS [Value] FROM [ProjectsHistory]"), "Created, renamed, two children added, deleted: the temporal history keeps every earlier row.");
+        Assert.AreEqual(0, await ScalarAsync<int>("SELECT COUNT(*) AS [Value] FROM [AuditEntries] WHERE [ChangeJson] LIKE N'%66666666-6666-6666-6666-666666666666%'"),
+            "The append-only ledger never holds a member's object ID.");
+        Assert.AreEqual(1, await ScalarAsync<int>("SELECT COUNT(*) AS [Value] FROM [ProjectMembersHistory] WHERE [MemberObjectId] = '66666666-6666-6666-6666-666666666666'"),
+            "It stays in the temporal history, which can be purged.");
+    }
+
+    [TestMethod]
+    public async Task AProjectNameIsUniqueIgnoringCase()
+    {
+        var payments = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
+        var billing = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "billing", "Billing"), ct));
+
+        var created = await Assert.ThrowsExactlyAsync<DomainException>(() =>
+            AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments-2", "PAYMENTS"), ct)));
+        var renamed = await Assert.ThrowsExactlyAsync<DomainException>(() =>
+            AdminAsync((s, ct) => s.RenameProjectAsync(new RenameProjectCommand(Guid.NewGuid(), billing, 0, "payments"), ct)));
+        await AdminAsync((s, ct) => s.RenameProjectAsync(new RenameProjectCommand(Guid.NewGuid(), payments, 0, "PAYMENTS"), ct));
+
+        Assert.AreEqual($"{ProjectErrorCodes.NameTaken}|{ProjectErrorCodes.NameTaken}", $"{created.Code}|{renamed.Code}");
+        Assert.AreEqual("Billing;PAYMENTS", string.Join(';', (await AdminAsync((s, ct) => s.ListAsync(ct))).Projects.Select(p => p.Name)), "A project may change the case of its own name.");
+        Assert.HasCount(3, await LedgerAsync());
+    }
+
+    [TestMethod]
+    public async Task TheDatabaseRefusesASecondNameEvenIfTwoSavesRace()
+    {
+        await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
+        await using var scope = _services!.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<ScopeUser>().SignIn(_adminId, AppRoles.Admin, Guid.NewGuid());
+        scope.ServiceProvider.GetRequiredService<IProjectRepository>().Add(Project.Create(Guid.NewGuid(), "payments-2", "payments"));
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => scope.ServiceProvider.GetRequiredService<IUnitOfWork>().SaveAsync(TestContext.CancellationToken));
+
+        Assert.AreEqual(PersistenceErrorCodes.DuplicateKey, error.Code);
+        Assert.AreEqual(1, await CountAsync<Project>());
+    }
+
+    [TestMethod]
+    public async Task TheKeyColumnsHoldTheInvariantUpperCase()
+    {
+        var project = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Paymënts ｅｕ"), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), project, 0, "Production", Subscription, "rg-straße-ｅｕ"), ct));
+
+        var keys = await ScalarAsync<string>("SELECT CONCAT(p.[NameKey], N'|', e.[ResourceGroupKey]) AS [Value] FROM [Projects] p JOIN [Environments] e ON e.[ProjectId] = p.[Id]");
+
+        Assert.AreEqual($"{"Paymënts ｅｕ".ToUpperInvariant()}|{"rg-straße-ｅｕ".ToUpperInvariant()}", keys);
     }
 
     [TestMethod]
@@ -304,6 +350,89 @@ public sealed class ProjectPersistenceTests
         Assert.AreEqual("RG-A", string.Join(';', asMember.Select(g => g.ResourceGroup)));
         Assert.AreEqual("RG-A;rg-b", string.Join(';', mapped.Select(g => g.ResourceGroup)));
     }
+
+    [TestMethod]
+    [DataRow("rg-a", "ｒｇ-ａ")]
+    [DataRow("rg-strasse", "rg-straße")]
+    [DataRow("prod", "prodࡰ")]
+    public async Task ALookAlikeGroupIsAnotherGroupToEveryScope(string mapped, string lookAlike)
+    {
+        var member = Guid.Parse("88888888-8888-8888-8888-888888888888");
+        var project = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "project-a", "A"), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), project, 0, "Production", Subscription, mapped), ct));
+        await AdminAsync((s, ct) => s.AddMemberAsync(new AddMemberCommand(Guid.NewGuid(), project, 1, member), ct));
+        await SeedGroupAsync(lookAlike, "app-look-alike", failed: true);
+
+        foreach (var role in new[] { AppRoles.Requester, AppRoles.Approver })
+        {
+            Assert.AreEqual(0, await ReadAsync(role, member, q => q.CountAsync(new InventoryItemFilter(), TestContext.CancellationToken)), role);
+            Assert.IsEmpty(await ReadAsync(role, member, q => q.ListTypesAsync(TestContext.CancellationToken)), role);
+            Assert.IsEmpty(await ReadAsync(role, member, q => q.ListLatestFailedScanPerGroupAsync(TestContext.CancellationToken)), role);
+            Assert.IsNull(await ReadAsync(role, member, q => q.GetLatestScanAsync(TestContext.CancellationToken)), role);
+        }
+
+        var asAdmin = await ReadAsync(AppRoles.Admin, member, q => q.ListPageAsync(new InventoryItemFilter(), new PageRequest<InventoryItemSort>(0, 50, InventoryItemSort.Name, false), TestContext.CancellationToken));
+        Assert.IsTrue(Assert.ContainsSingle(asAdmin).Unmapped, "To an Admin the look-alike's row is unmapped.");
+        var visible = await InScopeAsync<IProjectEnvironmentRepository, IReadOnlyList<InventoryGroupKey>>(r =>
+            r.ListVisibleAmongAsync(InventoryScope.Mapped, [new InventoryGroupKey(Subscription, lookAlike)], TestContext.CancellationToken));
+        Assert.IsEmpty(visible);
+    }
+
+    [TestMethod]
+    [DataRow("rg-a", "ｒｇ-ａ")]
+    [DataRow("rg-strasse", "rg-straße")]
+    [DataRow("prod", "prodࡰ")]
+    public async Task ALookAlikeGroupGetsItsOwnEnvironment(string mapped, string lookAlike)
+    {
+        var project = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "project-a", "A"), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), project, 0, "Production", Subscription, mapped), ct));
+
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), project, 1, "Look-alike", Subscription, lookAlike), ct));
+
+        Assert.AreEqual(2, await CountAsync<ProjectEnvironment>());
+    }
+
+    [TestMethod]
+    [DataRow("rg-a", "ｒｇ-ａ")]
+    [DataRow("rg-strasse", "rg-straße")]
+    [DataRow("prod", "prodࡰ")]
+    public async Task TheSyncAndTheFilterTreatALookAlikeGroupAsAnotherGroup(string group, string lookAlike)
+    {
+        var groupScan = await SeedGroupAsync(group, "app-group", failed: false);
+        var lookAlikeScan = await SeedGroupAsync(lookAlike, "app-look-alike", failed: false);
+
+        var filtered = await ReadAsync(AppRoles.Admin, Guid.NewGuid(), q => q.CountAsync(new InventoryItemFilter(group), TestContext.CancellationToken));
+        var newer = await InScopeAsync<IInventoryScanRepository, bool>(r => r.AnyNewerInGroupAsync(Subscription, group, groupScan, TestContext.CancellationToken));
+        var latest = await InScopeAsync<IInventoryScanRepository, IReadOnlyList<int>>(r =>
+            r.ListLatestInGroupsAsync([new InventoryGroupKey(Subscription, group)], s => s.Id, TestContext.CancellationToken));
+        var counts = await InScopeAsync<IInventoryItemRepository, (int Total, int NotSeen)>(r => r.CountForScanAsync(Subscription, group, groupScan + 100, TestContext.CancellationToken));
+        var deleted = await InScopeAsync<IInventoryItemRepository, int>(r => r.DeleteGroupAsync(Subscription, group, TestContext.CancellationToken));
+
+        Assert.AreEqual(1, filtered);
+        Assert.IsFalse(newer, $"Scan {lookAlikeScan} is the look-alike's, not a newer scan of {group}.");
+        Assert.AreEqual(groupScan, Assert.ContainsSingle(latest));
+        Assert.AreEqual((1, 1), counts);
+        Assert.AreEqual(1, deleted);
+        Assert.AreEqual(1, await CountAsync<InventoryItem>(), "The look-alike's row stays.");
+    }
+
+    // One row and one scan (failed or completed) in the group; returns the scan's id.
+    private async Task<int> SeedGroupAsync(string group, string name, bool failed) =>
+        await InScopeAsync<PlatformDbContext, int>(async db =>
+        {
+            var at = new DateTimeOffset(2026, 12, 6, 8, 0, 0, TimeSpan.Zero);
+            var scan = InventoryScan.Start(Subscription, group, at);
+            if (failed)
+            {
+                scan.Fail(0, InventoryScan.ScanErrorCode, at);
+            }
+
+            db.Add(scan);
+            await db.SaveChangesAsync(TestContext.CancellationToken);
+            db.Add(InventoryItem.Create($"/subscriptions/{Subscription}/resourceGroups/{group}/providers/Microsoft.Web/sites/{name}", Subscription, group, name, "Microsoft.Web/sites", "westeurope", "{}", scan.Id, at));
+            await db.SaveChangesAsync(TestContext.CancellationToken);
+            return scan.Id;
+        });
 
     // rg-a in project A with the member, rg-b in project B, rg-free in no project; each group's scan failed, rg-free's last.
     private async Task SeedScopeAsync(Guid member)

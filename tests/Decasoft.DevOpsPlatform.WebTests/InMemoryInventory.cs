@@ -104,11 +104,11 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
 
         return Visible(filter, scope).Count();
     }
-
+    // The filter as the SQL repository applies it: the group by its key, type and name case-insensitively like the collation.
     // The filter as the SQL repository applies it, case-insensitive like the database collation.
     private IEnumerable<InventoryItem> Visible(InventoryItemFilter filter, InventoryScope scope) =>
         _items.Where(i => Projects.Sees(scope, i.SubscriptionId, i.ResourceGroup)
-            && (filter.ResourceGroup is null || string.Equals(i.ResourceGroup, filter.ResourceGroup, StringComparison.OrdinalIgnoreCase))
+            && (filter.ResourceGroup is null || ResourceGroupNames.Same(i.ResourceGroup, filter.ResourceGroup))
             && (filter.Type is null || string.Equals(i.Type, filter.Type, StringComparison.OrdinalIgnoreCase))
             && (filter.NameContains is null || i.Name.Contains(filter.NameContains, StringComparison.OrdinalIgnoreCase)));
 
@@ -150,8 +150,8 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
     {
         Reads++;
         return Task.FromResult<IReadOnlyList<TResult>>([.. _scans
-            .Where(s => groups.Any(g => g.SubscriptionId == s.SubscriptionId && string.Equals(g.ResourceGroup, s.ResourceGroup, StringComparison.OrdinalIgnoreCase)))
-            .GroupBy(s => (s.SubscriptionId, s.ResourceGroup.ToUpperInvariant()))
+            .Where(s => groups.Any(g => g.SubscriptionId == s.SubscriptionId && ResourceGroupNames.Same(g.ResourceGroup, s.ResourceGroup)))
+            .GroupBy(s => (s.SubscriptionId, ResourceGroupNames.KeyOf(s.ResourceGroup)))
             .Select(g => g.Last())
             .AsQueryable().Select(selector)]);
     }
@@ -241,9 +241,9 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
 
     public Task<int> DeleteExpiredAsync(DateTimeOffset startedBeforeUtc, int? latestFinishedRunId, int maxCount, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
-
+    // Grouped by the group key, like the SQL repository.
     // Grouped case-insensitively, like the database collation.
-    private IEnumerable<InventoryScan> Latest() => _scans.GroupBy(s => (s.SubscriptionId, s.ResourceGroup.ToUpperInvariant())).Select(g => g.Last());
+    private IEnumerable<InventoryScan> Latest() => _scans.GroupBy(s => (s.SubscriptionId, ResourceGroupNames.KeyOf(s.ResourceGroup))).Select(g => g.Last());
 
     // OrdinalIgnoreCase differs from the SQL collation around punctuation (SQL puts "rg-b" after "rga", this puts it
     // before), so no test may rely on the order of names that differ there.
