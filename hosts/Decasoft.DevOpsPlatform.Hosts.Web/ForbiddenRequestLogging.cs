@@ -13,10 +13,10 @@ internal sealed partial class ForbiddenRequestLogging(ILogger<ForbiddenRequestLo
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(authorizeResult);
 
-        if (authorizeResult.Forbidden)
+        // Only requests a route matched: the browser's own asks after every page (a favicon) match none, and the route pattern,
+        // unlike the path, never carries what the caller typed.
+        if (authorizeResult.Forbidden && context.GetEndpoint() is RouteEndpoint { RoutePattern.RawText: { } route })
         {
-            // The route pattern, not the path: a path can carry whatever the caller typed.
-            var route = (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "none";
             var failed = authorizeResult.AuthorizationFailure?.FailedRequirements.Select(requirement => requirement.GetType().Name).ToArray() ?? [];
             LogForbidden(logger, route, failed.Length == 0 ? "none" : string.Join(',', failed));
         }

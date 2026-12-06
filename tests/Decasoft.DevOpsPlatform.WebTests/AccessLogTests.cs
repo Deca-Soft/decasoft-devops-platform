@@ -5,10 +5,11 @@ using Microsoft.Extensions.Logging;
 
 namespace Decasoft.DevOpsPlatform.WebTests;
 
-// The real callback, Program.cs and the logging configuration in appsettings.json, with a sink that sees what Azure would.
+// The real callback and Program.cs; the sink receives every line the Logging filters in appsettings.json let through.
 [TestClass]
 public sealed class AccessLogTests
 {
+    private const string SignInFailedPath = "/sign-in-failed";
     private const string EntraDescription = "AADSTS50105: The signed in user 'someone@example.invalid' is not assigned to a role for the application.";
 
     public TestContext TestContext { get; set; } = null!;
@@ -94,25 +95,25 @@ public sealed class AccessLogTests
 
         using var callback = await EntraSignIn.PostCallbackAsync(client, TestContext.CancellationToken);
 
-        Assert.AreNotEqual("/inventory", callback.Headers.Location?.OriginalString);
+        Assert.AreEqual(SignInFailedPath, callback.Headers.Location?.OriginalString);
         var warning = Assert.ContainsSingle(log.WarningsFromTheApp);
         Assert.AreEqual("SignInFailed", warning.EventName);
         Assert.Contains("Reason=" + reason, warning.Values);
         Assert.IsNull(warning.Exception);
-        AssertNothingPersonal([warning], entra);
+        AssertNoErrorLine(log);
+        AssertNothingPersonal(log.Lines, entra);
     }
 
     [TestMethod]
     [DataRow("access_denied", "access_denied")]
     [DataRow("invalid_client", "invalid_client")]
     [DataRow("someone@example.invalid", "unrecognized")]
-    public async Task AnErrorFromEntraLeavesOneWarningWithItsCodeAndNotItsDescription(string error, string logged)
+    public async Task AnErrorFromEntraLeavesOneWarningWithItsCodeAndNoLineWithItsDescription(string error, string logged)
     {
         var log = new LogRecorder();
         await using var factory = new WebHostFactory(configureServices: services => services.AddSingleton<ILoggerProvider>(log));
         using var client = factory.CreateHttpsClient();
-        using var challenge = await client.GetAsync(new Uri("/inventory", UriKind.Relative), TestContext.CancellationToken);
-        var state = QueryHelpers.ParseQuery(challenge.Headers.Location!.Query)["state"].ToString();
+        var state = await ChallengeStateAsync(client);
         using var form = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["error"] = error,
@@ -121,14 +122,94 @@ public sealed class AccessLogTests
         });
 
         using var callback = await client.PostAsync(new Uri("/signin-oidc", UriKind.Relative), form, TestContext.CancellationToken);
+        var page = await client.GetStringAsync(callback.Headers.Location!, TestContext.CancellationToken);
 
-        Assert.AreNotEqual(HttpStatusCode.Redirect, callback.StatusCode);
+        Assert.AreEqual(SignInFailedPath, callback.Headers.Location?.OriginalString);
+        Assert.DoesNotContain("AADSTS50105", page);
         var warning = Assert.ContainsSingle(log.WarningsFromTheApp);
         Assert.AreEqual("SignInFailed", warning.EventName);
         Assert.Contains("Reason=IdentityProviderError", warning.Values);
         Assert.Contains("ProtocolError=" + logged, warning.Values);
-        Assert.DoesNotContain("someone@example.invalid", warning.Everything);
-        Assert.DoesNotContain("AADSTS50105", warning.Everything);
+        AssertNoErrorLine(log);
+        AssertNoLineCarriesTheDescription(log);
+    }
+
+    // The handler's own nonce, state and hash checks throw the same exception type Entra's errors do.
+    [TestMethod]
+    public async Task ACallbackWithAValidStateAndNoCodeIsAProtocolValidationFailureNotAnEntraError()
+    {
+        var log = new LogRecorder();
+        await using var factory = new WebHostFactory(configureServices: services => services.AddSingleton<ILoggerProvider>(log));
+        using var client = factory.CreateHttpsClient();
+        var state = await ChallengeStateAsync(client);
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string> { ["state"] = state });
+
+        using var callback = await client.PostAsync(new Uri("/signin-oidc", UriKind.Relative), form, TestContext.CancellationToken);
+
+        var warning = Assert.ContainsSingle(log.WarningsFromTheApp);
+        Assert.Contains("Reason=ProtocolValidationFailed", warning.Values);
+        Assert.Contains("ProtocolError=none", warning.Values);
+        Assert.AreEqual(SignInFailedPath, callback.Headers.Location?.OriginalString);
+        AssertNoErrorLine(log);
+    }
+
+    [TestMethod]
+    public async Task AJunkCallbackLeavesOneWarningAndNoLineWithWhatItPosted()
+    {
+        var log = new LogRecorder();
+        await using var factory = new WebHostFactory(configureServices: services => services.AddSingleton<ILoggerProvider>(log));
+        using var client = factory.CreateHttpsClient();
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["error"] = "access_denied",
+            ["error_description"] = EntraDescription,
+            ["state"] = "not-a-state-this-host-issued",
+        });
+
+        using var callback = await client.PostAsync(new Uri("/signin-oidc", UriKind.Relative), form, TestContext.CancellationToken);
+
+        Assert.AreEqual(SignInFailedPath, callback.Headers.Location?.OriginalString);
+        var warning = Assert.ContainsSingle(log.WarningsFromTheApp);
+        Assert.AreEqual("SignInFailed", warning.EventName);
+        AssertNoErrorLine(log);
+        AssertNoLineCarriesTheDescription(log);
+    }
+
+    // The browser asks for files the app does not serve after every page; a request no endpoint matched is not logged.
+    [TestMethod]
+    public async Task AnAccountWithoutAnAppRoleAskingForAFileNoEndpointServesLeavesNoWarning()
+    {
+        var log = new LogRecorder();
+        using var entra = new LocalEntra { Roles = [] };
+        await using var factory = new WebHostFactory(localEntra: entra, configureServices: services => services.AddSingleton<ILoggerProvider>(log));
+        using var client = factory.CreateHttpsClient();
+        await EntraSignIn.SignInThroughTheCallbackAsync(client, TestContext.CancellationToken);
+
+        using var favicon = await client.GetAsync(new Uri("/favicon.ico", UriKind.Relative), TestContext.CancellationToken);
+
+        Assert.AreEqual("/access-denied", favicon.Headers.Location?.AbsolutePath);
+        Assert.IsEmpty(log.WarningsFromTheApp);
+    }
+
+    private async Task<string> ChallengeStateAsync(HttpClient client)
+    {
+        using var challenge = await client.GetAsync(new Uri("/inventory", UriKind.Relative), TestContext.CancellationToken);
+        return QueryHelpers.ParseQuery(challenge.Headers.Location!.Query)["state"].ToString();
+    }
+
+    private static void AssertNoErrorLine(LogRecorder log)
+    {
+        var errors = log.Lines.Where(line => line.Level >= LogLevel.Error).Select(line => line.Category).ToList();
+        Assert.IsEmpty(errors, "A failed sign-in is not an error: " + string.Join(", ", errors));
+    }
+
+    private static void AssertNoLineCarriesTheDescription(LogRecorder log)
+    {
+        foreach (var line in log.Lines)
+        {
+            Assert.DoesNotContain("someone@example.invalid", line.Everything, $"{line.Category} logged Entra's error description.");
+            Assert.DoesNotContain("AADSTS50105", line.Everything, $"{line.Category} logged Entra's error description.");
+        }
     }
 
     private static void AssertNothingPersonal(IEnumerable<LogLine> lines, LocalEntra entra)

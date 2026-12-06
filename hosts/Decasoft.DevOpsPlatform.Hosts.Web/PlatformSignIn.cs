@@ -16,6 +16,7 @@ namespace Decasoft.DevOpsPlatform.Hosts.Web;
 internal static partial class PlatformSignIn
 {
     private const string RefusalKey = "Decasoft.PlatformSignIn.Refusal";
+    private const string SignInFailedPath = "/sign-in-failed";
 
     // The error codes of RFC 6749 4.1.2.1 and 5.2 and OpenID Connect Core 3.1.2.6; anything else in the callback is the caller's text.
     private static readonly HashSet<string> ProtocolErrors = new(StringComparer.Ordinal)
@@ -30,34 +31,44 @@ internal static partial class PlatformSignIn
     {
         Other,
         IdentityProviderError,
+        ProtocolValidationFailed,
         TokenRejected,
         ClaimTypesDifferOnlyInCase,
         NoSingleObjectId,
         ReservedSessionClaim,
     }
 
-    /// <summary>Logs before the handler set earlier runs, so one that takes over the failure still leaves the warning.</summary>
-    public static void LogFailuresOnRemoteFailure(OpenIdConnectOptions options, ILogger logger)
+    /// <summary>
+    /// Logs before the handler set earlier runs, so one that takes over the failure still leaves the warning; if none does, the
+    /// browser goes to the sign-in-failed page instead of an unhandled exception, whose log line would carry Entra's description.
+    /// </summary>
+    public static void HandleRemoteFailures(OpenIdConnectOptions options, ILogger logger)
     {
         ArgumentNullException.ThrowIfNull(options);
 
         var previous = options.Events.OnRemoteFailure;
-        options.Events.OnRemoteFailure = context =>
+        options.Events.OnRemoteFailure = async context =>
         {
             var failure = context.Failure;
+            // The handler's own nonce, state and hash checks throw this type too; only Entra's answer carries an error code.
+            var entraError = failure is OpenIdConnectProtocolException && failure.Data["error"] is string { Length: > 0 } error ? error : null;
             var reason = failure switch
             {
                 { Data: var data } when data[RefusalKey] is SignInFailure refusal => refusal,
-                OpenIdConnectProtocolException => SignInFailure.IdentityProviderError,
+                OpenIdConnectProtocolException => entraError is null ? SignInFailure.ProtocolValidationFailed : SignInFailure.IdentityProviderError,
                 SecurityTokenException => SignInFailure.TokenRejected,
                 _ => SignInFailure.Other,
             };
-            var protocolError = failure is OpenIdConnectProtocolException && failure.Data["error"] is string error
-                ? ProtocolErrors.Contains(error) ? error : "unrecognized"
-                : "none";
+            var protocolError = entraError is null ? "none" : ProtocolErrors.Contains(entraError) ? entraError : "unrecognized";
             // Without the exception: Entra's error description can name the account.
             LogSignInFailed(logger, reason, protocolError, failure?.GetType().Name ?? "none");
-            return previous(context);
+
+            await previous(context).ConfigureAwait(false);
+            if (context.Result is null)
+            {
+                context.Response.Redirect(context.Request.PathBase + SignInFailedPath);
+                context.HandleResponse();
+            }
         };
     }
 

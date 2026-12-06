@@ -103,7 +103,7 @@ builder.Services.AddOptions<OpenIdConnectOptions>(OpenIdConnectDefaults.Authenti
     .PostConfigure<IOptions<SignInSessionOptions>, TimeProvider>((options, session, time) =>
         PlatformSignIn.AddPlatformSessionOnTokenValidated(options, session.Value, time));
 builder.Services.AddOptions<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme)
-    .PostConfigure<ILoggerFactory>((options, loggers) => PlatformSignIn.LogFailuresOnRemoteFailure(options, loggers.CreateLogger(typeof(PlatformSignIn))));
+    .PostConfigure<ILoggerFactory>((options, loggers) => PlatformSignIn.HandleRemoteFailures(options, loggers.CreateLogger(typeof(PlatformSignIn))));
 // Microsoft.Identity.Web adds offline_access to get a refresh token; nothing here uses one, so sign-in does not ask for it.
 builder.Services.PostConfigure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, options =>
     options.Scope.Remove("offline_access"));
