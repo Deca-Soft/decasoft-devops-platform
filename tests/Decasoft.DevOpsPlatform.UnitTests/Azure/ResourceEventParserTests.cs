@@ -1,3 +1,4 @@
+using Decasoft.DevOpsPlatform.Application.Azure.Changes;
 using Decasoft.DevOpsPlatform.Infrastructure.Azure.Changes;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Azure;
@@ -72,6 +73,61 @@ public sealed class ResourceEventParserTests
     {
         Assert.IsNull(ResourceEventParser.TryParse(BinaryData.FromString(body)));
     }
+
+    [TestMethod]
+    public void ReadsTheTokenObjectIdAndNoOtherClaim()
+    {
+        var change = ResourceEventParser.TryParse(BinaryData.FromString(SasListing(
+            """{ "name": "Fake App", "http://schemas.microsoft.com/identity/claims/objectidentifier": "11111111-1111-1111-1111-111111111111" }""")));
+
+        Assert.IsNotNull(change);
+        Assert.AreEqual(Guid.Parse("11111111-1111-1111-1111-111111111111"), change.CallerObjectId);
+        Assert.IsFalse(change.ToString().Contains("Fake App", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    [DataRow("""{ "name": "Fake App" }""")]
+    [DataRow("""[]""")]
+    public void NoObjectIdClaimLeavesTheObjectIdEmpty(string claims)
+    {
+        var change = ResourceEventParser.TryParse(BinaryData.FromString(SasListing(claims)));
+
+        Assert.IsNotNull(change);
+        Assert.IsNull(change.CallerObjectId);
+    }
+
+    [TestMethod]
+    [DataRow("""{ "http://schemas.microsoft.com/identity/claims/objectidentifier": "11111111-1111-1111-1111-111111111111" }""", true)]
+    [DataRow("""{ "name": "Fake App" }""", true)]
+    [DataRow("""{ "http://schemas.microsoft.com/identity/claims/objectidentifier": "22222222-2222-2222-2222-222222222222" }""", false)]
+    [DataRow("""{ "http://schemas.microsoft.com/identity/claims/objectidentifier": "not-a-guid" }""", false)]
+    [DataRow("""{ "http://schemas.microsoft.com/identity/claims/objectidentifier": 42 }""", false)]
+    public void AnObjectIdClaimThatIsNotTheDeliveryPrincipalKeepsTheEventAsSignal(string claims, bool noise)
+    {
+        var change = ResourceEventParser.TryParse(BinaryData.FromString(SasListing(claims)));
+        var rule = new ChangeNoiseRule(Guid.Parse("11111111-1111-1111-1111-111111111111"), "stqueue");
+
+        Assert.IsNotNull(change);
+        Assert.AreEqual(noise, rule.IsNoise(change));
+    }
+
+    private static string SasListing(string claims) => $$"""
+        {
+          "eventType": "Microsoft.Resources.ResourceActionSuccess",
+          "id": "x",
+          "topic": "t",
+          "eventTime": "2026-12-05T00:00:00Z",
+          "data": {
+            "authorization": {
+              "evidence": { "principalId": "11111111-1111-1111-1111-111111111111", "principalType": "ServicePrincipal" }
+            },
+            "claims": {{claims}},
+            "operationName": "Microsoft.Storage/storageAccounts/listAccountSas/action",
+            "resourceUri": "/subscriptions/s/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/stqueue",
+            "status": "Succeeded"
+          }
+        }
+        """;
 
     [TestMethod]
     public void MissingEvidenceLeavesTheCallerEmpty()

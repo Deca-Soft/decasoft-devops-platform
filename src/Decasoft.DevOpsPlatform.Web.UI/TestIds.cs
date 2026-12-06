@@ -23,4 +23,5 @@ public static class TestIds
     public const string SignOut = "sign-out";
     public const string AccessDeniedTitle = "access-denied-title";
     public const string SignedOutTitle = "signed-out-title";
+    public const string SignInFailedTitle = "sign-in-failed-title";
 }

@@ -1,6 +1,7 @@
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Inventory;
+using Decasoft.DevOpsPlatform.Application.Jobs;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.UnitTests.Inventory;
@@ -30,6 +31,7 @@ public sealed class InventorySyncJobTests
         var azure = new FakeGroupsInventoryReader(new Dictionary<string, int> { ["rg-a"] = 2, ["rg-b"] = 2 });
         var earlier = new InventorySyncCoordinator(
             new FakeOperationRunner(new InventorySync(store, store, store, time), new InventoryScanner(azure)),
+            time,
             NullLogger<InventorySyncCoordinator>.Instance);
         await earlier.SyncAsync([Scope("rg-a"), Scope("rg-b")], ct);
         var finished = new JobFinishedSignal();
@@ -53,6 +55,8 @@ public sealed class InventorySyncJobTests
                 services.AddSingleton<IInventoryRunRepository>(store);
                 services.AddSingleton<IUnitOfWork>(store);
                 services.AddSingleton<IInventoryReader>(azure);
+                services.RemoveAll<JobLeases>();
+                services.AddSingleton(TestLeases.For(time));
                 services.AddSingleton<ILoggerProvider>(finished);
             });
         var job = (IHostedService)factory.Services.GetRequiredService<IInventorySyncTrigger>();

@@ -37,4 +37,19 @@ public sealed class AzureAdapterOptions
 
     /// <summary>Queue that receives change messages that can't be read, so they are kept and not lost.</summary>
     public Uri? ChangePoisonQueueUri { get; set; }
+
+    /// <summary>
+    /// Object ID of the identity Event Grid delivers with. Its successful <c>listAccountSas</c> calls on the storage
+    /// account of <see cref="ChangeQueueUri"/> are discarded as noise when the event's role-assignment principal is this
+    /// ID with type <c>ServicePrincipal</c> and the token's <c>oid</c>, when present, is this ID too. Confirm it from a
+    /// real event on the queue before setting it. Unset: nothing is discarded.
+    /// </summary>
+    public Guid? ChangeFeedDeliveryPrincipalId { get; set; }
+
+    /// <returns>The account name of a <c>{account}.queue.core...</c> URI; null for any other host.</returns>
+    internal static string? StorageAccountOf(Uri? queueUri) =>
+        queueUri is { HostNameType: UriHostNameType.Dns } && queueUri.Host.IndexOf('.', StringComparison.Ordinal) is > 0 and var dot
+            && queueUri.Host.AsSpan(dot).StartsWith(".queue.", StringComparison.OrdinalIgnoreCase)
+            ? queueUri.Host[..dot]
+            : null;
 }

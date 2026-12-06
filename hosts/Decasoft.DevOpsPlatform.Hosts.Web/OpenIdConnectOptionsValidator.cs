@@ -53,11 +53,12 @@ internal sealed class OpenIdConnectOptionsValidator(
         ValidateTokenChecksAreNotWidened(failures, options, parameters, authority);
         AddIfOff(failures, options.ProtocolValidator.RequireNonce, "ProtocolValidator.RequireNonce");
         AddIfOff(failures, options.ProtocolValidator.RequireState, "ProtocolValidator.RequireState");
+        ValidateNonceCheckIsInPlace(failures, options);
         AddIfOff(failures, options.RequireHttpsMetadata, "RequireHttpsMetadata");
 
-        if (!(options.ResponseType ?? string.Empty).Split(' ').Contains("code", StringComparer.Ordinal))
+        if (options.ResponseType != OpenIdConnectResponseType.Code)
         {
-            failures.Add("OpenIdConnect ResponseType must include 'code'.");
+            failures.Add("OpenIdConnect ResponseType must be 'code' alone.");
         }
 
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
@@ -89,6 +90,22 @@ internal sealed class OpenIdConnectOptionsValidator(
             || !string.Equals(manager.MetadataAddress, discoveryDocument, StringComparison.OrdinalIgnoreCase))
         {
             failures.Add("OpenIdConnect ConfigurationManager must be the handler's own, reading the authority's discovery document.");
+        }
+    }
+
+    // Covers a validator subclass and a token-validated handler running before or instead of the check; an Events subclass
+    // or EventsType is TestAuthenticationGuard's. Handlers of earlier events that end the callback are not checked here.
+    private static void ValidateNonceCheckIsInPlace(List<string> failures, OpenIdConnectOptions options)
+    {
+        if (options.ProtocolValidator.GetType() != typeof(OpenIdConnectProtocolValidator))
+        {
+            failures.Add("OpenIdConnect ProtocolValidator must be OpenIdConnectProtocolValidator itself.");
+        }
+
+        if (options.Events.GetType() == typeof(OpenIdConnectEvents)
+            && options.Events.OnTokenValidated.GetInvocationList() is not [{ Target: PlatformSignIn.RedeemedTokenNonceCheck }])
+        {
+            failures.Add("OpenIdConnect Events.OnTokenValidated must be the host's nonce check, wrapping every other handler.");
         }
     }
 

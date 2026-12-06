@@ -103,6 +103,14 @@ builder.Services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.Authentic
 builder.Services.AddOptions<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme)
     .PostConfigure<IOptions<SignInSessionOptions>, TimeProvider>((options, session, time) =>
         PlatformSignIn.AddPlatformSessionOnTokenValidated(options, session.Value, time));
+// After the session's, so the nonce is checked before Microsoft.Identity.Web's handler or any user is registered.
+builder.Services.PostConfigure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, PlatformSignIn.CheckNonceOnTokenValidated);
+builder.Services.AddOptions<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme)
+    .PostConfigure<ILoggerFactory>((options, loggers) =>
+    {
+        PlatformSignIn.HideEntraErrorTextOnMessageReceived(options);
+        PlatformSignIn.HandleRemoteFailures(options, loggers.CreateLogger(typeof(PlatformSignIn)));
+    });
 // Microsoft.Identity.Web adds offline_access to get a refresh token; nothing here uses one, so sign-in does not ask for it.
 builder.Services.PostConfigure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, options =>
     options.Scope.Remove("offline_access"));
@@ -125,6 +133,8 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy(AuthorizationPolicies.AnyAppRole, anyAppRole);
     options.AddPolicy(AuthorizationPolicies.SignedIn, policy => policy.RequireAuthenticatedUser());
 });
+// Singleton: stateless, like ASP.NET Core's own result handler that it wraps.
+builder.Services.Replace(ServiceDescriptor.Singleton<IAuthorizationMiddlewareResultHandler, ForbiddenRequestLogging>());
 builder.Services.AddCascadingAuthenticationState();
 
 builder.Services.AddRazorComponents()
@@ -137,11 +147,11 @@ builder.Services.AddCascadingValue(_ => new ShellEnvironment(environmentName));
 
 var app = builder.Build();
 
-await TestAuthenticationGuard.ThrowIfTestSchemeOutsideTestingAsync(app.Services, builder.Services, app.Environment);
 // Entra settings first, here rather than ValidateOnStart: with them invalid, building the handler options throws inside
 // Microsoft.Identity.Web, and that exception would hide the validator's message.
 _ = app.Services.GetRequiredService<IOptions<EntraSignInOptions>>().Value;
 _ = app.Services.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>().Get(OpenIdConnectDefaults.AuthenticationScheme);
+await TestAuthenticationGuard.ThrowIfTestSchemeOutsideTestingAsync(app.Services, builder.Services, app.Environment);
 
 app.MapDefaultEndpoints();
 

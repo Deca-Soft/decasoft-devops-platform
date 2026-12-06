@@ -252,7 +252,49 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.HasIndex("SubscriptionId", "ResourceGroup", "Id")
                         .HasDatabaseName("IX_InventoryScans_SubscriptionId_ResourceGroup_Id");
 
+                    b.HasIndex(new[] { "SubscriptionId", "ResourceGroup", "Id" }, "IX_InventoryScans_NotCompleted")
+                        .HasFilter("[Status] <> N'Completed'");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "SubscriptionId", "ResourceGroup", "Id" }, "IX_InventoryScans_NotCompleted"), new[] { "Status", "Kind", "StartedAtUtc", "FinishedAtUtc", "ItemsSeen", "ItemsRemoved", "FailureCode" });
+
+                    b.HasIndex(new[] { "Id" }, "IX_InventoryScans_RemovalsWithRows")
+                        .HasFilter("[Kind] = N'Removal' AND [ItemsRemoved] > 0");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "Id" }, "IX_InventoryScans_RemovalsWithRows"), new[] { "StartedAtUtc", "SubscriptionId", "ResourceGroup" });
+
                     b.ToTable("InventoryScans", (string)null);
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Jobs.JobLease", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTimeOffset>("ExpiresAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique()
+                        .HasDatabaseName("UX_JobLeases_Name");
+
+                    b.ToTable("JobLeases", (string)null);
                 });
 
             modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Users.User", b =>

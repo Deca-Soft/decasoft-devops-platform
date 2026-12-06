@@ -58,6 +58,15 @@ internal sealed class InventoryScanConfiguration : IEntityTypeConfiguration<Inve
         builder.HasIndex(s => new { s.StartedAtUtc, s.Id }).HasDatabaseName("IX_InventoryScans_StartedAtUtc_Id");
         builder.HasIndex(s => new { s.SubscriptionId, s.ResourceGroup, s.Id }).HasDatabaseName("IX_InventoryScans_SubscriptionId_ResourceGroup_Id");
 
+        // Filtered, so the latest-per-group reads start from the few failed, running and removal records instead of
+        // the whole history (DOP-61). Any session writing the table needs QUOTED_IDENTIFIER ON, as SqlClient sets it.
+        builder.HasIndex(s => new { s.SubscriptionId, s.ResourceGroup, s.Id }, "IX_InventoryScans_NotCompleted")
+            .HasFilter($"[Status] <> N'{nameof(InventoryScanStatus.Completed)}'")
+            .IncludeProperties(s => new { s.Status, s.Kind, s.StartedAtUtc, s.FinishedAtUtc, s.ItemsSeen, s.ItemsRemoved, s.FailureCode });
+        builder.HasIndex(s => s.Id, "IX_InventoryScans_RemovalsWithRows")
+            .HasFilter($"[Kind] = N'{nameof(InventoryScanKind.Removal)}' AND [ItemsRemoved] > 0")
+            .IncludeProperties(s => new { s.StartedAtUtc, s.SubscriptionId, s.ResourceGroup });
+
         builder.HasOne<InventoryRun>().WithMany().HasForeignKey(s => s.InventoryRunId).OnDelete(DeleteBehavior.Restrict);
     }
 }

@@ -24,6 +24,7 @@ internal sealed class PlatformDbContext(
         modelBuilder.ApplyConfiguration(new Inventory.InventoryItemConfiguration());
         modelBuilder.ApplyConfiguration(new Inventory.InventoryScanConfiguration());
         modelBuilder.ApplyConfiguration(new Inventory.InventoryRunConfiguration());
+        modelBuilder.ApplyConfiguration(new Jobs.JobLeaseConfiguration());
         modelBuilder.ApplyConfiguration(new Users.UserConfiguration());
         base.OnModelCreating(modelBuilder);
     }
