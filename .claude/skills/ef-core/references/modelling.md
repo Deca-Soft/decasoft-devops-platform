@@ -16,7 +16,7 @@ conventions in `docs/20-conventions-from-learn.md` §§1 and 4.
 - Explicit `HasMaxLength`, keys, indexes, relationships and delete behaviours. An `nvarchar(max)` nobody
   chose is a column nobody can index later. Indexes match the query shape: equality filters, then the
   sort column, then `Id`.
-- Every aggregate carries the app-managed `Version` concurrency token; auditable entities derive from
+- Every aggregate carries the app-managed `Version` concurrency token (exceptions: docs/17 "Concurrency"); auditable entities derive from
   `AuditableEntity` (stamped in `SaveChangesAsync`).
 - `HasData` only for immutable reference data; defaults that change belong in an idempotent
   initialization step.

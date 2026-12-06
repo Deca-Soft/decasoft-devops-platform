@@ -39,7 +39,7 @@ quietly:
 - `Include` on a read, or single children of a tracked collection returned by `GetForUpdate*`;
 - a read selector that returns an entity (or wraps one);
 - a list without `Take`, or with an order that is not fully unique;
-- a write without `ExpectedVersion`, or an aggregate method that does not bump `Version`;
+- a write without `ExpectedVersion`, or an aggregate method that does not bump `Version` (exceptions: docs/17 "Concurrency");
 - an insert or call that is not safe to retry or repeat;
 - `IServiceScopeFactory` outside the per-operation runner and the job worker; a Singleton holding a
   Scoped service; an optional or defaulted security port;
