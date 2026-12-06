@@ -79,7 +79,20 @@ else
     <form class="filters" @onsubmit="ApplyFilterAsync" @onsubmit:preventDefault aria-label="Filter resources" data-testid="@TestIds.InventoryFilters">
         <FluentTextInput Label="Name contains" @bind-Value="nameText" MaxLength="100" />
         <FluentTextInput Label="Resource group" @bind-Value="resourceGroupText" MaxLength="90" />
-        <FluentTextInput Label="Type" @bind-Value="typeText" MaxLength="256" Placeholder="Microsoft.Web/sites" />
+        @* A native select, not FluentSelect: its combobox pairs aria-haspopup with aria-controls, which axe can never
+           decide and the suite fails on (the same reason as the profile menu). *@
+        <div class="field">
+            <label for="inventory-type-filter">Type</label>
+            <span class="select-wrap">
+                <select id="inventory-type-filter" class="select" @bind="typeText" data-testid="@TestIds.InventoryTypeFilter">
+                    @foreach (var option in TypeOptions)
+                    {
+                        <option value="@option.Type">@option.Text</option>
+                    }
+                </select>
+                <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" aria-hidden="true" />
+            </span>
+        </div>
         <div class="filter-actions">
             <FluentButton Type="ButtonType.Submit" Appearance="ButtonAppearance.Primary">Apply</FluentButton>
             <FluentButton Type="ButtonType.Button" OnClick="ClearFilterAsync">Clear</FluentButton>
@@ -92,7 +105,8 @@ else
                 <Microsoft.AspNetCore.Components.QuickGrid.TemplateColumn @ref="nameColumn" Title="Name" SortBy="ByName" Sortable="true" IsDefaultSortColumn="true" InitialSortDirection="QuickGrids.SortDirection.Ascending">
                     <span class="name-cell">@TypeChip(context.Type)<span class="name" title="@context.Name">@context.Name</span></span>
                 </Microsoft.AspNetCore.Components.QuickGrid.TemplateColumn>
-                <Microsoft.AspNetCore.Components.QuickGrid.TemplateColumn @ref="typeColumn" Title="Type" SortBy="ByType" Sortable="true">
+                @* Not sortable: the server would order by the raw type, which the column doesn't show. *@
+                <Microsoft.AspNetCore.Components.QuickGrid.TemplateColumn Title="Type" Sortable="false">
                     <span title="@context.Type">@ResourceTypeLooks.Of(context.Type).FriendlyName</span>
                 </Microsoft.AspNetCore.Components.QuickGrid.TemplateColumn>
                 <Microsoft.AspNetCore.Components.QuickGrid.PropertyColumn @ref="resourceGroupColumn" Title="Resource group" Property="r => r.ResourceGroup" Sortable="true" />
@@ -119,11 +133,12 @@ else
 @code {
     private QuickGrid<InventoryRowViewModel>? grid;
     private QuickGrids.TemplateColumn<InventoryRowViewModel>? nameColumn;
-    private QuickGrids.TemplateColumn<InventoryRowViewModel>? typeColumn;
 
-    // The provider sorts on the server through MapSort; QuickGrid only needs these to make the template columns sortable.
+    // The provider sorts on the server through MapSort; QuickGrid only needs this to make the template column sortable.
     private static readonly QuickGrids.GridSort<InventoryRowViewModel> ByName = QuickGrids.GridSort<InventoryRowViewModel>.ByAscending(r => r.Name);
-    private static readonly QuickGrids.GridSort<InventoryRowViewModel> ByType = QuickGrids.GridSort<InventoryRowViewModel>.ByAscending(r => r.Type);
+
+    // An empty value is "All types"; the filter then sends no type.
+    private static readonly IReadOnlyList<ResourceTypeOption> TypeOptions = [new(string.Empty, "All types"), .. ResourceTypeLooks.FilterOptions];
 
     // Decorative: the type is written out beside it, so screen readers skip the chip.
     private static RenderFragment TypeChip(string type)
@@ -131,6 +146,7 @@ else
         var look = ResourceTypeLooks.Of(type);
         return @<span class="type-chip tone-@look.Tone.ToString().ToLowerInvariant()" aria-hidden="true">@look.Letter</span>;
     }
+
     private QuickGrids.PropertyColumn<InventoryRowViewModel, string>? resourceGroupColumn;
     private QuickGrids.PropertyColumn<InventoryRowViewModel, string>? lastSeenColumn;
 
@@ -144,7 +160,7 @@ else
 
     private string? nameText;
     private string? resourceGroupText;
-    private string? typeText;
+    private string? typeText = string.Empty;
     private string scanLine = string.Empty;
     private IReadOnlyList<InventoryStatusLine> groupLines = [];
     private string? removalLine;
@@ -225,20 +241,20 @@ else
     };
 
     private InventoryItemSort MapSort(QuickGrids.ColumnBase<InventoryRowViewModel>? column) =>
-        column == typeColumn ? InventoryItemSort.Type
-        : column == resourceGroupColumn ? InventoryItemSort.ResourceGroup
+        column == resourceGroupColumn ? InventoryItemSort.ResourceGroup
         : column == lastSeenColumn ? InventoryItemSort.LastSeen
         : InventoryItemSort.Name;
 
     private async Task ApplyFilterAsync()
     {
-        appliedFilter = new InventoryItemFilter(resourceGroupText, typeText, nameText);
+        appliedFilter = new InventoryItemFilter(resourceGroupText, string.IsNullOrEmpty(typeText) ? null : typeText, nameText);
         await ReloadGridAsync();
     }
 
     private async Task ClearFilterAsync()
     {
-        nameText = resourceGroupText = typeText = null;
+        nameText = resourceGroupText = null;
+        typeText = string.Empty;
         appliedFilter = new InventoryItemFilter();
         await ReloadGridAsync();
     }

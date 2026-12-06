@@ -15,6 +15,7 @@ public static class TestIds
     public const string InventoryError = "inventory-error";
     public const string InventoryFilters = "inventory-filters";
     public const string InventoryBreadcrumb = "inventory-breadcrumb";
+    public const string InventoryTypeFilter = "inventory-type-filter";
     public const string AccessMessage = "access-message";
     public const string LayoutUserName = "layout-user-name";
     public const string LayoutEnvironment = "layout-environment";

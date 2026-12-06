@@ -6,7 +6,7 @@ namespace Decasoft.DevOpsPlatform.UnitTests.Inventory;
 public sealed class ResourceTypeLookTests
 {
     [TestMethod]
-    [DataRow("Microsoft.Web/sites", "W", ResourceTypeTone.Web, "App Service")]
+    [DataRow("Microsoft.Web/sites", "W", ResourceTypeTone.Web, "Web or function app")]
     [DataRow("Microsoft.Web/serverFarms", "P", ResourceTypeTone.Plan, "App Service plan")]
     [DataRow("Microsoft.KeyVault/vaults", "K", ResourceTypeTone.KeyVault, "Key vault")]
     [DataRow("Microsoft.Storage/storageAccounts", "S", ResourceTypeTone.Storage, "Storage account")]
@@ -49,5 +49,22 @@ public sealed class ResourceTypeLookTests
 
         Assert.AreEqual("?", look.Letter);
         Assert.AreEqual(type, look.FriendlyName);
+    }
+
+    [TestMethod]
+    public void TheTypeFilterOffersEachKnownTypeByItsFriendlyNameWithTheRawTypeAsItsValue()
+    {
+        var options = ResourceTypeLooks.FilterOptions;
+
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                new ResourceTypeOption("Microsoft.Web/serverFarms", "App Service plan"),
+                new ResourceTypeOption("Microsoft.EventGrid/systemTopics", "Event Grid system topic"),
+                new ResourceTypeOption("Microsoft.KeyVault/vaults", "Key vault"),
+                new ResourceTypeOption("Microsoft.Storage/storageAccounts", "Storage account"),
+                new ResourceTypeOption("Microsoft.Web/sites", "Web or function app"),
+            },
+            options.ToArray());
     }
 }

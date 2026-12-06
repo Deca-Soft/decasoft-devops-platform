@@ -104,7 +104,7 @@ service refuses them anyway (requester ≠ approver, invariant 12).
 
 - Status badges: tint appearance, the status colour, 1 or 2 words, sentence case, an icon only where the
   rule asks (the ⚠ on attention states). One size per screen.
-- Environment badge: yellow from the app's `--appEnvBadge*` tokens (the only yellow in the app), on the
+- Environment badge: yellow from the app's `--appEnvBadge*` tokens (status badges never use yellow), on the
   header, never removable.
 - Counts on tabs: informative. An icon-only badge has an `aria-label`.
 
@@ -124,8 +124,13 @@ service refuses them anyway (requester ≠ approver, invariant 12).
   own cell rule outranks a plain `::deep td`, so the selector goes through the table's class. The paginator
   draws its own top line and margin, which the page removes. The name cell leads with the resource-type
   chip (`tokens.md`), and the Type column shows the friendly name with the raw type in `title`.
-- Every row has the same height when virtualized (docs/17); long Azure names truncate with an ellipsis and
-  show the full text in `title`.
+- A column is sortable only when the server sorts by what the column shows. Type shows a friendly name
+  while the server would order by the raw ARM type, so it is not sortable; the Type filter lists the
+  friendly names and sends the raw type, which the filter matches exactly.
+- Every row has the same height when virtualized (docs/17). A cell with `nowrap` in an auto-layout table
+  grows to fit its text, so a long Azure name truncates only under a cap (`--appNameCellMaxWidth` on the
+  name cell's content), ends in an ellipsis and keeps the full text in `title`. The phone card shows the
+  name in full, wrapping it. `ShellTests` checks both with a seeded long name.
 - The row's main link is a real `<a>`; the row itself is not clickable.
 - Under 640 px the table is hidden and the same rows render as a card list: name and status on the first
   line, type, group and location in caption text below. Same data, same order, same paging; keep

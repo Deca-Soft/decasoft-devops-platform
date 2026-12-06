@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Linq.Expressions;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
@@ -15,14 +16,19 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
 
     public int Reads { get; private set; }
 
-    public InMemoryInventory WithResource(string name)
+    private readonly ConcurrentQueue<(InventoryItemFilter Filter, PageRequest<InventoryItemSort> Page)> _pageRequests = new();
+
+    /// <summary>Every page the grid asked for, in order, with its filter: what the UI sent to the server.</summary>
+    public IReadOnlyList<(InventoryItemFilter Filter, PageRequest<InventoryItemSort> Page)> PageRequests => [.. _pageRequests];
+
+    public InMemoryInventory WithResource(string name, string type = "Microsoft.Web/sites")
     {
         _items.Add(InventoryItem.Create(
-            $"/subscriptions/00000000-0000-0000-0000-0000000000a1/resourceGroups/rg-test/providers/Microsoft.Web/sites/{name}",
+            $"/subscriptions/00000000-0000-0000-0000-0000000000a1/resourceGroups/rg-test/providers/{type}/{name}",
             Guid.Parse("00000000-0000-0000-0000-0000000000a1"),
             "rg-test",
             name,
-            "Microsoft.Web/sites",
+            type,
             "westeurope",
             "{}",
             scanId: 1,
@@ -46,6 +52,7 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
     {
         ArgumentNullException.ThrowIfNull(page);
         Reads++;
+        _pageRequests.Enqueue((filter, page));
         if (ListFailure is { } failure)
         {
             throw failure;

@@ -147,7 +147,8 @@ internal static class ScreenChecks
     public static async Task<IReadOnlyList<string>> FilterLineProblemsAsync(IPage page, bool buttonsBesideInputs)
     {
         var form = page.GetByTestId(TestIds.InventoryFilters);
-        var inputs = await BoxesAsync(form.Locator("fluent-text-input"));
+        // Each field's control: the text inputs and the Type select.
+        var inputs = await BoxesAsync(form.Locator("fluent-field > [slot='input'], select"));
         var buttons = await BoxesAsync(form.Locator("fluent-button"));
         if (inputs.Count != 3 || buttons.Count != 2)
         {
@@ -156,7 +157,7 @@ internal static class ScreenChecks
 
         var problems = new List<string>();
         var inputHeight = inputs[0].Box.Height;
-        foreach (var (name, box) in buttons)
+        foreach (var (name, box) in inputs.Skip(1).Concat(buttons))
         {
             if (Math.Abs(box.Height - inputHeight) > 0.5)
             {
@@ -203,9 +204,7 @@ internal static class ScreenChecks
         var boxes = new List<(string, LocatorBoundingBoxResult)>();
         foreach (var element in await locator.AllAsync())
         {
-            var name = (await element.GetAttributeAsync("aria-labelledby") is { } labelId
-                ? await element.Page.Locator($"[id='{labelId}']").TextContentAsync()
-                : await element.TextContentAsync())?.Trim() ?? "?";
+            var name = (await element.EvaluateAsync<string?>("e => (e.labels?.[0] ?? e.closest('fluent-field')?.querySelector('label') ?? e).textContent"))?.Trim() ?? "?";
             if (await element.BoundingBoxAsync() is { } box)
             {
                 boxes.Add((name, box));
@@ -223,14 +222,32 @@ internal static class ScreenChecks
 
     public static async Task<IReadOnlyList<string>> AccessibilityProblemsAsync(IPage page)
     {
-        var result = await page.RunAxe(new AxeRunOptions
+        // The shell scrolls inside its content area, and axe skips the contrast of text scrolled out of view: the
+        // viewport grows to fit the content for the run, so the whole page is judged.
+        var viewport = page.ViewportSize ?? throw new InvalidOperationException("The page has no fixed viewport.");
+        var fullHeight = await page.EvaluateAsync<int>(FullHeightScript);
+        await page.SetViewportSizeAsync(viewport.Width, Math.Max(viewport.Height, fullHeight));
+        try
         {
-            RunOnly = new RunOnlyOptions { Type = "tag", Values = [.. AccessibilityTags] },
-        });
-        // Incomplete means axe could not decide (contrast over an image, for one); unchecked is not passed.
-        return [.. result.Violations.Select(rule => Describe(rule, rule.Impact))
-            .Concat(result.Incomplete.Select(rule => Describe(rule, "undecided, needs a person")))];
+            var result = await page.RunAxe(new AxeRunOptions
+            {
+                RunOnly = new RunOnlyOptions { Type = "tag", Values = [.. AccessibilityTags] },
+            });
+            // Incomplete means axe could not decide (contrast over an image, for one); unchecked is not passed.
+            return [.. result.Violations.Select(rule => Describe(rule, rule.Impact))
+                .Concat(result.Incomplete.Select(rule => Describe(rule, "undecided, needs a person")))];
+        }
+        finally
+        {
+            await page.SetViewportSizeAsync(viewport.Width, viewport.Height);
+        }
     }
+
+    private const string FullHeightScript = """
+        () => Math.ceil(Math.max(document.documentElement.scrollHeight, ...[...document.querySelectorAll('*')]
+            .filter(e => e.scrollHeight > e.clientHeight && ['auto', 'scroll'].includes(getComputedStyle(e).overflowY))
+            .map(e => innerHeight + e.scrollHeight - e.clientHeight)))
+        """;
 
     private static string Describe(AxeResultItem rule, string? verdict) =>
         $"{rule.Id} ({verdict}): {rule.Help} at {string.Join("; ", rule.Nodes.Select(node => node.Target?.ToString()))}";

@@ -24,7 +24,7 @@
                                 <span class="user-roles">@Roles(context.User)</span>
                             </span>
                             @* The name beside it already names the button; the initials would only repeat it. *@
-                            <FluentAvatar Class="persona-avatar" Initials="@Initials(context.User.Identity?.Name)" Size="AvatarSize.Size32" aria-hidden="true" />
+                            <FluentAvatar Class="persona-avatar" Initials="@PersonaInitials.Of(context.User.Identity?.Name)" Size="AvatarSize.Size32" aria-hidden="true" />
                         </button>
                         <div id="profile-panel" class="profile-panel" popover role="group" aria-label="Profile">
                             <p class="profile-name">@context.User.Identity?.Name</p>
@@ -91,17 +91,6 @@ else
     private ShellEnvironment Environment { get; set; } = default!;
 
     private static string Roles(ClaimsPrincipal user) => string.Join(", ", AppRoles.All.Where(user.IsInRole));
-
-    private static string Initials(string? name)
-    {
-        var words = (name ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return words.Length switch
-        {
-            0 => "?",
-            1 => char.ToUpperInvariant(words[0][0]).ToString(),
-            _ => string.Concat(char.ToUpperInvariant(words[0][0]), char.ToUpperInvariant(words[^1][0])),
-        };
-    }
 
     private static RenderFragment Brand => @<a class="brand" href="">
         <span class="brand-mark" aria-hidden="true">DS</span>

@@ -13,6 +13,7 @@
   --appFilterMinWidth: 180px;
   --appAvatarSize: 32px;
   --appTypeChipSize: 20px;
+  --appNameCellMaxWidth: 320px;
   /* Resource-type chips label a type that is also written out, so their colours are decorative and the same in every theme. */
   --appTypeWebBackground: #0078d4; --appTypeWebForeground: #ffffff;
   --appTypePlanBackground: #5c2d91; --appTypePlanForeground: #ffffff;
@@ -26,7 +27,7 @@ html[data-app-theme] {
 }
 
 /* html[...] outranks the html { } rule the library adopts at run time, whatever the load order.
-   Dark's status colours are the mockup's (Sebs, DOP-71); the library's own dark warning is a lighter orange. */
+   Dark's status colours are the mockup's; the library's own dark warning is a lighter orange. */
 html[data-app-theme="dark"] {
   color-scheme: dark;
   --colorStatusSuccessBackground1: #052505; --colorStatusSuccessForeground1: #54b054; --colorStatusSuccessBorder1: #107c10;
@@ -64,7 +65,6 @@ html[data-app-theme="dark-ds"] {
   --colorStatusSuccessBackground1: #273228; --colorStatusSuccessBackground3: #1f6b3d; --colorStatusSuccessForeground1: #57bc80; --colorStatusSuccessBorder1: #3f7553;
   --colorStatusWarningBackground1: #3a2e21; --colorStatusWarningBackground3: #e09247; --colorStatusWarningForeground1: #e09247; --colorStatusWarningForeground3: #e09247; --colorStatusWarningBorder1: #855a2f;
   --colorStatusDangerBackground1: #372622; --colorStatusDangerBackground3: #b3261e; --colorStatusDangerForeground1: #fe7d6f; --colorStatusDangerBorder1: #843e37;
-  --colorPaletteYellowBackground2: #463100; --colorPaletteYellowForeground2: #feee66; --colorPaletteYellowBorder1: #817400;
   --colorBackgroundOverlay: rgba(0, 0, 0, .5);
   --colorDiffAdd: #273228; --colorDiffDel: #3a2723;
   --attnIcon: #dc626d;
@@ -90,14 +90,21 @@ fluent-badge[appearance="tint"] {
   height: var(--appBadgeHeight);
   min-width: 0;
   padding: 0 var(--spacingHorizontalSNudge);
-  border: var(--strokeWidthThin) solid var(--colorNeutralStroke2);
+  border-width: var(--strokeWidthThin);
+  border-style: solid;
   border-radius: var(--borderRadiusCircular);
-  background-color: var(--colorNeutralBackground4);
-  color: var(--colorNeutralForeground3);
   font-size: var(--fontSizeBase200);
   line-height: var(--lineHeightBase200);
   font-weight: var(--fontWeightSemibold);
   white-space: nowrap;
+}
+
+/* Only the colours the mockup defines; any other library colour keeps its own paint. */
+fluent-badge[appearance="tint"]:not([color]),
+fluent-badge[appearance="tint"][color="informative"] {
+  background-color: var(--colorNeutralBackground4);
+  color: var(--colorNeutralForeground3);
+  border-color: var(--colorNeutralStroke2);
 }
 
 fluent-badge[appearance="tint"][color="warning"] {

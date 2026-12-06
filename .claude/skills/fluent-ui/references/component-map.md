@@ -71,7 +71,7 @@ the one place a Fluent base class appears.
 | Label, hint, error | The input's own `Label`, `Required`, `Message` parameters, or `FluentField` around it | Replaces `FluentValidationMessage` |
 | Text, search | `FluentTextInput` | Replaces `FluentTextField` and `FluentSearch`; `maxlength` as the service enforces |
 | Multi-line | `FluentTextArea` | |
-| Choice | `FluentSelect<TOption, TValue>`, `FluentCombobox<TOption, TValue>` | `@bind-Value` |
+| Choice | `FluentSelect<TOption, TValue>`, `FluentCombobox<TOption, TValue>` | `@bind-Value`. **Not where axe runs**: in 5.1 `FluentSelect`'s combobox pairs `aria-haspopup` with `aria-controls`, which axe always reports as undecided (checked on Inventory, DOP-71), so the Type filter is a native `<select>` styled like the text inputs, with a `ChevronDown` icon over it rather than a background image (axe cannot judge text over an image) |
 | On/off | `FluentSwitch` | |
 
 #### Content

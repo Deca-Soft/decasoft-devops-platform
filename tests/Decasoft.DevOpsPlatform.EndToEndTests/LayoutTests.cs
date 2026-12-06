@@ -70,7 +70,7 @@ public sealed class LayoutTests : BrowserTest
     public async Task TheFilterCheckFindsInputsLiftedAboveTheButtons()
     {
         var page = await OpenScreenAsync(Screen.InventoryViewer, DesktopWidth);
-        // The library's own field margin, which put Apply below the inputs before DOP-71.
+        // The library's own field margin, which puts Apply below the inputs.
         await page.AddStyleTagAsync(new() { Content = $"[data-testid=\"{TestIds.InventoryFilters}\"] fluent-field {{ margin-bottom: 12px !important; }}" });
 
         var problems = await ScreenChecks.FilterLineProblemsAsync(page, buttonsBesideInputs: true);

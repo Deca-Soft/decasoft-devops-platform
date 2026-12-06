@@ -84,7 +84,7 @@ How the app uses it:
 - **Dark** overrides only the status tokens, with the mockup's values (Sebs, DOP-71): the library's dark
   warning is a lighter orange (#4a1e04 / #f98845 / #f7630c). Warning #411200 background, #faa06b text
   (`Foreground1` and `Foreground3`), #da3b01 border; success #052505 / #54b054 / #107c10; danger #3b0509 /
-  #dc626d / #d13438. `ShellTests.TheWarningBadgeTakesTheThemesWarningTokensAndOnlyTheEnvironmentBadgeIsYellow`
+  #dc626d / #d13438. `ShellTests.TheWarningBadgeTakesTheMockupsWarningTokensAndTheEnvironmentBadgeKeepsItsYellow`
   checks the warning values in Dark and Dark DS. Light keeps the library's values.
 - The approved values are in the Fluent copy of the prototype's `styles.css` (the mockup's source); copy
   them, never retype them.
@@ -97,9 +97,9 @@ Mapping the app's three themes onto the library's attributes (the prototype's si
 
 | App theme | `<body data-theme>` (library) | App attribute on `<html>` | Override block |
 | --- | --- | --- | --- |
-| Dark | `dark` | `data-app-theme="dark"` | `[data-app-theme="dark"]` status tokens only |
-| Dark DS | `dark` | `data-app-theme="dark-ds"` | `[data-app-theme="dark-ds"]` neutrals, brand, status |
-| Light | `light` | `data-app-theme="light"` | None: library values |
+| Dark | `dark` | `data-app-theme="dark"` | `[data-app-theme="dark"]` status tokens; `--fontFamilyBase` (every theme, `html[data-app-theme]`) |
+| Dark DS | `dark` | `data-app-theme="dark-ds"` | `[data-app-theme="dark-ds"]` neutrals, brand, status; `--fontFamilyBase` |
+| Light | `light` | `data-app-theme="light"` | Library colours; only `--fontFamilyBase` |
 
 - The app keeps its own `localStorage` key (`dark`, `dark-ds`, `light`; missing means `dark`).
 - An inline script in `<head>` reads that key and sets `<html data-app-theme>` before first paint, so the
@@ -141,10 +141,12 @@ Mapping the app's three themes onto the library's attributes (the prototype's si
 | Where you are | Yellow, environment badge only (`--appEnvBadge*`) | TEST, PROD |
 
 The library's tint badges take the yellow palette for `BadgeColor.Warning` and draw no border. A global rule
-in `theme.css` gives every tint badge the mockup's shape (20 px, 1 px border, 12/16 semibold, 4 px gap) and
-the status tokens for `warning`, `success` and `danger`; informative is `colorNeutralBackground4`,
-`colorNeutralForeground3`, `colorNeutralStroke2`. Warning, success and error message bars take the same
-status background and border.
+in `theme.css` gives every tint badge the mockup's shape (20 px, 1 px border, 12/16 semibold, 4 px gap);
+its colours apply only to the ones the mockup defines: the status tokens for `warning`, `success` and
+`danger`, and `colorNeutralBackground4`, `colorNeutralForeground3`, `colorNeutralStroke2` for `informative` and
+for a badge with no `Color`. Any other `BadgeColor` keeps the library's paint. Warning, success and error
+message bars take the same status background and border. The library's `colorPaletteYellow*` tokens are not
+overridden in any theme.
 
 **The red-icon rule (Sebs, decided).** A "needs attention" state is the normal warning badge; only its ⚠
 icon is red, through the app token `--attnIcon`: #d13438 in Light, #dc626d in Dark and Dark DS (#d13438

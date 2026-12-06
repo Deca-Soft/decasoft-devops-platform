@@ -108,8 +108,68 @@
     margin-bottom: var(--spacingVerticalXS);
 }
 
-.filters ::deep fluent-text-input {
+.filters ::deep fluent-text-input,
+.select {
     min-width: var(--appFilterMinWidth);
+}
+
+.field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacingVerticalXS);
+    min-width: 0;
+}
+
+.field label {
+    font-size: var(--fontSizeBase300);
+    line-height: var(--lineHeightBase300);
+    color: var(--colorNeutralForeground1);
+}
+
+.select-wrap {
+    position: relative;
+    display: flex;
+}
+
+/* An icon over the select, not a background image: axe cannot judge text contrast over a background image. */
+.select-wrap ::deep svg {
+    position: absolute;
+    top: 50%;
+    right: var(--spacingHorizontalMNudge);
+    translate: 0 -50%;
+    color: var(--colorNeutralForeground3);
+    pointer-events: none;
+}
+
+/* Drawn like FluentTextInput beside it. */
+.select {
+    flex: 1;
+    box-sizing: border-box;
+    height: var(--appControlHeight);
+    padding: 0 calc(var(--spacingHorizontalXXL) + var(--spacingHorizontalSNudge)) 0 var(--spacingHorizontalMNudge);
+    border: var(--strokeWidthThin) solid var(--colorNeutralStroke1);
+    border-bottom-color: var(--colorNeutralStrokeAccessible);
+    border-radius: var(--borderRadiusMedium);
+    background-color: var(--colorNeutralBackground1);
+    color: var(--colorNeutralForeground1);
+    font: inherit;
+    appearance: none;
+    cursor: pointer;
+}
+
+.select:hover {
+    border-color: var(--colorNeutralStroke1Hover);
+    border-bottom-color: var(--colorNeutralStrokeAccessible);
+}
+
+.select:focus-visible {
+    outline: var(--strokeWidthThick) solid var(--colorStrokeFocus2);
+    outline-offset: var(--strokeWidthThin);
+}
+
+.select option {
+    background-color: var(--colorNeutralBackground1);
+    color: var(--colorNeutralForeground1);
 }
 
 .filter-actions {
@@ -200,6 +260,15 @@
     min-width: 0;
 }
 
+.card .name-cell {
+    align-items: flex-start;
+}
+
+/* A table cell with nowrap grows to fit its text, so only a cap on the cell's content lets a long name end in an ellipsis. */
+.grid .name-cell {
+    max-width: var(--appNameCellMaxWidth);
+}
+
 .name-cell .name {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -257,12 +326,13 @@
     min-width: 0;
 }
 
+/* The card is where the phone shows a name in full, so it wraps instead of truncating. */
 .card-name {
     font-weight: var(--fontWeightSemibold);
     color: var(--colorNeutralForeground1);
+    overflow-wrap: anywhere;
 }
 
-.card-name,
 .card-meta {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -350,7 +420,8 @@ html[data-app-theme="dark-ds"] .pager ::deep .paginator-nav button:focus-visible
         grid-column: 1 / -1;
     }
 
-    .filters ::deep fluent-text-input {
+    .filters ::deep fluent-text-input,
+    .select {
         width: 100%;
         min-width: 0;
     }
