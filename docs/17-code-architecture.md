@@ -290,6 +290,16 @@ Not on every entity: `IsDeleted` (only where needed; temporal history already ke
 
 - **SQL and C# follow Microsoft's best practices, checked in Microsoft Learn** (through the Microsoft Learn MCP) and cited by link in the docs and ADRs. A conventions document built from Learn is in progress.
 
+## UI component library (Sebs, 2026-12-05)
+
+- **Microsoft Fluent 2** ([fluent2.microsoft.design](https://fluent2.microsoft.design/)) through **Fluent UI Blazor 5.1** (`Microsoft.FluentUI.AspNetCore.Components`, MIT), in `Web.UI` and the Web host. Version pinned in `Directory.Packages.props`; release notes read on every upgrade.
+- **Themes:** Dark (Fluent colours, default) and Dark DS (Decasoft: warm graphite neutrals, sand accent `#e8d2a6`, dark ink on brand fills), chosen by the user. Light is built and kept working but not offered. Colours come only from Fluent alias tokens; theme values live in one stylesheet in the host.
+- **Status colour:** "needs attention" states (awaiting approval, pending change, medium risk) are the warning badge with only its ⚠ icon red; red is reserved for failures, denials and high risk.
+- **Grid:** QuickGrid stays (see "Grids and large reads"), styled with Fluent tokens; `FluentDataGrid` only if a real need appears.
+- **Static SSR pages** (AccessDenied, SignedOut, Error, NotFound): the stylesheet and tokens only, no interactive components.
+- Invariant 9 holds for every Fluent component: no `MarkupString` over Azure or user text. `data-testid` stays on host elements.
+- How to apply it: the `fluent-ui` skill (`.claude/skills/fluent-ui/`).
+
 ## Decided by Sebs (2026-12-05)
 
 Clean Architecture with SOLID; repositories never know DTOs or ViewModels; `AsNoTracking` by default; no lazy loading; projections passed in by the service for reads and writes; Scoped by default, Singleton and Transient only for special cases.

@@ -1,0 +1,124 @@
+### Tokens
+
+Fluent 2 has two layers: **global tokens** (raw values: `colorPaletteRed...`, the grey and brand ramps)
+and **alias tokens** that name a role (`colorNeutralBackground1`, `colorStatusDangerForeground1`). A
+component uses the alias for its role, so one theme swap restyles everything
+([design tokens](https://fluent2.microsoft.design/design-tokens)). Fluent UI Blazor 5 exposes them as CSS
+custom properties with the same names: `var(--colorNeutralBackground1)`.
+
+**Never a raw hex, `rgb()` or pixel size in a component or its `.razor.css`.** The only hex values in the
+app are the theme blocks below. A value no token covers becomes a new app token in the theme blocks, with
+a value for every theme, never a literal in the component.
+
+```css
+/* Good */
+.scan-line { color: var(--colorNeutralForeground3); gap: var(--spacingHorizontalS); }
+/* Bad: breaks in Dark DS and Light, and nobody can find it later */
+.scan-line { color: #adadad; gap: 8px; }
+```
+
+#### Which family for what
+
+| Role | Tokens | Notes |
+| --- | --- | --- |
+| Page background | `colorNeutralBackground2` | The shell's content area |
+| Surfaces (cards, header, dialogs, menus) | `colorNeutralBackground1` | Raised on top of Background2 |
+| Nav pane, sunken areas, code headers | `colorNeutralBackground3`/`4` | Darker than the page in dark themes |
+| Hover, pressed, selected on surfaces | `colorNeutralBackground1Hover`/`Pressed`/`Selected` | Never compute with `color-mix` |
+| Hover on transparent things (nav items, icon buttons, rows) | `colorSubtleBackgroundHover`/`Pressed`/`Selected` | |
+| Text | `colorNeutralForeground1` body and titles; `2` secondary; `3` captions, metadata; `4` line numbers only | Foreground4 is too faint for anything a user must read |
+| Disabled | `colorNeutralForegroundDisabled`, `colorNeutralBackground3` | Disabled text is exempt from contrast rules, so never put information only in disabled text |
+| Borders | `colorNeutralStroke1` controls; `2` cards, dividers; `3` row lines; `colorNeutralStrokeAccessible` an input's bottom line | Stroke2/3 are decorative (below 3:1); a control's boundary uses Stroke1 or Accessible |
+| Brand | `colorBrandBackground` (+Hover/Pressed) primary fills; `colorBrandForeground1`/`2` brand text and selected icons; `colorBrandForegroundLink`; `colorCompoundBrandStroke` selected indicator, focus underline | Text on a brand fill is `colorNeutralForegroundOnBrand`, never `#fff` (Dark DS puts dark ink on sand) |
+| Focus | `colorStrokeFocus2` outer, `colorStrokeFocus1` inner | 2 px outline on `:focus-visible` |
+| Information (no `colorStatusInfo` family exists) | Neutral tokens (`colorNeutralBackground3`, `colorNeutralForeground3`) or brand | Fluent has status tokens only for success, warning, danger |
+| Status | `colorStatus{Success,Warning,Danger}{Background1,Foreground1,Border1}`, `Foreground3` for warning badge text | See "Status colours" |
+| Environment badge (TEST, PROD) | `colorPaletteYellowBackground2`/`Foreground2`/`Border1` | Not a status: it labels where you are |
+| Overlay behind dialogs and the phone drawer | `colorBackgroundOverlay` | |
+| Spacing | `spacingHorizontal*`, `spacingVertical*` (XXS 2, XS 4, SNudge 6, S 8, MNudge 10, M 12, L 16, XL 20, XXL 24, XXXL 32 px) | 4 px grid |
+| Radius | `borderRadiusMedium` (4) buttons, inputs, menu items; `borderRadiusXLarge` (8) cards, dialogs, menus; `borderRadiusCircular` pills, avatars; none on nav and tab bars | Token `borderRadiusLarge` is 6 px, while the site's "Large" shape is 8 px: use the token by name, never the site's px |
+| Stroke width | `strokeWidthThin` (1) borders; `strokeWidthThick` (2) focus, input underline; `strokeWidthThicker` (3) selected tab and nav indicator | |
+| Elevation | `shadow2` command bar, edgeless cards; `shadow4` cards; `shadow8` toasts, raised bars; `shadow16` menus, callouts, phone action bar; `shadow28` nav drawer, bottom sheets; `shadow64` dialogs | Higher shadow = more temporary and more on top ([elevation](https://fluent2.microsoft.design/elevation)); one light direction |
+| Type | `fontFamilyBase`, `fontFamilyMonospace`; `fontSizeBase200`/`lineHeightBase200` caption, `300` body, `400` card titles, `500` dialog titles and phone page titles, `600` page titles; `fontWeightSemibold` for emphasis | Pair each size with its line height |
+| Motion | `durationNormal` (200 ms) with `curveDecelerateMid` for drawers and collapses | Off under `prefers-reduced-motion` |
+
+#### The themes
+
+| Theme | Offered | Neutrals | Brand | Text on brand |
+| --- | --- | --- | --- | --- |
+| Dark (default) | Yes | Fluent `webDarkTheme` greys | Fluent web blue (`colorBrandBackground` #115ea3) | White |
+| Dark DS | Yes | Warm graphite (Background1 #211f1c) | Sand #e8d2a6 | Dark ink (`colorNeutralForegroundOnBrand` #181613) |
+| Light | No, built and kept working | Fluent `webLightTheme` | Fluent web blue | White |
+
+How v5 themes ([themes](https://github.com/microsoft/fluentui-blazor/blob/dev/examples/Demo/FluentUI.Demo.Client/Documentation/General/Theme/Themes.md),
+[styles](https://github.com/microsoft/fluentui-blazor/blob/dev/examples/Demo/FluentUI.Demo.Client/Documentation/General/Styles.md)):
+`FluentDesignTheme` is gone; the library writes the tokens as CSS variables and switches mode and brand
+through `data-theme` (`dark`, `light`, `system`) and `data-theme-color` on `<body>`, or through
+`IThemeService.SetThemeAsync(new ThemeSettings { Mode = ..., Color = ... })` after the first render. A
+single brand colour generates the 16-step brand ramp.
+
+How the app uses it:
+
+- Dark and Light are library modes with the Fluent brand. **Dark DS** is the library's dark mode plus
+  the app's own block that overrides the neutral, brand and status tokens with the Decasoft values
+  (graphite and sand; a generated brand ramp alone cannot give warm neutrals or dark ink on brand).
+- The app's blocks, plus app tokens such as `--attnIcon` and the diff colours, live in one theme
+  stylesheet in the Web host's `wwwroot`, loaded after the library's. The approved values are in the
+  Fluent copy of the prototype's `styles.css` (the mockup's source); copy them, never retype them.
+- Every token the app defines has a value for Dark, Dark DS **and** Light: a gap in Light is a defect
+  even though Light is not offered, because it is kept working.
+- The choice is saved in `localStorage` and applied before first paint (a small inline script in
+  `<head>`), so a reload never flashes the wrong theme. Static SSR pages get the same attributes and
+  stylesheet, so they follow the choice with no component.
+- **Verify when the shell lands** (not confirmed yet): that the app's override block wins over the values
+  the library writes at run time (selector specificity and order), and what `SetThemeAsync` keeps in
+  `localStorage` (the library's own docs disagree on whether the theme is saved). If the runtime styles
+  fight the override, the app sets the attributes itself and does not call `SetThemeAsync`.
+
+#### Status colours
+
+| Meaning | Colour | Examples |
+| --- | --- | --- |
+| Done, healthy, allowed | Success (green) | Scan succeeded, approved, applied |
+| Needs attention | Warning (yellow/orange) badge **with a red ⚠ icon** | Awaiting approval, pending change, medium risk |
+| Failed, denied, high risk | Danger (red) | Scan failed, rejected, denied, high risk, policy violation |
+| Neutral information | Informative (neutral grey) | Counts on tabs, "not scanned yet", type labels |
+| Where you are | Palette yellow (environment badge) | TEST, PROD |
+
+**The red-icon rule (Sebs, decided).** A "needs attention" state is the normal warning badge; only its ⚠
+icon is red, through the app token `--attnIcon`: #d13438 in Light, #dc626d in Dark and Dark DS (#d13438
+inside the dark warning badge measured 2.7:1, below the 3:1 for non-text). Full-red badges for these
+states were rejected. Red as a fill or as text is reserved for failures, denials and high risk, so red
+keeps meaning "something went wrong".
+
+```razor
+@* Good: warning badge, red icon via the app class (v5: the text goes in Content) *@
+<FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Warning" Class="attn"
+             IconStart="@(new Icons.Regular.Size16.Warning())" Content="Awaiting approval" />
+
+@* Bad: red badge for a state that is waiting, not failing *@
+<FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Danger" Content="Awaiting approval" />
+```
+
+```css
+/* Theme stylesheet, once: only the icon of an attention badge turns red */
+.attn svg { fill: var(--attnIcon); }
+```
+
+The selector that reaches the badge's icon depends on how v5 renders it (a web component, possibly with
+a shadow root): confirm it against the rendered DOM when the first attention badge is built, and keep it
+in the theme stylesheet, not per page. Which warning icon sizes the icons package has is unchecked.
+
+Colour is never the only signal: every status badge carries a word, and the attention state also carries
+the ⚠ icon (WCAG 1.4.1).
+
+#### Diff and code colours
+
+The diff view uses app tokens `--colorDiffAdd` and `--colorDiffDel` for line backgrounds and the status
+foregrounds for the `+`/`−` signs. The sign is always printed: colour alone does not tell an added line
+from a removed one.
+
+#### Resource-type tiles
+
+Small tiles that mark an Azure resource type (web app, function, Key Vault) carry a text label and are
+decorative colour; their colours are app tokens per type in the theme blocks, not hex in the component.
