@@ -175,7 +175,11 @@ public sealed class InventorySyncTests
         var refused = Assert.ContainsSingle(store.Scans);
         Assert.AreEqual(InventoryScanStatus.Failed, refused.Status, "Never left Running.");
         Assert.AreEqual(InventoryScan.ScanIdNotNewerCode, refused.FailureCode);
-        Assert.AreEqual(LogLevel.Error, Assert.ContainsSingle(logger.Entries).Level);
+        Assert.AreEqual(refused.Id, outcome.ScanId);
+        var entry = Assert.ContainsSingle(logger.Entries);
+        Assert.AreEqual(LogLevel.Error, entry.Level, "Only an administrator can fix it.");
+        Assert.AreEqual(InventoryScan.ScanIdNotNewerCode, entry.State.SingleOrDefault(p => p.Key == "ErrorCode").Value);
+        Assert.IsNull(entry.Exception);
     }
 
     [TestMethod]
@@ -190,6 +194,51 @@ public sealed class InventorySyncTests
         var outcome = Assert.ContainsSingle(await Coordinator(store, [[Resource("a")]]).SyncAsync([Scope], CancellationToken.None));
 
         Assert.IsTrue(outcome.Succeeded, "Only rows of the scanned group decide what its scan deletes.");
+    }
+
+    [TestMethod]
+    public async Task AScanOlderThanAnotherRecordOfItsGroupIsRefused()
+    {
+        var store = new FakeInventoryStore();
+        await Coordinator(store, [[Resource("a")]]).SyncAsync([Scope], CancellationToken.None);
+        store.ReseedScans(1001);
+        var failing = new FakeGroupsInventoryReader(new Dictionary<string, int>()) { Failing = new HashSet<string> { Scope.ResourceGroupName } };
+        await Coordinator(store, failing).SyncAsync([Scope], CancellationToken.None);
+        store.ReseedScans(2);
+
+        var outcome = Assert.ContainsSingle(await Coordinator(store, [[Resource("a")]]).SyncAsync([Scope], CancellationToken.None));
+
+        Assert.IsFalse(outcome.Succeeded, "Scan 1001's failure would otherwise stay the group's newest record.");
+        var refused = store.Scans.Single(s => s.Id == 2);
+        Assert.AreEqual($"{InventoryScanStatus.Failed}|{InventoryScan.ScanIdNotNewerCode}", $"{refused.Status}|{refused.FailureCode}");
+    }
+
+    [TestMethod]
+    public async Task WhenTheNewestCheckFailsTheScanIsMarkedFailedNotLeftRunning()
+    {
+        var store = new FakeInventoryStore { NewestCheckFailure = new TimeoutException("The database did not answer.") };
+
+        var outcome = Assert.ContainsSingle(await Coordinator(store, [[Resource("a")]]).SyncAsync([Scope], CancellationToken.None));
+
+        Assert.IsFalse(outcome.Succeeded);
+        Assert.AreEqual(Assert.ContainsSingle(store.Scans).Id, outcome.ScanId);
+        Assert.AreEqual($"{InventoryScanStatus.Failed}|{InventoryScan.ScanErrorCode}", $"{store.Scans[0].Status}|{store.Scans[0].FailureCode}");
+        Assert.IsEmpty(store.Items);
+    }
+
+    [TestMethod]
+    public async Task AStartRefusedWithADomainErrorLogsItsCodeButNotItsMessage()
+    {
+        var store = new FakeInventoryStore { FailOnSave = 1, SaveFailure = new DomainException("inventory.test_refusal", DomainErrorKind.Rule, "secret detail") };
+        var logger = new RecordingLogger<InventorySyncCoordinator>();
+
+        var outcome = Assert.ContainsSingle(await Coordinator(store, new FakeInventoryReader([[Resource("a")]]), logger).SyncAsync([Scope], CancellationToken.None));
+
+        Assert.IsNull(outcome.ScanId);
+        var entry = Assert.ContainsSingle(logger.Entries);
+        Assert.AreEqual(LogLevel.Error, entry.Level);
+        Assert.AreEqual("inventory.test_refusal", entry.State.SingleOrDefault(p => p.Key == "ErrorCode").Value);
+        Assert.IsFalse(entry.State.Any(p => p.Value is string text && text.Contains("secret detail", StringComparison.Ordinal)));
     }
 
     [TestMethod]

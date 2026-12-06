@@ -65,14 +65,13 @@ public sealed class ScanIdentityTests
     [TestMethod]
     public async Task AfterTheScansAreTruncatedTheNextScanIsRefusedAndDeletesNothing()
     {
-        var ct = TestContext.CancellationToken;
         await ScanAsync(["web-a", "web-b"]);
         await ScanAsync(["web-a", "web-b"]);
         await SqlAsync("TRUNCATE TABLE [InventoryScans]");
 
-        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => InScopeAsync<InventorySync, int>(s => s.StartAsync(Group, ct)));
+        var (_, refusal) = await StartCheckedAsync();
 
-        Assert.AreEqual(InventoryScan.ScanIdNotNewerCode, error.Code);
+        Assert.AreEqual(InventoryScan.ScanIdNotNewerCode, refusal?.Code);
         Assert.AreEqual("web-a,web-b", await NamesAsync());
         var refused = await SingleScanAsync();
         Assert.AreEqual($"{InventoryScanStatus.Failed}|{InventoryScan.ScanIdNotNewerCode}", $"{refused.Status}|{refused.FailureCode}", "Never left Running.");
@@ -81,15 +80,30 @@ public sealed class ScanIdentityTests
     [TestMethod]
     public async Task AfterTheScansAreReseededTheNextScanIsRefusedEvenWithTheSameId()
     {
-        var ct = TestContext.CancellationToken;
         await ScanAsync(["web-a", "web-b"]);
         await SqlAsync("DELETE FROM [InventoryScans]");
         await SqlAsync("DBCC CHECKIDENT ('InventoryScans', RESEED, 0)");
 
-        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => InScopeAsync<InventorySync, int>(s => s.StartAsync(Group, ct)));
+        var (_, refusal) = await StartCheckedAsync();
 
-        Assert.AreEqual(InventoryScan.ScanIdNotNewerCode, error.Code);
+        Assert.AreEqual(InventoryScan.ScanIdNotNewerCode, refusal?.Code);
         Assert.AreEqual("web-a,web-b", await NamesAsync());
+    }
+
+    [TestMethod]
+    public async Task AfterAReseedBelowANewerScanOfTheGroupTheNextScanIsRefused()
+    {
+        var ct = TestContext.CancellationToken;
+        await ScanAsync(["web-a"]);
+        await SqlAsync("DBCC CHECKIDENT ('InventoryScans', RESEED, 1000)");
+        var (failed, _) = await StartCheckedAsync();
+        Assert.AreEqual(1001, failed);
+        await InScopeAsync<InventorySync>(s => s.FailAsync(1001, 0, InventoryScan.ScanErrorCode, ct));
+        await SqlAsync("DBCC CHECKIDENT ('InventoryScans', RESEED, 1)");
+
+        var (_, refusal) = await StartCheckedAsync();
+
+        Assert.AreEqual(InventoryScan.ScanIdNotNewerCode, refusal?.Code, "Scan 2 would leave scan 1001's failure as the group's newest record.");
     }
 
     [TestMethod]
@@ -108,12 +122,37 @@ public sealed class ScanIdentityTests
     private async Task<int> ScanAsync(IReadOnlyList<string> names)
     {
         var ct = TestContext.CancellationToken;
-        var scan = await InScopeAsync<InventorySync, int>(s => s.StartAsync(Group, ct));
+        var (scan, refusal) = await StartCheckedAsync();
+        Assert.IsNull(refusal);
         IReadOnlyList<InventoryResource> batch = [.. names.Select(n => new InventoryResource(
             $"/subscriptions/{Group.SubscriptionId}/resourceGroups/{Group.ResourceGroupName}/providers/Microsoft.Web/sites/{n}",
             n, "Microsoft.Web/sites", "westeurope", new Dictionary<string, string>()))];
         await InScopeAsync<InventorySync, InventoryBatchResult>(s => s.ApplyBatchAsync(scan, Group, batch, ct));
         return await InScopeAsync<InventorySync, int>(s => s.CompleteAsync(scan, Group, names.Count, ct));
+    }
+
+    // As InventorySyncCoordinator does: each step in its own scope, and a refusal marks the scan failed.
+    private async Task<(int ScanId, DomainException? Refusal)> StartCheckedAsync()
+    {
+        var ct = TestContext.CancellationToken;
+        var scan = await InScopeAsync<InventorySync, int>(s => s.StartAsync(Group, ct));
+        try
+        {
+            await InScopeAsync<InventorySync>(s => s.EnsureNewestAsync(scan, Group, ct));
+            return (scan, null);
+        }
+        catch (DomainException refusal)
+        {
+            await InScopeAsync<InventorySync>(s => s.FailAsync(scan, 0, refusal.Code, ct));
+            return (scan, refusal);
+        }
+    }
+
+    private async Task InScopeAsync<TService>(Func<TService, Task> operation)
+        where TService : notnull
+    {
+        await using var scope = _services!.CreateAsyncScope();
+        await operation(scope.ServiceProvider.GetRequiredService<TService>());
     }
 
     private async Task SqlAsync(string sql)

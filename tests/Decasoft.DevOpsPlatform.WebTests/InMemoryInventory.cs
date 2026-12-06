@@ -120,4 +120,7 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
 
     public Task<InventoryScan?> GetForUpdateAsync(int inventoryScanId, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
+
+    public Task<bool> AnyNewerInGroupAsync(Guid subscriptionId, string resourceGroup, int inventoryScanId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
 }

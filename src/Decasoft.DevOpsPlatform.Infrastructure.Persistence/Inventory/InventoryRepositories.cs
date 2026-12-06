@@ -128,6 +128,10 @@ internal sealed class InventoryScanRepository(PlatformDbContext db) : IInventory
     public Task<InventoryScan?> GetForUpdateAsync(int inventoryScanId, CancellationToken cancellationToken) =>
         db.Set<InventoryScan>().AsTracking().FirstOrDefaultAsync(s => s.Id == inventoryScanId, cancellationToken);
 
+    public Task<bool> AnyNewerInGroupAsync(Guid subscriptionId, string resourceGroup, int inventoryScanId, CancellationToken cancellationToken) =>
+        db.Set<InventoryScan>()
+            .AnyAsync(s => s.SubscriptionId == subscriptionId && s.ResourceGroup == resourceGroup && s.Id > inventoryScanId, cancellationToken);
+
     public Task<TResult?> GetLatestAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
     {
         ReadSelectorGuard.EnsureNoEntity<TResult>();

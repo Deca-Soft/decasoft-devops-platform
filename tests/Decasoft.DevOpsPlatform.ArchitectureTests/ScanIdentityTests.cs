@@ -4,7 +4,8 @@ namespace Decasoft.DevOpsPlatform.ArchitectureTests;
 
 /// <summary>
 /// A scan deletes the rows whose LastScanId is lower than its own id, so InventoryScans' IDENTITY must never go back
-/// (docs/17 "Database"): TRUNCATE TABLE resets it to the seed, CHECKIDENT RESEED and IDENTITY_INSERT can set it lower.
+/// (docs/17 "Database"): TRUNCATE TABLE and dropping the table reset it to the seed, CHECKIDENT RESEED can set it lower,
+/// and IDENTITY_INSERT lets a row take a lower id. Table names built at run time are not seen.
 /// </summary>
 [TestClass]
 public sealed partial class ScanIdentityTests
@@ -24,7 +25,7 @@ public sealed partial class ScanIdentityTests
             .Select(file => Path.GetRelativePath(UiSources.RepositoryRoot(), file))
             .ToArray();
 
-        Assert.IsEmpty(offenders, $"Remove scans with DELETE, never TRUNCATE TABLE, DBCC CHECKIDENT or IDENTITY_INSERT; found in: {string.Join(", ", offenders)}.");
+        Assert.IsEmpty(offenders, $"Remove scans with DELETE, never TRUNCATE TABLE, DROP TABLE, DBCC CHECKIDENT or IDENTITY_INSERT; found in: {string.Join(", ", offenders)}.");
     }
 
     [TestMethod]
@@ -33,14 +34,25 @@ public sealed partial class ScanIdentityTests
     [DataRow("DBCC CHECKIDENT ('dbo.InventoryScans', RESEED, 0)")]
     [DataRow("DBCC CHECKIDENT (\"InventoryScans\")")]
     [DataRow("SET IDENTITY_INSERT [InventoryScans] ON")]
+    [DataRow("migrationBuilder.DropTable(\n    name: \"InventoryScans\");")]
+    [DataRow("DROP TABLE IF EXISTS [dbo].[InventoryScans]")]
     public void TheCheckFindsEachWayTheIdentityGoesBack(string sql) => Assert.IsTrue(GoesBack(sql));
 
     [TestMethod]
     [DataRow("DELETE FROM [InventoryScans] WHERE [StartedAtUtc] < @cutoff")]
     [DataRow("TRUNCATE TABLE [InventoryItems]; SELECT * FROM [InventoryScans]")]
+    [DataRow("migrationBuilder.DropTable(name: \"InventoryItems\");\nmigrationBuilder.DropTable(name: \"InventoryScans\");")]
     public void TheCheckLeavesDeleteAndOtherTablesAlone(string sql) => Assert.IsFalse(GoesBack(sql));
 
-    private static bool GoesBack(string text) => IdentityGoesBack().IsMatch(text);
+    // Dropping the scans together with the rows (the Inventory migration's Down) leaves no LastScanId to compare with.
+    private static bool GoesBack(string text) =>
+        IdentityGoesBack().IsMatch(text) || (DropsScans().IsMatch(text) && !DropsItems().IsMatch(text));
+
+    [GeneratedRegex(@"\b(DROP\s+TABLE|DropTable)\b[^;]{0,200}?\bInventoryScans\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DropsScans();
+
+    [GeneratedRegex(@"\b(DROP\s+TABLE|DropTable)\b[^;]{0,200}?\bInventoryItems\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DropsItems();
 
     [GeneratedRegex(@"\b(TRUNCATE\s+TABLE|CHECKIDENT|IDENTITY_INSERT)\b[^;]{0,200}?\bInventoryScans\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex IdentityGoesBack();

@@ -52,6 +52,9 @@ public interface IInventoryScanRepository
 
     Task<InventoryScan?> GetForUpdateAsync(int inventoryScanId, CancellationToken cancellationToken);
 
+    /// <summary>Removal records count: they also take part in which record is the group's newest.</summary>
+    Task<bool> AnyNewerInGroupAsync(Guid subscriptionId, string resourceGroup, int inventoryScanId, CancellationToken cancellationToken);
+
     /// <summary>The newest read of Azure: removal records are skipped.</summary>
     Task<TResult?> GetLatestAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken);
 
