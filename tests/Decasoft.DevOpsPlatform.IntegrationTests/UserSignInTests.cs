@@ -17,11 +17,11 @@ namespace Decasoft.DevOpsPlatform.IntegrationTests;
 
 /// <summary>
 /// The real web host (Program.cs, the /signin-oidc callback with LocalEntra, the circuit runner) over a throwaway
-/// database on the developer's SQL Server (DEVOPSAPP_TEST_SQL, default <c>.\LOCALHOST</c>).
+/// database on the <see cref="TestSqlServer"/> server.
 /// </summary>
 [TestClass]
 [TestCategory("LocalOnly")]
-[CICondition(ConditionMode.Exclude)]
+[CIOptInCondition(TestSqlServer.EnabledVariable)]
 public sealed class UserSignInTests
 {
     private static string? s_connectionString;
@@ -37,8 +37,7 @@ public sealed class UserSignInTests
             return;
         }
 
-        var server = Environment.GetEnvironmentVariable("DEVOPSAPP_TEST_SQL")
-            ?? @"Server=.\LOCALHOST;Trusted_Connection=True;TrustServerCertificate=True;Encrypt=True";
+        var server = TestSqlServer.ConnectionString;
         s_connectionString = $"{server};Database=DevopsAppTest_{Guid.NewGuid():N}";
 
         var services = new ServiceCollection();

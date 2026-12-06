@@ -17,9 +17,11 @@ import {
   parseCommandLine,
   parseCommitSha,
   parsePathFilter,
+  parsePipelineName,
   parsePositiveInt,
   parsePrStatus,
   parseTop,
+  parseYamlPath,
   policiesForBranch,
   policyArtifactId,
   repoPath,
@@ -346,5 +348,23 @@ describe('httpErrorMessage', () => {
 
   it('truncates long messages', () => {
     assert.equal(httpErrorMessage(500, JSON.stringify({ message: 'x'.repeat(5000) })).length, 1003);
+  });
+});
+
+describe('pipeline parameters', () => {
+  it('normalises the YAML path to start at the repository root', () => {
+    assert.equal(parseYamlPath('azure-pipelines-nightly.yml'), '/azure-pipelines-nightly.yml');
+    assert.equal(parseYamlPath('/build\\nightly.yaml'), '/build/nightly.yaml');
+  });
+
+  it('refuses a path that is not a YAML file or climbs out of the repository', () => {
+    for (const path of ['azure-pipelines.json', '../x.yml', 'a/./b.yml', 'a/../../b.yml']) {
+      assert.throws(() => parseYamlPath(path), UsageError, path);
+    }
+  });
+
+  it('refuses a pipeline name with characters Azure DevOps does not allow', () => {
+    assert.equal(parsePipelineName(' Nightly '), 'Nightly');
+    assert.throws(() => parsePipelineName('a/b'), UsageError);
   });
 });

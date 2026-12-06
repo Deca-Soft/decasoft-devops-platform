@@ -54,6 +54,18 @@ export const COMMANDS = {
     required: [],
     positionals: [],
   },
+  'pipeline create': {
+    usage: 'pipeline create --name <name> --yaml <path of the YAML file in the repository>',
+    options: { name: { type: 'string' }, yaml: { type: 'string' } },
+    required: ['name', 'yaml'],
+    positionals: [],
+  },
+  'pipeline run': {
+    usage: 'pipeline run --pipeline <pipeline id> [--branch main]',
+    options: { pipeline: { type: 'string' }, branch: { type: 'string' } },
+    required: ['pipeline'],
+    positionals: [],
+  },
   'policy list': {
     usage: 'policy list [--branch main]',
     options: { branch: { type: 'string' } },
@@ -322,6 +334,41 @@ export function buildBuildValidationPolicy({ repositoryId, refName, buildDefinit
   };
 }
 
+export function parseYamlPath(value) {
+  const path = `/${value.trim().replace(/\\/g, '/').replace(/^\/+/, '')}`;
+  if (!/\.ya?ml$/i.test(path) || path.split('/').some((segment) => segment === '..' || segment === '.')) {
+    throw new UsageError('--yaml must be the path of a .yml or .yaml file inside the repository, such as azure-pipelines-nightly.yml.');
+  }
+  return path;
+}
+
+export function parsePipelineName(value) {
+  const name = value.trim();
+  if (name.length > 255 || /[\\/:*?"<>|]/.test(name)) {
+    throw new UsageError('--name must be at most 255 characters with none of \\ / : * ? " < > |.');
+  }
+  return name;
+}
+
+export function buildCreatePipelineBody({ name, yamlPath, repositoryId }) {
+  return {
+    name,
+    folder: '\\',
+    configuration: { type: 'yaml', path: yamlPath, repository: { id: repositoryId, type: 'azureReposGit' } },
+  };
+}
+
+export function buildRunPipelineBody(refName) {
+  return { resources: { repositories: { self: { refName } } } };
+}
+
+export function samePipelineSource(pipeline, { yamlPath, repositoryId }) {
+  const configuration = pipeline?.configuration;
+  return typeof configuration?.path === 'string' &&
+    `/${configuration.path.replace(/\\/g, '/').replace(/^\/+/, '')}`.toLowerCase() === yamlPath.toLowerCase() &&
+    sameId(configuration.repository?.id, repositoryId);
+}
+
 function sameId(a, b) {
   return typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
 }
@@ -434,6 +481,27 @@ export function summariseBuilds(builds) {
     sourceBranch: shortRef(b.sourceBranch),
     url: b._links?.web?.href,
   }));
+}
+
+export function summarisePipeline(pipeline) {
+  return {
+    id: pipeline.id,
+    name: pipeline.name,
+    folder: pipeline.folder,
+    yaml: pipeline.configuration?.path,
+    url: pipeline._links?.web?.href,
+  };
+}
+
+export function summariseRun(run) {
+  return {
+    id: run.id,
+    name: run.name,
+    pipeline: run.pipeline?.id,
+    state: run.state,
+    result: run.result,
+    url: run._links?.web?.href,
+  };
 }
 
 export function summarisePolicies(configurations) {

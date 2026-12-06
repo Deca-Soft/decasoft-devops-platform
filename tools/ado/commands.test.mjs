@@ -390,3 +390,96 @@ describe('tokenFromAzOutput', () => {
     }
   });
 });
+
+describe('pipeline create', () => {
+  const values = { name: 'Nightly', yaml: 'azure-pipelines-nightly.yml' };
+  const run = (server, overrides = {}) => handlers['pipeline create'](server.request, target, { args: {}, values: { ...values, ...overrides } });
+  const nightly = (overrides = {}) => ({
+    id: 12,
+    name: 'Nightly',
+    folder: '\\',
+    configuration: { type: 'yaml', path: '/azure-pipelines-nightly.yml', repository: { id: REPO_ID, type: 'azureReposGit' } },
+    ...overrides,
+  });
+
+  it('creates a YAML pipeline on the configured repository when the name is free', async () => {
+    const server = fakeServer([
+      { method: 'GET', path: '/pipelines', body: { value: [{ id: 8, name: 'CI' }] } },
+      { method: 'POST', path: '/pipelines', body: nightly() },
+    ]);
+    const result = await run(server);
+    assert.equal(result.action, 'created');
+    assert.equal(result.pipeline.id, 12);
+    const [post] = server.writes();
+    assert.deepEqual(post.body, {
+      name: 'Nightly',
+      folder: '\\',
+      configuration: { type: 'yaml', path: '/azure-pipelines-nightly.yml', repository: { id: REPO_ID, type: 'azureReposGit' } },
+    });
+  });
+
+  it('reports the existing pipeline instead of creating a second one for the same file', async () => {
+    const server = fakeServer([
+      { method: 'GET', path: '/pipelines', body: { value: [{ id: 12, name: 'nightly' }] } },
+      { method: 'GET', path: '/pipelines/12', body: nightly() },
+    ]);
+    const result = await run(server);
+    assert.equal(result.action, 'exists');
+    assert.deepEqual(server.writes(), []);
+  });
+
+  it('refuses when the name already runs another YAML file', async () => {
+    const server = fakeServer([
+      { method: 'GET', path: '/pipelines', body: { value: [{ id: 12, name: 'Nightly' }] } },
+      { method: 'GET', path: '/pipelines/12', body: nightly({ configuration: { type: 'yaml', path: '/other.yml', repository: { id: REPO_ID } } }) },
+    ]);
+    await assert.rejects(run(server), /other\.yml/);
+    assert.deepEqual(server.writes(), []);
+  });
+
+  it('refuses when the name already runs the same file from another repository', async () => {
+    const server = fakeServer([
+      { method: 'GET', path: '/pipelines', body: { value: [{ id: 12, name: 'Nightly' }] } },
+      { method: 'GET', path: '/pipelines/12', body: nightly({ configuration: { type: 'yaml', path: '/azure-pipelines-nightly.yml', repository: { id: 'another-repo' } } }) },
+    ]);
+    await assert.rejects(run(server), /already named/);
+    assert.deepEqual(server.writes(), []);
+  });
+
+  it('reads every page of pipelines before deciding the name is free', async () => {
+    const calls = [];
+    const pages = [
+      { body: { value: [{ id: 8, name: 'CI' }] }, headers: new Headers({ 'x-ms-continuationtoken': 'next' }) },
+      { body: { value: [{ id: 12, name: 'Nightly' }] }, headers: new Headers() },
+    ];
+    const request = async (method, url) => {
+      calls.push({ method, url });
+      return new URL(url).pathname.endsWith('/pipelines/12') ? { body: nightly(), headers: new Headers() } : pages.shift();
+    };
+    const result = await handlers['pipeline create'](request, target, { args: {}, values });
+    assert.equal(result.action, 'exists');
+    assert.equal(new URL(calls[1].url).searchParams.get('continuationToken'), 'next');
+    assert.deepEqual(calls.map((call) => call.method), ['GET', 'GET', 'GET']);
+  });
+
+  it('refuses a path that leaves the repository before any request', async () => {
+    const server = fakeServer([]);
+    await assert.rejects(run(server, { yaml: '../elsewhere.yml' }), lib.UsageError);
+    assert.deepEqual(server.calls, []);
+  });
+});
+
+describe('pipeline run', () => {
+  it('queues one run of the given pipeline on main', async () => {
+    const server = fakeServer([{ method: 'POST', path: '/pipelines/12/runs', body: { id: 300, name: '20261206.1', state: 'inProgress', pipeline: { id: 12 } } }]);
+    const result = await handlers['pipeline run'](server.request, target, { args: {}, values: { pipeline: '12' } });
+    assert.deepEqual(server.calls.map((c) => c.method), ['POST']);
+    assert.deepEqual(server.calls[0].body, { resources: { repositories: { self: { refName: 'refs/heads/main' } } } });
+    assert.equal(result.id, 300);
+    assert.equal(result.state, 'inProgress');
+  });
+
+  it('needs the pipeline on the command line instead of falling back to CI', () => {
+    assert.throws(() => lib.parseCommandLine(['pipeline', 'run']), (e) => e instanceof lib.UsageError && /--pipeline/.test(e.message));
+  });
+});

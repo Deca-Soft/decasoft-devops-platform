@@ -14,7 +14,7 @@ namespace Decasoft.DevOpsPlatform.IntegrationTests;
 // A database per test: retention deletes across every group, so no other test's records may share it.
 [TestClass]
 [TestCategory("LocalOnly")]
-[CICondition(ConditionMode.Exclude)]
+[CIOptInCondition(TestSqlServer.EnabledVariable)]
 public sealed class InventoryRetentionTests
 {
     private static readonly Guid Subscription = Guid.Parse("66666666-6666-6666-6666-666666666666");
@@ -35,8 +35,7 @@ public sealed class InventoryRetentionTests
             Assert.Inconclusive("SQL integration tests are off. Set DEVOPSAPP_SQL_TESTS=1 to run them locally.");
         }
 
-        var server = Environment.GetEnvironmentVariable("DEVOPSAPP_TEST_SQL")
-            ?? @"Server=.\LOCALHOST;Trusted_Connection=True;TrustServerCertificate=True;Encrypt=True";
+        var server = TestSqlServer.ConnectionString;
 
         var services = new ServiceCollection();
         services.AddLogging();

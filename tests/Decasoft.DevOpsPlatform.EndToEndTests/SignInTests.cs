@@ -6,7 +6,7 @@ namespace Decasoft.DevOpsPlatform.EndToEndTests;
 
 [TestClass]
 [TestCategory("LocalOnly")]
-[CICondition(ConditionMode.Exclude)]
+[CIOptInCondition(EndToEnd.EnabledVariable)]
 public sealed class SignInTests : BrowserTest
 {
     [TestMethod]

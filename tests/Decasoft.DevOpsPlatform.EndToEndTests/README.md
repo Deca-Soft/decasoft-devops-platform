@@ -1,8 +1,10 @@
 # End-to-end browser tests
 
 Playwright for .NET drives headless Chromium through the platform's real sign-in and pages. The commands are in
-`CLAUDE.md` ("Build and test"). The tests are local only: every class carries `[TestCategory("LocalOnly")]` and
-`[CICondition(ConditionMode.Exclude)]`, and each test is inconclusive unless `DEVOPSAPP_E2E_TESTS=1`.
+`CLAUDE.md` ("Build and test"). They run locally and in the nightly pipeline (`azure-pipelines-nightly.yml`), never on
+a PR: every class carries `[TestCategory("LocalOnly")]` and `[CIOptInCondition(EndToEnd.EnabledVariable)]` (skipped on
+a CI agent unless the run sets `DEVOPSAPP_E2E_TESTS=1`, as only the nightly does), and each test is inconclusive
+unless `DEVOPSAPP_E2E_TESTS=1`.
 Run the CI test command with `DEVOPSAPP_E2E_TESTS` unset: set, a run that matches no test here exits 8.
 
 ## What runs
@@ -66,7 +68,11 @@ Screens: inventory as Admin and as Viewer, access denied, signed out; each at 12
 ## Approved images
 
 `Baselines/<os>/<screen>-<width>.png`, one folder per operating system because system fonts differ. Only
-`windows` exists so far; on another system every visual test fails until its images are approved there.
+`windows` exists so far; on another system every visual test fails until its images are approved there. The
+nightly pipeline runs on Linux (Ubuntu 24.04), so it fails its visual tests until `Baselines/linux` exists: an
+approval run copies into the folder of the system it runs on, so Linux images come from the nightly's
+`e2e-results-attempt-<n>` artifact instead. Check its `screens/*.png`, copy the eight `<screen>-<width>.png` files (not
+the `.diff.png` ones) into `Baselines/linux/`, and commit them for review.
 
 - A pixel counts as changed when a colour channel moves by more than 32 of 255. A screen passes with at most
   0.01 % of its pixels changed. Three repeated runs on one machine changed 0 pixels; moving the Sign out button by
@@ -81,8 +87,9 @@ Screens: inventory as Admin and as Viewer, access denied, signed out; each at 12
 
 ## Results
 
-Each run writes to `bin/Debug/net10.0/e2e-results/<UTC start time>/`, a folder of our own: MSTest deletes its
-`TestRunResultsDirectory` after a green run.
+Each run writes to `bin/<configuration>/net10.0/e2e-results/<UTC start time>/`, a folder of our own: MSTest deletes
+its `TestRunResultsDirectory` after a green run. The nightly pipeline publishes that folder as the artifact
+`e2e-results-attempt-<n>`, green or red.
 
 - `screens/`: every visual test's screenshot, and a `<screen>-<width>.diff.png` with changed pixels in red when a
   pixel comparison fails (a size mismatch writes no diff: the message gives both sizes).
