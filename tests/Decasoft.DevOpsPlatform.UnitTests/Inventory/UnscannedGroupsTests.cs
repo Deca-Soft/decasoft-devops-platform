@@ -311,7 +311,7 @@ public sealed class UnscannedGroupsTests
     {
         var authorizer = new RoleAuthorizer(new FakeCurrentUser(AppRoles.Viewer));
         var queries = new InventoryQueries(store, store, authorizer);
-        var requests = new InventoryScanRequests(new ConfiguredTrigger(configured), store, store, authorizer);
+        var requests = new InventoryScanRequests(new ConfiguredTrigger(configured), store, store, authorizer, new ReadsOnlyGuard());
         var latest = await queries.GetLatestScanAsync(CancellationToken.None);
         var failed = await queries.ListLatestFailedScanPerGroupAsync(CancellationToken.None);
         var unscanned = await requests.ListUnscannedGroupsAsync(CancellationToken.None);
@@ -326,5 +326,10 @@ public sealed class UnscannedGroupsTests
         public IReadOnlyList<ResourceGroupScope> ConfiguredGroups => configured;
 
         public void RequestScan() => throw new NotSupportedException();
+    }
+
+    private sealed class ReadsOnlyGuard : IActionGuard
+    {
+        public Task DemandAsync(AppAction action, CancellationToken cancellationToken) => throw new NotSupportedException("These tests only read.");
     }
 }

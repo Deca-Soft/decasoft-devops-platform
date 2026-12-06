@@ -263,7 +263,7 @@ public sealed class ReadSelectorGuardTests
         var audit = GuardingRepository.Create<IAuditEntryRepository>(Model);
         var queries = new InventoryQueries(items, scans, new AllowEverything());
         var sync = new InventorySync(items, scans, runs, refusals, audit, new ImmediateUnitOfWork(), new FakeTimeProvider(Now));
-        var approvals = new InventoryRemovalApprovals(refusals, runs, audit, new ImmediateUnitOfWork(), new AllowEverything(), new NoUser(), new FakeTimeProvider(Now));
+        var approvals = new InventoryRemovalApprovals(refusals, runs, audit, new ImmediateUnitOfWork(), new AllowEverything(), new ReadsOnlyGuard(), new NoUser(), new FakeTimeProvider(Now));
 
         await queries.ListPageAsync(new InventoryItemFilter(), new PageRequest<InventoryItemSort>(0, 10, InventoryItemSort.Name, false), TestContext.CancellationToken);
         await queries.GetLatestScanAsync(TestContext.CancellationToken);
@@ -446,6 +446,11 @@ public sealed class ReadSelectorGuardTests
     }
 
     private sealed record WidgetHolder(Widget Widget);
+
+    private sealed class ReadsOnlyGuard : IActionGuard
+    {
+        public Task DemandAsync(AppAction action, CancellationToken cancellationToken) => throw new NotSupportedException("These tests only read.");
+    }
 
     private sealed class AllowEverything : IAuthorizer
     {

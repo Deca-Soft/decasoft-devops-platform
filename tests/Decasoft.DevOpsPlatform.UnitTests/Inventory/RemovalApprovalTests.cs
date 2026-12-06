@@ -222,6 +222,23 @@ public sealed class RemovalApprovalTests
         Assert.IsTrue((await ListAsync(AppRoles.Admin)).CanApprove);
     }
 
+    // The guard runs before the transaction: when Entra ID refuses, nothing is read for update, approved or audited.
+    [TestMethod]
+    public async Task AnAdminEntraIdNoLongerAllowsApprovesNothing()
+    {
+        await RunAsync(("rg-a", 10));
+        await RunAsync(("rg-a", 4));
+        var seen = (await ListAsync(AppRoles.Admin)).Refusals.Single();
+        var refusing = new RefusingGuard();
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() =>
+            Approvals(AppRoles.Admin, refusing).ApproveAsync(seen.InventoryRemovalRefusalId, seen.Version, Guid.NewGuid(), CancellationToken.None));
+
+        Assert.AreEqual(AuthErrorCodes.AccountRevoked, error.Code);
+        Assert.AreEqual(AppAction.ApproveInventoryRemoval, refusing.Demanded);
+        Assert.AreEqual(InventoryRemovalRefusalStatus.Refused, _store.Refusals.Single().Status);
+        Assert.IsEmpty(_store.Audit);
+    }
     [TestMethod]
     public async Task ARetriedApprovalWithTheSameKeyIsRecordedOnce()
     {
@@ -394,10 +411,21 @@ public sealed class RemovalApprovalTests
     private Task ApproveAsync(InventoryRemovalRefusalDto refusal, string role = AppRoles.Admin, Guid? approvalKey = null) =>
         Approvals(role).ApproveAsync(refusal.InventoryRemovalRefusalId, refusal.Version, approvalKey ?? Guid.NewGuid(), CancellationToken.None);
 
-    private InventoryRemovalApprovals Approvals(string role)
+    private InventoryRemovalApprovals Approvals(string role, IActionGuard? guard = null)
     {
         var user = new FakeCurrentUser(role);
-        return new InventoryRemovalApprovals(_store, _store, _store, _store, new RoleAuthorizer(user), user, _time);
+        return new InventoryRemovalApprovals(_store, _store, _store, _store, new RoleAuthorizer(user), guard ?? new TokenRoleGuard(new RoleAuthorizer(user)), user, _time);
+    }
+
+private sealed class RefusingGuard : IActionGuard
+    {
+        public AppAction? Demanded { get; private set; }
+
+        public Task DemandAsync(AppAction action, CancellationToken cancellationToken)
+        {
+            Demanded = action;
+            return Task.FromException(new DomainException(AuthErrorCodes.AccountRevoked, DomainErrorKind.Forbidden, "Entra ID no longer allows it."));
+        }
     }
 
     private InventoryScan LatestScan(string group) => _store.Scans.Where(s => s.ResourceGroup == group).MaxBy(s => s.Id)!;
@@ -540,7 +568,7 @@ public sealed class RemovalApprovalBindingTests
     private InventoryRemovalApprovals Approvals()
     {
         var user = new FakeCurrentUser(AppRoles.Admin);
-        return new InventoryRemovalApprovals(_store, _store, _store, _store, new RoleAuthorizer(user), user, _time);
+        return new InventoryRemovalApprovals(_store, _store, _store, _store, new RoleAuthorizer(user), new TokenRoleGuard(new RoleAuthorizer(user)), user, _time);
     }
 
     private sealed class PickedSitesReader(int[] sites) : IInventoryReader

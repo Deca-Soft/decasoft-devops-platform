@@ -44,6 +44,9 @@ public sealed class RemovalApprovalPersistenceTests
         services.AddPersistence($"{TestSqlServer.ConnectionString};Database=DevopsAppTest_{Guid.NewGuid():N}");
         services.AddScoped<ScopeUser>();
         services.AddScoped<ICurrentUser>(sp => sp.GetRequiredService<ScopeUser>());
+        // The Entra check is off, as in Development: these tests are about the approval's SQL, the check has its own tests.
+        services.AddSingleton<IEntraDirectory>(new Decasoft.DevOpsPlatform.WebTests.EntitledEntraDirectory());
+        services.AddSingleton(new EntraCheckSettings(Application: null));
         _services = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
 
         // A test database only: production migrations run from a script or bundle, never from code (docs/18).

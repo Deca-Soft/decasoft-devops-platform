@@ -36,6 +36,7 @@ public sealed class InventoryRemovalApprovals(
     IAuditEntryRepository audit,
     IUnitOfWork unitOfWork,
     IAuthorizer authorizer,
+    IActionGuard guard,
     ICurrentUser user,
     TimeProvider time)
 {
@@ -53,7 +54,7 @@ public sealed class InventoryRemovalApprovals(
     /// <param name="approvalKey">Created by the page once per click, so a retried approval is recognised as the same one.</param>
     public async Task ApproveAsync(int inventoryRemovalRefusalId, int expectedVersion, Guid approvalKey, CancellationToken cancellationToken)
     {
-        authorizer.Demand(AppAction.ApproveInventoryRemoval);
+        await guard.DemandAsync(AppAction.ApproveInventoryRemoval, cancellationToken).ConfigureAwait(false);
         var approvedBy = user.UserId;
 
         await unitOfWork.ExecuteInTransactionAsync(

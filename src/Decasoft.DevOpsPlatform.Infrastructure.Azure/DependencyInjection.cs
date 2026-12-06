@@ -1,7 +1,9 @@
 using Decasoft.DevOpsPlatform.Application.Azure.Changes;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Azure.Previews;
+using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Infrastructure.Azure.Changes;
+using Decasoft.DevOpsPlatform.Infrastructure.Azure.Entra;
 using Decasoft.DevOpsPlatform.Infrastructure.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Infrastructure.Azure.Previews;
 using global::Azure.Core;
@@ -12,7 +14,7 @@ using Microsoft.Extensions.Options;
 namespace Decasoft.DevOpsPlatform.Infrastructure.Azure;
 
 /// <summary>
-/// Registration of the Azure adapters (inventory, previews, change feed).
+/// Registration of the Azure adapters (inventory, previews, change feed, Entra ID account check).
 /// Azure SDK clients are Singletons and never go through IHttpClientFactory (docs/17, "HTTP clients").
 /// </summary>
 public static class DependencyInjection
@@ -48,6 +50,12 @@ public static class DependencyInjection
 
         // Singleton: stateless wrapper over the Singleton ArmClient.
         services.AddSingleton<IPreviewService, ArmWhatIfPreviewService>();
+
+        // Singleton: the same credential, built on the first Graph call; services that only construct the check (every page
+        // with a write button) must not need Azure:Credential. PublicationOnly: a failed build is retried, not cached.
+        services.AddSingleton(sp => new Lazy<TokenCredential>(sp.GetRequiredService<TokenCredential>, LazyThreadSafetyMode.PublicationOnly));
+        // Transient, as IHttpClientFactory registers a typed client: Microsoft Graph has no Azure SDK client here (docs/17 "HTTP clients").
+        services.AddHttpClient<IEntraDirectory, GraphEntraDirectory>(client => client.BaseAddress = GraphEntraDirectory.GraphRoot);
 
         return services;
     }

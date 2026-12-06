@@ -13,6 +13,11 @@ public static class AuthorizationTable
         [AppAction.RequestInventoryScan] = new[] { AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
         [AppAction.ApproveInventoryRemoval] = new[] { AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
     }.ToFrozenDictionary();
+
+    /// <summary>Every other action is a write, so a new action left off this list gets the Entra check (fails closed).</summary>
+    public static FrozenSet<AppAction> Reads { get; } = new[] { AppAction.ReadInventory }.ToFrozenSet();
+
+    public static bool IsWrite(AppAction action) => !Reads.Contains(action);
 }
 
 public sealed class RoleAuthorizer : IAuthorizer
@@ -40,7 +45,15 @@ public sealed class RoleAuthorizer : IAuthorizer
     {
         if (!IsAllowed(action))
         {
-            throw new DomainException(AuthErrorCodes.Forbidden, DomainErrorKind.Forbidden, "The current user's roles do not allow this action.");
+            throw Forbidden();
+        }
+
+        if (AuthorizationTable.IsWrite(action))
+        {
+            throw new InvalidOperationException($"{action} is a write action: demand it through IActionGuard.DemandAsync, which checks the account in Entra ID.");
         }
     }
+
+    internal static DomainException Forbidden() =>
+        new(AuthErrorCodes.Forbidden, DomainErrorKind.Forbidden, "The current user's roles do not allow this action.");
 }

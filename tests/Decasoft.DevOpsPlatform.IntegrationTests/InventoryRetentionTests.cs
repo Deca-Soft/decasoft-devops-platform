@@ -44,6 +44,9 @@ public sealed class InventoryRetentionTests
         services.AddPersistence($"{server};Database=DevopsAppTest_{Guid.NewGuid():N}");
         services.AddScoped<ICurrentUser, Viewer>();
         services.AddSingleton<IInventorySyncTrigger>(_trigger);
+        // These tests only read: the Entra check before a write is not reached.
+        services.AddSingleton<IEntraDirectory>(new Decasoft.DevOpsPlatform.WebTests.EntitledEntraDirectory());
+        services.AddSingleton(new EntraCheckSettings(Application: null));
         _services = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
 
         // A test database only: production migrations run from a script or bundle, never from code (docs/18).

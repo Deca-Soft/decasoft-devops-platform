@@ -36,6 +36,7 @@ public sealed class ServiceRoleCheckTests
         typeof(IAuditEntryRepository),
         typeof(IUnitOfWork),
         typeof(IInventorySyncTrigger),
+        typeof(IActionGuard),
     ];
 
     // Hold no data a role check protects: the signed-in user the authorizer itself reads, and the clock.
@@ -66,12 +67,15 @@ public sealed class ServiceRoleCheckTests
         var arguments = ArgumentsFor(methodInfo, TestContext.CancellationToken);
         var inventory = new InMemoryInventory().WithResource("app-one");
         var trigger = new TouchCountingSyncTrigger();
+        var directory = new CountingEntraDirectory();
         var unitOfWork = new TouchCountingUnitOfWork();
         using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
         await using var factory = new WebHostFactory(localEntra: entra, configureServices: services =>
         {
             inventory.ReplaceRepositories(services);
             trigger.Replace(services);
+            services.RemoveAll<IEntraDirectory>();
+            services.AddSingleton<IEntraDirectory>(directory);
             unitOfWork.Wrap(services);
         });
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken, withoutRoles: true);
@@ -84,6 +88,7 @@ public sealed class ServiceRoleCheckTests
         Assert.AreEqual(AuthErrorCodes.Forbidden, error.Code);
         Assert.AreEqual(0, inventory.Reads);
         Assert.AreEqual(0, trigger.Touches);
+        Assert.AreEqual(0, directory.Calls, "The guard checks the token's roles before asking Entra ID.");
         Assert.AreEqual(unitOfWorkTouchesBefore, unitOfWork.Touches, "Signing in saves the user; the refused call must save nothing.");
     }
 
@@ -173,6 +178,19 @@ public sealed class ServiceRoleCheckTests
             SampleArguments.TryGetValue(parameter.ParameterType, out var sample),
             $"{method.DeclaringType?.Name}.{method.Name} takes a {TypeName(parameter.ParameterType)}: add a valid sample to {nameof(SampleArguments)}.");
         return sample;
+    }
+
+    private sealed class CountingEntraDirectory : IEntraDirectory
+    {
+        private int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public Task<EntraAccount?> FindAccountAsync(Guid objectId, EntraApplication application, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _calls);
+            return Task.FromResult<EntraAccount?>(new EntraAccount(AccountEnabled: true, AppRoles.All));
+        }
     }
 
     private sealed class TouchCountingSyncTrigger : IInventorySyncTrigger
