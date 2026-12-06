@@ -22,13 +22,62 @@ public sealed class SecretScanContractTests
     }
 
     [TestMethod]
-    public void TheScanResultHoldsNoTextOfItsOwn()
+    public void AJsonHitCarriesOnlyWhereItIsAndItsKind()
     {
-        var fields = typeof(SecretScan).GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        var types = typeof(JsonSecretHit).GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+            .Select(field => field.FieldType)
+            .Distinct()
+            .ToList();
 
-        foreach (var field in fields)
+        Assert.IsEmpty(types.Where(type => type != typeof(SecretKind) && type != typeof(int) && type != typeof(bool)).ToList());
+    }
+
+    [TestMethod]
+    public void TheScanResultsHoldNoTextOfTheirOwn()
+    {
+        foreach (var field in typeof(SecretScan).GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
         {
             Assert.AreEqual(typeof(IReadOnlyList<SecretHit>), field.FieldType, field.Name);
+        }
+
+        foreach (var field in typeof(JsonSecretScan).GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+        {
+            Assert.AreEqual(typeof(IReadOnlyList<JsonSecretHit>), field.FieldType, field.Name);
+        }
+    }
+
+    // A kind is stored and audited by its number: renumbering one would change what earlier records say.
+    [TestMethod]
+    public void EachKindKeepsItsNumber()
+    {
+        var pinned = new Dictionary<SecretKind, int>
+        {
+            [SecretKind.PrivateKey] = 1,
+            [SecretKind.Jwt] = 2,
+            [SecretKind.ConnectionStringSecret] = 3,
+            [SecretKind.SasSignature] = 4,
+            [SecretKind.EntraClientSecret] = 5,
+            [SecretKind.AzureDevOpsPat] = 6,
+            [SecretKind.AzureDevOpsLegacyPat] = 7,
+            [SecretKind.GitHubToken] = 8,
+            [SecretKind.AnthropicKey] = 9,
+            [SecretKind.AwsAccessKeyId] = 10,
+            [SecretKind.AwsSecretAccessKey] = 11,
+            [SecretKind.KeywordToken] = 12,
+            [SecretKind.Canary] = 13,
+            [SecretKind.ScanIncomplete] = 14,
+            [SecretKind.CanarySearchIncomplete] = 15,
+            [SecretKind.AzureKey] = 16,
+            [SecretKind.AuthorizationHeader] = 17,
+            [SecretKind.BasicCredential] = 18,
+            [SecretKind.CommandLinePassword] = 19,
+            [SecretKind.KeyField] = 20,
+        };
+
+        Assert.HasCount(pinned.Count, Enum.GetValues<SecretKind>());
+        foreach (var (kind, number) in pinned)
+        {
+            Assert.AreEqual(number, (int)kind, kind.ToString());
         }
     }
 
@@ -59,7 +108,7 @@ public sealed class SecretScanContractTests
         var scan = new SecretScanner(CanarySet.None, new FakeTimeProvider()).Scan(key + " " + token);
 
         CollectionAssert.AreEqual(
-            new[] { new SecretHit(SecretKind.AwsKey, 0, key.Length), new SecretHit(SecretKind.GitHubToken, key.Length + 1, token.Length) },
+            new[] { new SecretHit(SecretKind.AwsAccessKeyId, 0, key.Length), new SecretHit(SecretKind.GitHubToken, key.Length + 1, token.Length) },
             scan.Hits.ToArray());
     }
 }

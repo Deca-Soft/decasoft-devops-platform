@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 
@@ -9,52 +8,115 @@ namespace Decasoft.DevOpsPlatform.Application.Secrets;
 public sealed class CanarySet
 {
     public const int MinimumLength = 16;
+    public const int MaximumLength = 256;
+
+    /// <summary>The search costs one pass over the text per distinct length.</summary>
+    public const int MaximumDistinctLengths = 16;
+
+    private const int PrefilterBits = 16;
+    private const int CharactersPerClockRead = 4096;
 
     private readonly byte[] _key;
-    private readonly Dictionary<int, HashSet<UInt128>> _digestsByLength;
+    private readonly ulong _base;
+    private readonly Dictionary<int, Length> _lengths;
 
-    private CanarySet(byte[] key, Dictionary<int, HashSet<UInt128>> digestsByLength)
+    private CanarySet(byte[] key, ulong hashBase, Dictionary<int, Length> lengths)
     {
         _key = key;
-        _digestsByLength = digestsByLength;
+        _base = hashBase;
+        _lengths = lengths;
     }
 
-    public static CanarySet None { get; } = new([], []);
+    public static CanarySet None { get; } = new([], 0, []);
 
-    internal IEnumerable<int> Lengths => _digestsByLength.Keys;
-
-    /// <exception cref="ArgumentException">A canary is shorter than <see cref="MinimumLength"/>, or holds white space or a character the scan folds away.</exception>
+    /// <exception cref="ArgumentException">
+    /// A canary is outside <see cref="MinimumLength"/> and <see cref="MaximumLength"/> or holds anything but printable ASCII
+    /// without spaces, or the canaries have more than <see cref="MaximumDistinctLengths"/> lengths.
+    /// </exception>
     public static CanarySet FromValues(IEnumerable<string> canaries)
     {
         ArgumentNullException.ThrowIfNull(canaries);
 
         var key = RandomNumberGenerator.GetBytes(32);
-        var digestsByLength = new Dictionary<int, HashSet<UInt128>>();
+        var hashBase = BinaryPrimitives.ReadUInt64LittleEndian(RandomNumberGenerator.GetBytes(8)) | 1;
+        var lengths = new Dictionary<int, Length>();
 
         foreach (var canary in canaries)
         {
             // The message never carries the value: an exception can reach a log.
-            if (canary is null || canary.Length < MinimumLength || !canary.All(IsKeptAsWritten))
+            if (canary is null || canary.Length is < MinimumLength or > MaximumLength || !canary.All(character => character is > ' ' and <= '~'))
             {
                 throw new ArgumentException(
-                    $"Every canary must be at least {MinimumLength} characters, with no white space and no character the scan folds away.",
+                    $"Every canary must be {MinimumLength} to {MaximumLength} characters of printable ASCII with no space.",
                     nameof(canaries));
             }
 
-            if (!digestsByLength.TryGetValue(canary.Length, out var digests))
+            if (!lengths.TryGetValue(canary.Length, out var length))
             {
-                digests = [];
-                digestsByLength.Add(canary.Length, digests);
+                if (lengths.Count == MaximumDistinctLengths)
+                {
+                    throw new ArgumentException($"Canaries may have at most {MaximumDistinctLengths} distinct lengths.", nameof(canaries));
+                }
+
+                length = new Length(Power(hashBase, canary.Length - 1));
+                lengths.Add(canary.Length, length);
             }
 
-            digests.Add(Digest(key, canary));
+            length.Digests.Add(Digest(key, canary));
+            var hash = RollingHash(hashBase, canary);
+            length.Prefilter[Bucket(hash) >> 6] |= 1UL << (int)(Bucket(hash) & 63);
         }
 
-        return new CanarySet(key, digestsByLength);
+        return new CanarySet(key, hashBase, lengths);
     }
 
-    internal bool Matches(ReadOnlySpan<char> window) =>
-        _digestsByLength.TryGetValue(window.Length, out var digests) && digests.Contains(Digest(_key, window));
+    /// <returns>False when <paramref name="outOfTime"/> stopped the search before the end of the text.</returns>
+    internal bool Search(string text, Action<int, int> found, Func<bool> outOfTime)
+    {
+        foreach (var (length, digests) in _lengths)
+        {
+            if (text.Length < length)
+            {
+                continue;
+            }
+
+            var hash = 0UL;
+            var lastSpace = -1;
+            var nextAllowed = 0;
+            for (var index = 0; index < text.Length; index++)
+            {
+                if (index % CharactersPerClockRead == CharactersPerClockRead - 1 && outOfTime())
+                {
+                    return false;
+                }
+
+                var character = text[index];
+                if (char.IsWhiteSpace(character))
+                {
+                    lastSpace = index;
+                }
+
+                if (index >= length)
+                {
+                    hash = Subtract(hash, Multiply(text[index - length], digests.Power));
+                }
+
+                hash = Add(Multiply(hash, _base), character);
+
+                var start = index - length + 1;
+                if (start >= nextAllowed
+                    && lastSpace < start
+                    && (digests.Prefilter[Bucket(hash) >> 6] & (1UL << (int)(Bucket(hash) & 63))) != 0
+                    && digests.Digests.Contains(Digest(_key, text.AsSpan(start, length))))
+                {
+                    found(start, length);
+                    nextAllowed = index + 1;
+                }
+            }
+        }
+
+        return true;
+    }
 
     private static UInt128 Digest(byte[] key, ReadOnlySpan<char> value)
     {
@@ -63,10 +125,35 @@ public sealed class CanarySet
         return BinaryPrimitives.ReadUInt128LittleEndian(hash);
     }
 
-    // The scan reads folded text, so a canary holding a character folding changes could never match.
-    private static bool IsKeptAsWritten(char character) =>
-        !char.IsWhiteSpace(character)
-        && !char.IsSurrogate(character)
-        && CharUnicodeInfo.GetUnicodeCategory(character) != UnicodeCategory.Format
-        && ReadableText.Fold(character) == character;
+    private static ulong RollingHash(ulong hashBase, string value) =>
+        value.Aggregate(0UL, (hash, character) => Add(Multiply(hash, hashBase), character));
+
+    private static ulong Power(ulong hashBase, int exponent)
+    {
+        var result = 1UL;
+        for (var step = 0; step < exponent; step++)
+        {
+            result = Multiply(result, hashBase);
+        }
+
+        return result;
+    }
+
+    private static ulong Bucket(ulong hash) => hash >> (64 - PrefilterBits);
+
+    // Arithmetic wraps at 2^64: the hash only picks the windows worth an HMAC, and its base is secret, so a collision costs time, never a miss.
+    private static ulong Multiply(ulong left, ulong right) => unchecked(left * right);
+
+    private static ulong Add(ulong left, ulong right) => unchecked(left + right);
+
+    private static ulong Subtract(ulong left, ulong right) => unchecked(left - right);
+
+    private sealed class Length(ulong power)
+    {
+        public ulong Power { get; } = power;
+
+        public ulong[] Prefilter { get; } = new ulong[(1 << PrefilterBits) / 64];
+
+        public HashSet<UInt128> Digests { get; } = [];
+    }
 }

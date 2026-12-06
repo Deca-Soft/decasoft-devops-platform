@@ -107,11 +107,106 @@ public sealed class CanaryTests
     [DataRow("canary with spaces in it")]
     [DataRow("canary-with-zero\u200Bwidth-space")]
     [DataRow("canary-with-full-width-\uFF41")]
+    [DataRow("canary-with-an-accent-\u00E9")]
+    [DataRow("canary-with-a-cyrillic-\u0430")]
     public void ACanaryTheScanCouldNotMatchIsRefusedWithoutItsValueInTheMessage(string canary)
     {
         var error = Assert.ThrowsExactly<ArgumentException>(() => CanarySet.FromValues([canary]));
 
         Assert.DoesNotContain(canary, error.Message);
+    }
+
+    [TestMethod]
+    public void ACanaryLongerThanTheLimitIsRefused()
+    {
+        var canary = Chars(Alphanumeric, CanarySet.MaximumLength + 1, "long");
+
+        var error = Assert.ThrowsExactly<ArgumentException>(() => CanarySet.FromValues([canary]));
+
+        Assert.DoesNotContain(canary, error.Message);
+    }
+
+    [TestMethod]
+    public void MoreDistinctCanaryLengthsThanTheLimitAreRefused()
+    {
+        var canaries = Enumerable.Range(0, CanarySet.MaximumDistinctLengths + 1)
+            .Select(index => Chars(Alphanumeric, CanarySet.MinimumLength + index, "lengths" + index))
+            .ToList();
+
+        Assert.ThrowsExactly<ArgumentException>(() => CanarySet.FromValues(canaries));
+        Assert.IsNotNull(CanarySet.FromValues(canaries.Take(CanarySet.MaximumDistinctLengths)));
+    }
+
+    [TestMethod]
+    public void ACanaryPastTheLengthLimitIsStillFound()
+    {
+        var canary = Canary("past");
+        var before = new string('a', SecretScanner.MaxTextLength) + " ";
+        var text = before + canary;
+
+        var scan = Scanner(canary).Scan(text);
+
+        Assert.Contains(new SecretHit(SecretKind.ScanIncomplete, 0, text.Length), scan.Hits);
+        Assert.Contains(new SecretHit(SecretKind.Canary, before.Length, canary.Length), scan.Hits);
+        Assert.IsTrue(scan.CanaryFound);
+    }
+
+    [TestMethod]
+    public void ACanaryIsStillFoundWhenTheOtherDetectorsRunOutOfTime()
+    {
+        var canary = Canary("budget");
+        var text = "note " + canary;
+        var scanner = new SecretScanner(CanarySet.FromValues([canary]), new SteppingTimeProvider(SecretScanner.TimeBudget / 2));
+
+        var scan = scanner.Scan(text);
+
+        Assert.Contains(new SecretHit(SecretKind.ScanIncomplete, 0, text.Length), scan.Hits);
+        Assert.Contains(new SecretHit(SecretKind.Canary, 5, canary.Length), scan.Hits);
+        Assert.IsTrue(scan.CanaryFound);
+        Assert.IsTrue(scan.CanaryNotRuledOut);
+    }
+
+    [TestMethod]
+    public void ACanarySearchThatRunsOutOfTimeLeavesTheCanaryNotRuledOut()
+    {
+        var text = string.Concat(Enumerable.Repeat("{\"name\":\"vm-01\",\"tags\":{\"owner\":\"team\"}},", 4_000));
+        var scanner = new SecretScanner(CanarySet.FromValues([Canary("slow")]), new SteppingTimeProvider(SecretScanner.TimeBudget / 2));
+
+        var scan = scanner.Scan(text);
+
+        Assert.Contains(new SecretHit(SecretKind.CanarySearchIncomplete, 0, text.Length), scan.Hits);
+        Assert.IsFalse(scan.CanaryFound);
+        Assert.IsTrue(scan.CanaryNotRuledOut);
+    }
+
+    [TestMethod]
+    public void ACompleteScanWithoutTheCanaryRulesItOut()
+    {
+        var scan = Scanner(Canary("ruled")).Scan("ghp_" + Chars(Alphanumeric, 36, "ruled"));
+
+        Assert.IsTrue(scan.Found);
+        Assert.IsFalse(scan.CanaryNotRuledOut);
+    }
+
+    // Timed: other tests running beside it would measure the machine, not the scan.
+    [TestMethod]
+    [DoNotParallelize]
+    public void SixteenCanaryLengthsOverSixtyFourKilobytesOfJsonFinishWellUnderTheBudget()
+    {
+        var canaries = Enumerable.Range(0, CanarySet.MaximumDistinctLengths)
+            .Select(index => Chars(Alphanumeric, CanarySet.MinimumLength + index, "speed" + index))
+            .ToList();
+        var row = "{\"id\":\"/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-billing/providers/Microsoft.Compute/virtualMachines/vm-01\",\"tags\":{\"owner\":\"team-billing\"}},";
+        var json = "[" + string.Concat(Enumerable.Repeat(row, (64 * 1024 / row.Length) + 1)) + "]";
+        var scanner = new SecretScanner(CanarySet.FromValues(canaries), TimeProvider.System);
+        scanner.Scan(json);
+
+        var started = TimeProvider.System.GetTimestamp();
+        var scan = scanner.Scan(json);
+        var elapsed = TimeProvider.System.GetElapsedTime(started);
+
+        Assert.IsEmpty(scan.Hits);
+        Assert.IsLessThan(SecretScanner.TimeBudget / 2, elapsed, $"took {elapsed.TotalMilliseconds} ms");
     }
 
     [TestMethod]

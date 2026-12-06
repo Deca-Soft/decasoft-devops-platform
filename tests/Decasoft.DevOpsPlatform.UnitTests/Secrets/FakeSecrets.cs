@@ -32,4 +32,17 @@ internal static class FakeSecrets
     }
 
     public static string Canary(string seed) => "canary-" + Chars(Alphanumeric, 24, "canary:" + seed);
+
+    /// <summary>A password of the kind people type: letters, digits and symbols.</summary>
+    public static string Password(string seed) => "Xk9#" + Chars(Alphanumeric, 6, seed) + "$vL7!qR4@zT6wQ";
+}
+
+/// <summary>Every reading of the clock moves it on, as a slow scan would.</summary>
+internal sealed class SteppingTimeProvider(TimeSpan step) : TimeProvider
+{
+    private long _ticks;
+
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+    public override long GetTimestamp() => Interlocked.Add(ref _ticks, step.Ticks);
 }
