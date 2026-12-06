@@ -167,6 +167,36 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.ToTable("InventoryItems", (string)null);
                 });
 
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Inventory.InventoryRun", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<Guid>("CreationKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset?>("FinishedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset>("StartedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreationKey")
+                        .IsUnique()
+                        .HasDatabaseName("UX_InventoryRuns_CreationKey");
+
+                    b.ToTable("InventoryRuns", (string)null);
+                });
+
             modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Inventory.InventoryScan", b =>
                 {
                     b.Property<int>("Id")
@@ -181,6 +211,9 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                     b.Property<DateTimeOffset?>("FinishedAtUtc")
                         .HasColumnType("datetimeoffset");
+
+                    b.Property<int?>("InventoryRunId")
+                        .HasColumnType("int");
 
                     b.Property<int>("ItemsRemoved")
                         .HasColumnType("int");
@@ -210,6 +243,8 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .HasColumnType("uniqueidentifier");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("InventoryRunId");
 
                     b.HasIndex("StartedAtUtc", "Id")
                         .HasDatabaseName("IX_InventoryScans_StartedAtUtc_Id");
@@ -248,6 +283,14 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("UX_Users_ObjectId");
 
                     b.ToTable("Users", (string)null);
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Inventory.InventoryScan", b =>
+                {
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Inventory.InventoryRun", null)
+                        .WithMany()
+                        .HasForeignKey("InventoryRunId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 #pragma warning restore 612, 618
         }

@@ -7,10 +7,11 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace Decasoft.DevOpsPlatform.WebTests;
 
 // The page's reads only; the web tests never scan, so the writes are refused.
-internal sealed class InMemoryInventory : IInventoryItemRepository, IInventoryScanRepository
+internal sealed class InMemoryInventory : IInventoryItemRepository, IInventoryScanRepository, IInventoryRunRepository
 {
     private readonly List<InventoryItem> _items = [];
     private readonly List<InventoryScan> _scans = [];
+    private readonly List<InventoryRun> _runs = [];
 
     public int Reads { get; private set; }
 
@@ -33,8 +34,10 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
     {
         services.RemoveAll<IInventoryItemRepository>();
         services.RemoveAll<IInventoryScanRepository>();
+        services.RemoveAll<IInventoryRunRepository>();
         services.AddSingleton<IInventoryItemRepository>(this);
         services.AddSingleton<IInventoryScanRepository>(this);
+        services.AddSingleton<IInventoryRunRepository>(this);
     }
 
     public Exception? ListFailure { get; set; }
@@ -73,6 +76,14 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
         return this;
     }
 
+    /// <summary>Gets the next run id, as the IDENTITY column would.</summary>
+    public InMemoryInventory WithRun(InventoryRun run)
+    {
+        typeof(InventoryRun).GetProperty(nameof(InventoryRun.Id))!.SetValue(run, _runs.Count + 1);
+        _runs.Add(run);
+        return this;
+    }
+
     // As the SQL repository answers, with the list's order standing in for the IDENTITY order.
     public Task<TResult?> GetLatestAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
     {
@@ -91,6 +102,30 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
         var runAt = _scans.LastOrDefault(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0)?.StartedAtUtc;
         return LatestPerGroup(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0 && s.StartedAtUtc == runAt, selector);
     }
+
+    public Task<IReadOnlyList<TResult>> ListLatestInGroupsAsync<TResult>(IReadOnlyCollection<InventoryGroupKey> groups, Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
+    {
+        Reads++;
+        return Task.FromResult<IReadOnlyList<TResult>>([.. _scans
+            .Where(s => groups.Any(g => g.SubscriptionId == s.SubscriptionId && string.Equals(g.ResourceGroup, s.ResourceGroup, StringComparison.OrdinalIgnoreCase)))
+            .GroupBy(s => (s.SubscriptionId, s.ResourceGroup.ToUpperInvariant()))
+            .Select(g => g.Last())
+            .AsQueryable().Select(selector)]);
+    }
+
+    public Task<TResult?> GetLatestFinishedAsync<TResult>(Expression<Func<InventoryRun, TResult>> selector, CancellationToken cancellationToken)
+    {
+        Reads++;
+        return Task.FromResult(_runs.Where(r => r.FinishedAtUtc is not null).AsQueryable().Select(selector).LastOrDefault());
+    }
+
+    public void Add(InventoryRun run) => throw new NotSupportedException();
+
+    Task<InventoryRun?> IInventoryRunRepository.GetForUpdateAsync(int inventoryRunId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<InventoryRun?> GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
 
     // Grouped case-insensitively, like the database collation.
     private IEnumerable<InventoryScan> Latest() => _scans.GroupBy(s => (s.SubscriptionId, s.ResourceGroup.ToUpperInvariant())).Select(g => g.Last());

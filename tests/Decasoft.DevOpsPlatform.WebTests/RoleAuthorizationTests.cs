@@ -1,3 +1,4 @@
+using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Common;
@@ -98,6 +99,8 @@ public sealed class RoleAuthorizationTests
         public int Requests => Volatile.Read(ref _requests);
 
         public bool IsConfigured => true;
+
+        public IReadOnlyList<ResourceGroupScope> ConfiguredGroups { get; } = [ResourceGroupScope.Create(Guid.Parse("00000000-0000-0000-0000-0000000000a1"), "rg-test")];
 
         public void RequestScan() => Interlocked.Increment(ref _requests);
 
