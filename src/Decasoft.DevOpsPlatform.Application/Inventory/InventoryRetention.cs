@@ -4,11 +4,7 @@ namespace Decasoft.DevOpsPlatform.Application.Inventory;
 
 public sealed record InventoryRetentionResult(int ScansDeleted, int RunsDeleted);
 
-/// <summary>
-/// Deletes scan records and runs older than the retention that no read of the page or the sync uses any more, with
-/// <c>DELETE</c> only (docs/17, "InventoryScans ids only go up"). At most <see cref="MaxBatchesPerPass"/> batches of
-/// <see cref="BatchSize"/> each per call; what is left goes in the next call. Repeating it deletes only what is still expired.
-/// </summary>
+/// <summary>DELETE only, never TRUNCATE or RESEED: scan ids must keep going up.</summary>
 public sealed class InventoryRetention(IInventoryScanRepository scans, IInventoryRunRepository runs, TimeProvider time)
 {
     // Well under the 5,000 locks at which SQL Server escalates a statement's row locks to a table lock.
@@ -18,9 +14,13 @@ public sealed class InventoryRetention(IInventoryScanRepository scans, IInventor
 
     public static readonly TimeSpan MinimumKeep = TimeSpan.FromDays(1);
 
+    // Without a cap, a retention of about 2,025 years puts the cutoff before year 1 and every pass throws.
+    public static readonly TimeSpan MaximumKeep = TimeSpan.FromDays(3650);
+
     public async Task<InventoryRetentionResult> DeleteExpiredAsync(TimeSpan keep, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(keep, MinimumKeep);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(keep, MaximumKeep);
 
         var cutoff = time.GetUtcNow() - keep;
         var latestFinishedRunId = await runs.GetLatestFinishedAsync(r => (int?)r.Id, cancellationToken).ConfigureAwait(false);

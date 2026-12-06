@@ -47,6 +47,11 @@ internal sealed class InventorySyncOptionsValidator : IValidateOptions<Inventory
             return ValidateOptionsResult.Fail("Inventory:ScanRetention must be at least 1 day.");
         }
 
+        if (options.ScanRetention > InventoryRetention.MaximumKeep)
+        {
+            return ValidateOptionsResult.Fail("Inventory:ScanRetention must be at most 3650 days.");
+        }
+
         IReadOnlyList<ResourceGroupScope> scopes;
         try
         {

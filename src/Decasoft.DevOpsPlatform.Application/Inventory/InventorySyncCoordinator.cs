@@ -14,12 +14,14 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
 
     /// <summary>
     /// Removal comes after the scans so a group that replaced another already has its rows when the guard counts what stays.
-    /// Retention comes last, once the run is the latest finished one.
+    /// Retention comes last and runs even when the run couldn't be marked finished: it keeps every record of runs after the
+    /// latest finished one.
     /// </summary>
     public async Task<IReadOnlyList<InventoryScanOutcome>> RunAsync(IReadOnlyList<ResourceGroupScope> scopes, TimeSpan scanRetention, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(scopes);
         ArgumentOutOfRangeException.ThrowIfLessThan(scanRetention, InventoryRetention.MinimumKeep);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(scanRetention, InventoryRetention.MaximumKeep);
 
         var creationKey = Guid.NewGuid();
         var run = await runner.RunAsync<InventoryRuns, InventoryRunStarted>((runs, ct) => runs.StartAsync(creationKey, ct), cancellationToken).ConfigureAwait(false);
