@@ -15,7 +15,7 @@ internal static class ScreenChecks
     // A pixel counts as changed when a channel moves by more than this, so faint anti-aliasing drift does not count.
     private const int ChannelTolerance = 32;
 
-    // Repeated runs on one machine change 0 pixels; moving the Sign out button 48 px changes 0.033 % (342 pixels at 1280 px).
+    // Repeated runs on one machine change 0 pixels; moving the profile menu button 48 px changes 0.034 % (351 pixels at 1280 px).
     private const double ChangedPixelTolerance = 0.0001;
 
     private const string MeasureScript = """

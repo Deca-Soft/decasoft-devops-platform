@@ -73,8 +73,8 @@ Screens: inventory as Admin and as Viewer, access denied, signed out; each at 12
 `windows` exists so far; on another system every visual test fails until its images are approved there.
 
 - A pixel counts as changed when a colour channel moves by more than 32 of 255. A screen passes with at most
-  0.01 % of its pixels changed. Three repeated runs on one machine changed 0 pixels; moving the Sign out button by
-  48 px changed 0.033 %.
+  0.01 % of its pixels changed. Three repeated runs on one machine changed 0 pixels; moving the profile menu button
+  (`TestIds.ProfileMenu`) 48 px left on the inventory at 1280 px changed 0.034 % (351 pixels).
 - A missing image fails the test and names the candidate screenshot.
 - To approve, look at the screenshots of a run, then run the visual tests with `DEVOPSAPP_E2E_APPROVE_FROM` set to
   the absolute path of that run's `screens` folder (command in `CLAUDE.md`). That run copies those exact files over
