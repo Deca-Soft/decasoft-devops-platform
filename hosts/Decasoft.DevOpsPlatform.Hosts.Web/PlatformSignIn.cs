@@ -17,6 +17,7 @@ internal static partial class PlatformSignIn
 {
     private const string RefusalKey = "Decasoft.PlatformSignIn.Refusal";
     private const string SignInFailedPath = "/sign-in-failed";
+    private const string UnrecognizedError = "unrecognized";
 
     // The error codes of RFC 6749 4.1.2.1 and 5.2 and OpenID Connect Core 3.1.2.6; anything else in the callback is the caller's text.
     private static readonly HashSet<string> ProtocolErrors = new(StringComparer.Ordinal)
@@ -36,6 +37,28 @@ internal static partial class PlatformSignIn
         ClaimTypesDifferOnlyInCase,
         NoSingleObjectId,
         ReservedSessionClaim,
+    }
+
+    /// <summary>
+    /// The handler writes the callback's error, description and URI into its own log line and exception message, which reach
+    /// every provider under that provider's own rules; Entra's description can name the account, so only a known code stays.
+    /// </summary>
+    public static void HideEntraErrorTextOnMessageReceived(OpenIdConnectOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        var previous = options.Events.OnMessageReceived;
+        options.Events.OnMessageReceived = context =>
+        {
+            if (context.ProtocolMessage is { Error: { Length: > 0 } error } message)
+            {
+                message.Error = ProtocolErrors.Contains(error) ? error : UnrecognizedError;
+                message.ErrorDescription = null;
+                message.ErrorUri = null;
+            }
+
+            return previous(context);
+        };
     }
 
     /// <summary>
@@ -59,7 +82,7 @@ internal static partial class PlatformSignIn
                 SecurityTokenException => SignInFailure.TokenRejected,
                 _ => SignInFailure.Other,
             };
-            var protocolError = entraError is null ? "none" : ProtocolErrors.Contains(entraError) ? entraError : "unrecognized";
+            var protocolError = entraError is null ? "none" : ProtocolErrors.Contains(entraError) ? entraError : UnrecognizedError;
             // Without the exception: Entra's error description can name the account.
             LogSignInFailed(logger, reason, protocolError, failure?.GetType().Name ?? "none");
 

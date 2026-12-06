@@ -134,7 +134,35 @@ public sealed class AccessLogTests
         AssertNoLineCarriesTheDescription(log);
     }
 
-    // The handler's own nonce, state and hash checks throw the same exception type Entra's errors do.
+    // A provider-specific rule beats every category rule in appsettings.json, as the Windows Event Log provider's own Warning rule does.
+    [TestMethod]
+    [DataRow("access_denied")]
+    [DataRow("someone@example.invalid")]
+    public async Task AnErrorFromEntraReachesNoProviderWithItsDescriptionEvenUnderItsOwnRule(string error)
+    {
+        var log = new LogRecorder();
+        await using var factory = new WebHostFactory(configureServices: services =>
+        {
+            services.AddSingleton<ILoggerProvider>(log);
+            services.Configure<LoggerFilterOptions>(options => options.AddFilter<LogRecorder>(null, LogLevel.Warning));
+        });
+        using var client = factory.CreateHttpsClient();
+        var state = await ChallengeStateAsync(client);
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["error"] = error,
+            ["error_description"] = EntraDescription,
+            ["state"] = state,
+        });
+
+        using var callback = await client.PostAsync(new Uri("/signin-oidc", UriKind.Relative), form, TestContext.CancellationToken);
+
+        Assert.AreEqual(SignInFailedPath, callback.Headers.Location?.OriginalString);
+        Assert.IsNotEmpty(log.WarningsFromTheApp, "The recorder received nothing, so the check below proves nothing.");
+        AssertNoLineCarriesTheDescription(log);
+    }
+
+    // Entra's state and neither a code nor an error: the handler's own checks fail, and they throw the type Entra's errors do.
     [TestMethod]
     public async Task ACallbackWithAValidStateAndNoCodeIsAProtocolValidationFailureNotAnEntraError()
     {
@@ -175,7 +203,7 @@ public sealed class AccessLogTests
         AssertNoLineCarriesTheDescription(log);
     }
 
-    // The browser asks for files the app does not serve after every page; a request no endpoint matched is not logged.
+    // A browser asks for /favicon.ico after every page, so logging it would double the line for each page a roleless user opens.
     [TestMethod]
     public async Task AnAccountWithoutAnAppRoleAskingForAFileNoEndpointServesLeavesNoWarning()
     {
