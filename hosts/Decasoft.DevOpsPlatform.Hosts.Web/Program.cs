@@ -133,11 +133,11 @@ builder.Services.AddScoped<AuthenticationStateProvider, SessionAuthenticationSta
 
 var app = builder.Build();
 
-await TestAuthenticationGuard.ThrowIfTestSchemeOutsideTestingAsync(app.Services, builder.Services, app.Environment);
 // Entra settings first, here rather than ValidateOnStart: with them invalid, building the handler options throws inside
 // Microsoft.Identity.Web, and that exception would hide the validator's message.
 _ = app.Services.GetRequiredService<IOptions<EntraSignInOptions>>().Value;
 _ = app.Services.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>().Get(OpenIdConnectDefaults.AuthenticationScheme);
+await TestAuthenticationGuard.ThrowIfTestSchemeOutsideTestingAsync(app.Services, builder.Services, app.Environment);
 
 app.MapDefaultEndpoints();
 
