@@ -14,10 +14,13 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
 
     /// <summary>
     /// Removal comes after the scans so a group that replaced another already has its rows when the guard counts what stays.
+    /// Retention runs last, even if the run wasn't marked finished: it keeps all records of runs after the latest finished.
     /// </summary>
-    public async Task<IReadOnlyList<InventoryScanOutcome>> RunAsync(IReadOnlyList<ResourceGroupScope> scopes, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<InventoryScanOutcome>> RunAsync(IReadOnlyList<ResourceGroupScope> scopes, TimeSpan scanRetention, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(scopes);
+        ArgumentOutOfRangeException.ThrowIfLessThan(scanRetention, InventoryRetention.MinimumKeep);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(scanRetention, InventoryRetention.MaximumKeep);
 
         var creationKey = Guid.NewGuid();
         var run = await runner.RunAsync<InventoryRuns, InventoryRunStarted>((runs, ct) => runs.StartAsync(creationKey, ct), cancellationToken).ConfigureAwait(false);
@@ -25,7 +28,26 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
         cancellationToken.ThrowIfCancellationRequested();
         await RemoveUnconfiguredGroupsAsync(scopes, run.InventoryRunId, cancellationToken).ConfigureAwait(false);
         await FinishRunAsync(run, cancellationToken).ConfigureAwait(false);
+        await DeleteExpiredAsync(scanRetention, cancellationToken).ConfigureAwait(false);
         return outcomes;
+    }
+
+    /// <summary>Throws only when the host stops: a failed pass is logged, and what it didn't delete waits for the next run.</summary>
+    internal async Task DeleteExpiredAsync(TimeSpan keep, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var result = await runner.RunAsync<InventoryRetention, InventoryRetentionResult>(
+                (retention, ct) => retention.DeleteExpiredAsync(keep, ct), cancellationToken).ConfigureAwait(false);
+            if (result.ScansDeleted > 0 || result.RunsDeleted > 0)
+            {
+                LogExpiredDeleted(logger, result.ScansDeleted, result.RunsDeleted, keep.TotalDays);
+            }
+        }
+        catch (Exception error) when (!cancellationToken.IsCancellationRequested)
+        {
+            LogExpiredNotDeleted(logger, error.GetType().Name);
+        }
     }
 
     /// <summary>Scans without a run record and without the removal step: a test seam, never called by the job.</summary>
@@ -226,6 +248,12 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Inventory run {RunId} could not be marked finished: {ErrorType}; the page keeps judging the previous finished run.")]
     private static partial void LogRunNotFinished(ILogger logger, int runId, string errorType);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Inventory retention deleted {ScansDeleted} scan records and {RunsDeleted} runs older than {RetentionDays} days.")]
+    private static partial void LogExpiredDeleted(ILogger logger, int scansDeleted, int runsDeleted, double retentionDays);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Inventory retention failed with {ErrorType}; what it didn't delete is deleted after the next run.")]
+    private static partial void LogExpiredNotDeleted(ILogger logger, string errorType);
 }
 
 public sealed record InventoryScanOutcome(ResourceGroupScope Scope, int? ScanId, bool Succeeded, int ItemsSeen, int ItemsRemoved);
