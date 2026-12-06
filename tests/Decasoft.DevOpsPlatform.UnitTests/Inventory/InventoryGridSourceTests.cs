@@ -139,7 +139,7 @@ public sealed class InventoryGridSourceTests
     private static async Task<(InventoryGridSource Grid, QueriesRunner Runner, FakeInventoryStore Store)> GridOverAsync(int rows, string[]? roles = null)
     {
         var store = new FakeInventoryStore();
-        var sync = new InventorySync(store, store, store, new FakeTimeProvider(new DateTimeOffset(2026, 12, 5, 8, 0, 0, TimeSpan.Zero)));
+        var sync = new InventorySync(store, store, store, store, store, store, new FakeTimeProvider(new DateTimeOffset(2026, 12, 5, 8, 0, 0, TimeSpan.Zero)));
         var scanner = new InventoryScanner(new FakeGroupsInventoryReader(new Dictionary<string, int> { [GroupA.ResourceGroupName] = rows }));
         await new InventorySyncCoordinator(new FakeOperationRunner(sync, scanner), TimeProvider.System, NullLogger<InventorySyncCoordinator>.Instance)
             .SyncAsync([GroupA], CancellationToken.None);

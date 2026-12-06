@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Microsoft.Extensions.DependencyInjection;
@@ -7,7 +8,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace Decasoft.DevOpsPlatform.WebTests;
 
 // The page's reads only; the web tests never scan, so the writes are refused.
-internal sealed class InMemoryInventory : IInventoryItemRepository, IInventoryScanRepository, IInventoryRunRepository
+internal sealed class InMemoryInventory : IInventoryItemRepository, IInventoryScanRepository, IInventoryRunRepository, IInventoryRemovalRefusalRepository, IAuditEntryRepository
 {
     private readonly List<InventoryItem> _items = [];
     private readonly List<InventoryScan> _scans = [];
@@ -35,9 +36,13 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
         services.RemoveAll<IInventoryItemRepository>();
         services.RemoveAll<IInventoryScanRepository>();
         services.RemoveAll<IInventoryRunRepository>();
+        services.RemoveAll<IInventoryRemovalRefusalRepository>();
+        services.RemoveAll<IAuditEntryRepository>();
         services.AddSingleton<IInventoryItemRepository>(this);
         services.AddSingleton<IInventoryScanRepository>(this);
         services.AddSingleton<IInventoryRunRepository>(this);
+        services.AddSingleton<IInventoryRemovalRefusalRepository>(this);
+        services.AddSingleton<IAuditEntryRepository>(this);
     }
 
     public Exception? ListFailure { get; set; }
@@ -117,6 +122,30 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
     {
         Reads++;
         return Task.FromResult(_runs.Where(r => r.FinishedAtUtc is not null).AsQueryable().Select(selector).LastOrDefault());
+    }
+
+    public Task<int> GetLatestIdAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<bool> AnyBetweenAsync(int afterInventoryRunId, int beforeInventoryRunId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public void Add(InventoryRemovalRefusal refusal) => throw new NotSupportedException();
+
+    Task<InventoryRemovalRefusal?> IInventoryRemovalRefusalRepository.GetForUpdateAsync(int inventoryRemovalRefusalId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<InventoryRemovalRefusal?> GetForUpdateByTargetAsync(InventoryRemovalGuard guard, Guid? subscriptionId, string? resourceGroup, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<IReadOnlyList<TResult>> ListOpenAsync<TResult>(Expression<Func<InventoryRemovalRefusal, TResult>> selector, CancellationToken cancellationToken)
+    {
+        Reads++;
+        return Task.FromResult<IReadOnlyList<TResult>>([]);
+    }
+
+    public void Add(AuditEntry entry)
+    {
+        Reads++;
+        throw new NotSupportedException();
     }
 
     public void Add(InventoryRun run) => throw new NotSupportedException();

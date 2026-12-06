@@ -2,6 +2,7 @@ using System.Text.Json;
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
+using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 
@@ -15,6 +16,9 @@ namespace Decasoft.DevOpsPlatform.Application.Inventory;
 public sealed class InventorySync(
     IInventoryItemRepository items,
     IInventoryScanRepository scans,
+    IInventoryRunRepository runs,
+    IInventoryRemovalRefusalRepository refusals,
+    IAuditEntryRepository audit,
     IUnitOfWork unitOfWork,
     TimeProvider time)
 {
@@ -112,17 +116,20 @@ public sealed class InventorySync(
     }
 
     /// <summary>
-    /// Deletes what the scan did not see and completes it in one transaction, or does neither when the deletions
-    /// look like lost read access. Repeating it returns the first result.
+    /// Deletes what the scan did not see and completes it in one transaction. When the deletions look like lost read
+    /// access and no Admin approved these counts, it deletes nothing, fails the scan, records the refusal and throws
+    /// <see cref="InventoryScan.RemovalImplausibleCode"/>. Repeating it returns, or throws, the first result.
     /// </summary>
     public async Task<int> CompleteAsync(int inventoryScanId, ResourceGroupScope scope, int itemsSeen, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(scope);
 
         var removed = 0;
+        (int Total, int NotSeen)? refused = null;
         await unitOfWork.ExecuteInTransactionAsync(
             async ct =>
             {
+                refused = null;
                 // Loaded inside the operation: on a retry it starts again from an empty change tracker.
                 var scan = await LoadAsync(inventoryScanId, ct).ConfigureAwait(false);
                 if (scan.Status == InventoryScanStatus.Completed)
@@ -131,16 +138,73 @@ public sealed class InventorySync(
                     return;
                 }
 
-                var (total, notSeen) = await items.CountForScanAsync(scope.SubscriptionId, scope.ResourceGroupName, inventoryScanId, ct).ConfigureAwait(false);
-                InventoryScan.EnsurePlausibleRemoval(itemsSeen, total, notSeen);
+                var counts = await items.CountForScanAsync(scope.SubscriptionId, scope.ResourceGroupName, inventoryScanId, ct).ConfigureAwait(false);
+                if (scan is { Status: InventoryScanStatus.Failed, FailureCode: InventoryScan.RemovalImplausibleCode })
+                {
+                    refused = counts;
+                    return;
+                }
+
+                var plausible = InventoryScan.IsPlausibleRemoval(itemsSeen, counts.Total, counts.NotSeen);
+                if (!await PassesGuardAsync(InventoryRemovalGuard.GroupScan, scope.SubscriptionId, scope.ResourceGroupName, plausible, counts, scan.InventoryRunId, ct).ConfigureAwait(false))
+                {
+                    scan.Fail(itemsSeen, InventoryScan.RemovalImplausibleCode, time.GetUtcNow());
+                    refused = counts;
+                    return;
+                }
 
                 removed = await items.DeleteNotSeenAsync(scope.SubscriptionId, scope.ResourceGroupName, inventoryScanId, ct).ConfigureAwait(false);
                 scan.Complete(itemsSeen, removed, time.GetUtcNow());
             },
             cancellationToken).ConfigureAwait(false);
 
-        return removed;
+        return refused is { } refusal ? throw InventoryScan.RemovalImplausible(refusal.Total, refusal.NotSeen) : removed;
     }
+
+    /// <summary>
+    /// False when the removal is refused: the refusal is recorded (or kept, when the same counts already wait for an Admin)
+    /// and the caller deletes nothing. A matching approval is used up and audited, saved before the caller deletes.
+    /// </summary>
+    private async Task<bool> PassesGuardAsync(
+        InventoryRemovalGuard guard, Guid? subscriptionId, string? resourceGroup, bool plausible, (int Total, int Removing) counts, int? inventoryRunId, CancellationToken cancellationToken)
+    {
+        var now = time.GetUtcNow();
+        var refusal = await refusals.GetForUpdateByTargetAsync(guard, subscriptionId, resourceGroup, cancellationToken).ConfigureAwait(false);
+        if (plausible)
+        {
+            refusal?.Close(now);
+            return true;
+        }
+
+        if (refusal is not null && inventoryRunId is { } runId && refusal.Approves(counts.Total, counts.Removing, now)
+            && await IsNextRunAsync(refusal, runId, cancellationToken).ConfigureAwait(false))
+        {
+            refusal.Use(counts.Total, counts.Removing, runId, now);
+            audit.Add(AuditEntry.RemovalApprovalUsed(Guid.NewGuid(), refusal, runId, now));
+            // The ledger row is written before the delete it records (docs/17 "Security patterns in code").
+            await unitOfWork.SaveAsync(cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+
+        if (refusal is null)
+        {
+            refusals.Add(guard == InventoryRemovalGuard.GroupScan
+                ? InventoryRemovalRefusal.ForGroupScan(Guid.NewGuid(), subscriptionId ?? Guid.Empty, resourceGroup ?? string.Empty, counts.Total, counts.Removing, inventoryRunId, now)
+                : InventoryRemovalRefusal.ForUnconfiguredGroups(Guid.NewGuid(), counts.Total, counts.Removing, inventoryRunId, now));
+        }
+        else
+        {
+            refusal.Refuse(counts.Total, counts.Removing, inventoryRunId, now);
+        }
+
+        return false;
+    }
+
+    // Run ids are IDENTITY values, which skip after a restart: "next" means no other run in between, not id + 1.
+    private async Task<bool> IsNextRunAsync(InventoryRemovalRefusal refusal, int inventoryRunId, CancellationToken cancellationToken) =>
+        refusal.LatestRunIdAtApproval is { } latest
+        && (inventoryRunId == latest
+            || (inventoryRunId > latest && !await runs.AnyBetweenAsync(latest, inventoryRunId, cancellationToken).ConfigureAwait(false)));
 
     /// <summary>
     /// Each removed group gets a removal record, so its last failed scan no longer shows.
@@ -162,10 +226,12 @@ public sealed class InventorySync(
         }
 
         var removals = new List<UnconfiguredGroupRemoval>();
+        (int Total, int Removing)? refused = null;
         await unitOfWork.ExecuteInTransactionAsync(
             async ct =>
             {
                 removals.Clear();
+                refused = null;
                 var groups = await items.CountPerGroupAsync(ct).ConfigureAwait(false);
                 if (groups.Count >= InventoryItem.GroupsMaxCount)
                 {
@@ -175,7 +241,13 @@ public sealed class InventorySync(
                 var notCompleted = await ListLatestNotCompletedPerGroupAsync(ct).ConfigureAwait(false);
 
                 var withRows = groups.Where(g => !IsConfigured(configured, g.SubscriptionId, g.ResourceGroup)).ToList();
-                InventoryScan.EnsurePlausibleUnconfiguredRemoval(groups.Sum(g => g.Rows), withRows.Sum(g => g.Rows));
+                (int Total, int Removing) counts = (groups.Sum(g => g.Rows), withRows.Sum(g => g.Rows));
+                var plausible = InventoryScan.IsPlausibleUnconfiguredRemoval(counts.Total, counts.Removing);
+                if (!await PassesGuardAsync(InventoryRemovalGuard.UnconfiguredGroups, subscriptionId: null, resourceGroup: null, plausible, counts, inventoryRunId, ct).ConfigureAwait(false))
+                {
+                    refused = counts;
+                    return;
+                }
 
                 var now = time.GetUtcNow();
                 foreach (var group in withRows)
@@ -192,7 +264,7 @@ public sealed class InventorySync(
             },
             cancellationToken).ConfigureAwait(false);
 
-        return removals;
+        return refused is { } refusal ? throw InventoryScan.UnconfiguredRemovalRefused(refusal.Total, refusal.Removing) : removals;
 
         void Record(Guid subscriptionId, string resourceGroup, int removed, DateTimeOffset now)
         {
@@ -243,7 +315,11 @@ public sealed class InventorySync(
             return;
         }
 
-        scan.Fail(itemsSeen, failureCode, time.GetUtcNow());
+        var now = time.GetUtcNow();
+        scan.Fail(itemsSeen, failureCode, now);
+        // This run was the one an approval of the group's removal was for, so the approval goes with it.
+        var refusal = await refusals.GetForUpdateByTargetAsync(InventoryRemovalGuard.GroupScan, scan.SubscriptionId, scan.ResourceGroup, cancellationToken).ConfigureAwait(false);
+        refusal?.Expire(now);
         await unitOfWork.SaveAsync(cancellationToken).ConfigureAwait(false);
     }
 

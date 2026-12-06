@@ -263,6 +263,12 @@ internal sealed class InventoryRunRepository(PlatformDbContext db) : IInventoryR
             .FirstOrDefaultAsync(cancellationToken);
     }
 
+    public async Task<int> GetLatestIdAsync(CancellationToken cancellationToken) =>
+        await db.Set<InventoryRun>().MaxAsync(r => (int?)r.Id, cancellationToken).ConfigureAwait(false) ?? 0;
+
+    public Task<bool> AnyBetweenAsync(int afterInventoryRunId, int beforeInventoryRunId, CancellationToken cancellationToken) =>
+        db.Set<InventoryRun>().AnyAsync(r => r.Id > afterInventoryRunId && r.Id < beforeInventoryRunId, cancellationToken);
+
     public async Task<int> DeleteExpiredAsync(DateTimeOffset finishedBeforeUtc, int latestFinishedRunId, int maxCount, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCount);

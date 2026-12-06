@@ -22,6 +22,65 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Audit.AuditEntry", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<int?>("ActorUserId")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("CreationKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int?>("InventoryRemovalRefusalId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("InventoryRunId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset>("OccurredAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("RemovalGuard")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<int?>("Removing")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ResourceGroup")
+                        .HasMaxLength(90)
+                        .HasColumnType("nvarchar(90)");
+
+                    b.Property<Guid?>("SubscriptionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int?>("Total")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActorUserId");
+
+                    b.HasIndex("CreationKey")
+                        .IsUnique()
+                        .HasDatabaseName("UX_AuditEntries_CreationKey");
+
+                    b.HasIndex("OccurredAtUtc", "Id")
+                        .HasDatabaseName("IX_AuditEntries_OccurredAtUtc_Id");
+
+                    b.ToTable("AuditEntries", (string)null);
+                });
+
             modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Changes.ResourceChangeRecord", b =>
                 {
                     b.Property<int>("Id")
@@ -165,6 +224,86 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("IX_InventoryItems_Type_Name_Id");
 
                     b.ToTable("InventoryItems", (string)null);
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Inventory.InventoryRemovalRefusal", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTimeOffset?>("ApprovalExpiresAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("ApprovalKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset?>("ApprovedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int?>("ApprovedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset?>("ClosedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("CreationKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Guard")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<int?>("LatestRunIdAtApproval")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset>("RefusedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int?>("RefusedInRunId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Removing")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ResourceGroup")
+                        .HasMaxLength(90)
+                        .HasColumnType("nvarchar(90)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<Guid?>("SubscriptionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Total")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("UsedInRunId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ApprovedByUserId");
+
+                    b.HasIndex("CreationKey")
+                        .IsUnique()
+                        .HasDatabaseName("UX_InventoryRemovalRefusals_CreationKey");
+
+                    b.HasIndex("Guard", "SubscriptionId", "ResourceGroup")
+                        .IsUnique()
+                        .HasDatabaseName("UX_InventoryRemovalRefusals_Target");
+
+                    b.ToTable("InventoryRemovalRefusals", (string)null);
                 });
 
             modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Inventory.InventoryRun", b =>
@@ -325,6 +464,22 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("UX_Users_ObjectId");
 
                     b.ToTable("Users", (string)null);
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Audit.AuditEntry", b =>
+                {
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Users.User", null)
+                        .WithMany()
+                        .HasForeignKey("ActorUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Inventory.InventoryRemovalRefusal", b =>
+                {
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Users.User", null)
+                        .WithMany()
+                        .HasForeignKey("ApprovedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Inventory.InventoryScan", b =>

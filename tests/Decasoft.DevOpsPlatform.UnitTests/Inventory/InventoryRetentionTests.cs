@@ -170,7 +170,7 @@ public sealed class InventoryRetentionTests
 
     private InventorySyncCoordinator Coordinator(FakeInventoryStore store) => new(
         new FakeOperationRunner(
-            new InventorySync(store, store, store, _time),
+            new InventorySync(store, store, store, store, store, store, _time),
             new InventoryScanner(new FakeGroupsInventoryReader(new Dictionary<string, int> { ["rg-a"] = 1 })),
             new InventoryRuns(store, store, _time),
             new InventoryRetention(store, store, _time),

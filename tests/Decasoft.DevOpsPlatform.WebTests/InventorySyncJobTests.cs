@@ -3,6 +3,7 @@ using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Jobs;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
+using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.UnitTests.Inventory;
 using Microsoft.Extensions.DependencyInjection;
@@ -30,7 +31,7 @@ public sealed class InventorySyncJobTests
         var store = new FakeInventoryStore();
         var azure = new FakeGroupsInventoryReader(new Dictionary<string, int> { ["rg-a"] = 2, ["rg-b"] = 2 });
         var earlier = new InventorySyncCoordinator(
-            new FakeOperationRunner(new InventorySync(store, store, store, time), new InventoryScanner(azure)),
+            new FakeOperationRunner(new InventorySync(store, store, store, store, store, store, time), new InventoryScanner(azure)),
             time,
             NullLogger<InventorySyncCoordinator>.Instance);
         await earlier.SyncAsync([Scope("rg-a"), Scope("rg-b")], ct);
@@ -53,6 +54,10 @@ public sealed class InventorySyncJobTests
                 services.AddSingleton<IInventoryItemRepository>(store);
                 services.AddSingleton<IInventoryScanRepository>(store);
                 services.AddSingleton<IInventoryRunRepository>(store);
+                services.RemoveAll<IInventoryRemovalRefusalRepository>();
+                services.RemoveAll<IAuditEntryRepository>();
+                services.AddSingleton<IInventoryRemovalRefusalRepository>(store);
+                services.AddSingleton<IAuditEntryRepository>(store);
                 services.AddSingleton<IUnitOfWork>(store);
                 services.AddSingleton<IInventoryReader>(azure);
                 services.RemoveAll<JobLeases>();

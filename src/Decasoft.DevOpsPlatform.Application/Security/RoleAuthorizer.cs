@@ -11,6 +11,7 @@ public static class AuthorizationTable
     {
         [AppAction.ReadInventory] = AppRoles.All.ToFrozenSet(StringComparer.Ordinal),
         [AppAction.RequestInventoryScan] = new[] { AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
+        [AppAction.ApproveInventoryRemoval] = new[] { AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
     }.ToFrozenDictionary();
 }
 

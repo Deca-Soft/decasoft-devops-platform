@@ -79,7 +79,7 @@ public sealed class UnconfiguredGroupRemovalTests
     {
         // A scan cut off by a shutdown stays Running for good.
         var store = new FakeInventoryStore();
-        await new InventorySync(store, store, store, new FakeTimeProvider(Now)).StartAsync(GroupB, CancellationToken.None);
+        await new InventorySync(store, store, store, store, store, store, new FakeTimeProvider(Now)).StartAsync(GroupB, CancellationToken.None);
 
         await RunAsync(store, Azure(("rg-a", 2)), [GroupA]);
 
@@ -225,7 +225,7 @@ public sealed class UnconfiguredGroupRemovalTests
 
     private static async Task RunAsync(FakeInventoryStore store, FakeGroupsInventoryReader reader, IReadOnlyList<ResourceGroupScope> scopes, RecordingLogger<InventorySyncCoordinator>? logger = null)
     {
-        var sync = new InventorySync(store, store, store, new FakeTimeProvider(Now));
+        var sync = new InventorySync(store, store, store, store, store, store, new FakeTimeProvider(Now));
         var time = new FakeTimeProvider(Now);
         var runner = new FakeOperationRunner(sync, new InventoryScanner(reader), new InventoryRuns(store, store, time), new InventoryRetention(store, store, time), TestLeases.For(time));
         var coordinator = new InventorySyncCoordinator(runner, time, logger is null ? NullLogger<InventorySyncCoordinator>.Instance : logger);
