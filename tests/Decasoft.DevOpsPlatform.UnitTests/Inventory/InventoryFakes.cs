@@ -3,10 +3,12 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
+using Decasoft.DevOpsPlatform.Application.Jobs;
 using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Domain.Jobs;
 using Microsoft.Extensions.Logging;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Inventory;
@@ -350,4 +352,128 @@ internal sealed class RecordingLogger<T> : ILogger<T>
 
     public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
         Entries.Add((logLevel, state as IReadOnlyList<KeyValuePair<string, object?>> ?? [], exception));
+}
+
+// The lease rows as SQL keeps them: taking and extending act at once, like the repository's single UPDATE statements.
+internal sealed class FakeJobLeaseStore : IJobLeaseRepository, IUnitOfWork
+{
+    private readonly Lock _lock = new();
+    private readonly List<JobLease> _pending = [];
+    private readonly Dictionary<string, (Guid OwnerId, DateTimeOffset ExpiresAtUtc)> _rows = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Thrown by every extension (renewal or release) while set.</summary>
+    public Exception? ExtendFailure { get; set; }
+
+    /// <summary>Plays a commit that succeeded but whose answer was lost: the row is written, then the retry reports a duplicate.</summary>
+    public bool ReportDuplicateAfterCommit { get; init; }
+
+    public int Extensions { get; private set; }
+
+    public (Guid OwnerId, DateTimeOffset ExpiresAtUtc)? Row(string name)
+    {
+        lock (_lock)
+        {
+            return _rows.TryGetValue(name, out var row) ? row : null;
+        }
+    }
+
+    /// <summary>Plays another process taking the lease.</summary>
+    public void TakeOver(string name)
+    {
+        lock (_lock)
+        {
+            _rows[name] = (Guid.NewGuid(), _rows[name].ExpiresAtUtc);
+        }
+    }
+
+    public void Add(JobLease lease)
+    {
+        lock (_lock)
+        {
+            _pending.Add(lease);
+        }
+    }
+
+    public Task<bool> ExistsAsync(string name, CancellationToken cancellationToken)
+    {
+        lock (_lock)
+        {
+            return Task.FromResult(_rows.ContainsKey(name));
+        }
+    }
+
+    public Task<bool> TryTakeAsync(string name, Guid ownerId, DateTimeOffset nowUtc, DateTimeOffset expiresAtUtc, CancellationToken cancellationToken)
+    {
+        lock (_lock)
+        {
+            if (!_rows.TryGetValue(name, out var row) || (row.ExpiresAtUtc > nowUtc && row.OwnerId != ownerId))
+            {
+                return Task.FromResult(false);
+            }
+
+            _rows[name] = (ownerId, expiresAtUtc);
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task<bool> TryExtendAsync(string name, Guid ownerId, DateTimeOffset expiresAtUtc, CancellationToken cancellationToken)
+    {
+        lock (_lock)
+        {
+            Extensions++;
+            if (ExtendFailure is { } failure)
+            {
+                return Task.FromException<bool>(failure);
+            }
+
+            if (!_rows.TryGetValue(name, out var row) || row.OwnerId != ownerId)
+            {
+                return Task.FromResult(false);
+            }
+
+            _rows[name] = (ownerId, expiresAtUtc);
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task SaveAsync(CancellationToken cancellationToken)
+    {
+        lock (_lock)
+        {
+            var pending = _pending.ToList();
+            _pending.Clear();
+            foreach (var lease in pending)
+            {
+                if (_rows.ContainsKey(lease.Name))
+                {
+                    throw new DomainException(PersistenceErrorCodes.DuplicateKey, DomainErrorKind.Conflict, "The row already exists.");
+                }
+
+                _rows[lease.Name] = (lease.OwnerId, lease.ExpiresAtUtc);
+                if (ReportDuplicateAfterCommit)
+                {
+                    throw new DomainException(PersistenceErrorCodes.DuplicateKey, DomainErrorKind.Conflict, "The row already exists.");
+                }
+            }
+
+            return Task.CompletedTask;
+        }
+    }
+
+    public async Task ExecuteInTransactionAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken)
+    {
+        await operation(cancellationToken);
+        await SaveAsync(cancellationToken);
+    }
+}
+
+internal static class TestLeases
+{
+    public static JobLeaseTiming Timing { get; } = new(TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(1));
+
+    public static JobLeases For(TimeProvider time, FakeJobLeaseStore? store = null)
+    {
+        store ??= new FakeJobLeaseStore();
+        return new JobLeases(store, store, time);
+    }
 }

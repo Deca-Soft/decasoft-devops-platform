@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Inventory;
+using Decasoft.DevOpsPlatform.Application.Jobs;
 using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
@@ -177,6 +178,8 @@ public sealed class InventorySyncJobLoopTests
                     services.AddSingleton<IInventoryRunRepository>(Store);
                     services.AddSingleton<IUnitOfWork>(Store);
                     services.AddSingleton<IInventoryReader>(azure);
+                    services.RemoveAll<JobLeases>();
+                    services.AddSingleton(TestLeases.For(Time, Leases));
                     services.AddSingleton<ILoggerProvider>(Log);
                     var hostRunner = services.Single(d => d.ServiceType == typeof(IBackgroundOperationRunner));
                     services.Remove(hostRunner);
@@ -190,6 +193,8 @@ public sealed class InventorySyncJobLoopTests
         public FakeTimeProvider Time { get; } = new(Start);
 
         public FakeInventoryStore Store { get; } = new();
+
+        public FakeJobLeaseStore Leases { get; } = new();
 
         public JobLog Log { get; } = new();
 

@@ -1,11 +1,12 @@
 using System.Threading.Channels;
 using Decasoft.DevOpsPlatform.Application.Inventory;
+using Decasoft.DevOpsPlatform.Application.Jobs;
 using Microsoft.Extensions.Options;
 
 namespace Decasoft.DevOpsPlatform.Hosts.Web.Inventory;
 
-// Single Web instance only (docs/17, "Background jobs restarting or overlapping"): two instances or a slot with
-// different Inventory:ResourceGroups on one database would delete each other's groups.
+// Every instance and slot runs this loop; the job lease lets one run at a time (docs/17, "Background jobs restarting or
+// overlapping"). They must share Inventory:ResourceGroups: each run removes the groups its own configuration lacks.
 internal sealed partial class InventorySyncJob(
     InventorySyncCoordinator coordinator,
     IOptions<InventorySyncOptions> options,
@@ -40,6 +41,7 @@ internal sealed partial class InventorySyncJob(
         }
 
         var scopes = settings.ToScopes();
+        var leaseTiming = new JobLeaseTiming(settings.LeaseDuration, settings.LeaseRenewAfter);
         if (settings.ScanOnStart)
         {
             RequestScan();
@@ -68,7 +70,7 @@ internal sealed partial class InventorySyncJob(
 
             // A request that arrived meanwhile is merged into this run.
             _requests.Reader.TryRead(out _);
-            await RunOnceAsync(scopes, settings.ScanRetention, stoppingToken).ConfigureAwait(false);
+            await RunOnceAsync(scopes, settings.ScanRetention, leaseTiming, stoppingToken).ConfigureAwait(false);
 
             if (request.IsCompleted)
             {
@@ -77,13 +79,16 @@ internal sealed partial class InventorySyncJob(
         }
     }
 
-    private async Task RunOnceAsync(IReadOnlyList<Application.Azure.ResourceGroupScope> scopes, TimeSpan scanRetention, CancellationToken stoppingToken)
+    private async Task RunOnceAsync(IReadOnlyList<Application.Azure.ResourceGroupScope> scopes, TimeSpan scanRetention, JobLeaseTiming leaseTiming, CancellationToken stoppingToken)
     {
         try
         {
-            var outcomes = await coordinator.RunAsync(scopes, scanRetention, stoppingToken).ConfigureAwait(false);
-            var succeeded = outcomes.Count(o => o.Succeeded);
-            LogScanFinished(logger, succeeded, outcomes.Count);
+            var result = await coordinator.RunAsync(scopes, scanRetention, leaseTiming, stoppingToken).ConfigureAwait(false);
+            if (result.End == InventoryRunEnd.Ran)
+            {
+                var succeeded = result.Outcomes.Count(o => o.Succeeded);
+                LogScanFinished(logger, succeeded, result.Outcomes.Count);
+            }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {

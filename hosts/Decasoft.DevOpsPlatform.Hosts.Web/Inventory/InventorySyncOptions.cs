@@ -1,5 +1,6 @@
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Inventory;
+using Decasoft.DevOpsPlatform.Application.Jobs;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Microsoft.Extensions.Options;
 
@@ -19,6 +20,11 @@ internal sealed class InventorySyncOptions
 
     // The page reads only each group's newest records; a month of history is kept to see when a group began failing.
     public TimeSpan ScanRetention { get; set; } = TimeSpan.FromDays(30);
+
+    // How long another process waits for a run whose process died; every write of a run must end within half of it.
+    public TimeSpan LeaseDuration { get; set; } = TimeSpan.FromMinutes(5);
+
+    public TimeSpan LeaseRenewAfter { get; set; } = TimeSpan.FromMinutes(1);
 
     public IReadOnlyList<ResourceGroupScope> ToScopes() =>
         [.. ResourceGroups.Select(r => ResourceGroupScope.Create(r.SubscriptionId, r.ResourceGroup ?? string.Empty))];
@@ -50,6 +56,16 @@ internal sealed class InventorySyncOptionsValidator : IValidateOptions<Inventory
         if (options.ScanRetention > InventoryRetention.MaximumKeep)
         {
             return ValidateOptionsResult.Fail("Inventory:ScanRetention must be at most 3650 days.");
+        }
+
+        if (options.LeaseDuration < JobLeaseTiming.MinimumDuration || options.LeaseDuration > JobLeaseTiming.MaximumDuration)
+        {
+            return ValidateOptionsResult.Fail("Inventory:LeaseDuration must be from 1 minute to 1 day.");
+        }
+
+        if (options.LeaseRenewAfter < JobLeaseTiming.MinimumRenewAfter || options.LeaseRenewAfter > options.LeaseDuration / 2)
+        {
+            return ValidateOptionsResult.Fail("Inventory:LeaseRenewAfter must be at least 5 seconds and at most half of Inventory:LeaseDuration.");
         }
 
         IReadOnlyList<ResourceGroupScope> scopes;

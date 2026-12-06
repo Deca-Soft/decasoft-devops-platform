@@ -141,7 +141,7 @@ public sealed class InventoryGridSourceTests
         var store = new FakeInventoryStore();
         var sync = new InventorySync(store, store, store, new FakeTimeProvider(new DateTimeOffset(2026, 12, 5, 8, 0, 0, TimeSpan.Zero)));
         var scanner = new InventoryScanner(new FakeGroupsInventoryReader(new Dictionary<string, int> { [GroupA.ResourceGroupName] = rows }));
-        await new InventorySyncCoordinator(new FakeOperationRunner(sync, scanner), NullLogger<InventorySyncCoordinator>.Instance)
+        await new InventorySyncCoordinator(new FakeOperationRunner(sync, scanner), TimeProvider.System, NullLogger<InventorySyncCoordinator>.Instance)
             .SyncAsync([GroupA], CancellationToken.None);
         var queries = new InventoryQueries(store, store, new RoleAuthorizer(new FakeCurrentUser(roles ?? [AppRoles.Viewer])));
         var runner = new QueriesRunner(queries);
