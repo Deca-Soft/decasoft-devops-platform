@@ -13,6 +13,9 @@ Breakpoint: **640 px**, Fluent's boundary between the medium and large size clas
   product name, environment badge, search (hidden under 640 px), profile menu. `FluentLayoutHamburger`
   shows only on mobile by default (`HamburgerDisplay.MobileOnly`); change its `Display` for the desktop
   collapse.
+- Profile menu trigger: the name (13 px semibold) over the role (12 px Foreground3), then a 32 px round
+  `FluentAvatar` with initials in the app's `--appAvatar*` tokens. Under 640 px the role hides; the name
+  stays, because the layout tests require `TestIds.LayoutUserName` on the first screen.
 - Profile menu (a native popover, see `component-map.md`): name, role, theme choice (Dark, Dark DS), Sign
   out. **Sign out is a real form POST with antiforgery** through a native `<button type="submit">` styled
   with tokens. `TestIds.LayoutUserName` is on the name in the trigger, `TestIds.SignOut` on the button.
@@ -39,8 +42,9 @@ Breakpoint: **640 px**, Fluent's boundary between the medium and large size clas
 
 #### Page header and command bar
 
-- Breadcrumb (caption, `colorNeutralForeground3`) when the page is below another; one `<h1>` in
-  `fontSizeBase600` (`500` on the phone); a one-line subtitle in Foreground3.
+- Breadcrumb (caption, `colorNeutralForeground3`, 4 px above the title) when the page is below another,
+  and on Inventory ("Home › Inventory", Sebs's mockup, DOP-71); one `<h1>` in `fontSizeBase600` (`500` on
+  the phone) on one line with its status badge, both centred; a one-line subtitle in Foreground3.
 - Actions on the page go in a command bar under the header. v5 has no `FluentToolbar`: a horizontal
   `FluentStack` of subtle buttons with icon and text, `FluentDivider` between groups, one primary at most,
   secondary actions pushed to the end, on `colorNeutralBackground1` with `shadow2`.
@@ -75,6 +79,11 @@ service refuses them anyway (requester ≠ approver, invariant 12).
 - Inputs keep the `maxlength` the service enforces.
 - Filters apply on Enter or the Apply button (or after a debounce, docs/17 "Grids"); active filters show
   as dismissible tags under the bar; "Clear" resets them.
+- A filter row is a flex row aligned to the end: labels above 32 px inputs, then Apply (primary) and Clear
+  (default), 32 px. `FluentTextInput`'s `fluent-field` brings a vertical margin (`my-3-o`) and a 2 px gap
+  before its empty message row; both must go (`margin: 0; row-gap: 0`, the label's own 4 px margin), or
+  the inputs end above the buttons. `LayoutTests` checks the line. Under 640 px: two columns, the first
+  field and the buttons full width.
 - Submit buttons show a busy state and are disabled while the operation runs, so a double click does not
   send twice (the loading flag in the `dotnet` skill).
 
@@ -95,7 +104,8 @@ service refuses them anyway (requester ≠ approver, invariant 12).
 
 - Status badges: tint appearance, the status colour, 1 or 2 words, sentence case, an icon only where the
   rule asks (the ⚠ on attention states). One size per screen.
-- Environment badge: palette yellow, on the header, never removable.
+- Environment badge: yellow from the app's `--appEnvBadge*` tokens (status badges never use yellow), on the
+  header, never removable.
 - Counts on tabs: informative. An icon-only badge has an `aria-label`.
 
 #### Tables and the card list under 640 px
@@ -110,9 +120,18 @@ service refuses them anyway (requester ≠ approver, invariant 12).
   ([breaking change](https://learn.microsoft.com/aspnet/core/breaking-changes/11/quickgrid-controls-render-as-links)).
   Look: header 44 px semibold on Foreground1, row lines `colorNeutralStroke3`, row hover
   `colorSubtleBackgroundHover`, the table inside a card (`colorNeutralBackground1`, `shadow4`,
-  `borderRadiusXLarge`), the paginator in the card's footer.
-- Every row has the same height when virtualized (docs/17); long Azure names truncate with an ellipsis and
-  show the full text in `title`.
+  `borderRadiusXLarge`), the paginator in the card's footer. Cells are 44 px with padding 0 12 px; QuickGrid's
+  own cell rule outranks a plain `::deep td`, so the selector goes through the table's class. The paginator
+  draws its own top line and margin, which the page removes. The name cell leads with the resource-type
+  chip (`tokens.md`), and the Type column shows the friendly name with the raw type in `title`.
+- A column is sortable only when the server sorts by what the column shows. Type shows a friendly name
+  while the server would order by the raw ARM type, so it is not sortable. The Type filter lists the types
+  the inventory holds (a distinct, capped read through `InventoryQueries.ListTypesAsync`), each by its
+  friendly name or, when it has none, its raw type, and sends the raw type, which the filter matches exactly.
+- Every row has the same height when virtualized (docs/17). A cell with `nowrap` in an auto-layout table
+  grows to fit its text, so a long Azure name truncates only under a cap (`--appNameCellMaxWidth` on the
+  name cell's content), ends in an ellipsis and keeps the full text in `title`. The phone card shows the
+  name in full, wrapping it. `ShellTests` checks both with a seeded long name.
 - The row's main link is a real `<a>`; the row itself is not clickable.
 - Under 640 px the table is hidden and the same rows render as a card list: name and status on the first
   line, type, group and location in caption text below. Same data, same order, same paging; keep

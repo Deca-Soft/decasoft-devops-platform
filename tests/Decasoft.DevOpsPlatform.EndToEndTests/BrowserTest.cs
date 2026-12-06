@@ -33,7 +33,24 @@ public abstract class BrowserTest : IAsyncDisposable
     // The app's breakpoint (FluentLayout's MobileBreakdownWidth and the card list).
     public const int ShellBreakpoint = 640;
 
-    internal static readonly string[] SeededResources = ["app-orders", "app-portal", "func-billing", "func-reports", "web-catalog"];
+    // One resource per type chip, plus a name long enough that the grid must cut it short.
+    internal const string LongResourceName = "app-invoicing-westeurope-production-blue-green-deployment-slot-0001";
+
+    internal static readonly (string Name, string Type)[] Seeded =
+    [
+        ("app-orders", "Microsoft.Web/sites"),
+        (LongResourceName, "Microsoft.Web/sites"),
+        ("app-portal", "Microsoft.Web/sites"),
+        ("func-billing", "Microsoft.Web/sites"),
+        ("func-reports", "Microsoft.Web/sites"),
+        ("kv-platform", "Microsoft.KeyVault/vaults"),
+        ("plan-shared", "Microsoft.Web/serverFarms"),
+        ("sql-orders", "Microsoft.Sql/servers"),
+        ("stplatformdata", "Microsoft.Storage/storageAccounts"),
+        ("web-catalog", "Microsoft.Web/sites"),
+    ];
+
+    internal static readonly string[] SeededResources = [.. Seeded.Select(resource => resource.Name)];
 
     private readonly List<IPage> _pages = [];
     private IBrowserContext? _context;
@@ -141,9 +158,9 @@ public abstract class BrowserTest : IAsyncDisposable
     internal async Task<IPage> OpenAsync(int width, ColorScheme colorScheme = ColorScheme.Light)
     {
         var inventory = _inventory = new InMemoryInventory();
-        foreach (var name in SeededResources)
+        foreach (var (name, type) in Seeded)
         {
-            inventory.WithResource(name);
+            inventory.WithResource(name, type);
         }
 
         _provider = new LocalOidcServer();
@@ -229,6 +246,10 @@ public abstract class BrowserTest : IAsyncDisposable
             ? page.GetByTestId(TestIds.InventoryCards).GetByRole(AriaRole.Listitem)
             : page.GetByTestId(TestIds.InventoryGrid).GetByRole(AriaRole.Row))
         .Filter(new() { HasText = resource });
+
+    /// <summary>A link of the side nav or its drawer copy; the Inventory breadcrumb has a Home link too.</summary>
+    internal static ILocator NavLink(IPage page, string name) =>
+        page.Locator(".fluent-nav").GetByRole(AriaRole.Link, new() { Name = name, Exact = true });
 
     internal static async Task OpenProfileMenuAsync(IPage page)
     {

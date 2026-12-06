@@ -89,6 +89,16 @@ internal sealed class InventoryItemRepository(PlatformDbContext db) : IInventory
         return [.. counts.Select(g => new InventoryGroupCount(g.SubscriptionId, g.ResourceGroup, g.Rows))];
     }
 
+    public async Task<IReadOnlyList<string>> ListTypesAsync(CancellationToken cancellationToken) =>
+        await db.Set<InventoryItem>()
+            .AsNoTracking()
+            .Select(i => i.Type)
+            .Distinct()
+            .OrderBy(type => type)
+            .Take(InventoryItem.TypesMaxCount)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
     public Task<int> DeleteGroupAsync(Guid subscriptionId, string resourceGroup, CancellationToken cancellationToken) =>
         db.Set<InventoryItem>()
             .Where(i => i.SubscriptionId == subscriptionId && i.ResourceGroup == resourceGroup)

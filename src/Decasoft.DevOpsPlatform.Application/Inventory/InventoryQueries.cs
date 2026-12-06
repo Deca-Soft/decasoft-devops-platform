@@ -26,6 +26,12 @@ public sealed class InventoryQueries(IInventoryItemRepository items, IInventoryS
         return items.CountAsync(Normalize(filter), cancellationToken);
     }
 
+    public Task<IReadOnlyList<string>> ListTypesAsync(CancellationToken cancellationToken)
+    {
+        authorizer.Demand(AppAction.ReadInventory);
+        return items.ListTypesAsync(cancellationToken);
+    }
+
     public Task<InventoryScanDto?> GetLatestScanAsync(CancellationToken cancellationToken)
     {
         authorizer.Demand(AppAction.ReadInventory);

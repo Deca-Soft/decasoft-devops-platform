@@ -17,6 +17,7 @@ public sealed class InventoryItem
     public const int TypeMaxLength = 256;
     public const int LocationMaxLength = 64;
     public const int GroupsMaxCount = 1000;
+    public const int TypesMaxCount = 200;
 
     private InventoryItem()
     {

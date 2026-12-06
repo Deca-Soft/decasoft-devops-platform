@@ -108,16 +108,146 @@ internal static class ScreenChecks
         return problems;
     }
 
+    /// <summary>The Inventory title and its "Not configured" badge: one line, centred on each other, the icon centred in the badge.</summary>
+    public static async Task<IReadOnlyList<string>> TitleLineProblemsAsync(IPage page)
+    {
+        var title = await page.GetByTestId(TestIds.InventoryTitle).BoundingBoxAsync();
+        var badge = await page.GetByTestId(TestIds.InventoryNotConfigured).BoundingBoxAsync();
+        var icon = await page.GetByTestId(TestIds.InventoryNotConfigured).Locator("svg").BoundingBoxAsync();
+        if (title is null || badge is null || icon is null)
+        {
+            return ["The title, the badge or the badge's icon is not on the page."];
+        }
+
+        var problems = new List<string>();
+        if (badge.X < title.X + title.Width || badge.Y < title.Y - 0.5 || badge.Y + badge.Height > title.Y + title.Height + 0.5)
+        {
+            problems.Add(Invariant($"The badge ({Describe(badge)}) is not on the title's line ({Describe(title)})."));
+        }
+
+        var offset = Middle(badge) - Middle(title);
+        if (Math.Abs(offset) > 1)
+        {
+            problems.Add(Invariant($"The badge's middle is {offset:0.#} px from the title's."));
+        }
+
+        var iconOffset = Middle(icon) - Middle(badge);
+        if (Math.Abs(iconOffset) > 1)
+        {
+            problems.Add(Invariant($"The badge's icon sits {iconOffset:0.#} px from the badge's middle."));
+        }
+
+        return problems;
+    }
+
+    /// <summary>
+    /// The filter buttons match the inputs' height and share one bottom line; beside the inputs (desktop) that line is the
+    /// inputs' own bottom, under them (phone) the side-by-side inputs share a line and the buttons sit below.
+    /// </summary>
+    public static async Task<IReadOnlyList<string>> FilterLineProblemsAsync(IPage page, bool buttonsBesideInputs)
+    {
+        var form = page.GetByTestId(TestIds.InventoryFilters);
+        // Each field's control: the text inputs and the Type select.
+        var inputs = await BoxesAsync(form.Locator("fluent-field > [slot='input'], select"));
+        var buttons = await BoxesAsync(form.Locator("fluent-button"));
+        if (inputs.Count != 3 || buttons.Count != 2)
+        {
+            return [$"Expected 3 inputs and 2 buttons in the filters; found {inputs.Count} and {buttons.Count}."];
+        }
+
+        var problems = new List<string>();
+        var inputHeight = inputs[0].Box.Height;
+        foreach (var (name, box) in inputs.Skip(1).Concat(buttons))
+        {
+            if (Math.Abs(box.Height - inputHeight) > 0.5)
+            {
+                problems.Add(Invariant($"{name} is {box.Height:0.#} px tall; the inputs are {inputHeight:0.#} px."));
+            }
+        }
+
+        if (Math.Abs(Bottom(buttons[0].Box) - Bottom(buttons[1].Box)) > 0.5)
+        {
+            problems.Add(Invariant($"{buttons[0].Name} ends at {Bottom(buttons[0].Box):0.#} px and {buttons[1].Name} at {Bottom(buttons[1].Box):0.#} px."));
+        }
+
+        if (buttonsBesideInputs)
+        {
+            foreach (var (name, box) in buttons)
+            {
+                foreach (var (inputName, input) in inputs)
+                {
+                    if (Math.Abs(Bottom(box) - Bottom(input)) > 0.5)
+                    {
+                        problems.Add(Invariant($"{name} ends at {Bottom(box):0.#} px; the input {inputName} at {Bottom(input):0.#} px."));
+                    }
+                }
+            }
+        }
+        else
+        {
+            if (Math.Abs(Bottom(inputs[1].Box) - Bottom(inputs[2].Box)) > 0.5)
+            {
+                problems.Add(Invariant($"The inputs {inputs[1].Name} and {inputs[2].Name} end at {Bottom(inputs[1].Box):0.#} and {Bottom(inputs[2].Box):0.#} px."));
+            }
+
+            if (buttons.Any(button => button.Box.Y < Bottom(inputs[2].Box)))
+            {
+                problems.Add("The buttons are not below the inputs.");
+            }
+        }
+
+        return problems;
+    }
+
+    private static async Task<IReadOnlyList<(string Name, LocatorBoundingBoxResult Box)>> BoxesAsync(ILocator locator)
+    {
+        var boxes = new List<(string, LocatorBoundingBoxResult)>();
+        foreach (var element in await locator.AllAsync())
+        {
+            var name = (await element.EvaluateAsync<string?>("e => (e.labels?.[0] ?? e.closest('fluent-field')?.querySelector('label') ?? e).textContent"))?.Trim() ?? "?";
+            if (await element.BoundingBoxAsync() is { } box)
+            {
+                boxes.Add((name, box));
+            }
+        }
+
+        return boxes;
+    }
+
+    private static double Middle(LocatorBoundingBoxResult box) => box.Y + (box.Height / 2);
+
+    private static double Bottom(LocatorBoundingBoxResult box) => box.Y + box.Height;
+
+    private static string Describe(LocatorBoundingBoxResult box) => Invariant($"{box.X:0.#},{box.Y:0.#} {box.Width:0.#}x{box.Height:0.#}");
+
     public static async Task<IReadOnlyList<string>> AccessibilityProblemsAsync(IPage page)
     {
-        var result = await page.RunAxe(new AxeRunOptions
+        // The shell scrolls inside its content area, and axe skips the contrast of text scrolled out of view: the
+        // viewport grows to fit the content for the run, so the whole page is judged.
+        var viewport = page.ViewportSize ?? throw new InvalidOperationException("The page has no fixed viewport.");
+        var fullHeight = await page.EvaluateAsync<int>(FullHeightScript);
+        await page.SetViewportSizeAsync(viewport.Width, Math.Max(viewport.Height, fullHeight));
+        try
         {
-            RunOnly = new RunOnlyOptions { Type = "tag", Values = [.. AccessibilityTags] },
-        });
-        // Incomplete means axe could not decide (contrast over an image, for one); unchecked is not passed.
-        return [.. result.Violations.Select(rule => Describe(rule, rule.Impact))
-            .Concat(result.Incomplete.Select(rule => Describe(rule, "undecided, needs a person")))];
+            var result = await page.RunAxe(new AxeRunOptions
+            {
+                RunOnly = new RunOnlyOptions { Type = "tag", Values = [.. AccessibilityTags] },
+            });
+            // Incomplete means axe could not decide (contrast over an image, for one); unchecked is not passed.
+            return [.. result.Violations.Select(rule => Describe(rule, rule.Impact))
+                .Concat(result.Incomplete.Select(rule => Describe(rule, "undecided, needs a person")))];
+        }
+        finally
+        {
+            await page.SetViewportSizeAsync(viewport.Width, viewport.Height);
+        }
     }
+
+    private const string FullHeightScript = """
+        () => Math.ceil(Math.max(document.documentElement.scrollHeight, ...[...document.querySelectorAll('*')]
+            .filter(e => e.scrollHeight > e.clientHeight && ['auto', 'scroll'].includes(getComputedStyle(e).overflowY))
+            .map(e => innerHeight + e.scrollHeight - e.clientHeight)))
+        """;
 
     private static string Describe(AxeResultItem rule, string? verdict) =>
         $"{rule.Id} ({verdict}): {rule.Help} at {string.Join("; ", rule.Nodes.Select(node => node.Target?.ToString()))}";

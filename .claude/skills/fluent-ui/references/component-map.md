@@ -42,8 +42,9 @@ the one place a Fluent base class appears.
 | App shell | `FluentLayout` + `FluentLayoutItem Area="LayoutArea.Header/Navigation/Content"` | Its mobile switch defaults to 768 px (`DEFAULT_MOBILE_BREAKDOWN_WIDTH`): set `MobileBreakdownWidth="640"` to match the app's breakpoint |
 | Menu button | `FluentLayoutHamburger` | `Display` defaults to `HamburgerDisplay.MobileOnly`; change it if the nav also collapses on desktop |
 | Nav | `FluentNav`, `FluentNavSectionHeader`, `FluentNavItem` (`Href`, `Match`, `IconRest`/`IconActive`), `FluentNavCategory` for groups | Regular icon at rest, filled when active |
-| Profile menu | A native `<button popovertarget>` and `<div popover>` styled with tokens, **not** `FluentProfileMenu` | `FluentProfileMenu`'s trigger pairs `aria-haspopup` with `aria-controls`, which axe always reports as undecided, and the suite fails on undecided results. Sign out stays a form POST (`patterns.md`) |
-| Environment badge | `FluentBadge` | Palette yellow via the app's class |
+| Profile menu | A native `<button popovertarget>` and `<div popover>` styled with tokens, **not** `FluentProfileMenu` | `FluentProfileMenu`'s trigger pairs `aria-haspopup` with `aria-controls`, which axe always reports as undecided, and the suite fails on undecided results. Sign out stays a form POST (`patterns.md`). The trigger shows name, role and a `FluentAvatar` with initials (`aria-hidden`: the name already names the button) |
+| Environment badge | `FluentBadge` with the `env-badge` class | The app's `--appEnvBadge*` tokens, uppercase 11 px (`tokens.md`), not the library's yellow palette |
+| Breadcrumb | **No breadcrumb component in v5**: a `<nav aria-label="Breadcrumb">` with an `<ol>`, links, a 16 px `ChevronRight` `FluentIcon` (`aria-hidden`) between items and `aria-current="page"` on the last | Inventory, DOP-71 (`patterns.md`) |
 | Page title | `<h1>` with token classes, or `FluentText As="TextTag.H1"` | One per page |
 | Command bar | **No `FluentToolbar` in v5**: a horizontal `FluentStack` of `FluentButton Appearance="ButtonAppearance.Subtle"`, `FluentDivider` between groups | The v5 replacement has no arrow-key navigation; Tab through the buttons |
 
@@ -70,7 +71,7 @@ the one place a Fluent base class appears.
 | Label, hint, error | The input's own `Label`, `Required`, `Message` parameters, or `FluentField` around it | Replaces `FluentValidationMessage` |
 | Text, search | `FluentTextInput` | Replaces `FluentTextField` and `FluentSearch`; `maxlength` as the service enforces |
 | Multi-line | `FluentTextArea` | |
-| Choice | `FluentSelect<TOption, TValue>`, `FluentCombobox<TOption, TValue>` | `@bind-Value` |
+| Choice | `FluentSelect<TOption, TValue>`, `FluentCombobox<TOption, TValue>` | `@bind-Value`. **Not where axe runs**: in 5.1 `FluentSelect`'s combobox pairs `aria-haspopup` with `aria-controls`, which axe always reports as undecided (checked on Inventory, DOP-71), so the Type filter is a native `<select>` styled like the text inputs, with a `ChevronDown` icon over it rather than a background image (axe cannot judge text over an image) |
 | On/off | `FluentSwitch` | |
 
 #### Content
