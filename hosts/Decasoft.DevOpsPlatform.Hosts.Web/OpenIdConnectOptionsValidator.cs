@@ -56,9 +56,9 @@ internal sealed class OpenIdConnectOptionsValidator(
         ValidateNonceCheckIsInPlace(failures, options);
         AddIfOff(failures, options.RequireHttpsMetadata, "RequireHttpsMetadata");
 
-        if (!(options.ResponseType ?? string.Empty).Split(' ').Contains("code", StringComparer.Ordinal))
+        if (options.ResponseType != OpenIdConnectResponseType.Code)
         {
-            failures.Add("OpenIdConnect ResponseType must include 'code'.");
+            failures.Add("OpenIdConnect ResponseType must be 'code' alone.");
         }
 
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
@@ -93,8 +93,8 @@ internal sealed class OpenIdConnectOptionsValidator(
         }
     }
 
-    // A subclass can override ValidateNonce or TokenValidated, and an EventsType replaces Events, so each would skip the
-    // host's nonce check on a redeemed code; only the outermost token-validated handler runs it first.
+    // Covers a validator or Events subclass, an EventsType, and a token-validated handler running before or instead of the
+    // check. Handlers of earlier events that end the callback before TokenValidated are not checked here.
     private static void ValidateNonceCheckIsInPlace(List<string> failures, OpenIdConnectOptions options)
     {
         if (options.ProtocolValidator.GetType() != typeof(OpenIdConnectProtocolValidator))
@@ -111,7 +111,7 @@ internal sealed class OpenIdConnectOptionsValidator(
         {
             failures.Add("OpenIdConnect Events must be OpenIdConnectEvents itself.");
         }
-        else if (options.Events.OnTokenValidated.Target is not PlatformSignIn.RedeemedTokenNonceCheck)
+        else if (options.Events.OnTokenValidated.GetInvocationList() is not [{ Target: PlatformSignIn.RedeemedTokenNonceCheck }])
         {
             failures.Add("OpenIdConnect Events.OnTokenValidated must be the host's nonce check, wrapping every other handler.");
         }

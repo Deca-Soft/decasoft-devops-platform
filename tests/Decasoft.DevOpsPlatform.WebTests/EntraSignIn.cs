@@ -18,18 +18,25 @@ internal static partial class EntraSignIn
     }
 
     /// <summary>The challenge, then the callback Entra would post; the caller judges the callback's answer.</summary>
-    public static async Task<HttpResponseMessage> PostCallbackAsync(HttpClient client, CancellationToken cancellationToken, string? tokenNonce = null)
+    public static async Task<HttpResponseMessage> PostCallbackAsync(
+        HttpClient client, CancellationToken cancellationToken, string? tokenNonce = null, string? authorizationIdToken = null)
     {
         using var challenge = await client.GetAsync(new Uri("/inventory", UriKind.Relative), cancellationToken);
         Assert.AreEqual(HttpStatusCode.Redirect, challenge.StatusCode);
         var query = QueryHelpers.ParseQuery(challenge.Headers.Location!.Query);
 
-        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        var fields = new Dictionary<string, string>
         {
             // LocalEntra puts the code back into the token as its nonce (WebHostFactory).
             ["code"] = tokenNonce ?? query["nonce"].ToString(),
             ["state"] = query["state"].ToString(),
-        });
+        };
+        if (authorizationIdToken is not null)
+        {
+            fields["id_token"] = authorizationIdToken;
+        }
+
+        using var form = new FormUrlEncodedContent(fields);
         return await client.PostAsync(new Uri("/signin-oidc", UriKind.Relative), form, cancellationToken);
     }
 

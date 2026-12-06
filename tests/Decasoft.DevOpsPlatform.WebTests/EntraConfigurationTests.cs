@@ -381,6 +381,36 @@ public sealed class EntraConfigurationTests
     }
 
     [TestMethod]
+    public void TheHostRefusesATokenValidatedHandlerAddedBeforeTheNonceCheck()
+    {
+        using var factory = new WebHostFactory("Production", configureServices: services =>
+            services.PostConfigure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, options =>
+            {
+                Func<TokenValidatedContext, Task> runsFirst = _ => Task.CompletedTask;
+                options.Events.OnTokenValidated = runsFirst + options.Events.OnTokenValidated;
+            }));
+
+        var exception = Assert.Throws<OptionsValidationException>(() => factory.CreateHttpsClient());
+
+        Assert.Contains("OnTokenValidated", exception.Message);
+    }
+
+    [TestMethod]
+    [DataRow("code id_token")]
+    [DataRow("code token")]
+    [DataRow("id_token code")]
+    public void TheHostRefusesAResponseTypeOtherThanCodeAlone(string responseType)
+    {
+        using var factory = new WebHostFactory("Production", configureServices: services =>
+            services.PostConfigure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, options =>
+                options.ResponseType = responseType));
+
+        var exception = Assert.Throws<OptionsValidationException>(() => factory.CreateHttpsClient());
+
+        Assert.Contains("ResponseType", exception.Message);
+    }
+
+    [TestMethod]
     [DataRow("an authority for every work account", "Authority")]
     [DataRow("metadata read from the common endpoint", "ConfigurationManager")]
     [DataRow("metadata handed over in code", "ConfigurationManager")]

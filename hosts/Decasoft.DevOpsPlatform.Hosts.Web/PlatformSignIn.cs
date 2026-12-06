@@ -134,17 +134,21 @@ internal static class PlatformSignIn
         {
             ArgumentNullException.ThrowIfNull(context);
 
-            // Null only for an id_token in the authorization response, whose nonce the handler checks itself.
-            if (context.TokenEndpointResponse is { } tokenResponse)
+            // Null for an id_token posted in the authorization response, which the handler accepts whatever the response type
+            // and checks only after these handlers ran; the host asks for the code alone, so nothing honest sends one.
+            if (context.TokenEndpointResponse is not { } tokenResponse)
             {
-                context.Options.ProtocolValidator.ValidateTokenResponse(new OpenIdConnectProtocolValidationContext
-                {
-                    ClientId = context.Options.ClientId,
-                    ProtocolMessage = tokenResponse,
-                    ValidatedIdToken = context.SecurityToken,
-                    Nonce = context.Nonce,
-                });
+                context.Fail("The authorization response carried an id_token; the host asks for the code alone.");
+                return Task.CompletedTask;
             }
+
+            context.Options.ProtocolValidator.ValidateTokenResponse(new OpenIdConnectProtocolValidationContext
+            {
+                ClientId = context.Options.ClientId,
+                ProtocolMessage = tokenResponse,
+                ValidatedIdToken = context.SecurityToken,
+                Nonce = context.Nonce,
+            });
 
             return next(context);
         }

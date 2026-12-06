@@ -34,6 +34,23 @@ public sealed class SessionSecurityTests
         Assert.AreEqual(0, ((InMemoryUserRepository)factory.Services.GetRequiredService<IUserRepository>()).Count);
     }
 
+    // The host asks for the code alone, so a callback that also carries an id_token did not come from that request.
+    [TestMethod]
+    public async Task AnIdTokenPostedWithTheCodeSignsNobodyInAndAddsNoUser()
+    {
+        using var entra = new LocalEntra { Roles = ["Admin"] };
+        await using var factory = new WebHostFactory(localEntra: entra);
+        using var client = factory.CreateHttpsClient();
+
+        using var callback = await EntraSignIn.PostCallbackAsync(
+            client, TestContext.CancellationToken, authorizationIdToken: entra.CreateIdToken("nonce-of-no-sign-in"));
+        using var session = await client.GetAsync(new Uri(ClaimsEchoStartupFilter.Path, UriKind.Relative), TestContext.CancellationToken);
+
+        Assert.AreNotEqual("/inventory", callback.Headers.Location?.OriginalString);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, session.StatusCode, "No session cookie was issued.");
+        Assert.AreEqual(0, ((InMemoryUserRepository)factory.Services.GetRequiredService<IUserRepository>()).Count);
+    }
+
     [TestMethod]
     [DataRow("platform_user_id")]
     [DataRow("platform_session_expires")]

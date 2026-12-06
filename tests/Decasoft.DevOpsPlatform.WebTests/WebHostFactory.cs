@@ -150,9 +150,8 @@ internal sealed class WebHostFactory(
             // The Entra issuer validator reads the issuer from live metadata; the local issuer is pinned instead.
             options.TokenValidationParameters.IssuerValidator = null;
             options.TokenValidationParameters.ValidIssuer = LocalEntra.Issuer;
-            // Stands in for MSAL's code redemption at Entra's token endpoint, handing over both tokens as Microsoft.Identity.Web
-            // does; everything after it is the real handler. The sign-in posts its nonce as the code, so simultaneous sign-ins
-            // each get their own token.
+            // Stands in for Microsoft.Identity.Web's redemption, handing over both tokens; everything after it is the real
+            // handler. The sign-in posts its nonce as the code, so simultaneous sign-ins each get their own token.
             options.Events.OnAuthorizationCodeReceived = context =>
             {
                 context.HandleCodeRedemption(
