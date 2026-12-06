@@ -1,4 +1,6 @@
 using System.Linq.Expressions;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Operations;
@@ -13,6 +15,7 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
 {
     private readonly List<InventoryItem> _pendingItems = [];
     private readonly List<InventoryScan> _pendingScans = [];
+    private readonly List<(object Live, object Saved)> _loaded = [];
     private int _nextScanId = 1;
 
     public List<InventoryItem> Items { get; } = [];
@@ -22,6 +25,14 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
     public int Saves { get; private set; }
 
     public List<int> DeletedForScans { get; } = [];
+
+    public int? FailOnSave { get; init; }
+
+    public Exception SaveFailure { get; init; } = new TimeoutException("The database did not answer.");
+
+    public Action? OnSaveFailure { get; init; }
+
+    public Action? OnScanLoaded { get; init; }
 
     // Filter and name order as the SQL repository applies them (case-insensitive, like the database collation).
     public Task<IReadOnlyList<TResult>> ListPageAsync<TResult>(InventoryItemFilter filter, PageRequest<InventoryItemSort> page, Expression<Func<InventoryItem, TResult>> selector, CancellationToken cancellationToken) =>
@@ -60,7 +71,7 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
         && (filter.NameContains is null || i.Name.Contains(filter.NameContains, StringComparison.OrdinalIgnoreCase)));
 
     public Task<IReadOnlyList<InventoryItem>> GetForUpdateByHashesAsync(IReadOnlyCollection<byte[]> resourceIdHashes, CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyList<InventoryItem>>([.. Items.Where(i => resourceIdHashes.Any(h => h.AsSpan().SequenceEqual(i.ResourceIdHash)))]);
+        Task.FromResult<IReadOnlyList<InventoryItem>>([.. Items.Where(i => resourceIdHashes.Any(h => h.AsSpan().SequenceEqual(i.ResourceIdHash))).Select(Track)]);
 
     public void Add(InventoryItem item) => _pendingItems.Add(item);
 
@@ -84,8 +95,12 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
 
     public void Add(InventoryScan scan) => _pendingScans.Add(scan);
 
-    public Task<InventoryScan?> GetForUpdateAsync(int inventoryScanId, CancellationToken cancellationToken) =>
-        Task.FromResult(Scans.FirstOrDefault(s => s.Id == inventoryScanId));
+    public Task<InventoryScan?> GetForUpdateAsync(int inventoryScanId, CancellationToken cancellationToken)
+    {
+        OnScanLoaded?.Invoke();
+        var scan = Scans.FirstOrDefault(s => s.Id == inventoryScanId);
+        return Task.FromResult(scan is null ? null : Track(scan));
+    }
 
     public Task<TResult?> GetLatestAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken) =>
         Task.FromResult(Scans.Where(s => s.Kind == InventoryScanKind.Scan).AsQueryable().OrderByDescending(s => s.Id).Select(selector).FirstOrDefault());
@@ -113,7 +128,26 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
 
     public Task SaveAsync(CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         Saves++;
+        if (FailOnSave == Saves)
+        {
+            // Plays the failed save's scope being disposed: what it added is dropped, and what it loaded goes back to the
+            // last successful save (restored oldest last, so an entity loaded twice ends at its first snapshot).
+            _pendingScans.Clear();
+            _pendingItems.Clear();
+            for (var i = _loaded.Count - 1; i >= 0; i--)
+            {
+                CopyFields(_loaded[i].Saved, _loaded[i].Live);
+            }
+
+            _loaded.Clear();
+            OnSaveFailure?.Invoke();
+            throw SaveFailure;
+        }
+
+        _loaded.Clear();
+
         foreach (var scan in _pendingScans)
         {
             // Plays the IDENTITY column: the key exists only after the save.
@@ -125,6 +159,23 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
         _pendingScans.Clear();
         _pendingItems.Clear();
         return Task.CompletedTask;
+    }
+
+    private T Track<T>(T entity)
+        where T : class
+    {
+        var saved = RuntimeHelpers.GetUninitializedObject(typeof(T));
+        CopyFields(entity, saved);
+        _loaded.Add((entity, saved));
+        return entity;
+    }
+
+    private static void CopyFields(object from, object to)
+    {
+        foreach (var field in from.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+        {
+            field.SetValue(to, field.GetValue(from));
+        }
     }
 }
 
