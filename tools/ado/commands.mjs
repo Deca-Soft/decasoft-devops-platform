@@ -1,7 +1,9 @@
+import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import {
   POLICY_EVALUATIONS_API_VERSION,
   apiUrl,
+  azTokenProcess,
   blockingEvaluations,
   buildBuildValidationPolicy,
   buildCompletePrBody,
@@ -20,6 +22,7 @@ import {
   policiesForBranch,
   policyArtifactId,
   repoPath,
+  requirePipelineDefinitionId,
   summariseBuilds,
   summariseEvaluations,
   summarisePolicies,
@@ -30,6 +33,31 @@ import {
 } from './lib.mjs';
 
 const MAX_POLICY_PAGES = 20;
+const AZURE_DEVOPS_RESOURCE = '499b84ac-1321-427f-aa17-267ca6975798';
+const COMPLETION_CHECKS = 5;
+const COMPLETION_CHECK_DELAY_MS = 2000;
+const FAILED_MERGE_STATUSES = new Set(['conflicts', 'failure', 'rejectedByPolicy']);
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export async function getAzToken(execFileImpl = execFile, platform = process.platform, env = process.env) {
+  const azArgs = ['account', 'get-access-token', '--resource', AZURE_DEVOPS_RESOURCE, '--query', 'accessToken', '-o', 'tsv'];
+  const { file, args, env: childEnv } = azTokenProcess(platform, env, azArgs);
+  return new Promise((resolve, reject) => {
+    execFileImpl(file, args, { windowsHide: true, maxBuffer: 1024 * 1024, env: childEnv }, (error, stdout, stderr) => {
+      if (error) {
+        const firstLine = String(stderr).split(/\r?\n/).find((l) => l.trim() !== '') ?? 'no output';
+        reject(new Error(`az account get-access-token failed: ${firstLine.slice(0, 300)}`));
+        return;
+      }
+      try {
+        resolve(tokenFromAzOutput(stdout));
+      } catch (invalid) {
+        reject(invalid);
+      }
+    });
+  });
+}
 
 export class HttpError extends Error {
   constructor(status, message) {
@@ -43,6 +71,28 @@ export class BlockedError extends Error {
     super(message);
     this.details = details;
   }
+}
+
+export class UnconfirmedCompletionError extends Error {
+  constructor(message, details) {
+    super(message);
+    this.details = details;
+  }
+}
+
+export class CompletionFailedError extends Error {
+  constructor(message, details) {
+    super(message);
+    this.details = details;
+  }
+}
+
+function unconfirmed(id, latest, checkError) {
+  const details = { requested: true, status: latest.status, mergeStatus: latest.mergeStatus };
+  if (checkError !== undefined) {
+    details.checkError = checkError;
+  }
+  return new UnconfirmedCompletionError(`Completion of pull request ${id} was requested but not confirmed yet; check with \`pr show ${id}\`.`, details);
 }
 
 export function createClient(token, fetchImpl = globalThis.fetch) {
@@ -142,7 +192,7 @@ export const handlers = {
     return summarisePullRequest(target.organization, pr);
   },
 
-  async 'pr complete'(request, target, { args, values }) {
+  async 'pr complete'(request, target, { args, values }, { sleep = wait } = {}) {
     const id = parsePositiveInt('<id>', args.id);
     const commitId = parseCommitSha(values.commit);
     const targetRefName = toRefName(values.target ?? 'main');
@@ -156,21 +206,35 @@ export const handlers = {
       throw new BlockedError(`Pull request ${id} cannot be completed yet.`, { mergeStatus: pr.mergeStatus, blockingPolicies: blocking });
     }
     const body = buildCompletePrBody(commitId, values.message);
-    const { body: completed } = await request('PATCH', apiUrl(target, repoPath(target, `/pullrequests/${id}`)), body);
-    const summary = { ...summarisePullRequest(target.organization, completed), completionQueueTime: completed.completionQueueTime };
-    if (completed.status !== 'completed') {
-      const stillBlocking = blockingEvaluations(await getEvaluations(request, target, completed));
-      if (stillBlocking.length > 0) {
-        throw new BlockedError(`Pull request ${id} was not completed.`, { mergeStatus: completed.mergeStatus, blockingPolicies: stillBlocking });
+    let { body: latest } = await request('PATCH', apiUrl(target, repoPath(target, `/pullrequests/${id}`)), body);
+    // The merge runs asynchronously, so the PATCH can answer while the pull request is still active.
+    try {
+      for (let check = 0; latest.status === 'active' && !FAILED_MERGE_STATUSES.has(latest.mergeStatus) && check < COMPLETION_CHECKS; check++) {
+        await sleep(COMPLETION_CHECK_DELAY_MS);
+        latest = await getPullRequest(request, target, id);
       }
+    } catch (error) {
+      throw unconfirmed(id, latest, error.message);
     }
-    return summary;
+    const outcome = { requested: true, status: latest.status, mergeStatus: latest.mergeStatus };
+    if (latest.status === 'completed') {
+      const merged = latest.lastMergeSourceCommit?.commitId;
+      if (typeof merged !== 'string' || merged.toLowerCase() !== commitId) {
+        throw new CompletionFailedError(`Pull request ${id} was completed at ${merged ?? 'no commit'}, not the reviewed ${commitId}.`, { ...outcome, expectedCommit: commitId, mergedCommit: merged });
+      }
+      return { ...summarisePullRequest(target.organization, latest), completionQueueTime: latest.completionQueueTime };
+    }
+    if (latest.status !== 'active' || FAILED_MERGE_STATUSES.has(latest.mergeStatus)) {
+      throw new CompletionFailedError(`Completion of pull request ${id} was requested, but it is ${latest.status} with merge status ${latest.mergeStatus}.`, outcome);
+    }
+    throw unconfirmed(id, latest);
   },
 
   async 'pipeline runs'(request, target, { values }) {
     const top = parseTop(values.top, 5);
+    const definitionId = requirePipelineDefinitionId(target);
     const { body } = await request('GET', apiUrl(target, 'build/builds', {
-      definitions: target.ciPipelineDefinitionId,
+      definitions: definitionId,
       $top: top,
       queryOrder: 'queueTimeDescending',
     }));
@@ -187,8 +251,8 @@ export const handlers = {
   async 'policy set-build-validation'(request, target, { values }) {
     const refName = toRefName(values.branch ?? 'main');
     const filenamePatterns = parsePathFilter(values['path-filter']);
+    const buildDefinitionId = requirePipelineDefinitionId(target);
     const repositoryId = await resolveRepositoryId(request, target);
-    const buildDefinitionId = target.ciPipelineDefinitionId;
     const configurations = await listPolicyConfigurations(request, target);
     const overlapping = findOverlappingBuildValidationPolicies(configurations, { repositoryId, refName, buildDefinitionId });
     if (overlapping.length > 0) {

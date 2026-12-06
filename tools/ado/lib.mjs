@@ -1,3 +1,4 @@
+import { win32 } from 'node:path';
 import { parseArgs } from 'node:util';
 
 export const API_VERSION = '7.1';
@@ -48,8 +49,8 @@ export const COMMANDS = {
     positionals: ['id'],
   },
   'pipeline runs': {
-    usage: 'pipeline runs [--top 5]',
-    options: { top: { type: 'string' } },
+    usage: 'pipeline runs [--top 5] [--pipeline <definition id>]',
+    options: { top: { type: 'string' }, pipeline: { type: 'string' } },
     required: [],
     positionals: [],
   },
@@ -60,8 +61,8 @@ export const COMMANDS = {
     positionals: [],
   },
   'policy set-build-validation': {
-    usage: `policy set-build-validation [--branch main] [--path-filter "${DEFAULT_PATH_FILTER}"]`,
-    options: { branch: { type: 'string' }, 'path-filter': { type: 'string' } },
+    usage: `policy set-build-validation [--branch main] [--path-filter "${DEFAULT_PATH_FILTER}"] [--pipeline <definition id>]`,
+    options: { branch: { type: 'string' }, 'path-filter': { type: 'string' }, pipeline: { type: 'string' } },
     required: [],
     positionals: [],
   },
@@ -69,7 +70,12 @@ export const COMMANDS = {
 
 export function usageText() {
   const lines = Object.values(COMMANDS).map((c) => `  node tools/ado/ado.mjs ${c.usage}`);
-  return ['Usage:', ...lines, 'Every command accepts --org, --project and --repo to override tools/ado/config.json.'].join('\n');
+  return [
+    'Usage:',
+    ...lines,
+    'Every command accepts --org, --project and --repo to override tools/ado/config.json.',
+    "With --org, --project or --repo, the configured repository id and pipeline are not used: the repository is looked up by name (config.json's repository name unless --repo is given), and the pipeline commands need --pipeline.",
+  ].join('\n');
 }
 
 export function parseCommandLine(argv) {
@@ -101,22 +107,57 @@ export function parseCommandLine(argv) {
 }
 
 export function resolveTarget(config, values) {
+  const configuredRepository = values.org === undefined && values.project === undefined && values.repo === undefined;
   const target = {
     organization: values.org ?? config.organization,
     project: values.project ?? config.project,
     repository: values.repo ?? config.repository,
-    repositoryId: values.repo === undefined ? config.repositoryId : undefined,
-    ciPipelineDefinitionId: config.ciPipelineDefinitionId,
+    repositoryId: configuredRepository ? config.repositoryId : undefined,
+    ciPipelineDefinitionId: undefined,
   };
   for (const key of ['organization', 'project', 'repository']) {
     if (typeof target[key] !== 'string' || target[key].trim() === '') {
       throw new UsageError(`No ${key} given and none in config.json.`);
     }
   }
-  if (!Number.isInteger(target.ciPipelineDefinitionId) || target.ciPipelineDefinitionId <= 0) {
+  if (!Number.isInteger(config.ciPipelineDefinitionId) || config.ciPipelineDefinitionId <= 0) {
     throw new UsageError('config.json needs a positive integer ciPipelineDefinitionId.');
   }
+  if (values.pipeline !== undefined) {
+    target.ciPipelineDefinitionId = parsePositiveInt('--pipeline', values.pipeline);
+  } else if (configuredRepository) {
+    target.ciPipelineDefinitionId = config.ciPipelineDefinitionId;
+  }
   return target;
+}
+
+export function requirePipelineDefinitionId(target) {
+  if (target.ciPipelineDefinitionId === undefined) {
+    throw new UsageError("config.json's pipeline builds its own repository only; give --pipeline <definition id> with --org, --project or --repo.");
+  }
+  return target.ciPipelineDefinitionId;
+}
+
+export function azTokenProcess(platform, env, azArgs) {
+  if (platform !== 'win32') {
+    return { file: 'az', args: azArgs, env };
+  }
+  const lookup = (name) => Object.entries(env).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1];
+  // A drive-letter path only: ComSpec also accepts a UNC path, which would run cmd.exe from a share.
+  const isLocalAbsolute = (path) => typeof path === 'string' && /^[A-Za-z]:[\\/]/.test(path);
+  const systemRoot = lookup('SystemRoot');
+  const comSpec = lookup('ComSpec');
+  const shell = isLocalAbsolute(systemRoot)
+    ? win32.join(systemRoot, 'System32', 'cmd.exe')
+    : isLocalAbsolute(comSpec) ? comSpec : undefined;
+  if (shell === undefined) {
+    throw new Error('No local absolute path to cmd.exe in SystemRoot or ComSpec; az was not started.');
+  }
+  // az is a .cmd, which Node will not spawn without a shell. Without this variable cmd.exe runs an az.cmd
+  // from the current directory before the one on PATH.
+  const childEnv = Object.fromEntries(Object.entries(env).filter(([key]) => key.toLowerCase() !== 'nodefaultcurrentdirectoryinexepath'));
+  childEnv.NoDefaultCurrentDirectoryInExePath = '1';
+  return { file: shell, args: ['/d', '/c', 'az', ...azArgs], env: childEnv };
 }
 
 export function parsePositiveInt(label, value) {

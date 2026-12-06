@@ -28,6 +28,7 @@ import {
   summarisePolicies,
   summarisePullRequest,
   toRefName,
+  usageText,
 } from './lib.mjs';
 
 const REPO_ID = '0cb23e0e-1ac4-4db9-9cbe-55469d6f7a9d';
@@ -75,6 +76,12 @@ describe('parseCommandLine', () => {
     assert.throws(() => parseCommandLine(['pr', 'create', '--source', ' ', '--title', 'T', '--description-file', 'd.md']), /--source/);
   });
 
+  it('accepts --pipeline only on the commands that use a pipeline definition', () => {
+    assert.equal(parseCommandLine(['pipeline', 'runs', '--pipeline', '12']).values.pipeline, '12');
+    assert.equal(parseCommandLine(['policy', 'set-build-validation', '--pipeline', '12']).values.pipeline, '12');
+    assert.throws(() => parseCommandLine(['pr', 'list', '--pipeline', '12']), UsageError);
+  });
+
   it('rejects a missing or extra positional', () => {
     assert.throws(() => parseCommandLine(['pr', 'show']), UsageError);
     assert.throws(() => parseCommandLine(['pr', 'show', '1', '2']), UsageError);
@@ -94,6 +101,31 @@ describe('resolveTarget', () => {
     assert.equal(target.repositoryId, undefined);
     assert.equal(target.organization, 'o2');
     assert.equal(target.project, 'p2');
+  });
+
+  it('drops the configured repository id and pipeline when --org or --project points elsewhere without --repo', () => {
+    for (const values of [{ org: 'o2' }, { project: 'p2' }]) {
+      const target = resolveTarget(config, values);
+      assert.equal(target.repository, 'repo', JSON.stringify(values));
+      assert.equal(target.repositoryId, undefined, JSON.stringify(values));
+      assert.equal(target.ciPipelineDefinitionId, undefined, JSON.stringify(values));
+    }
+  });
+
+  it('takes the pipeline definition from --pipeline', () => {
+    assert.equal(resolveTarget(config, { project: 'p2', pipeline: '12' }).ciPipelineDefinitionId, 12);
+    assert.throws(() => resolveTarget(config, { pipeline: '0' }), /--pipeline/);
+  });
+
+  it('drops the configured pipeline when only --repo changes', () => {
+    assert.equal(resolveTarget(config, { repo: 'other' }).ciPipelineDefinitionId, undefined);
+  });
+
+  it('describes the overrides as the code applies them', () => {
+    const text = usageText();
+    assert.doesNotMatch(text, /give --repo/);
+    assert.match(text, /config\.json's repository name/);
+    assert.match(text, /--org, --project or --repo/);
   });
 
   it('rejects a config without a pipeline definition id', () => {
