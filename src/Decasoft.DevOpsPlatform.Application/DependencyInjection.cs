@@ -21,6 +21,7 @@ public static class DependencyInjection
         services.AddScoped<Inventory.InventoryScanRequests>();
         services.AddScoped<Inventory.InventorySync>();
         services.AddScoped<Inventory.InventoryRuns>();
+        services.AddScoped<Inventory.InventoryRetention>();
 
         services.AddScoped<Users.UserRegistration>();
         services.AddScoped<Users.UserSessions>();

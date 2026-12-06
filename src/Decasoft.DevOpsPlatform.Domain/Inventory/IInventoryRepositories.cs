@@ -84,6 +84,14 @@ public interface IInventoryScanRepository
         IReadOnlyCollection<InventoryGroupKey> groups,
         Expression<Func<InventoryScan, TResult>> selector,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Deletes at once, not on save, the lowest ids up to <paramref name="maxCount"/> among the records started before
+    /// <paramref name="startedBeforeUtc"/> that no read uses any more. Always kept: each group's newest record, the newest
+    /// removal that deleted rows, the newest scan, every record of <paramref name="latestFinishedRunId"/> or a later run
+    /// (all records of a run when no run has finished), and every record an inventory row's last scan id names.
+    /// </summary>
+    Task<int> DeleteExpiredAsync(DateTimeOffset startedBeforeUtc, int? latestFinishedRunId, int maxCount, CancellationToken cancellationToken);
 }
 
 public interface IInventoryRunRepository
@@ -95,4 +103,11 @@ public interface IInventoryRunRepository
     Task<InventoryRun?> GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken);
 
     Task<TResult?> GetLatestFinishedAsync<TResult>(Expression<Func<InventoryRun, TResult>> selector, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Deletes at once, not on save, the lowest ids up to <paramref name="maxCount"/> among the runs older than
+    /// <paramref name="latestFinishedRunId"/> that finished before <paramref name="finishedBeforeUtc"/> and that no scan or
+    /// removal record names.
+    /// </summary>
+    Task<int> DeleteExpiredAsync(DateTimeOffset finishedBeforeUtc, int latestFinishedRunId, int maxCount, CancellationToken cancellationToken);
 }

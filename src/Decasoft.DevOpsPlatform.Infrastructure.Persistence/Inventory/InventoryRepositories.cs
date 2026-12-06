@@ -201,6 +201,28 @@ internal sealed class InventoryScanRepository(PlatformDbContext db) : IInventory
             .ConfigureAwait(false);
     }
 
+    public async Task<int> DeleteExpiredAsync(DateTimeOffset startedBeforeUtc, int? latestFinishedRunId, int maxCount, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCount);
+
+        var scans = db.Set<InventoryScan>();
+        var items = db.Set<InventoryItem>();
+        var outsideKeptRuns = latestFinishedRunId is { } runId
+            ? scans.Where(s => s.InventoryRunId == null || s.InventoryRunId < runId)
+            : scans.Where(s => s.InventoryRunId == null);
+        var expired = outsideKeptRuns.Where(s => s.StartedAtUtc < startedBeforeUtc
+            && scans.Any(newer => newer.SubscriptionId == s.SubscriptionId && newer.ResourceGroup == s.ResourceGroup && newer.Id > s.Id)
+            // A row's last scan is always a scan of the row's own group; matching the group too makes the check a seek.
+            && !items.Any(i => i.SubscriptionId == s.SubscriptionId && i.ResourceGroup == s.ResourceGroup && i.LastScanId == s.Id)
+            && s.Id != scans.Where(r => r.Kind == InventoryScanKind.Removal && r.ItemsRemoved > 0).OrderByDescending(r => r.Id).Select(r => r.Id).FirstOrDefault()
+            && s.Id != scans.Where(l => l.Kind == InventoryScanKind.Scan).OrderByDescending(l => l.StartedAtUtc).ThenByDescending(l => l.Id).Select(l => l.Id).FirstOrDefault());
+        // Bounded by the batch's highest id: a retried delete re-checks the same rows instead of taking the next batch.
+        var upTo = await expired.OrderBy(s => s.Id).Take(maxCount).Select(s => (int?)s.Id).MaxAsync(cancellationToken).ConfigureAwait(false);
+        return upTo is { } lastId
+            ? await expired.Where(s => s.Id <= lastId).ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false)
+            : 0;
+    }
+
     // Filtered before the cap: every group keeps its records, so a cap over all groups would hide a failure sorting after the 100th.
     // One row past the cap tells the page the list is cut.
     private async Task<IReadOnlyList<TResult>> ListInGroupOrderAsync<TResult>(IQueryable<InventoryScan> query, Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
@@ -239,5 +261,19 @@ internal sealed class InventoryRunRepository(PlatformDbContext db) : IInventoryR
             .OrderByDescending(r => r.Id)
             .Select(selector)
             .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    public async Task<int> DeleteExpiredAsync(DateTimeOffset finishedBeforeUtc, int latestFinishedRunId, int maxCount, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCount);
+
+        var scans = db.Set<InventoryScan>();
+        var expired = db.Set<InventoryRun>().Where(r => r.Id < latestFinishedRunId
+            && r.FinishedAtUtc < finishedBeforeUtc
+            && !scans.Any(s => s.InventoryRunId == r.Id));
+        var upTo = await expired.OrderBy(r => r.Id).Take(maxCount).Select(r => (int?)r.Id).MaxAsync(cancellationToken).ConfigureAwait(false);
+        return upTo is { } lastId
+            ? await expired.Where(r => r.Id <= lastId).ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false)
+            : 0;
     }
 }

@@ -18,6 +18,7 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
     private readonly List<InventoryRun> _pendingRuns = [];
     private readonly List<(object Live, object Saved)> _loaded = [];
     private int _nextScanId = 1;
+    private int _nextRunId = 1;
 
     public List<InventoryItem> Items { get; } = [];
 
@@ -173,6 +174,39 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
         return found;
     }
 
+    public int ExpiredDeletes { get; private set; }
+
+    public Exception? ExpiredDeleteFailure { get; init; }
+
+    public Task<int> DeleteExpiredAsync(DateTimeOffset startedBeforeUtc, int? latestFinishedRunId, int maxCount, CancellationToken cancellationToken)
+    {
+        ExpiredDeletes++;
+        if (ExpiredDeleteFailure is { } failure)
+        {
+            return Task.FromException<int>(failure);
+        }
+
+        var newestPerGroup = Latest().Select(s => s.Id).ToHashSet();
+        var newestRemoval = Scans.Where(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0).MaxBy(s => s.Id)?.Id;
+        var newestScan = Scans.Where(s => s.Kind == InventoryScanKind.Scan).OrderByDescending(s => s.StartedAtUtc).ThenByDescending(s => s.Id).FirstOrDefault()?.Id;
+        var referenced = Items.Select(i => i.LastScanId).ToHashSet();
+        var expired = Scans
+            .Where(s => s.StartedAtUtc < startedBeforeUtc
+                && (s.InventoryRunId is not { } runId || (latestFinishedRunId is { } latest && runId < latest))
+                && !newestPerGroup.Contains(s.Id) && s.Id != newestRemoval && s.Id != newestScan && !referenced.Contains(s.Id))
+            .OrderBy(s => s.Id).Take(maxCount).Select(s => s.Id).ToHashSet();
+        return Task.FromResult(Scans.RemoveAll(s => expired.Contains(s.Id)));
+    }
+
+    Task<int> IInventoryRunRepository.DeleteExpiredAsync(DateTimeOffset finishedBeforeUtc, int latestFinishedRunId, int maxCount, CancellationToken cancellationToken)
+    {
+        ExpiredDeletes++;
+        var expired = Runs
+            .Where(r => r.Id < latestFinishedRunId && r.FinishedAtUtc < finishedBeforeUtc && !Scans.Any(s => s.InventoryRunId == r.Id))
+            .OrderBy(r => r.Id).Take(maxCount).Select(r => r.Id).ToHashSet();
+        return Task.FromResult(Runs.RemoveAll(r => expired.Contains(r.Id)));
+    }
+
     private async Task RunBetweenReadsAsync()
     {
         if (BetweenReads is { } action)
@@ -224,7 +258,7 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
 
         foreach (var run in _pendingRuns)
         {
-            typeof(InventoryRun).GetProperty(nameof(InventoryRun.Id))!.SetValue(run, Runs.Count + 1);
+            typeof(InventoryRun).GetProperty(nameof(InventoryRun.Id))!.SetValue(run, _nextRunId++);
             Runs.Add(run);
         }
 

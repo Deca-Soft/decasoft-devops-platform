@@ -68,7 +68,7 @@ internal sealed partial class InventorySyncJob(
 
             // A request that arrived meanwhile is merged into this run.
             _requests.Reader.TryRead(out _);
-            await RunOnceAsync(scopes, stoppingToken).ConfigureAwait(false);
+            await RunOnceAsync(scopes, settings.ScanRetention, stoppingToken).ConfigureAwait(false);
 
             if (request.IsCompleted)
             {
@@ -77,11 +77,11 @@ internal sealed partial class InventorySyncJob(
         }
     }
 
-    private async Task RunOnceAsync(IReadOnlyList<Application.Azure.ResourceGroupScope> scopes, CancellationToken stoppingToken)
+    private async Task RunOnceAsync(IReadOnlyList<Application.Azure.ResourceGroupScope> scopes, TimeSpan scanRetention, CancellationToken stoppingToken)
     {
         try
         {
-            var outcomes = await coordinator.RunAsync(scopes, stoppingToken).ConfigureAwait(false);
+            var outcomes = await coordinator.RunAsync(scopes, scanRetention, stoppingToken).ConfigureAwait(false);
             var succeeded = outcomes.Count(o => o.Succeeded);
             LogScanFinished(logger, succeeded, outcomes.Count);
         }

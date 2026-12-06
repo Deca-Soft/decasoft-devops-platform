@@ -1,4 +1,5 @@
 using Decasoft.DevOpsPlatform.Application.Azure;
+using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Microsoft.Extensions.Options;
 
@@ -15,6 +16,9 @@ internal sealed class InventorySyncOptions
     public TimeSpan Interval { get; set; } = TimeSpan.FromHours(6);
 
     public bool ScanOnStart { get; set; } = true;
+
+    // The page reads only each group's newest records; a month of history is kept to see when a group began failing.
+    public TimeSpan ScanRetention { get; set; } = TimeSpan.FromDays(30);
 
     public IReadOnlyList<ResourceGroupScope> ToScopes() =>
         [.. ResourceGroups.Select(r => ResourceGroupScope.Create(r.SubscriptionId, r.ResourceGroup ?? string.Empty))];
@@ -36,6 +40,11 @@ internal sealed class InventorySyncOptionsValidator : IValidateOptions<Inventory
         if (options.Interval < TimeSpan.FromMinutes(15))
         {
             return ValidateOptionsResult.Fail("Inventory:Interval must be at least 15 minutes.");
+        }
+
+        if (options.ScanRetention < InventoryRetention.MinimumKeep)
+        {
+            return ValidateOptionsResult.Fail("Inventory:ScanRetention must be at least 1 day.");
         }
 
         IReadOnlyList<ResourceGroupScope> scopes;

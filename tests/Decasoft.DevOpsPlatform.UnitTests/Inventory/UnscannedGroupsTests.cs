@@ -283,9 +283,9 @@ public sealed class UnscannedGroupsTests
         }
 
         var coordinator = new InventorySyncCoordinator(
-            new FakeOperationRunner(new InventorySync(store, store, store, _time), new InventoryScanner(reader), new InventoryRuns(store, store, _time)),
+            new FakeOperationRunner(new InventorySync(store, store, store, _time), new InventoryScanner(reader), new InventoryRuns(store, store, _time), new InventoryRetention(store, store, _time)),
             NullLogger<InventorySyncCoordinator>.Instance);
-        await coordinator.RunAsync(groups, CancellationToken.None);
+        await coordinator.RunAsync(groups, TimeSpan.FromDays(30), CancellationToken.None);
     }
 
     // A run the job started and hasn't finished: still in progress, or cut off when the host stopped.

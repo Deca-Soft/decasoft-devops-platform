@@ -127,6 +127,12 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
     public Task<InventoryRun?> GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
+    Task<int> IInventoryRunRepository.DeleteExpiredAsync(DateTimeOffset finishedBeforeUtc, int latestFinishedRunId, int maxCount, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<int> DeleteExpiredAsync(DateTimeOffset startedBeforeUtc, int? latestFinishedRunId, int maxCount, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
     // Grouped case-insensitively, like the database collation.
     private IEnumerable<InventoryScan> Latest() => _scans.GroupBy(s => (s.SubscriptionId, s.ResourceGroup.ToUpperInvariant())).Select(g => g.Last());
 
