@@ -6,6 +6,8 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 
 namespace Decasoft.DevOpsPlatform.WebTests;
@@ -51,6 +53,19 @@ public sealed partial class LocalOidcSignInTests
         Assert.AreEqual(HttpStatusCode.Redirect, inventory.StatusCode);
         Assert.AreEqual("/access-denied", inventory.Headers.Location!.AbsolutePath);
         Assert.AreEqual("Local Roleless", session.Identity!.Name);
+    }
+
+    [TestMethod]
+    public async Task TheCodeRedemptionStoresTheUsersTokensInMsalsOwnCache()
+    {
+        await using var provider = new LocalOidcFactory();
+        await using var factory = new WebHostFactory("Development", signInAuthority: provider);
+        using var client = factory.CreateHttpsClient();
+        var msalCache = (MemoryCache)factory.Services.GetRequiredKeyedService<IMemoryCache>(SignInTests.MsalTokenCacheKey);
+
+        await SignInAsync(client, provider, "viewer");
+
+        Assert.IsGreaterThan(0, msalCache.Count);
     }
 
     // Longer than the standard resilience handler's 10 s attempt timeout: a retry there would redeem the code a second time.
