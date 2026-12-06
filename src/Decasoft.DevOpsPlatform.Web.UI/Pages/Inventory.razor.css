@@ -440,3 +440,42 @@ html[data-app-theme="dark-ds"] .pager ::deep .paginator-nav button:focus-visible
         min-height: var(--appTouchTarget);
     }
 }
+
+.group-cell {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacingHorizontalS);
+    min-width: 0;
+}
+
+.card-chip {
+    display: flex;
+}
+
+.empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--spacingVerticalS);
+    padding: var(--spacingVerticalXXXL) var(--spacingHorizontalL);
+    text-align: center;
+    color: var(--colorNeutralForeground2);
+}
+
+.empty ::deep svg {
+    color: var(--colorNeutralForeground3);
+}
+
+.empty h2 {
+    margin: 0;
+    font-size: var(--fontSizeBase400);
+    line-height: var(--lineHeightBase400);
+    font-weight: var(--fontWeightSemibold);
+    color: var(--colorNeutralForeground1);
+}
+
+.empty p {
+    margin: 0;
+    font-size: var(--fontSizeBase300);
+    line-height: var(--lineHeightBase300);
+}

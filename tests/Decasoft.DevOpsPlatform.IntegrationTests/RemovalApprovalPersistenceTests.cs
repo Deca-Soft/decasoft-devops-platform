@@ -225,7 +225,7 @@ public sealed class RemovalApprovalPersistenceTests
     private async Task<InventoryRemovalRefusalsDto> ListAsync()
     {
         await using var scope = _services!.CreateAsyncScope();
-        scope.ServiceProvider.GetRequiredService<ScopeUser>().SignIn(userId: null, AppRoles.Viewer);
+        scope.ServiceProvider.GetRequiredService<ScopeUser>().SignIn(userId: null, AppRoles.Admin);
         return await scope.ServiceProvider.GetRequiredService<InventoryRemovalApprovals>().ListOpenAsync(TestContext.CancellationToken);
     }
 

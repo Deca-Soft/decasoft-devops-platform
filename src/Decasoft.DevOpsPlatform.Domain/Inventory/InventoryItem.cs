@@ -33,6 +33,9 @@ public sealed class InventoryItem
 
     public string ResourceGroup { get; private set; } = string.Empty;
 
+    /// <summary><see cref="ResourceGroupNames.KeyOf"/> of <see cref="ResourceGroup"/>: every match by group compares this.</summary>
+    public string ResourceGroupKey { get; private set; } = string.Empty;
+
     public string Name { get; private set; } = string.Empty;
 
     public string Type { get; private set; } = string.Empty;
@@ -66,6 +69,7 @@ public sealed class InventoryItem
             ResourceIdHash = HashResourceId(resourceId),
             SubscriptionId = subscriptionId,
             ResourceGroup = Required(resourceGroup, ResourceGroupMaxLength, nameof(resourceGroup)),
+            ResourceGroupKey = ResourceGroupNames.KeyOf(resourceGroup),
             FirstSeenAtUtc = seenAtUtc.ToUniversalTime(),
         };
         item.Refresh(name, type, location, tagsJson, scanId, seenAtUtc);
@@ -83,6 +87,9 @@ public sealed class InventoryItem
         var validName = Required(name, NameMaxLength, nameof(name));
         var validType = Required(type, TypeMaxLength, nameof(type));
         var validLocation = Optional(location, LocationMaxLength, nameof(location));
+
+        // Rewritten whenever a scan writes the row, so a row whose key an earlier rule computed heals.
+        ResourceGroupKey = ResourceGroupNames.KeyOf(ResourceGroup);
 
         // An older overlapping scan never takes the row back, so the newer scan's completion still sees it. Two scans load the
         // row at once only within the job lease's limits (docs/17 "Job lease"): one run writes at a time, one group at a time.
@@ -110,6 +117,7 @@ public sealed class InventoryItem
             throw new DomainException("inventory.scan_required", DomainErrorKind.Validation, "An inventory item is always written by a scan.");
         }
 
+        ResourceGroupKey = ResourceGroupNames.KeyOf(ResourceGroup);
         if (scanId < LastScanId)
         {
             return;

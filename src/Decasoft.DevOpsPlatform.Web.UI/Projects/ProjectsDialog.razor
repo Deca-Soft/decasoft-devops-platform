@@ -1,0 +1,64 @@
+@inherits FluentDialogInstance
+
+<FluentDialogBody>
+    @* The title is rendered here as text: the header's Title option goes through a markup sanitizer, and project names are typed by users. *@
+    <TitleTemplate>@Form.Title</TitleTemplate>
+    <ChildContent>
+        <div class="dialog-content" data-testid="@TestIds.ProjectsDialog">
+            @if (Form.Caption is not null)
+            {
+                <p class="dialog-caption">@Form.Caption</p>
+            }
+            @if (Form.Message is not null)
+            {
+                <p class="dialog-message">@Form.Message</p>
+            }
+            @if (Form.Error is not null)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" role="alert">@Form.Error</FluentMessageBar>
+            }
+            @foreach (var field in Form.Fields)
+            {
+                <FluentTextInput Label="@field.Label" @bind-Value="field.Value" MaxLength="@field.MaxLength" Placeholder="@field.Placeholder"
+                                 Message="@field.Error" MessageState="@(field.Error is null ? null : MessageState.Error)"
+                                 Autofocus="@(ReferenceEquals(field, Form.Fields[0]))" data-field="@field.Name" />
+            }
+        </div>
+    </ChildContent>
+</FluentDialogBody>
+
+@code {
+    private bool saving;
+
+    [Parameter, EditorRequired]
+    public required DialogForm Form { get; set; }
+
+    protected override async Task OnActionClickedAsync(bool primary)
+    {
+        if (!primary)
+        {
+            await DialogInstance.CancelAsync();
+            return;
+        }
+
+        if (saving || !Form.Validate())
+        {
+            return;
+        }
+
+        saving = true;
+        DialogInstance.Options.Footer.PrimaryAction.Disabled = true;
+        try
+        {
+            if (Form.Apply(await Form.SaveAsync(Form)))
+            {
+                await DialogInstance.CloseAsync();
+            }
+        }
+        finally
+        {
+            saving = false;
+            DialogInstance.Options.Footer.PrimaryAction.Disabled = false;
+        }
+    }
+}

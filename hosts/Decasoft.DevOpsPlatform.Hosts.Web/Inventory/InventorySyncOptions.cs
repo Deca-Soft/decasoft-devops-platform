@@ -2,6 +2,7 @@ using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Jobs;
 using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Microsoft.Extensions.Options;
 
 namespace Decasoft.DevOpsPlatform.Hosts.Web.Inventory;
@@ -80,7 +81,7 @@ internal sealed class InventorySyncOptionsValidator : IValidateOptions<Inventory
 
         // Azure resource group names ignore case, so "rg-a" and "RG-A" in one subscription are the same group.
         var repeated = scopes
-            .GroupBy(s => (s.SubscriptionId, Name: s.ResourceGroupName.ToUpperInvariant()))
+            .GroupBy(s => (s.SubscriptionId, Name: ResourceGroupNames.KeyOf(s.ResourceGroupName)))
             .FirstOrDefault(g => g.Count() > 1);
         if (repeated is not null)
         {

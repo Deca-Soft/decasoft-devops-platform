@@ -362,9 +362,8 @@ public sealed class InventorySync(
     private static bool IsConfigured(IReadOnlyList<ResourceGroupScope> configured, Guid subscriptionId, string resourceGroup) =>
         configured.Any(c => SameGroup(c.SubscriptionId, c.ResourceGroupName, subscriptionId, resourceGroup));
 
-    // Azure resource group names ignore case, and so does the database collation the scans delete with.
     private static bool SameGroup(Guid subscriptionA, string groupA, Guid subscriptionB, string groupB) =>
-        subscriptionA == subscriptionB && string.Equals(groupA, groupB, StringComparison.OrdinalIgnoreCase);
+        subscriptionA == subscriptionB && ResourceGroupNames.Same(groupA, groupB);
 
     public async Task FailAsync(int inventoryScanId, int itemsSeen, string failureCode, CancellationToken cancellationToken)
     {

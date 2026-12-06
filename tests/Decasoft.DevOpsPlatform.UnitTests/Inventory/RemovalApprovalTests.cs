@@ -29,13 +29,32 @@ public sealed class RemovalApprovalTests
 
         await RunAsync(("rg-a", 4));
 
-        var listed = await ListAsync(AppRoles.Viewer);
+        var listed = await ListAsync(AppRoles.Admin);
         var refusal = Assert.ContainsSingle(listed.Refusals);
         Assert.AreEqual("GroupScan|rg-a|10|6|Refused", $"{refusal.Guard}|{refusal.ResourceGroup}|{refusal.Total}|{refusal.Removing}|{refusal.Status}");
         Assert.AreEqual(Subscription, refusal.SubscriptionId);
-        Assert.IsFalse(listed.CanApprove, "A Viewer can't approve.");
+        Assert.IsTrue(listed.CanApprove);
         Assert.AreEqual(InventoryScan.RemovalImplausibleCode, LatestScan("rg-a").FailureCode);
         Assert.HasCount(10, _store.Items);
+    }
+
+    // A refusal names a group and its counts, which another role may not see (Sebs, DOP-76).
+    [TestMethod]
+    [DataRow(AppRoles.Viewer)]
+    [DataRow(AppRoles.Requester)]
+    [DataRow(AppRoles.Approver)]
+    [DataRow(AppRoles.BackupApprover)]
+    public async Task OnlyAnAdminIsShownTheRefusals(string role)
+    {
+        await RunAsync(("rg-a", 10));
+        await RunAsync(("rg-a", 4));
+        Assert.HasCount(1, (await ListAsync(AppRoles.Admin)).Refusals, "Arranged: rg-a's scan was refused.");
+
+        var listed = await ListAsync(role);
+
+        Assert.IsEmpty(listed.Refusals);
+        Assert.IsFalse(listed.CanApprove);
+        Assert.IsFalse(listed.MoreThanListed);
     }
 
     [TestMethod]
@@ -52,7 +71,7 @@ public sealed class RemovalApprovalTests
         Assert.AreEqual(6, outcome.ItemsRemoved);
         Assert.HasCount(4, _store.Items);
         Assert.AreEqual(InventoryRemovalRefusalStatus.Used, _store.Refusals.Single().Status);
-        Assert.IsEmpty((await ListAsync(AppRoles.Viewer)).Refusals, "A used approval no longer shows.");
+        Assert.IsEmpty((await ListAsync(AppRoles.Admin)).Refusals, "A used approval no longer shows.");
         Assert.AreEqual(
             $"{AuditEntry.InventoryRemovalApproved}|1|rg-a|10|6;{AuditEntry.InventoryRemovalApprovalUsed}|1|rg-a|10|6",
             string.Join(';', _store.Audit.Select(a => $"{a.Action}|{a.ActorUserId}|{a.ResourceGroup}|{a.Total}|{a.Removing}")));
@@ -86,7 +105,7 @@ public sealed class RemovalApprovalTests
 
         Assert.IsFalse(outcome.Succeeded);
         Assert.HasCount(10, _store.Items, "Nothing was deleted.");
-        var refusal = (await ListAsync(AppRoles.Viewer)).Refusals.Single();
+        var refusal = (await ListAsync(AppRoles.Admin)).Refusals.Single();
         Assert.AreEqual("10|7|Refused", $"{refusal.Total}|{refusal.Removing}|{refusal.Status}", "Refused again with the new counts, waiting for a new approval.");
         Assert.AreEqual(AuditEntry.InventoryRemovalApproved, Assert.ContainsSingle(_store.Audit).Action, "No use is audited.");
     }
@@ -171,7 +190,7 @@ public sealed class RemovalApprovalTests
 
         await RunAsync(("rg-a", 10));
 
-        Assert.IsEmpty((await ListAsync(AppRoles.Viewer)).Refusals);
+        Assert.IsEmpty((await ListAsync(AppRoles.Admin)).Refusals);
         Assert.AreEqual(InventoryRemovalRefusalStatus.Cleared, _store.Refusals.Single().Status);
     }
 
@@ -261,7 +280,7 @@ public sealed class RemovalApprovalTests
 
         await RunAsync([GroupA], ("rg-a", 1), ("rg-b", 10));
 
-        var refusal = Assert.ContainsSingle((await ListAsync(AppRoles.Viewer)).Refusals);
+        var refusal = Assert.ContainsSingle((await ListAsync(AppRoles.Admin)).Refusals);
         Assert.AreEqual("UnconfiguredGroups|11|10|Refused", $"{refusal.Guard}|{refusal.Total}|{refusal.Removing}|{refusal.Status}");
         Assert.IsNull(refusal.ResourceGroup);
         Assert.AreEqual(10, _store.Items.Count(i => i.ResourceGroup == "rg-b"), "Nothing was deleted.");
@@ -291,7 +310,7 @@ public sealed class RemovalApprovalTests
 
         await RunAsync([GroupA, GroupB], ("rg-a", 1), ("rg-b", 10));
 
-        Assert.IsEmpty((await ListAsync(AppRoles.Viewer)).Refusals);
+        Assert.IsEmpty((await ListAsync(AppRoles.Admin)).Refusals);
     }
 
     [TestMethod]

@@ -12,10 +12,12 @@ public static class AuthorizationTable
         [AppAction.ReadInventory] = AppRoles.All.ToFrozenSet(StringComparer.Ordinal),
         [AppAction.RequestInventoryScan] = new[] { AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
         [AppAction.ApproveInventoryRemoval] = new[] { AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
+        [AppAction.ReadProjects] = new[] { AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
+        [AppAction.ManageProjects] = new[] { AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
     }.ToFrozenDictionary();
 
     /// <summary>Every other action is a write, so a new action left off this list gets the Entra check (fails closed).</summary>
-    public static FrozenSet<AppAction> Reads { get; } = new[] { AppAction.ReadInventory }.ToFrozenSet();
+    public static FrozenSet<AppAction> Reads { get; } = new[] { AppAction.ReadInventory, AppAction.ReadProjects }.ToFrozenSet();
 
     public static bool IsWrite(AppAction action) => !Reads.Contains(action);
 }

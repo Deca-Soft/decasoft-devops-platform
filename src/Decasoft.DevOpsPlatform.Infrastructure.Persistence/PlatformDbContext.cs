@@ -28,6 +28,9 @@ internal sealed class PlatformDbContext(
         modelBuilder.ApplyConfiguration(new Audit.AuditEntryConfiguration());
         modelBuilder.ApplyConfiguration(new Jobs.JobLeaseConfiguration());
         modelBuilder.ApplyConfiguration(new Users.UserConfiguration());
+        modelBuilder.ApplyConfiguration(new Projects.ProjectConfiguration());
+        modelBuilder.ApplyConfiguration(new Projects.ProjectEnvironmentConfiguration());
+        modelBuilder.ApplyConfiguration(new Projects.ProjectMemberConfiguration());
         base.OnModelCreating(modelBuilder);
     }
 

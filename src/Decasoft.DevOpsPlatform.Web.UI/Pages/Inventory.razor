@@ -42,7 +42,10 @@ else
                              data-testid="@TestIds.InventoryNotConfigured" />
             }
         </div>
-        <p class="sub" data-testid="@TestIds.InventoryScanLine">@scanLine</p>
+        @if (scanLine.Length > 0)
+        {
+            <p class="sub" data-testid="@TestIds.InventoryScanLine">@scanLine</p>
+        }
         @if (removalLine is not null)
         {
             <p class="sub" data-testid="@TestIds.InventoryRemovalLine">@removalLine</p>
@@ -129,7 +132,9 @@ else
                 <Microsoft.AspNetCore.Components.QuickGrid.TemplateColumn Title="Type" Sortable="false">
                     <span title="@context.Type">@ResourceTypeLooks.Of(context.Type).FriendlyName</span>
                 </Microsoft.AspNetCore.Components.QuickGrid.TemplateColumn>
-                <Microsoft.AspNetCore.Components.QuickGrid.PropertyColumn @ref="resourceGroupColumn" Title="Resource group" Property="r => r.ResourceGroup" Sortable="true" />
+                <Microsoft.AspNetCore.Components.QuickGrid.TemplateColumn @ref="resourceGroupColumn" Title="Resource group" SortBy="ByResourceGroup" Sortable="true">
+                    <span class="group-cell">@context.ResourceGroup@UnmappedChip(context)</span>
+                </Microsoft.AspNetCore.Components.QuickGrid.TemplateColumn>
                 <Microsoft.AspNetCore.Components.QuickGrid.PropertyColumn Title="Location" Property="r => r.Location" Sortable="false" />
                 <Microsoft.AspNetCore.Components.QuickGrid.PropertyColumn @ref="lastSeenColumn" Title="Last seen" Property="r => r.LastSeen" Sortable="true" />
             </QuickGrid>
@@ -141,9 +146,25 @@ else
                     <span class="name-cell">@TypeChip(row.Type)<span class="card-name" title="@row.Name">@row.Name</span></span>
                     <span class="card-meta" title="@row.Type">@ResourceTypeLooks.Of(row.Type).FriendlyName</span>
                     <span class="card-meta">@row.ResourceGroup · @row.Location · @row.LastSeen</span>
+                    @if (row.Unmapped)
+                    {
+                        <span class="card-chip">@UnmappedChip(row)</span>
+                    }
                 </li>
             }
         </ul>
+        @if (empty is not null)
+        {
+            <div class="empty" role="status" data-testid="@TestIds.InventoryEmpty">
+                <FluentIcon Value="@(new Icons.Regular.Size24.BoxSearch())" aria-hidden="true" />
+                <h2>@empty.Title</h2>
+                <p>@empty.Text</p>
+                @if (empty.OffersClear)
+                {
+                    <FluentButton Type="ButtonType.Button" OnClick="ClearFilterAsync">Clear filters</FluentButton>
+                }
+            </div>
+        }
         <div class="pager">
             <Paginator State="pagination" />
         </div>
@@ -156,6 +177,11 @@ else
 
     // The provider sorts on the server through MapSort; QuickGrid only needs this to make the template column sortable.
     private static readonly QuickGrids.GridSort<InventoryRowViewModel> ByName = QuickGrids.GridSort<InventoryRowViewModel>.ByAscending(r => r.Name);
+    private static readonly QuickGrids.GridSort<InventoryRowViewModel> ByResourceGroup = QuickGrids.GridSort<InventoryRowViewModel>.ByAscending(r => r.ResourceGroup);
+
+    private static RenderFragment UnmappedChip(InventoryRowViewModel row) => row.Unmapped
+        ? @<FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Informative" Content="Unmapped" Class="unmapped" data-testid="@TestIds.InventoryUnmapped" />
+        : @<text></text>;
 
     // An empty value is "All types"; the filter then sends no type.
     private static readonly ResourceTypeOption AllTypes = new(string.Empty, "All types");
@@ -168,7 +194,7 @@ else
         return @<span class="type-chip tone-@look.Tone.ToString().ToLowerInvariant()" aria-hidden="true">@look.Letter</span>;
     }
 
-    private QuickGrids.PropertyColumn<InventoryRowViewModel, string>? resourceGroupColumn;
+    private QuickGrids.TemplateColumn<InventoryRowViewModel>? resourceGroupColumn;
     private QuickGrids.PropertyColumn<InventoryRowViewModel, string>? lastSeenColumn;
 
     // Page size stays under the repository cap (PageRequest.MaxCount), so the page never shows fewer rows than promised.
@@ -192,6 +218,16 @@ else
     private UserMessage? blocked;
     private bool busy;
     private bool scanRequested;
+    private InventoryVisibilityDto? visibility;
+    private InventoryEmptyState? empty;
+    private bool loadedEmpty;
+
+    // The grid can load before the visibility does, so both call this.
+    private void DescribeEmpty() =>
+        empty = loadedEmpty && visibility is { } seen
+            ? InventoryViewModelMapper.DescribeEmpty(seen, filtered: !string.IsNullOrWhiteSpace(appliedFilter.ResourceGroup)
+                || !string.IsNullOrWhiteSpace(appliedFilter.Type) || !string.IsNullOrWhiteSpace(appliedFilter.NameContains))
+            : null;
 
     protected override async Task OnInitializedAsync()
     {
@@ -222,6 +258,8 @@ else
         if (result.Outcome != InventoryGridOutcome.Superseded)
         {
             pageRows = result.Rows;
+            loadedEmpty = result is { Outcome: InventoryGridOutcome.Loaded, Total: 0 };
+            DescribeEmpty();
             await InvokeAsync(StateHasChanged);
         }
 
@@ -252,6 +290,9 @@ else
         pageRows = [];
         gridSource.ForgetCount();
         error = null;
+        visibility = null;
+        loadedEmpty = false;
+        empty = null;
     }
 
     private static string? AriaDisabled(bool disabled) => disabled ? "true" : null;
@@ -337,6 +378,7 @@ else
     {
         try
         {
+            var seen = await Runner.RunAsync<InventoryQueries, InventoryVisibilityDto>((q, ct) => q.GetVisibilityAsync(ct), CancellationToken.None);
             var scanAccess = await Runner.RunAsync<InventoryScanRequests, InventoryScanAccess>((s, ct) => s.GetAccessAsync(ct), CancellationToken.None);
             var scan = await Runner.RunAsync<InventoryQueries, InventoryScanDto?>((q, ct) => q.GetLatestScanAsync(ct), CancellationToken.None);
             var failed = await Runner.RunAsync<InventoryQueries, IReadOnlyList<InventoryScanDto>>((q, ct) => q.ListLatestFailedScanPerGroupAsync(ct), CancellationToken.None);
@@ -348,9 +390,13 @@ else
             typeOptions = [AllTypes, .. ResourceTypeLooks.FilterOptionsFor(types)];
             refusals = [.. open.Refusals.Select(r => r.ToViewModel(open.CanApprove, open.AsOfUtc))];
             accessLoaded = true;
-            scanLine = InventoryViewModelMapper.DescribeScan(scan, unscanned, scanAccess.IsConfigured);
+            visibility = seen;
+            // With no group to see, the scan status would describe nothing of theirs; the empty state explains instead.
+            var seesNothing = seen.Kind != InventoryScopeKind.All && !seen.SeesAnyEnvironment;
+            scanLine = seesNothing ? string.Empty : InventoryViewModelMapper.DescribeScan(scan, unscanned, scanAccess.IsConfigured);
             groupLines = InventoryViewModelMapper.DescribeOtherGroups(scan, failed, unscanned, scanAccess.IsConfigured);
             removalLine = InventoryViewModelMapper.DescribeLatestRemoval(removalRun, scanAccess.IsConfigured);
+            DescribeEmpty();
         }
         catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
         {

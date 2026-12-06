@@ -309,9 +309,8 @@ public sealed class UnscannedGroupsTests
 
     private static async Task<(string ScanLine, IReadOnlyList<string> Lines)> DescribeAsync(FakeInventoryStore store, params ResourceGroupScope[] configured)
     {
-        var authorizer = new RoleAuthorizer(new FakeCurrentUser(AppRoles.Viewer));
-        var queries = new InventoryQueries(store, store, authorizer);
-        var requests = new InventoryScanRequests(new ConfiguredTrigger(configured), store, store, authorizer, new ReadsOnlyGuard());
+        var queries = InventoryReads.Queries(store, AppRoles.Admin);
+        var requests = InventoryReads.ScanRequests(store, new ConfiguredTrigger(configured), new ReadsOnlyGuard(), AppRoles.Admin);
         var latest = await queries.GetLatestScanAsync(CancellationToken.None);
         var failed = await queries.ListLatestFailedScanPerGroupAsync(CancellationToken.None);
         var unscanned = await requests.ListUnscannedGroupsAsync(CancellationToken.None);

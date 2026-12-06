@@ -3,6 +3,7 @@ using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Changes;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Jobs;
+using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Users;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -32,6 +33,9 @@ public static class DependencyInjection
         services.AddScoped<IAuditEntryRepository, Audit.AuditEntryRepository>();
         services.AddScoped<IJobLeaseRepository, Jobs.JobLeaseRepository>();
         services.AddScoped<IUserRepository, Users.UserRepository>();
+        services.AddScoped<IProjectRepository, Projects.ProjectRepository>();
+        services.AddScoped<IProjectEnvironmentRepository, Projects.ProjectEnvironmentRepository>();
+        services.AddScoped<IProjectMemberRepository, Projects.ProjectMemberRepository>();
         return services;
     }
 }

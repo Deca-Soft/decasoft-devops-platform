@@ -13,7 +13,7 @@ internal sealed class InventoryRemovalRefusalRepository(PlatformDbContext db) : 
 
     public Task<InventoryRemovalRefusal?> GetForUpdateByTargetAsync(InventoryRemovalGuard guard, Guid? subscriptionId, string? resourceGroup, CancellationToken cancellationToken) =>
         db.Set<InventoryRemovalRefusal>().AsTracking()
-            .FirstOrDefaultAsync(r => r.Guard == guard && r.SubscriptionId == subscriptionId && r.ResourceGroup == resourceGroup, cancellationToken);
+            .FirstOrDefaultAsync(r => r.Guard == guard && r.SubscriptionId == subscriptionId && r.ResourceGroupKey == (resourceGroup == null ? null : ResourceGroupNames.KeyOf(resourceGroup)), cancellationToken);
 
     public async Task<IReadOnlyList<TResult>> ListOpenAsync<TResult>(Expression<Func<InventoryRemovalRefusal, TResult>> selector, CancellationToken cancellationToken)
     {

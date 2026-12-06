@@ -38,7 +38,7 @@ public sealed class InventoryPageTests
     public async Task ARowsReadThatFailsShowsTheLoadError()
     {
         using var entra = new LocalEntra { Roles = ["Viewer"] };
-        var inventory = new InMemoryInventory().WithResource(Resource);
+        var inventory = Member().WithResource(Resource);
         inventory.ListFailure = new TimeoutException("The database did not answer.");
         await using var factory = CreateFactory(entra, inventory: inventory);
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
@@ -55,7 +55,7 @@ public sealed class InventoryPageTests
     public async Task ARefreshThatLoadsTheRowsClearsTheLoadError()
     {
         using var entra = new LocalEntra { Roles = ["Viewer"] };
-        var inventory = new InMemoryInventory().WithResource(Resource);
+        var inventory = Member().WithResource(Resource);
         inventory.ListFailure = new TimeoutException("The database did not answer.");
         await using var factory = CreateFactory(entra, inventory: inventory);
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
@@ -152,7 +152,7 @@ public sealed class InventoryPageTests
     public async Task ASessionThatEndsAfterTheStatusLineLoadedReplacesTheGridWithTheSignInMessage()
     {
         using var entra = new LocalEntra { Roles = ["Viewer"] };
-        var inventory = new InMemoryInventory().WithResource(Resource);
+        var inventory = Member().WithResource(Resource);
         await using var factory = CreateFactory(entra, inventory: inventory);
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
         var userId = int.Parse((await circuit.Authentication.GetAuthenticationStateAsync()).User.FindFirst("platform_user_id")!.Value, CultureInfo.InvariantCulture);
@@ -176,8 +176,8 @@ public sealed class InventoryPageTests
         var failed = InventoryScan.Start(subscription, "rg-a", DateTimeOffset.Parse("2026-12-05T10:00:00Z", CultureInfo.InvariantCulture));
         failed.Fail(0, InventoryScan.ScanErrorCode, DateTimeOffset.Parse("2026-12-05T10:01:00Z", CultureInfo.InvariantCulture));
         var removal = InventoryScan.RecordRemoval(subscription, "rg-b", 3, DateTimeOffset.Parse("2026-12-05T10:02:00Z", CultureInfo.InvariantCulture));
-        var inventory = new InMemoryInventory().WithResource(Resource).WithScan(failed).WithScan(removal);
-        using var entra = new LocalEntra { Roles = ["Viewer"] };
+        var inventory = Member().WithResource(Resource).WithScan(failed).WithScan(removal);
+        using var entra = new LocalEntra { Roles = ["Admin"] };
         await using var factory = CreateFactory(entra, settings: Configured("rg-a"), inventory: inventory);
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
 
@@ -195,10 +195,10 @@ public sealed class InventoryPageTests
     {
         var subscription = Guid.Parse("00000000-0000-0000-0000-0000000000a1");
         var at = DateTimeOffset.Parse("2026-12-05T10:02:00Z", CultureInfo.InvariantCulture);
-        var inventory = new InMemoryInventory().WithResource(Resource)
+        var inventory = Member().WithResource(Resource)
             .WithScan(InventoryScan.RecordRemoval(subscription, "rg-b", 3, at))
             .WithScan(InventoryScan.RecordRemoval(subscription, "rg-c", 9, at));
-        using var entra = new LocalEntra { Roles = ["Viewer"] };
+        using var entra = new LocalEntra { Roles = ["Admin"] };
         await using var factory = CreateFactory(entra, settings: Configured("rg-a"), inventory: inventory);
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
 
@@ -212,13 +212,13 @@ public sealed class InventoryPageTests
     public async Task AConfiguredGroupTheLatestRunMissedShowsThatItCouldNotBeScannedBesideTheLatestScan()
     {
         var subscription = Guid.Parse("00000000-0000-0000-0000-0000000000a1");
-        var inventory = new InMemoryInventory().WithResource(Resource)
+        var inventory = Member().WithResource(Resource)
             .WithRun(Run("2026-12-05T10:00:00Z", finished: true))
             .WithRun(Run("2026-12-05T16:00:00Z", finished: true))
             .WithScan(Completed(subscription, "rg-a", "2026-12-05T10:00:00Z", inventoryRunId: 1))
             .WithScan(Completed(subscription, "rg-b", "2026-12-05T10:01:00Z", inventoryRunId: 1))
             .WithScan(Completed(subscription, "rg-b", "2026-12-05T16:01:00Z", inventoryRunId: 2));
-        using var entra = new LocalEntra { Roles = ["Viewer"] };
+        using var entra = new LocalEntra { Roles = ["Admin"] };
         await using var factory = CreateFactory(entra, settings: Configured("rg-a"), inventory: inventory);
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
 
@@ -236,10 +236,10 @@ public sealed class InventoryPageTests
     public async Task AConfiguredGroupNeverScannedIsInformationNotAnError()
     {
         var subscription = Guid.Parse("00000000-0000-0000-0000-0000000000a1");
-        var inventory = new InMemoryInventory().WithResource(Resource)
+        var inventory = Member().WithResource(Resource)
             .WithRun(Run("2026-12-05T16:00:00Z", finished: true))
             .WithScan(Completed(subscription, "rg-b", "2026-12-05T16:01:00Z", inventoryRunId: 1));
-        using var entra = new LocalEntra { Roles = ["Viewer"] };
+        using var entra = new LocalEntra { Roles = ["Admin"] };
         await using var factory = CreateFactory(entra, settings: Configured("rg-new"), inventory: inventory);
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
 
@@ -256,12 +256,12 @@ public sealed class InventoryPageTests
     public async Task AGroupScanningInTheCurrentRunShowsAsScanningAndNotAsUnscanned()
     {
         var subscription = Guid.Parse("00000000-0000-0000-0000-0000000000a1");
-        var inventory = new InMemoryInventory().WithResource(Resource)
+        var inventory = Member().WithResource(Resource)
             .WithRun(Run("2026-12-05T10:00:00Z", finished: true))
             .WithRun(Run("2026-12-05T16:00:00Z", finished: false))
             .WithScan(Completed(subscription, "rg-a", "2026-12-05T10:00:00Z", inventoryRunId: 1))
             .WithScan(InventoryScan.Start(subscription, "rg-a", DateTimeOffset.Parse("2026-12-05T16:00:00Z", CultureInfo.InvariantCulture), inventoryRunId: 2));
-        using var entra = new LocalEntra { Roles = ["Viewer"] };
+        using var entra = new LocalEntra { Roles = ["Admin"] };
         await using var factory = CreateFactory(entra, settings: Configured("rg-a"), inventory: inventory);
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
 
@@ -318,9 +318,13 @@ public sealed class InventoryPageTests
     private static Task PressRefreshAsync(Inventory page) =>
         (Task)typeof(Inventory).GetMethod("RefreshAsync", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(page, null)!;
 
+    // The signed-in test user is a member of the project that maps the resources' group, so every role sees them.
+    private static InMemoryInventory Member() =>
+        new InMemoryInventory().WithProject("platform", [InMemoryInventory.DefaultGroup], Guid.Parse(LocalEntra.DefaultObjectId));
+
     private static WebHostFactory CreateFactory(LocalEntra entra, TimeProvider? time = null, IReadOnlyDictionary<string, string>? settings = null, InMemoryInventory? inventory = null)
     {
-        inventory ??= new InMemoryInventory().WithResource(Resource);
+        inventory ??= Member().WithResource(Resource);
         return new WebHostFactory(localEntra: entra, timeProvider: time, settings: settings, configureServices: inventory.ReplaceRepositories);
     }
 }

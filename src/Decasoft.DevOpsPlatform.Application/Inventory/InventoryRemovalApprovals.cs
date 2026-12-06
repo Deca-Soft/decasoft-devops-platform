@@ -43,10 +43,16 @@ public sealed class InventoryRemovalApprovals(
     public async Task<InventoryRemovalRefusalsDto> ListOpenAsync(CancellationToken cancellationToken)
     {
         authorizer.Demand(AppAction.ReadInventory);
+        // Shown only to who may approve them (Sebs, DOP-76): a refusal names groups the user may not see.
+        if (!authorizer.IsAllowed(AppAction.ApproveInventoryRemoval))
+        {
+            return new InventoryRemovalRefusalsDto([], CanApprove: false, MoreThanListed: false, time.GetUtcNow());
+        }
+
         var open = await refusals.ListOpenAsync(InventoryRemovalProjections.Refusal, cancellationToken).ConfigureAwait(false);
         return new InventoryRemovalRefusalsDto(
             [.. open.Take(InventoryScan.LatestPerGroupMaxCount)],
-            authorizer.IsAllowed(AppAction.ApproveInventoryRemoval),
+            CanApprove: true,
             MoreThanListed: open.Count > InventoryScan.LatestPerGroupMaxCount,
             time.GetUtcNow());
     }
