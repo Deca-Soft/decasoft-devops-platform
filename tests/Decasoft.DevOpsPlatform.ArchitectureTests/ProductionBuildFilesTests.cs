@@ -26,6 +26,13 @@ public sealed class ProductionBuildFilesTests
     [DataRow("Directory.Build.rsp", "Directory.Build.rsp", "-p:Leak=true", "Directory.Build.rsp")]
     [DataRow("a condition on the check's own run", Project, """<ItemGroup><Compile Include="..\..\tests\Leak.cs" Condition="'$(SkipCompilerExecution)' != 'true'" /></ItemGroup>""", "SkipCompilerExecution")]
     [DataRow("a Release-only item", Project, """<ItemGroup Condition="'$(Configuration)' == 'Release'"><Compile Include="..\..\tests\Leak.cs" /></ItemGroup>""", "source")]
+    [DataRow("an item only in a solution build", Project, """<ItemGroup Condition="'$(BuildingSolutionFile)' == 'true'"><Compile Include="..\..\tests\Leak.cs" /></ItemGroup>""", "BuildingSolutionFile")]
+    [DataRow("an item only in this solution", Project, """<ItemGroup Condition="'$(SolutionName)' == 'Decasoft.DevOpsPlatform'"><Compile Include="..\..\tests\Leak.cs" /></ItemGroup>""", "SolutionName")]
+    [DataRow("an item only when publishing", "Directory.Build.props", """<ItemGroup Condition="'$(_IsPublishing)' == 'true'"><Compile Include="$(MSBuildThisFileDirectory)tests\Leak.cs" /></ItemGroup>""", "_IsPublishing")]
+    [DataRow("an item only on a web deploy", Project, """<ItemGroup Condition="'$(DeployOnBuild)' == 'true'"><Compile Include="..\..\tests\Leak.cs" /></ItemGroup>""", "DeployOnBuild")]
+    [DataRow("an item read from System.Environment", Project, """<ItemGroup Condition="$([System.Environment]::GetEnvironmentVariable('TF_BUILD')) == 'True'"><Compile Include="..\..\tests\Leak.cs" /></ItemGroup>""", "System.Environment")]
+    [DataRow("an item only on the CI agent", Project, """<ItemGroup Condition="'$(TF_BUILD)' == 'True'"><Compile Include="..\..\tests\Leak.cs" /></ItemGroup>""", "TF_BUILD")]
+    [DataRow("an environment variable behind another property", "Directory.Build.props", """<PropertyGroup><OnAgent>$(TF_BUILD)</OnAgent></PropertyGroup><ItemGroup Condition="'$(OnAgent)' == 'True'"><Compile Include="$(MSBuildThisFileDirectory)tests\Leak.cs" /></ItemGroup>""", "TF_BUILD")]
     public async Task BuildInputThatBringsCodeFromOutsideSrcAndHostsIsReported(string route, string file, string content, string expected)
     {
         using var repository = new FakeRepository();
@@ -46,6 +53,19 @@ public sealed class ProductionBuildFilesTests
         var offenders = await ProductionBuildFiles.CodeFromOutsideProductionAsync(repository.Root, repository.PathOf(Project), restore: true, TestContext.CancellationToken);
 
         Assert.IsEmpty(offenders, string.Join(Environment.NewLine, offenders));
+    }
+
+    [TestMethod]
+    [OSCondition(OperatingSystems.Linux)]
+    public async Task OnLinuxAFolderNamedLikeSrcInAnotherCaseIsReported()
+    {
+        using var repository = new FakeRepository();
+        repository.Add("SRC/Leak.cs", "namespace App;\n\npublic static class CaseLeak\n{\n}\n");
+        repository.Add(Project, """<ItemGroup><Compile Include="..\..\SRC\Leak.cs" /></ItemGroup>""");
+
+        var offenders = await ProductionBuildFiles.CodeFromOutsideProductionAsync(repository.Root, repository.PathOf(Project), restore: true, TestContext.CancellationToken);
+
+        Assert.IsTrue(offenders.Any(offender => offender.Contains("SRC", StringComparison.Ordinal)), string.Join(Environment.NewLine, offenders));
     }
 
     private sealed class FakeRepository : IDisposable
@@ -71,7 +91,7 @@ public sealed class ProductionBuildFilesTests
 
         public void Add(string relative, string content)
         {
-            if (relative.EndsWith(".rsp", StringComparison.Ordinal))
+            if (relative.EndsWith(".rsp", StringComparison.Ordinal) || relative.EndsWith(".cs", StringComparison.Ordinal))
             {
                 Write(relative, content);
             }

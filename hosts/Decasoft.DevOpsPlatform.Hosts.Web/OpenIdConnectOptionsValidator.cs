@@ -1,9 +1,10 @@
+using System.Reflection;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.Extensions.Options;
-using Microsoft.Identity.Web.Resource;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
+using Microsoft.IdentityModel.Validators;
 
 namespace Decasoft.DevOpsPlatform.Hosts.Web;
 
@@ -11,10 +12,12 @@ namespace Decasoft.DevOpsPlatform.Hosts.Web;
 // TokenValidationParameters, ...), so the options the handler will use are checked, not only the keys we read.
 internal sealed class OpenIdConnectOptionsValidator(
     IHostEnvironment environment,
-    IOptions<EntraSignInOptions> entra,
-    MicrosoftIdentityIssuerValidatorFactory issuerValidators) : IValidateOptions<OpenIdConnectOptions>
+    IOptions<EntraSignInOptions> entra) : IValidateOptions<OpenIdConnectOptions>
 {
     private static readonly TimeSpan MaxClockSkew = TokenValidationParameters.DefaultClockSkew;
+    private static readonly MethodInfo EntraValidate = typeof(AadIssuerValidator).GetMethod(
+        nameof(AadIssuerValidator.Validate), [typeof(string), typeof(SecurityToken), typeof(TokenValidationParameters)])!;
+    private static readonly PropertyInfo? EntraAuthority = typeof(AadIssuerValidator).GetProperty("AadAuthority", BindingFlags.Instance | BindingFlags.NonPublic);
 
     public ValidateOptionsResult Validate(string? name, OpenIdConnectOptions options)
     {
@@ -78,16 +81,18 @@ internal sealed class OpenIdConnectOptionsValidator(
             failures.Add("OpenIdConnect Configuration must stay unset; the issuer, endpoints and signing keys come from the authority's discovery document.");
         }
 
-        // An exact type: a subclass, or the static manager the handler builds from Configuration, could hand over any issuer and keys.
+        // A subclass, a static manager or an event handler could hand over any issuer and keys. The document retriever inside
+        // is private, so a custom one, or a custom Backchannel, is not caught here (docs/17 "Security patterns in code").
         if (options.ConfigurationManager is not ConfigurationManager<OpenIdConnectConfiguration> manager
             || manager.GetType() != typeof(ConfigurationManager<OpenIdConnectConfiguration>)
+            || manager.ConfigurationEventHandler is not null
             || !string.Equals(manager.MetadataAddress, discoveryDocument, StringComparison.OrdinalIgnoreCase))
         {
             failures.Add("OpenIdConnect ConfigurationManager must be the handler's own, reading the authority's discovery document.");
         }
     }
 
-    private void ValidateTokenChecksAreNotWidened(List<string> failures, OpenIdConnectOptions options, TokenValidationParameters parameters, string? authority)
+    private static void ValidateTokenChecksAreNotWidened(List<string> failures, OpenIdConnectOptions options, TokenValidationParameters parameters, string? authority)
     {
         if (parameters.ClockSkew > MaxClockSkew)
         {
@@ -105,10 +110,7 @@ internal sealed class OpenIdConnectOptionsValidator(
             failures.Add("OpenIdConnect TokenValidationParameters.ValidIssuer and ValidIssuers may name only the authority.");
         }
 
-        // Null leaves ValidIssuer(s) and the issuer of the authority's own metadata, both pinned above. The factory caches one
-        // validator per authority, so only the instance built for this authority passes.
-        if (parameters.IssuerValidator is not null
-            && (authority is null || !ReferenceEquals(parameters.IssuerValidator.Target, issuerValidators.GetAadIssuerValidator(options.Authority!))))
+        if (parameters.IssuerValidator is not null && (authority is null || !IsEntraIssuerValidatorFor(parameters.IssuerValidator, authority)))
         {
             failures.Add("OpenIdConnect TokenValidationParameters.IssuerValidator must be Microsoft.Identity.Web's Entra issuer validator for this authority.");
         }
@@ -137,6 +139,15 @@ internal sealed class OpenIdConnectOptionsValidator(
             failures.Add($"OpenIdConnect TokenValidationParameters.{setting} must stay unset.");
         }
     }
+
+    // Not compared with the factory's instance: that comes from a process-wide cache other hosts replace. The validator's
+    // authority is internal, so it is read by name and an unreadable one fails closed (null still means the pinned issuers).
+    private static bool IsEntraIssuerValidatorFor(IssuerValidator issuerValidator, string authority) =>
+        issuerValidator.Target is { } target
+        && target.GetType() == typeof(AadIssuerValidator)
+        && issuerValidator.Method == EntraValidate
+        && EntraAuthority?.GetValue(target) is string validatorAuthority
+        && string.Equals(validatorAuthority.TrimEnd('/'), authority, StringComparison.OrdinalIgnoreCase);
 
     private static bool NamesOnly(string? allowed, string? single, IEnumerable<string>? many) =>
         (single is null || string.Equals(single, allowed, StringComparison.Ordinal))

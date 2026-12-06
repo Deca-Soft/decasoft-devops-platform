@@ -2,14 +2,17 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
 namespace Decasoft.DevOpsPlatform.ArchitectureTests;
 
 // Asks MSBuild what a production project really compiles in Release and which files it imports; a short static check
-// covers what that run cannot see: targets that run tasks, and conditions on the properties the run itself sets.
-internal static class ProductionBuildFiles
+// covers what that run cannot see: targets that run tasks, and conditions on properties that differ from the build that ships.
+internal static partial class ProductionBuildFiles
 {
+    // CI builds on Linux, where SRC/ is not src/.
+    private static readonly StringComparison PathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
     private static readonly string[] ProductionFolders = ["src", "hosts"];
     private static readonly string[] RootBuildFiles = ["Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props"];
     private static readonly string[] SourceOptions = ["additionalfile", "embed"];
@@ -106,7 +109,11 @@ internal static class ProductionBuildFiles
 
     private static void CheckImports(List<string> offenders, string shown, string root, string project, Places places, XDocument preprocessed)
     {
-        var repositoryFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { project };
+        var repositoryFiles = new HashSet<string>(StringComparer.FromComparison(PathComparison)) { project };
+        var definedProperties = preprocessed.Descendants()
+            .Where(element => element.Parent?.Name.LocalName.Equals("PropertyGroup", StringComparison.OrdinalIgnoreCase) == true)
+            .Select(element => element.Name.LocalName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var comment in preprocessed.DescendantNodes().OfType<XComment>())
         {
             var fromSdk = comment.Value.Contains("Sdk=\"", StringComparison.Ordinal);
@@ -122,7 +129,7 @@ internal static class ProductionBuildFiles
                 }
                 else if (IsUnder(file, [root]))
                 {
-                    if (!IsUnder(file, places.Production) && !RootBuildFiles.Any(name => string.Equals(file, root + name, StringComparison.OrdinalIgnoreCase)))
+                    if (!IsUnder(file, places.Production) && !RootBuildFiles.Any(name => string.Equals(file, root + name, PathComparison)))
                     {
                         offenders.Add($"{shown}: imports {Path.GetRelativePath(root, file)}, outside src/ and hosts/.");
                     }
@@ -151,8 +158,47 @@ internal static class ProductionBuildFiles
             {
                 offenders.Add($"{shown}: {shownFile} uses {property}, which this test sets to read the compiler's arguments.");
             }
+
+            CheckBuildContextProperties(offenders, shown, shownFile, text, definedProperties, IsRestoreOutput(file, project));
         }
     }
+
+    // NuGet writes these on every restore, in CI too; they read UserProfile and ExcludeRestorePackageImports undefined.
+    private static bool IsRestoreOutput(string file, string project) =>
+        ((string[])[".nuget.g.props", ".nuget.g.targets"]).Any(suffix =>
+            string.Equals(file, Path.Combine(Path.GetDirectoryName(project)!, "obj", Path.GetFileName(project) + suffix), PathComparison));
+
+    // This check evaluates the project alone; CI builds through the solution, publish adds its own properties, and any
+    // property no build file defines comes from the environment, so a condition on any of them can hide an item from it.
+    private static void CheckBuildContextProperties(List<string> offenders, string shown, string shownFile, string text, HashSet<string> definedProperties, bool restoreOutput)
+    {
+        if (EnvironmentFunction().IsMatch(text))
+        {
+            offenders.Add($"{shown}: {shownFile} reads System.Environment, which differs between this check and the build that ships.");
+        }
+
+        var names = PropertyReference().Matches(text).Select(match => match.Groups["name"].Value).Distinct(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in names)
+        {
+            if (BuildContextProperty().IsMatch(name))
+            {
+                offenders.Add($"{shown}: {shownFile} reads {name}, which a solution build or a publish sets and this check does not.");
+            }
+            else if (!restoreOutput && !definedProperties.Contains(name) && !name.StartsWith("MSBuild", StringComparison.OrdinalIgnoreCase))
+            {
+                offenders.Add($"{shown}: {shownFile} reads {name}, which no build file defines, so only the environment or the command line sets it.");
+            }
+        }
+    }
+
+    [GeneratedRegex(@"\$\(\s*(?<name>[A-Za-z_][A-Za-z0-9_\-]*)\s*[\).]")]
+    private static partial Regex PropertyReference();
+
+    [GeneratedRegex(@"^(BuildingSolutionFile|CurrentSolutionConfigurationContents|Solution\w*|_IsPublishing|DeployOnBuild)$", RegexOptions.IgnoreCase)]
+    private static partial Regex BuildContextProperty();
+
+    [GeneratedRegex(@"\[\s*System\.Environment\s*\]", RegexOptions.IgnoreCase)]
+    private static partial Regex EnvironmentFunction();
 
     private static Dictionary<string, List<Dictionary<string, string>>> ReadItems(string output)
     {
@@ -205,7 +251,7 @@ internal static class ProductionBuildFiles
     }
 
     private static bool IsUnder(string path, IEnumerable<string> folders) =>
-        folders.Any(folder => path.StartsWith(folder, StringComparison.OrdinalIgnoreCase));
+        folders.Any(folder => path.StartsWith(folder, PathComparison));
 
     private static async Task<(int ExitCode, string Output, string Error)> RunMSBuildAsync(string root, IEnumerable<string> arguments, CancellationToken cancellationToken)
     {

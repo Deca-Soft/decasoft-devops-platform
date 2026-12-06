@@ -139,7 +139,7 @@ internal sealed class WebHostFactory(
             [metadataAddress] = OpenIdConnectConfiguration.Write(configuration),
             [configuration.JwksUri] = JsonSerializer.Serialize(new { keys = keys.Select(key => new { kty = key.Kty, use = "sig", kid = key.Kid, n = key.N, e = key.E }) }),
         };
-        // The handler's own manager type and discovery address (the host refuses anything else), answered from memory.
+        // The manager type and discovery address the host requires; only the document retriever, which the host cannot see, answers from memory.
         options.ConfigurationManager = new ConfigurationManager<OpenIdConnectConfiguration>(
             metadataAddress, new OpenIdConnectConfigurationRetriever(), new InMemoryDocuments(documents));
 

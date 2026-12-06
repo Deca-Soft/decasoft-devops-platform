@@ -1,9 +1,11 @@
 using System.Net;
+using System.Reflection;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Protocols;
+using Microsoft.IdentityModel.Protocols.Configuration;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.IdentityModel.Validators;
@@ -247,6 +249,25 @@ public sealed class EntraConfigurationTests
         Assert.IsNotNull(client);
     }
 
+    // What a host started in parallel with another host of the same authority holds: an Entra issuer validator that
+    // IdentityModel's process-wide cache no longer returns.
+    [TestMethod]
+    public void InProductionTheHostStartsWithAnEntraIssuerValidatorForItsAuthorityThatTheCacheNoLongerHolds()
+    {
+        using var factory = new WebHostFactory("Production", configureServices: services =>
+            services.PostConfigure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, options =>
+            {
+                var notCached = (AadIssuerValidator)Activator.CreateInstance(
+                    typeof(AadIssuerValidator), BindingFlags.Instance | BindingFlags.NonPublic, binder: null, [null, options.Authority], culture: null)!;
+                Assert.AreNotSame(AadIssuerValidator.GetAadIssuerValidator(options.Authority!), notCached);
+                options.TokenValidationParameters.IssuerValidator = notCached.Validate;
+            }));
+
+        using var client = factory.CreateHttpsClient();
+
+        Assert.IsNotNull(client);
+    }
+
     // Configuration does not reach these today (Microsoft.Identity.Web overwrites or does not bind them); they can still
     // come from a later Microsoft.Identity.Web version or a Configure call in code.
     [TestMethod]
@@ -346,6 +367,7 @@ public sealed class EntraConfigurationTests
     [DataRow("an authority for every work account", "Authority")]
     [DataRow("metadata read from the common endpoint", "ConfigurationManager")]
     [DataRow("metadata handed over in code", "ConfigurationManager")]
+    [DataRow("metadata handed over by an event handler", "ConfigurationManager")]
     [DataRow("an Entra issuer validator for every tenant", "IssuerValidator")]
     [DataRow("a static issuer of another tenant", "Configuration")]
     public void TheHostRefusesHandlerOptionsThatTrustAnotherTenant(string route, string expected)
@@ -365,6 +387,10 @@ public sealed class EntraConfigurationTests
                         break;
                     case "metadata handed over in code":
                         options.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(new OpenIdConnectConfiguration { Issuer = Common });
+                        break;
+                    case "metadata handed over by an event handler":
+                        ((ConfigurationManager<OpenIdConnectConfiguration>)options.ConfigurationManager!).ConfigurationEventHandler =
+                            new HandOverConfiguration(new OpenIdConnectConfiguration { Issuer = Common });
                         break;
                     case "an Entra issuer validator for every tenant":
                         options.TokenValidationParameters.IssuerValidator = AadIssuerValidator.GetAadIssuerValidator(Common).Validate;
@@ -420,5 +446,13 @@ public sealed class EntraConfigurationTests
         settings["AzureAd:Instance"] = string.Empty;
         settings["AzureAd:TenantId"] = string.Empty;
         settings["AzureAd:Authority"] = authority;
+    }
+
+    private sealed class HandOverConfiguration(OpenIdConnectConfiguration handedOver) : IConfigurationEventHandler<OpenIdConnectConfiguration>
+    {
+        public Task<ConfigurationEventHandlerResult<OpenIdConnectConfiguration>> BeforeRetrieveAsync(string metadataAddress, CancellationToken cancellationToken) =>
+            Task.FromResult(new ConfigurationEventHandlerResult<OpenIdConnectConfiguration>(handedOver, DateTimeOffset.UnixEpoch));
+
+        public Task AfterUpdateAsync(string metadataAddress, OpenIdConnectConfiguration configuration, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 }
