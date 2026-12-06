@@ -296,8 +296,10 @@ Not on every entity: `IsDeleted` (only where needed; temporal history already ke
 - **Themes:** Dark (Fluent colours, default) and Dark DS (Decasoft: warm graphite neutrals, sand accent `#e8d2a6`, dark ink on brand fills), chosen by the user. Light is built and kept working but not offered. Colours come only from Fluent alias tokens; theme values live in one stylesheet in the host.
 - **Status colour:** "needs attention" states (awaiting approval, pending change, medium risk) are the warning badge with only its ⚠ icon red; red is reserved for failures, denials and high risk.
 - **Grid:** QuickGrid stays (see "Grids and large reads"), styled with Fluent tokens; `FluentDataGrid` only if a real need appears.
-- **Static SSR pages** (AccessDenied, SignedOut, Error, NotFound): the stylesheet and tokens only, no interactive components.
+- **Static SSR pages** (AccessDenied, SignedOut, Error, NotFound): the stylesheet and tokens only, no interactive components. They render through their own plain layout (or a shell that branches on render mode), never through the Fluent shell; today `Routes.razor` makes `MainLayout` the default layout and `NotFound` declares it.
+- **Component injection, widened for Fluent:** besides the operation runner, `NavigationManager` and `ILogger<T>`, components may inject the UI-only Fluent services `IDialogService`, `INotificationService` and `IThemeService`, and get `IFluentLocalizer` or `LibraryConfiguration` through Fluent base classes (`FluentDialogInstance`, components derived from `FluentComponentBase`, which take a constructor parameter). Never a service with data or Azure access. "Enforced by architecture tests" below still states the narrower rule; the app-shell ticket widens `ComponentInjectionTests` to exactly this list.
 - Invariant 9 holds for every Fluent component: no `MarkupString` over Azure or user text. `data-testid` stays on host elements.
+- **Planned, each only with its ticket:** DOP-55 "Pending for N h" age text on waiting items (off by default, 24 h); DOP-56 configurable red count in the nav (low priority).
 - How to apply it: the `fluent-ui` skill (`.claude/skills/fluent-ui/`).
 
 ## Decided by Sebs (2026-12-05)

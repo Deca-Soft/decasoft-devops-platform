@@ -24,15 +24,16 @@ skill disagree on an API, the installed package wins: check it and fix this skil
 
 ### Decided (do not reopen)
 
-| Topic | Decision |
-| --- | --- |
-| Themes | Dark (Fluent colours, default) and Dark DS (Decasoft: warm graphite, sand accent #e8d2a6, dark ink on brand fills) are user-selectable. Light is built and kept working but not offered |
-| Needs attention | Awaiting approval, pending change, medium risk: the normal warning badge, only its ⚠ icon red. Full-red badges rejected. Red is for failures, denials, high risk |
-| Grid | QuickGrid styled with Fluent tokens; `FluentDataGrid` only if a real need appears (docs/17) |
-| Static SSR pages | AccessDenied, SignedOut, Error, NotFound: CSS and tokens only, no interactive components |
-| Untrusted text | Never `MarkupString` over Azure or user text (invariant 9) |
-| Tests | `data-testid` stays on host elements; E2E visual baselines are re-approved when the shell lands |
-| Planned | DOP-55 "Pending for N h" age text (off by default, 24 h); DOP-56 configurable red nav count (low priority). Neither is built without its ticket |
+The themes, the red-icon rule, QuickGrid, the static SSR pages, which Fluent services a component may
+inject, `data-testid` on hosts and the planned DOP-55 and DOP-56 are decided in `docs/17-code-architecture.md`
+"UI component library". Read it there; this skill applies it. E2E visual baselines are re-approved when
+the shell lands.
+
+Component injection is wider than the architecture test enforces today: the UI-only Fluent services
+(`IDialogService`, `INotificationService`, `IThemeService`) and what Fluent base classes need
+(`IFluentLocalizer`, a `LibraryConfiguration` constructor parameter) are allowed by that decision, and the
+app-shell ticket widens `ComponentInjectionTests` to match. Before that ticket lands, a component that
+needs one of them fails the test: that is the ticket's work, not a reason to weaken the test elsewhere.
 
 ### Why Fluent 2
 
@@ -55,7 +56,7 @@ built on tokens: one set of names, three sets of values.
 
 ```razor
 @* Good: library component, token-styled own class, untrusted text as plain text *@
-<FluentMessageBar Intent="MessageIntent.Error" data-testid="@TestIds.InventoryError">
+<FluentMessageBar Intent="MessageBarIntent.Error" data-testid="@TestIds.InventoryError">
     Last scan of @failedGroup failed. @azureError
 </FluentMessageBar>
 

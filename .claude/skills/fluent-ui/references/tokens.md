@@ -62,18 +62,32 @@ How the app uses it:
 - Dark and Light are library modes with the Fluent brand. **Dark DS** is the library's dark mode plus
   the app's own block that overrides the neutral, brand and status tokens with the Decasoft values
   (graphite and sand; a generated brand ramp alone cannot give warm neutrals or dark ink on brand).
-- The app's blocks, plus app tokens such as `--attnIcon` and the diff colours, live in one theme
-  stylesheet in the Web host's `wwwroot`, loaded after the library's. The approved values are in the
-  Fluent copy of the prototype's `styles.css` (the mockup's source); copy them, never retype them.
+- The approved values are in the Fluent copy of the prototype's `styles.css` (the mockup's source); copy
+  them, never retype them.
 - Every token the app defines has a value for Dark, Dark DS **and** Light: a gap in Light is a defect
   even though Light is not offered, because it is kept working.
-- The choice is saved in `localStorage` and applied before first paint (a small inline script in
-  `<head>`), so a reload never flashes the wrong theme. Static SSR pages get the same attributes and
-  stylesheet, so they follow the choice with no component.
-- **Verify when the shell lands** (not confirmed yet): that the app's override block wins over the values
-  the library writes at run time (selector specificity and order), and what `SetThemeAsync` keeps in
-  `localStorage` (the library's own docs disagree on whether the theme is saved). If the runtime styles
-  fight the override, the app sets the attributes itself and does not call `SetThemeAsync`.
+
+Mapping the app's three themes onto the library's attributes (the prototype's single
+`<html data-theme="dark|light|dark-ds">` does not carry over as is: the library reads `data-theme` on
+`<body>` and only knows `light`, `dark`, `system`):
+
+| App theme | `<body data-theme>` (library) | App attribute on `<html>` | Override block |
+| --- | --- | --- | --- |
+| Dark | `dark` | `data-app-theme="dark"` | None: library values |
+| Dark DS | `dark` | `data-app-theme="dark-ds"` | `[data-app-theme="dark-ds"]` neutrals, brand, status |
+| Light | `light` | `data-app-theme="light"` | None: library values |
+
+- The app keeps its own `localStorage` key (`dark`, `dark-ds`, `light`); one inline script in `<head>`
+  reads it and sets both attributes before first paint, so a reload never flashes the wrong theme.
+- The library prefers its own `localStorage` entry when one exists. So the app does not call the caching
+  `IThemeService.SetThemeAsync(ThemeSettings)` overload; to switch at run time it sets the two attributes
+  (or uses the non-caching call) and writes its own key. If the library's entry exists anyway, the
+  inline script keeps its mode equal to the app's choice, so the two never disagree. The library's key
+  name and exact precedence are unchecked: confirm them in the installed package when the shell lands.
+- The app's blocks, plus app tokens such as `--attnIcon` and the diff colours, live in one theme
+  stylesheet in the Web host's `wwwroot`, loaded after the library's; the override selector must win
+  over the values the library writes at run time (check specificity and order in the browser).
+- Static SSR pages get the same attributes and stylesheet, so they follow the choice with no component.
 
 #### Status colours
 
@@ -101,13 +115,16 @@ keeps meaning "something went wrong".
 ```
 
 ```css
-/* Theme stylesheet, once: only the icon of an attention badge turns red */
-.attn svg { fill: var(--attnIcon); }
+/* Theme stylesheet, once. FluentIcon writes its fill as an inline style, which beats any selector;
+   !important is the only stylesheet rule that wins over it. */
+.attn svg { fill: var(--attnIcon) !important; }
 ```
 
-The selector that reaches the badge's icon depends on how v5 renders it (a web component, possibly with
-a shadow root): confirm it against the rendered DOM when the first attention badge is built, and keep it
-in the theme stylesheet, not per page. Which warning icon sizes the icons package has is unchecked.
+`FluentBadge` renders its icon through `FluentIcon` with an inline `fill`, so a plain rule loses: this is
+the one place the app needs `!important`, and the comment above says why. Confirm the selector against
+the rendered DOM when the first attention badge is built (the icon must be in the light DOM for the rule
+to reach it), keep it in the theme stylesheet, and cover it with an approved E2E image. Which warning icon
+sizes the icons package has is unchecked.
 
 Colour is never the only signal: every status badge carries a word, and the attention state also carries
 the ⚠ icon (WCAG 1.4.1).

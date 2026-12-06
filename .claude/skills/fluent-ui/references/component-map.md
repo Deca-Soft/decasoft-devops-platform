@@ -3,29 +3,43 @@
 Screen element → what renders it. v5 names from the library's migration guides on the `dev` branch
 ([docs source](https://github.com/microsoft/fluentui-blazor/tree/dev/examples/Demo/FluentUI.Demo.Client/Documentation));
 the docs site is <https://www.fluentui-blazor.net> (v4 at v4.fluentui-blazor.net). Most examples on the
-web are still v4: translate them with the last table, never copy a v4 name. Not checked against the docs
-yet: `FluentTextArea`, and enum names this map does not spell out (for example the message bar's
-intent type); confirm them in the installed package and fix this file.
+web are still v4: translate them with the last table, never copy a v4 name. API names below were checked
+against the `v5.1.0` tag; an enum value this map does not spell out is unchecked, so confirm it in the
+installed package and fix this file.
 
 #### Setup (once, in the Web host)
 
 | Piece | Where |
 | --- | --- |
+| Packages `Microsoft.FluentUI.AspNetCore.Components` and `Microsoft.FluentUI.AspNetCore.Components.Icons` | Versions in `Directory.Packages.props`; commit the rewritten `packages.lock.json` files (CLAUDE.md "Traps") |
 | `AddFluentUIComponents()` | `Program.cs` of the Web host |
 | `@using Microsoft.FluentUI.AspNetCore.Components` and `@using Icons = Microsoft.FluentUI.AspNetCore.Components.Icons` | `_Imports.razor` of Web.UI and the host |
 | Library stylesheet `_content/Microsoft.FluentUI.AspNetCore.Components/Microsoft.FluentUI.AspNetCore.Components.bundle.scp.css`, then the app's theme stylesheet | `App.razor` `<head>` |
-| `<FluentProviders />` (dialogs, tooltips, message bars, toasts) | Once, at the end of `MainLayout.razor` |
+| `<FluentProviders />` (dialogs, tooltips, toasts) | Once, at the end of the interactive shell layout |
+| `<FluentMessageBarProvider Section="..." />` | Placed explicitly where service-shown bars appear (under the command bar); `FluentProviders` does not include it |
+
+Static SSR pages (AccessDenied, SignedOut, Error, NotFound) must never render the Fluent shell. Today
+`Routes.razor` makes `MainLayout` the default layout and `NotFound` declares `@layout MainLayout`, so the
+shell ticket gives these pages their own plain layout (HTML and token classes only), or makes the shell
+branch on render mode so no interactive Fluent component renders there.
 
 The library's default styles set `body { height: 100dvh; overflow: hidden }`
 ([styles](https://github.com/microsoft/fluentui-blazor/blob/dev/examples/Demo/FluentUI.Demo.Client/Documentation/General/Styles.md)):
-the layout must scroll its content area, and the static SSR pages, which have no layout, must not end up
-unscrollable on a phone.
+the shell must scroll its content area, and the plain layout of the static pages must scroll on a phone.
+
+#### Injection
+
+Components may inject `IDialogService`, `INotificationService` and `IThemeService`, and derive from
+Fluent base classes that bring `IFluentLocalizer` or a `LibraryConfiguration` constructor parameter, as
+decided in docs/17 "UI component library". Nothing else beyond the operation runner, `NavigationManager`
+and `ILogger<T>`; never a service with data or Azure access.
 
 #### Shell and navigation
 
 | Element | v5 | Notes |
 | --- | --- | --- |
-| App shell | `FluentLayout` + `FluentLayoutItem Area="LayoutArea.Header/Navigation/Content"` | Built-in menu button for the drawer |
+| App shell | `FluentLayout` + `FluentLayoutItem Area="LayoutArea.Header/Navigation/Content"` | Its mobile switch defaults to 768 px (`DEFAULT_MOBILE_BREAKDOWN_WIDTH`): set `MobileBreakdownWidth="640"` to match the app's breakpoint |
+| Menu button | `FluentLayoutHamburger` | `Display` defaults to `HamburgerDisplay.MobileOnly`; change it if the nav also collapses on desktop |
 | Nav | `FluentNav`, `FluentNavSectionHeader`, `FluentNavItem` (`Href`, `Match`, `IconRest`/`IconActive`), `FluentNavCategory` for groups | Regular icon at rest, filled when active |
 | Profile menu | `FluentProfileMenu` (5.1) | Sign out stays a form POST (`patterns.md`) |
 | Environment badge | `FluentBadge` | Palette yellow via the app's class |
@@ -36,12 +50,12 @@ unscrollable on a phone.
 
 | Element | v5 | Notes |
 | --- | --- | --- |
-| Buttons | `FluentButton` with `ButtonAppearance` Primary, Default, Outline, Subtle, Transparent; `FluentAnchorButton` for navigation | Icon-only: `IconOnly` plus `Label` (the accessible name) |
+| Buttons | `FluentButton` with `ButtonAppearance` Primary, Default, Outline, Subtle, Transparent; `FluentAnchorButton` for navigation | Icon-only: `IconOnly` plus `Title`, which gives the accessible name |
 | Disabled with a reason | `FluentButton` `DisabledFocusable` + `Tooltip` | Focusable so keyboard users reach the tooltip |
-| Page state bar | `FluentMessageBar` (`Intent`), or `INotificationService.Show*BarAsync` into a `FluentMessageBarProvider Section="..."` | Inline markup for states the page always knows; the service for results of an action |
+| Page state bar | `FluentMessageBar` (`Intent="MessageBarIntent..."`), or `INotificationService.Show*BarAsync` into an explicitly placed `FluentMessageBarProvider Section="..."` | Inline markup for states the page always knows; the service for results of an action |
 | Toast | `INotificationService.ShowSuccessToastAsync` / `ShowToastAsync` | No `IToastService` in v5 |
-| Confirmation, approve, reject | `IDialogService.ShowAsync<TDialog>` with `DialogOptions` (header title, primary and secondary footer actions); the content component inherits `FluentDialogInstance` | One service replaces v4's three |
-| Drawer, side panel | A dialog with `Alignment = DialogAlignment.End` | |
+| Confirmation, approve, reject | `IDialogService.ShowDialogAsync<TDialog>` with `DialogOptions` (header title, primary and secondary footer actions); the content component inherits `FluentDialogInstance` | The footer defaults to localized "OK"/"Cancel": always set `Footer.PrimaryAction.Label` to the verb ("Approve change"), per the copy rules |
+| Drawer, side panel | `IDialogService.ShowDrawerAsync<TDialog>` | |
 | Status, risk | `FluentBadge` (`Appearance`, `Color`, `Content`, `IconStart`) | Text in `Content`; no `OnClick` in v5 |
 | Count | `FluentCounterBadge` | Neutral; red only with DOP-56 |
 | Tooltip | `Tooltip` parameter or `FluentTooltip` | Extra information only |
@@ -71,7 +85,7 @@ unscrollable on a phone.
 | Risk meter | Own component, status tokens | A word next to it, never colour alone |
 | Phone action bar | Own CSS + `FluentButton` | |
 | Avatar | `FluentAvatar` | |
-| Static SSR pages | Plain HTML + token classes | The library requires interactivity for its components ([installation](https://github.com/microsoft/fluentui-blazor/blob/dev/examples/Demo/FluentUI.Demo.Client/Documentation/GetStarted/Installation.md)) |
+| Static SSR pages | Plain HTML + token classes, in their own plain layout | The library requires interactivity for its components ([installation](https://github.com/microsoft/fluentui-blazor/blob/dev/examples/Demo/FluentUI.Demo.Client/Documentation/GetStarted/Installation.md)) |
 
 #### Icons
 
@@ -86,7 +100,9 @@ and buttons, 16 px in dense rows and badges; 12 px only for information, never f
 | v4 | v5 |
 | --- | --- |
 | `FluentDesignTheme`, `FluentDesignSystemProvider`, `OfficeColor`, `DesignThemeModes` | CSS variables, `data-theme` / `IThemeService` (`tokens.md`) |
-| `FluentToastProvider`, `FluentDialogProvider`, `FluentTooltipProvider`, `FluentMessageBarProvider` (global) | `FluentProviders` |
+| `FluentToastProvider`, `FluentDialogProvider`, `FluentTooltipProvider` | `FluentProviders` (message bars still need their own `FluentMessageBarProvider Section`) |
+| Panels (`ShowPanelAsync`) | `ShowDrawerAsync<TDialog>` |
+| `MessageIntent` | `MessageBarIntent` |
 | `FluentMainLayout`, `FluentHeader`, `FluentBodyContent`, `FluentFooter` | `FluentLayout` + `FluentLayoutItem` |
 | `FluentNavMenu`, `FluentNavGroup`, `FluentNavLink` | `FluentNav`, `FluentNavCategory`, `FluentNavItem` |
 | `FluentTextField`, `FluentSearch` | `FluentTextInput` |

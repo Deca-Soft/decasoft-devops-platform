@@ -7,17 +7,24 @@ Breakpoint: **640 px**, Fluent's boundary between the medium and large size clas
 #### App shell
 
 - `FluentLayout`: a 48 px header on `colorNeutralBackground1`, the nav on the left, content on
-  `colorNeutralBackground2` with `spacingHorizontalXL`/`XXL` padding (`M` on the phone).
+  `colorNeutralBackground2` with `spacingHorizontalXL`/`XXL` padding (`M` on the phone). Set
+  `MobileBreakdownWidth="640"`: the library's default switch is 768 px.
 - Header, left to right: menu button (collapses the nav on desktop, opens the drawer on the phone),
-  product name, environment badge, search (hidden under 640 px), profile menu.
+  product name, environment badge, search (hidden under 640 px), profile menu. `FluentLayoutHamburger`
+  shows only on mobile by default (`HamburgerDisplay.MobileOnly`); change its `Display` for the desktop
+  collapse.
 - Profile menu: name, role, theme choice (Dark, Dark DS), Sign out. **Sign out stays a real form POST with
   antiforgery**; if the library's button inside the menu does not submit the form, use a native
   `<button type="submit">` styled with tokens. Keep `TestIds.SignOut` and `TestIds.LayoutUserName` on it.
 - The layout is the only place that uses the `SignedIn` policy (docs/17 "Enforced by architecture tests").
-- `<FluentProviders />` sits once, in the layout; never per page. Static SSR pages have no layout and use
-  no service that needs it.
-- After navigation, focus moves to the page's `<h1>` (`FocusOnNavigate` in `Routes.razor`) so screen
-  readers announce the new page
+- `<FluentProviders />` sits once, in the interactive shell layout; never per page. A
+  `FluentMessageBarProvider Section` is placed explicitly where service-shown bars appear: `FluentProviders`
+  does not include it.
+- Static SSR pages must not render the shell. Today `Routes.razor` sets `MainLayout` as the default and
+  `NotFound` declares it, so the shell ticket gives them a plain layout (or makes the shell branch on
+  render mode); see "Static SSR pages" below.
+- After navigation, focus moves to the page's `<h1>`: keep the `FocusOnNavigate` already in `Routes.razor`
+  so screen readers announce the new page
   ([focus on navigation](https://learn.microsoft.com/aspnet/core/blazor/fundamentals/routing?view=aspnetcore-10.0#focus-an-element-on-navigation)).
 
 #### Nav
@@ -45,8 +52,8 @@ Breakpoint: **640 px**, Fluent's boundary between the medium and large size clas
 | Need | Use | Rules |
 | --- | --- | --- |
 | A state of the page that stays true (last scan failed, scan in progress, read-only role) | `FluentMessageBar` under the command bar | Intent success, warning, error or info; stack Error > Warning > Success > Info; errors and warnings carry an action or link; a dismissed error comes back while it is still true |
-| Feedback for an action that needs nothing more (scan requested, comment saved) | Toast through `INotificationService` | Past-tense title, under about 60 characters, auto-dismiss (Fluent: 7 s), bottom-right, at most 4 |
-| A decision that changes or destroys something (approve, reject, delete) | Dialog through `IDialogService` | Title states the action and object; body leads with the consequence; buttons repeat the verb ("Approve change" / "Cancel"); primary on the action, focus returns to the trigger; never nested |
+| Feedback for an action that needs nothing more (scan requested, comment saved) | Toast through `INotificationService` | Past-tense title, body under 60 characters, times out after 7 s when it has no action, bottom-right, at most 4 |
+| A decision that changes or destroys something (approve, reject, delete) | Dialog through `IDialogService` | Title states the action and object; body leads with the consequence; buttons repeat the verb ("Approve change" / "Cancel"), so set `Footer.PrimaryAction.Label` (the default is a localized "OK"); primary on the action, focus returns to the trigger; never nested |
 | Waiting for approval on a screen | Warning message bar with the red ⚠ icon and the action ("Review") | Same red-icon rule as the badge (`tokens.md`) |
 
 Never put a failure only in a toast: it disappears. Fluent ([message bar](https://fluent2.microsoft.design/components/web/react/core/messagebar/usage),
@@ -128,6 +135,8 @@ escapes `@value`, so build lines from strings, never from HTML. Long lines wrap 
 
 #### Static SSR pages
 
-AccessDenied, SignedOut, Error and NotFound render without a circuit. They use the same theme stylesheet
-and the `data-theme` attribute, plain HTML elements with token classes (a card, a title, a link back), and
-no library component that needs interactivity.
+AccessDenied, SignedOut, Error and NotFound render without a circuit. They use their own plain layout
+(no `FluentLayout`, nav, profile menu or `FluentProviders`), or a shell that branches on render mode and
+renders none of those statically. Inside: the same theme stylesheet and theme attributes, plain HTML with
+token classes (a card, a title, a link back), and no library component that needs interactivity. The
+plain layout scrolls on a phone despite the library's `body { overflow: hidden }`.
