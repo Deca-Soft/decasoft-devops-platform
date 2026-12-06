@@ -50,7 +50,8 @@ public sealed class ChangeFeedLiveTests
             TestContext.WriteLine($"  {group.Key}: {group.Count()}");
         }
 
-        Assert.IsGreaterThan(0, total.Recorded, "Make a change in the test group first (for example edit a tag).");
+        ChangeFeedLiveChecks.SomethingWasRecorded(total);
+        ChangeFeedLiveChecks.NoStoredRowIsNoise(services.GetRequiredService<ChangeNoiseRule>(), store.Saved);
         Assert.AreEqual(0, total.Poisoned);
         Assert.AreEqual(store.Saved.Count, store.Saved.Select(r => (r.EventSource, r.EventId)).Distinct().Count());
         Assert.IsTrue(store.Saved.All(r => r.EventSource.EndsWith($"/resourceGroups/{LiveAzure.Scope.ResourceGroupName}", StringComparison.OrdinalIgnoreCase)));
