@@ -25,6 +25,8 @@ public sealed record ChangeFeedMessage(
     ReadOnlyMemory<byte> Body);
 
 /// <summary>A resource change as Event Grid reported it, reduced to what the platform keeps.</summary>
+/// <param name="CallerPrincipalId">The role assignment's principal (<c>authorization.evidence</c>): a group when access came through one.</param>
+/// <param name="CallerObjectId">The token's <c>oid</c> claim, the identity that made the call; not stored.</param>
 public sealed record ResourceChange(
     string EventSource,
     string EventId,
@@ -34,4 +36,5 @@ public sealed record ResourceChange(
     string Status,
     DateTimeOffset OccurredAt,
     Guid? CallerPrincipalId,
-    string? CallerPrincipalType);
+    string? CallerPrincipalType,
+    Guid? CallerObjectId);

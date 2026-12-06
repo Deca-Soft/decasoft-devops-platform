@@ -7,11 +7,14 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Azure.Changes;
 /// <summary>
 /// Reads an Azure Resource Manager event in the Event Grid schema
 /// (https://learn.microsoft.com/azure/event-grid/event-schema-resource-groups). Keeps only what the platform
-/// stores; the token <c>claims</c> (names, e-mail) and <c>httpRequest</c> are ignored on purpose.
+/// stores, plus the token's <c>oid</c> claim for the noise rule; every other claim (names, e-mail) and
+/// <c>httpRequest</c> are ignored on purpose.
 /// </summary>
 internal static class ResourceEventParser
 {
     private const string ResourceEventPrefix = "Microsoft.Resources.Resource";
+
+    private const string ObjectIdClaimType = "http://schemas.microsoft.com/identity/claims/objectidentifier";
 
     /// <returns>Null when the body is not a resource event this parser understands.</returns>
     public static ResourceChange? TryParse(BinaryData body)
@@ -55,12 +58,25 @@ internal static class ResourceEventParser
                 principalType = Text(evidence, "principalType");
             }
 
-            return new ResourceChange(topic, id, eventType, operationName, resourceUri, status, occurredAt.ToUniversalTime(), principalId, principalType);
+            return new ResourceChange(
+                topic, id, eventType, operationName, resourceUri, status, occurredAt.ToUniversalTime(), principalId, principalType, ObjectIdClaim(data));
         }
         catch (JsonException)
         {
             return null;
         }
+    }
+
+    private static Guid? ObjectIdClaim(JsonElement data)
+    {
+        if (!data.TryGetProperty("claims", out var claims) || claims.ValueKind != JsonValueKind.Object
+            || !claims.TryGetProperty(ObjectIdClaimType, out var objectId))
+        {
+            return null;
+        }
+
+        // A claim that is there but unreadable becomes Guid.Empty, which no configured principal equals: the noise rule fails closed.
+        return Guid.TryParse(objectId.ValueKind == JsonValueKind.String ? objectId.GetString() : null, out var parsed) ? parsed : Guid.Empty;
     }
 
     private static string? Text(JsonElement element, string property) =>
