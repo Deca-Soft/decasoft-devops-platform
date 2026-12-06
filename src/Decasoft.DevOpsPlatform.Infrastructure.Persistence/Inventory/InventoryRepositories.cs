@@ -14,7 +14,7 @@ internal sealed class InventoryItemRepository(PlatformDbContext db) : IInventory
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(page);
-        ReadSelectorGuard.EnsureNoEntity<TResult>();
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
 
         return await Order(Filter(filter), page.Sort, page.Descending)
             .Skip(page.EffectiveStartIndex)
@@ -126,7 +126,7 @@ internal sealed class InventoryScanRepository(PlatformDbContext db) : IInventory
 
     public Task<TResult?> GetLatestAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
     {
-        ReadSelectorGuard.EnsureNoEntity<TResult>();
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
         return db.Set<InventoryScan>()
             .Where(s => s.Kind == InventoryScanKind.Scan)
             .OrderByDescending(s => s.StartedAtUtc).ThenByDescending(s => s.Id)
@@ -139,7 +139,7 @@ internal sealed class InventoryScanRepository(PlatformDbContext db) : IInventory
 
     public async Task<IReadOnlyList<TResult>> ListLatestNotCompletedPerGroupAsync<TResult>(int afterInventoryScanId, Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
     {
-        ReadSelectorGuard.EnsureNoEntity<TResult>();
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
         return await LatestPerGroup()
             .Where(s => s.Status != InventoryScanStatus.Completed && s.Id > afterInventoryScanId)
             .OrderBy(s => s.Id)
@@ -157,9 +157,9 @@ internal sealed class InventoryScanRepository(PlatformDbContext db) : IInventory
 
     // Filtered before the cap: every group keeps its records, so a cap over all groups would hide a failure sorting after the 100th.
     // One row past the cap tells the page the list is cut.
-    private static async Task<IReadOnlyList<TResult>> ListInGroupOrderAsync<TResult>(IQueryable<InventoryScan> query, Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<TResult>> ListInGroupOrderAsync<TResult>(IQueryable<InventoryScan> query, Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken)
     {
-        ReadSelectorGuard.EnsureNoEntity<TResult>();
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
         return await query
             .OrderBy(s => s.ResourceGroup).ThenBy(s => s.SubscriptionId).ThenBy(s => s.Id)
             .Take(InventoryScan.LatestPerGroupMaxCount + 1)

@@ -8,7 +8,7 @@ internal sealed class UserRepository(PlatformDbContext db) : IUserRepository
 {
     public Task<TResult?> FindByObjectIdAsync<TResult>(Guid objectId, Expression<Func<User, TResult>> selector, CancellationToken cancellationToken)
     {
-        ReadSelectorGuard.EnsureNoEntity<TResult>();
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
         return db.Set<User>()
             .Where(u => u.ObjectId == objectId)
             .Select(selector)
@@ -17,7 +17,7 @@ internal sealed class UserRepository(PlatformDbContext db) : IUserRepository
 
     public Task<TResult?> FindByIdAsync<TResult>(int userId, Expression<Func<User, TResult>> selector, CancellationToken cancellationToken)
     {
-        ReadSelectorGuard.EnsureNoEntity<TResult>();
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
         return db.Set<User>()
             .Where(u => u.Id == userId)
             .Select(selector)
