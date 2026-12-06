@@ -69,7 +69,10 @@ builder.Services.AddAuthentication(OpenIdConnectDefaults.AuthenticationScheme)
     // Without this Microsoft.Identity.Web signs in with an implicit id_token; this switches to the auth code
     // flow, redeemed by MSAL with the configured client credential. No downstream API is called.
     .EnableTokenAcquisitionToCallDownstreamApi()
-    .AddInMemoryTokenCaches();
+    // MSAL stores each user's tokens on redemption, and nothing reads them afterwards: kept short and capped.
+    .AddInMemoryTokenCaches(
+        tokenCache => tokenCache.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(5),
+        memoryCache => memoryCache.SizeLimit = 16 * 1024 * 1024);
 // A resilience retry or attempt timeout re-posts the one-time code: invalid_grant. MSAL retries 5xx once itself (docs/17 "HTTP clients").
 #pragma warning disable EXTEXP0001 // Experimental, but the documented way to take ServiceDefaults' handler off one client.
 builder.Services.AddHttpClient(MsalHttpClientFactory.HttpClientName).RemoveAllResilienceHandlers();
@@ -91,6 +94,9 @@ builder.Services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.Authentic
 builder.Services.AddOptions<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme)
     .PostConfigure<IOptions<SignInSessionOptions>, TimeProvider>((options, session, time) =>
         PlatformSignIn.AddPlatformSessionOnTokenValidated(options, session.Value, time));
+// Microsoft.Identity.Web adds offline_access for a refresh token; no downstream API needs one, so consent never asks for it.
+builder.Services.PostConfigure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, options =>
+    options.Scope.Remove("offline_access"));
 builder.Services.AddOptions<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme)
     .Configure<IOptions<SignInSessionOptions>>((options, session) =>
     {

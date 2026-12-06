@@ -2,8 +2,11 @@ using System.Net;
 using System.Text.RegularExpressions;
 using Decasoft.DevOpsPlatform.TestAuth;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Microsoft.Identity.Web.TokenCacheProviders.InMemory;
 
 namespace Decasoft.DevOpsPlatform.WebTests;
 
@@ -29,6 +32,33 @@ public sealed partial class SignInTests
         Assert.Contains("client_id=" + WebHostFactory.ClientId, location);
         Assert.Contains("response_type=code", location);
         Assert.Contains("redirect_uri=" + Uri.EscapeDataString("https://localhost/signin-oidc"), location);
+    }
+
+    [TestMethod]
+    public async Task TheSignInRedirectAsksForNoOfflineAccess()
+    {
+        await using var factory = new WebHostFactory();
+        using var client = factory.CreateHttpsClient();
+
+        using var response = await client.GetAsync(new Uri("/inventory", UriKind.Relative), TestContext.CancellationToken);
+
+        Assert.AreEqual(HttpStatusCode.Redirect, response.StatusCode);
+        var scopes = QueryHelpers.ParseQuery(response.Headers.Location!.Query)["scope"].ToString().Split(' ');
+        Assert.Contains("openid", scopes);
+        Assert.DoesNotContain("offline_access", scopes);
+    }
+
+    [TestMethod]
+    public void TheTokensMsalKeepsAfterSignInAreBoundedInSizeAndTime()
+    {
+        using var factory = new WebHostFactory();
+
+        var tokenCache = factory.Services.GetRequiredService<IOptions<MsalMemoryTokenCacheOptions>>().Value;
+        var memoryCache = factory.Services.GetRequiredService<IOptions<MemoryCacheOptions>>().Value;
+
+        Assert.IsLessThanOrEqualTo(TimeSpan.FromHours(1), tokenCache.AbsoluteExpirationRelativeToNow, "Entra access tokens live about an hour; nothing reads them after sign-in.");
+        Assert.IsNotNull(memoryCache.SizeLimit);
+        Assert.IsGreaterThan(0, memoryCache.SizeLimit.Value);
     }
 
     [TestMethod]
