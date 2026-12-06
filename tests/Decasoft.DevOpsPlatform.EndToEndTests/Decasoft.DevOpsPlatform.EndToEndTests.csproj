@@ -2,8 +2,11 @@
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
-    <!-- Every test here is LocalOnly, so CI's filter leaves zero tests: exit code 8 is expected for this project only
-         (https://learn.microsoft.com/dotnet/core/testing/microsoft-testing-platform-exit-codes). -->
+  </PropertyGroup>
+
+  <!-- All tests are LocalOnly, so without the variable none run (exit code 8); a run with it set, in CI too, must run
+       some, so there a filter that matches none fails (https://learn.microsoft.com/dotnet/core/testing/microsoft-testing-platform-exit-codes). -->
+  <PropertyGroup Condition="'$(DEVOPSAPP_E2E_TESTS)' != '1'">
     <TestingPlatformCommandLineArguments>$(TestingPlatformCommandLineArguments) --ignore-exit-code 8</TestingPlatformCommandLineArguments>
   </PropertyGroup>
 
