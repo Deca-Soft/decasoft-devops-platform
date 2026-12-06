@@ -36,6 +36,7 @@ const MAX_POLICY_PAGES = 20;
 const AZURE_DEVOPS_RESOURCE = '499b84ac-1321-427f-aa17-267ca6975798';
 const COMPLETION_CHECKS = 5;
 const COMPLETION_CHECK_DELAY_MS = 2000;
+const FAILED_MERGE_STATUSES = new Set(['conflicts', 'failure', 'rejectedByPolicy']);
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -70,6 +71,28 @@ export class BlockedError extends Error {
     super(message);
     this.details = details;
   }
+}
+
+export class UnconfirmedCompletionError extends Error {
+  constructor(message, details) {
+    super(message);
+    this.details = details;
+  }
+}
+
+export class CompletionFailedError extends Error {
+  constructor(message, details) {
+    super(message);
+    this.details = details;
+  }
+}
+
+function unconfirmed(id, latest, checkError) {
+  const details = { requested: true, status: latest.status, mergeStatus: latest.mergeStatus };
+  if (checkError !== undefined) {
+    details.checkError = checkError;
+  }
+  return new UnconfirmedCompletionError(`Completion of pull request ${id} was requested but not confirmed yet; check with \`pr show ${id}\`.`, details);
 }
 
 export function createClient(token, fetchImpl = globalThis.fetch) {
@@ -183,21 +206,28 @@ export const handlers = {
       throw new BlockedError(`Pull request ${id} cannot be completed yet.`, { mergeStatus: pr.mergeStatus, blockingPolicies: blocking });
     }
     const body = buildCompletePrBody(commitId, values.message);
-    let { body: completed } = await request('PATCH', apiUrl(target, repoPath(target, `/pullrequests/${id}`)), body);
+    let { body: latest } = await request('PATCH', apiUrl(target, repoPath(target, `/pullrequests/${id}`)), body);
     // The merge runs asynchronously, so the PATCH can answer while the pull request is still active.
-    for (let check = 0; completed.status === 'active' && check < COMPLETION_CHECKS; check++) {
-      await sleep(COMPLETION_CHECK_DELAY_MS);
-      completed = await getPullRequest(request, target, id);
-    }
-    if (completed.status !== 'completed') {
-      const stillBlocking = blockingEvaluations(await getEvaluations(request, target, completed));
-      const details = { status: completed.status, mergeStatus: completed.mergeStatus };
-      if (stillBlocking.length > 0) {
-        throw new BlockedError(`Pull request ${id} was not completed.`, { ...details, blockingPolicies: stillBlocking });
+    try {
+      for (let check = 0; latest.status === 'active' && !FAILED_MERGE_STATUSES.has(latest.mergeStatus) && check < COMPLETION_CHECKS; check++) {
+        await sleep(COMPLETION_CHECK_DELAY_MS);
+        latest = await getPullRequest(request, target, id);
       }
-      throw new BlockedError(`Pull request ${id} is still ${completed.status} after the completion request.`, details);
+    } catch (error) {
+      throw unconfirmed(id, latest, error.message);
     }
-    return { ...summarisePullRequest(target.organization, completed), completionQueueTime: completed.completionQueueTime };
+    const outcome = { requested: true, status: latest.status, mergeStatus: latest.mergeStatus };
+    if (latest.status === 'completed') {
+      const merged = latest.lastMergeSourceCommit?.commitId;
+      if (typeof merged !== 'string' || merged.toLowerCase() !== commitId) {
+        throw new CompletionFailedError(`Pull request ${id} was completed at ${merged ?? 'no commit'}, not the reviewed ${commitId}.`, { ...outcome, expectedCommit: commitId, mergedCommit: merged });
+      }
+      return { ...summarisePullRequest(target.organization, latest), completionQueueTime: latest.completionQueueTime };
+    }
+    if (latest.status !== 'active' || FAILED_MERGE_STATUSES.has(latest.mergeStatus)) {
+      throw new CompletionFailedError(`Completion of pull request ${id} was requested, but it is ${latest.status} with merge status ${latest.mergeStatus}.`, outcome);
+    }
+    throw unconfirmed(id, latest);
   },
 
   async 'pipeline runs'(request, target, { values }) {

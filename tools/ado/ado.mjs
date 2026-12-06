@@ -1,10 +1,12 @@
 import { readFile } from 'node:fs/promises';
-import { BlockedError, HttpError, createClient, getAzToken, handlers } from './commands.mjs';
+import { BlockedError, CompletionFailedError, HttpError, UnconfirmedCompletionError, createClient, getAzToken, handlers } from './commands.mjs';
 import { UsageError, parseCommandLine, resolveTarget, usageText } from './lib.mjs';
 
 const EXIT_FAILURE = 1;
 const EXIT_USAGE = 2;
 const EXIT_BLOCKED = 3;
+const EXIT_UNCONFIRMED = 4;
+const EXIT_COMPLETION_FAILED = 5;
 
 function writeError(error) {
   process.stderr.write(`${JSON.stringify({ error })}\n`);
@@ -35,6 +37,14 @@ async function main(argv) {
     if (error instanceof BlockedError) {
       writeError({ message: error.message, ...error.details });
       return EXIT_BLOCKED;
+    }
+    if (error instanceof UnconfirmedCompletionError) {
+      writeError({ message: error.message, ...error.details });
+      return EXIT_UNCONFIRMED;
+    }
+    if (error instanceof CompletionFailedError) {
+      writeError({ message: error.message, ...error.details });
+      return EXIT_COMPLETION_FAILED;
     }
     writeError({ message: error.message, cause: error.cause?.code });
     return EXIT_FAILURE;

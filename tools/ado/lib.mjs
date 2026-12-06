@@ -74,7 +74,7 @@ export function usageText() {
     'Usage:',
     ...lines,
     'Every command accepts --org, --project and --repo to override tools/ado/config.json.',
-    'With --org or --project, the configured repository id and pipeline are not used: give --repo, and --pipeline where a command needs one.',
+    "With --org, --project or --repo, the configured repository id and pipeline are not used: the repository is looked up by name (config.json's repository name unless --repo is given), and the pipeline commands need --pipeline.",
   ].join('\n');
 }
 
@@ -107,12 +107,12 @@ export function parseCommandLine(argv) {
 }
 
 export function resolveTarget(config, values) {
-  const configuredProject = values.org === undefined && values.project === undefined;
+  const configuredRepository = values.org === undefined && values.project === undefined && values.repo === undefined;
   const target = {
     organization: values.org ?? config.organization,
     project: values.project ?? config.project,
     repository: values.repo ?? config.repository,
-    repositoryId: configuredProject && values.repo === undefined ? config.repositoryId : undefined,
+    repositoryId: configuredRepository ? config.repositoryId : undefined,
     ciPipelineDefinitionId: undefined,
   };
   for (const key of ['organization', 'project', 'repository']) {
@@ -125,7 +125,7 @@ export function resolveTarget(config, values) {
   }
   if (values.pipeline !== undefined) {
     target.ciPipelineDefinitionId = parsePositiveInt('--pipeline', values.pipeline);
-  } else if (configuredProject) {
+  } else if (configuredRepository) {
     target.ciPipelineDefinitionId = config.ciPipelineDefinitionId;
   }
   return target;
@@ -133,7 +133,7 @@ export function resolveTarget(config, values) {
 
 export function requirePipelineDefinitionId(target) {
   if (target.ciPipelineDefinitionId === undefined) {
-    throw new UsageError("config.json's pipeline belongs to its own organization and project; give --pipeline <definition id> with --org or --project.");
+    throw new UsageError("config.json's pipeline builds its own repository only; give --pipeline <definition id> with --org, --project or --repo.");
   }
   return target.ciPipelineDefinitionId;
 }
@@ -143,13 +143,15 @@ export function azTokenProcess(platform, env, azArgs) {
     return { file: 'az', args: azArgs, env };
   }
   const lookup = (name) => Object.entries(env).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1];
-  const comSpec = lookup('ComSpec');
+  // A drive-letter path only: ComSpec also accepts a UNC path, which would run cmd.exe from a share.
+  const isLocalAbsolute = (path) => typeof path === 'string' && /^[A-Za-z]:[\\/]/.test(path);
   const systemRoot = lookup('SystemRoot');
-  const shell = typeof comSpec === 'string' && win32.isAbsolute(comSpec)
-    ? comSpec
-    : typeof systemRoot === 'string' && win32.isAbsolute(systemRoot) ? win32.join(systemRoot, 'System32', 'cmd.exe') : undefined;
+  const comSpec = lookup('ComSpec');
+  const shell = isLocalAbsolute(systemRoot)
+    ? win32.join(systemRoot, 'System32', 'cmd.exe')
+    : isLocalAbsolute(comSpec) ? comSpec : undefined;
   if (shell === undefined) {
-    throw new Error('No absolute path to cmd.exe in ComSpec or SystemRoot; az was not started.');
+    throw new Error('No local absolute path to cmd.exe in SystemRoot or ComSpec; az was not started.');
   }
   // az is a .cmd, which Node will not spawn without a shell. Without this variable cmd.exe runs an az.cmd
   // from the current directory before the one on PATH.

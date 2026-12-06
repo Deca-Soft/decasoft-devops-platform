@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import * as commands from './commands.mjs';
 import { BlockedError, HttpError, createClient, getAzToken, handlers } from './commands.mjs';
 import * as lib from './lib.mjs';
+
+const { CompletionFailedError, UnconfirmedCompletionError } = commands;
 
 const REPO_ID = '0cb23e0e-1ac4-4db9-9cbe-55469d6f7a9d';
 const REVIEWED_SHA = 'a'.repeat(40);
@@ -26,6 +29,9 @@ function fakeServer(routes) {
       throw new Error(`Unexpected ${method} ${path}`);
     }
     const responseBody = route.bodies ? (route.bodies.length > 1 ? route.bodies.shift() : route.bodies[0]) : route.body;
+    if (responseBody instanceof Error) {
+      throw responseBody;
+    }
     return { body: responseBody, headers: new Headers(route.headers ?? {}) };
   }
   return { request, calls, writes: () => calls.filter((c) => c.method !== 'GET') };
@@ -131,16 +137,62 @@ describe('pr complete', () => {
     ]);
   });
 
-  it('fails with the merge status when the pull request is still active after the completion request', async () => {
-    const stillActive = pullRequest({ mergeStatus: 'queued' });
-    const server = fakeServer([
-      { method: 'GET', path: '/pullrequests/15', bodies: [pullRequest(), stillActive] },
+  function afterPatchServer(rereads, patched = pullRequest({ mergeStatus: 'queued' })) {
+    return fakeServer([
+      { method: 'GET', path: '/pullrequests/15', bodies: [pullRequest(), ...rereads] },
       { method: 'GET', path: '/policy/evaluations', body: { value: [evaluation('approved')] } },
-      { method: 'PATCH', path: '/pullrequests/15', body: stillActive },
+      { method: 'PATCH', path: '/pullrequests/15', body: patched },
     ]);
+  }
+
+  function recordingSleep() {
+    const delays = [];
+    return { delays, sleep: async (ms) => { delays.push(ms); } };
+  }
+
+  const prReads = (server) => server.calls.filter((c) => c.method === 'GET' && new URL(c.url).pathname.endsWith('/pullrequests/15')).length;
+
+  it('reports a requested but unconfirmed completion, not a refusal, when the pull request stays active', async () => {
+    const server = afterPatchServer([pullRequest({ mergeStatus: 'queued' })]);
+    const clock = recordingSleep();
+    await assert.rejects(
+      handlers['pr complete'](server.request, target, completeArgs(), clock),
+      (e) => e instanceof UnconfirmedCompletionError && !(e instanceof BlockedError) && /pr show 15/.test(e.message) &&
+        e.details.requested === true && e.details.status === 'active' && e.details.mergeStatus === 'queued');
+    assert.deepEqual(clock.delays, [2000, 2000, 2000, 2000, 2000]);
+    assert.equal(prReads(server), 6);
+  });
+
+  it('reports an unconfirmed completion when a re-read fails after the completion request', async () => {
+    const server = afterPatchServer([new Error('Request to Azure DevOps failed (TypeError, ECONNRESET).')]);
     await assert.rejects(
       handlers['pr complete'](server.request, target, completeArgs(), noWait),
-      (e) => e instanceof BlockedError && /still active/.test(e.message) && e.details.mergeStatus === 'queued');
+      (e) => e instanceof UnconfirmedCompletionError && e.details.requested === true && e.details.mergeStatus === 'queued');
+  });
+
+  it('stops polling and fails with the merge status as soon as the merge has failed', async () => {
+    const server = afterPatchServer([pullRequest({ mergeStatus: 'rejectedByPolicy' })]);
+    const clock = recordingSleep();
+    await assert.rejects(
+      handlers['pr complete'](server.request, target, completeArgs(), clock),
+      (e) => e instanceof CompletionFailedError && e.details.requested === true && e.details.mergeStatus === 'rejectedByPolicy');
+    assert.equal(clock.delays.length, 1);
+  });
+
+  it('does not poll when the completion request itself answers with a failed merge', async () => {
+    const server = afterPatchServer([], pullRequest({ mergeStatus: 'failure' }));
+    const clock = recordingSleep();
+    await assert.rejects(
+      handlers['pr complete'](server.request, target, completeArgs(), clock),
+      (e) => e instanceof CompletionFailedError && e.details.mergeStatus === 'failure');
+    assert.deepEqual(clock.delays, []);
+  });
+
+  it('fails with both commit ids when the completed pull request merged another commit', async () => {
+    const server = afterPatchServer([], pullRequest({ status: 'completed', lastMergeSourceCommit: { commitId: NEWER_SHA } }));
+    await assert.rejects(
+      handlers['pr complete'](server.request, target, completeArgs(), noWait),
+      (e) => e instanceof CompletionFailedError && e.message.includes(REVIEWED_SHA) && e.message.includes(NEWER_SHA));
   });
 
   it('succeeds when a re-read shows the queued merge finished', async () => {
@@ -173,6 +225,13 @@ describe('target overrides', () => {
   it('policy set-build-validation refuses, before any request, when --project points elsewhere without --pipeline', async () => {
     const server = policyServer([]);
     const elsewhere = lib.resolveTarget(config, { project: 'other-project' });
+    await assert.rejects(handlers['policy set-build-validation'](server.request, elsewhere, { args: {}, values: {} }), /--pipeline/);
+    assert.deepEqual(server.calls, []);
+  });
+
+  it('policy set-build-validation refuses, before any request, when --repo alone points at another repository without --pipeline', async () => {
+    const server = policyServer([]);
+    const elsewhere = lib.resolveTarget(config, { repo: 'other-repo' });
     await assert.rejects(handlers['policy set-build-validation'](server.request, elsewhere, { args: {}, values: {} }), /--pipeline/);
     assert.deepEqual(server.calls, []);
   });
@@ -217,10 +276,24 @@ describe('getAzToken', () => {
     assert.deepEqual(entries, [['NoDefaultCurrentDirectoryInExePath', '1']]);
   });
 
-  it('falls back to the System32 cmd.exe, never a bare name searched from the current directory', async () => {
+  it('uses the System32 cmd.exe, never a bare name searched from the current directory', async () => {
     const fake = fakeExecFile();
     await getAzToken(fake.execFileImpl, 'win32', { SystemRoot: 'C:\\Windows' });
     assert.equal(fake.calls[0].file, 'C:\\Windows\\System32\\cmd.exe');
+  });
+
+  it('prefers the System32 cmd.exe over ComSpec', async () => {
+    const fake = fakeExecFile();
+    await getAzToken(fake.execFileImpl, 'win32', { SystemRoot: 'C:\\Windows', ComSpec: 'D:\\elsewhere\\cmd.exe' });
+    assert.equal(fake.calls[0].file, 'C:\\Windows\\System32\\cmd.exe');
+  });
+
+  it('refuses a ComSpec on a network share', async () => {
+    for (const comSpec of ['\\\\server\\share\\cmd.exe', '//server/share/cmd.exe']) {
+      const fake = fakeExecFile();
+      await assert.rejects(getAzToken(fake.execFileImpl, 'win32', { ComSpec: comSpec }), /cmd\.exe/, comSpec);
+      assert.deepEqual(fake.calls, [], comSpec);
+    }
   });
 
   it('refuses to start anything when no absolute cmd.exe path is known', async () => {

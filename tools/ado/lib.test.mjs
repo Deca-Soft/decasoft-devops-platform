@@ -28,6 +28,7 @@ import {
   summarisePolicies,
   summarisePullRequest,
   toRefName,
+  usageText,
 } from './lib.mjs';
 
 const REPO_ID = '0cb23e0e-1ac4-4db9-9cbe-55469d6f7a9d';
@@ -116,8 +117,15 @@ describe('resolveTarget', () => {
     assert.throws(() => resolveTarget(config, { pipeline: '0' }), /--pipeline/);
   });
 
-  it('keeps the configured pipeline when only --repo changes', () => {
-    assert.equal(resolveTarget(config, { repo: 'other' }).ciPipelineDefinitionId, 8);
+  it('drops the configured pipeline when only --repo changes', () => {
+    assert.equal(resolveTarget(config, { repo: 'other' }).ciPipelineDefinitionId, undefined);
+  });
+
+  it('describes the overrides as the code applies them', () => {
+    const text = usageText();
+    assert.doesNotMatch(text, /give --repo/);
+    assert.match(text, /config\.json's repository name/);
+    assert.match(text, /--org, --project or --repo/);
   });
 
   it('rejects a config without a pipeline definition id', () => {
