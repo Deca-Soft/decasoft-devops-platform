@@ -23,6 +23,9 @@ public abstract class BrowserTest : IAsyncDisposable
     public const int DesktopWidth = 1280;
     public const int PhoneWidth = 390;
 
+    // The app's breakpoint (FluentLayout's MobileBreakdownWidth and the card list).
+    public const int ShellBreakpoint = 640;
+
     internal static readonly string[] SeededResources = ["app-orders", "app-portal", "func-billing", "func-reports", "web-catalog"];
 
     private readonly List<IPage> _pages = [];
@@ -125,7 +128,7 @@ public abstract class BrowserTest : IAsyncDisposable
         GC.SuppressFinalize(this);
     }
 
-    internal async Task<IPage> OpenAsync(int width)
+    internal async Task<IPage> OpenAsync(int width, ColorScheme colorScheme = ColorScheme.Light)
     {
         var inventory = new InMemoryInventory();
         foreach (var name in SeededResources)
@@ -147,7 +150,7 @@ public abstract class BrowserTest : IAsyncDisposable
             DeviceScaleFactor = 1,
             Locale = "en-US",
             TimezoneId = "UTC",
-            ColorScheme = ColorScheme.Light,
+            ColorScheme = colorScheme,
             ReducedMotion = ReducedMotion.Reduce,
         });
         _context.SetDefaultTimeout(15_000);
@@ -195,11 +198,32 @@ public abstract class BrowserTest : IAsyncDisposable
         Assert.Fail($"{locator} was drawn within {period.TotalSeconds} s of being absent.");
     }
 
+    internal static bool IsPhone(IPage page) => page.ViewportSize is { Width: < ShellBreakpoint };
+
     internal static async Task WaitForInventoryRowsAsync(IPage page)
     {
+        if (IsPhone(page))
+        {
+            await Assertions.Expect(page.GetByTestId(TestIds.InventoryCards).GetByRole(AriaRole.Listitem)).ToHaveCountAsync(SeededResources.Length);
+            return;
+        }
+
         // The header row plus one per resource; QuickGrid's hidden placeholder rows have no role for the browser.
         var rows = page.GetByTestId(TestIds.InventoryGrid).GetByRole(AriaRole.Row);
         await Assertions.Expect(rows).ToHaveCountAsync(SeededResources.Length + 1);
+    }
+
+    /// <summary>The visible list's entry for a resource: a grid row on a desktop, a card under the shell's breakpoint.</summary>
+    internal static ILocator InventoryItem(IPage page, string resource) =>
+        (IsPhone(page)
+            ? page.GetByTestId(TestIds.InventoryCards).GetByRole(AriaRole.Listitem)
+            : page.GetByTestId(TestIds.InventoryGrid).GetByRole(AriaRole.Row))
+        .Filter(new() { HasText = resource });
+
+    internal static async Task OpenProfileMenuAsync(IPage page)
+    {
+        await page.GetByTestId(TestIds.ProfileMenu).ClickAsync();
+        await Assertions.Expect(page.GetByTestId(TestIds.SignOut)).ToBeVisibleAsync();
     }
 
     internal async Task<IPage> OpenScreenAsync(Screen screen, int width)
@@ -223,6 +247,7 @@ public abstract class BrowserTest : IAsyncDisposable
             case Screen.SignedOut:
                 await SignInAsync(page, "viewer");
                 await WaitForInventoryRowsAsync(page);
+                await OpenProfileMenuAsync(page);
                 await page.GetByTestId(TestIds.SignOut).ClickAsync();
                 await WaitForPathAsync(page, "/signed-out");
                 await Assertions.Expect(page.GetByTestId(TestIds.SignedOutTitle)).ToBeVisibleAsync();

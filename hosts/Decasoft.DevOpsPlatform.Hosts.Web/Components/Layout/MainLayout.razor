@@ -1,26 +1,97 @@
 ﻿@inherits LayoutComponentBase
+@using System.Security.Claims
+@using Decasoft.DevOpsPlatform.Application.Security
+@using Decasoft.DevOpsPlatform.Web.UI
 
-<nav class="top-nav" aria-label="Main">
-    <span class="brand">Decasoft DevOps Platform</span>
-    <NavLink href="" Match="NavLinkMatch.All">Home</NavLink>
-    <NavLink href="inventory">Inventory</NavLink>
-    <AuthorizeView Policy="@Decasoft.DevOpsPlatform.Web.UI.AuthorizationPolicies.SignedIn">
-        <Authorized>
-            <span class="user" data-testid="@Decasoft.DevOpsPlatform.Web.UI.TestIds.LayoutUserName">@context.User.Identity?.Name</span>
-            <form class="sign-out" method="post" action="@SignOutEndpoint.Path">
-                <AntiforgeryToken />
-                <button type="submit" data-testid="@Decasoft.DevOpsPlatform.Web.UI.TestIds.SignOut">Sign out</button>
-            </form>
-        </Authorized>
-    </AuthorizeView>
-</nav>
-
-<main class="page">
-    @Body
-</main>
+@* Static SSR pages (access denied, signed out, error, not found) have no circuit, and the library's components need one. *@
+@if (RendererInfo.IsInteractive)
+{
+    <div class="app-shell">
+        <FluentLayout MobileBreakdownWidth="640">
+            <FluentLayoutItem Area="LayoutArea.Header" Class="app-header" Height="var(--appHeaderHeight)">
+                <FluentLayoutHamburger IconTitle="Navigation menu" PanelHeader="@ProductName" data-testid="@TestIds.LayoutMenuButton" />
+                @Brand
+                <FluentBadge Class="env-badge" Appearance="BadgeAppearance.Tint" Content="@Environment.Name" data-testid="@TestIds.LayoutEnvironment" />
+                <AuthorizeView Policy="@AuthorizationPolicies.SignedIn">
+                    <Authorized>
+                        @* A native popover, not FluentProfileMenu: its trigger pairs aria-haspopup with aria-controls, which axe can
+                           never decide and the suite fails on. *@
+                        <button type="button" class="profile-trigger" popovertarget="profile-panel" data-testid="@TestIds.ProfileMenu">
+                            <span class="user-name" title="@context.User.Identity?.Name" data-testid="@TestIds.LayoutUserName">@context.User.Identity?.Name</span>
+                            <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" aria-hidden="true" />
+                        </button>
+                        <div id="profile-panel" class="profile-panel" popover role="group" aria-label="Profile">
+                            <p class="profile-name">@context.User.Identity?.Name</p>
+                            <p class="profile-roles">@Roles(context.User)</p>
+                            <fieldset class="theme-choice" data-testid="@TestIds.ThemeChoice">
+                                <legend>Theme</legend>
+                                @* The theme script in App.razor applies the choice and keeps these radios in step: no circuit call. *@
+                                <label><input type="radio" name="app-theme" value="dark" /> Dark</label>
+                                <label><input type="radio" name="app-theme" value="dark-ds" /> Dark DS</label>
+                            </fieldset>
+                            @SignOutForm
+                        </div>
+                    </Authorized>
+                </AuthorizeView>
+            </FluentLayoutItem>
+            <FluentLayoutItem Area="LayoutArea.Navigation" Class="app-nav" Width="var(--navWidth)" data-testid="@TestIds.LayoutNav">
+                <FluentNav>
+                    <FluentNavItem Href="" Match="NavLinkMatch.All" IconRest="@(new Icons.Regular.Size20.Home())" IconActive="@(new Icons.Filled.Size20.Home())">Home</FluentNavItem>
+                    <FluentNavItem Href="inventory" IconRest="@(new Icons.Regular.Size20.Box())" IconActive="@(new Icons.Filled.Size20.Box())">Inventory</FluentNavItem>
+                </FluentNav>
+            </FluentLayoutItem>
+            <FluentLayoutItem Area="LayoutArea.Content" Class="app-content">
+                <FluentMessageBarProvider Section="@MessageBarSection" />
+                <main class="page">
+                    @Body
+                </main>
+            </FluentLayoutItem>
+        </FluentLayout>
+        <FluentProviders />
+    </div>
+}
+else
+{
+    <div class="plain-shell">
+        <header class="plain-header">
+            @Brand
+            <span class="plain-env" data-testid="@TestIds.LayoutEnvironment">@Environment.Name</span>
+            <AuthorizeView Policy="@AuthorizationPolicies.SignedIn">
+                <Authorized>
+                    <span class="user-name" title="@context.User.Identity?.Name" data-testid="@TestIds.LayoutUserName">@context.User.Identity?.Name</span>
+                    @SignOutForm
+                </Authorized>
+            </AuthorizeView>
+        </header>
+        <main class="plain-page">
+            @Body
+        </main>
+    </div>
+}
 
 <div id="blazor-error-ui" data-nosnippet>
     An unhandled error has occurred.
     <a href="." class="reload">Reload</a>
     <span class="dismiss">🗙</span>
 </div>
+
+@code {
+    public const string MessageBarSection = "page";
+
+    private const string ProductName = "Decasoft DevOps Platform";
+
+    [CascadingParameter]
+    private ShellEnvironment Environment { get; set; } = default!;
+
+    private static string Roles(ClaimsPrincipal user) => string.Join(", ", AppRoles.All.Where(user.IsInRole));
+
+    private static RenderFragment Brand => @<a class="brand" href="">
+        <span class="brand-mark" aria-hidden="true">DS</span>
+        <span class="brand-name">@ProductName</span>
+    </a>;
+
+    private static RenderFragment SignOutForm => @<form class="sign-out-form" method="post" action="@SignOutEndpoint.Path">
+        <AntiforgeryToken />
+        <button type="submit" class="sign-out" data-testid="@TestIds.SignOut">Sign out</button>
+    </form>;
+}

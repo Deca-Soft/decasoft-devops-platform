@@ -1,50 +1,291 @@
-.top-nav {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 16px;
-    padding: 10px 16px;
-    border-bottom: 1px solid #e3e6ec;
-    font-family: system-ui, sans-serif;
+/* Fluent components carry no scope attribute: their hosts are reached through ::deep from the shell's own wrapper. */
+
+.app-shell ::deep .fluent-layout-item.app-header[area="header"] {
+    gap: var(--spacingHorizontalM);
+    padding: 0 var(--spacingHorizontalM);
+    background-color: var(--colorNeutralBackground1);
+    color: var(--colorNeutralForeground1);
+    border-bottom: var(--strokeWidthThin) solid var(--colorNeutralStroke2);
+    box-shadow: var(--shadow2);
 }
 
-.top-nav .brand {
-    font-weight: 600;
-    margin-right: 8px;
-}
-
-.top-nav ::deep a {
-    color: #1f5fbf;
-    text-decoration: none;
-}
-
-.top-nav ::deep a.active {
-    font-weight: 600;
-    text-decoration: underline;
-}
-
-.top-nav .user {
-    margin-left: auto;
-}
-
-.top-nav .sign-out {
+/* The library paints the menu button for a brand-coloured header; this header is a neutral surface. */
+.app-shell ::deep .fluent-layout-item.app-header[area="header"] .fluent-layout-hamburger {
+    --colorNeutralForegroundOnBrand: var(--colorNeutralForeground1);
     margin: 0;
+    border-radius: var(--borderRadiusMedium);
+}
+
+.app-shell ::deep .fluent-layout-item.app-header[area="header"] .fluent-layout-hamburger:hover {
+    background-color: var(--colorSubtleBackgroundHover);
+}
+
+.app-shell ::deep .fluent-layout-item.app-nav[area="nav"] {
+    background-color: var(--colorNeutralBackground3);
+    border-right: var(--strokeWidthThin) solid var(--colorNeutralStroke3);
+    padding: var(--spacingVerticalS) var(--spacingHorizontalS);
+}
+
+.app-shell ::deep .fluent-layout-item.app-content[area="content"] {
+    background-color: var(--colorNeutralBackground2);
+}
+
+.app-shell ::deep .fluent-layout-item.app-content[area="content"] > .fluent-message-bar-provider:not(:empty) {
+    padding: var(--spacingVerticalM) var(--spacingHorizontalXXL) 0;
 }
 
 .page {
-    padding: 16px;
-    font-family: system-ui, sans-serif;
+    min-width: 0;
+    padding: var(--spacingVerticalXL) var(--spacingHorizontalXXL) var(--spacingVerticalXXXL);
+}
+
+.brand {
+    display: flex;
+    align-items: center;
+    gap: var(--spacingHorizontalS);
+    min-width: 0;
+    color: var(--colorNeutralForeground1);
+    text-decoration: none;
+}
+
+.brand:hover {
+    color: var(--colorNeutralForeground1);
+}
+
+.brand-mark {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: var(--appBrandMarkSize);
+    height: var(--appBrandMarkSize);
+    border-radius: var(--borderRadiusMedium);
+    background: var(--colorBrandBackground);
+    color: var(--colorNeutralForegroundOnBrand);
+    font-size: var(--fontSizeBase200);
+    font-weight: var(--fontWeightBold);
+}
+
+.brand-name {
+    font-size: var(--fontSizeBase300);
+    font-weight: var(--fontWeightSemibold);
+    white-space: nowrap;
+}
+
+.app-shell ::deep .env-badge,
+.plain-env {
+    flex: none;
+    text-transform: uppercase;
+    background-color: var(--colorPaletteYellowBackground2);
+    color: var(--colorNeutralForeground1);
+    border-color: var(--colorPaletteYellowBorder1);
+}
+
+.plain-env {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 var(--spacingHorizontalSNudge);
+    border: var(--strokeWidthThin) solid var(--colorPaletteYellowBorder1);
+    border-radius: var(--borderRadiusCircular);
+    font-size: var(--fontSizeBase200);
+    line-height: var(--lineHeightBase200);
+    font-weight: var(--fontWeightSemibold);
+}
+
+.profile-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacingHorizontalXS);
+    min-width: 0;
+    min-height: var(--appControlHeight);
+    margin-left: auto;
+    padding: 0 var(--spacingHorizontalS);
+    border: 0;
+    border-radius: var(--borderRadiusMedium);
+    background-color: transparent;
+    color: var(--colorNeutralForeground2);
+    font: inherit;
+    cursor: pointer;
+}
+
+.profile-trigger:hover {
+    background-color: var(--colorSubtleBackgroundHover);
+    color: var(--colorNeutralForeground1);
+}
+
+.profile-trigger:focus-visible {
+    outline: var(--strokeWidthThick) solid var(--colorStrokeFocus2);
+    outline-offset: var(--strokeWidthThin);
+}
+
+/* A popover sits in the top layer, centred by the browser: this pins it under the header's right end. */
+.profile-panel {
+    inset: var(--appHeaderHeight) var(--spacingHorizontalS) auto auto;
+    margin: 0;
+    border: var(--strokeWidthThin) solid var(--colorNeutralStroke2);
+    border-radius: var(--borderRadiusXLarge);
+    background-color: var(--colorNeutralBackground1);
+    color: var(--colorNeutralForeground1);
+    box-shadow: var(--shadow16);
+}
+
+.profile-panel:popover-open {
+    display: flex;
+}
+
+.user-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--colorNeutralForeground2);
+}
+
+.profile-panel {
+    flex-direction: column;
+    gap: var(--spacingVerticalS);
+    min-width: var(--appProfilePanelWidth);
+    padding: var(--spacingVerticalM) var(--spacingHorizontalL);
+}
+
+.profile-name {
+    margin: 0;
+    font-weight: var(--fontWeightSemibold);
+    color: var(--colorNeutralForeground1);
+}
+
+.profile-roles {
+    margin: 0;
+    font-size: var(--fontSizeBase200);
+    line-height: var(--lineHeightBase200);
+    color: var(--colorNeutralForeground3);
+}
+
+.theme-choice {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacingHorizontalM);
+    margin: 0;
+    padding: var(--spacingVerticalS) 0;
+    border: 0;
+    border-top: var(--strokeWidthThin) solid var(--colorNeutralStroke2);
+    border-bottom: var(--strokeWidthThin) solid var(--colorNeutralStroke2);
+}
+
+.theme-choice legend {
+    float: left;
+    width: 100%;
+    padding: 0;
+    font-size: var(--fontSizeBase200);
+    line-height: var(--lineHeightBase200);
+    font-weight: var(--fontWeightSemibold);
+    color: var(--colorNeutralForeground3);
+}
+
+.theme-choice label {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacingHorizontalXS);
+    color: var(--colorNeutralForeground1);
+    cursor: pointer;
+}
+
+.theme-choice input {
+    accent-color: var(--colorBrandForeground1);
+    margin: 0;
+}
+
+.sign-out-form {
+    margin: 0;
+}
+
+.sign-out {
+    min-height: var(--appControlHeight);
+    padding: 0 var(--spacingHorizontalM);
+    border: var(--strokeWidthThin) solid var(--colorNeutralStroke1);
+    border-radius: var(--borderRadiusMedium);
+    background-color: var(--colorNeutralBackground1);
+    color: var(--colorNeutralForeground1);
+    font: inherit;
+    font-weight: var(--fontWeightSemibold);
+    cursor: pointer;
+}
+
+.sign-out:hover {
+    background-color: var(--colorNeutralBackground1Hover);
+    border-color: var(--colorNeutralStroke1Hover);
+}
+
+.sign-out:focus-visible,
+.brand:focus-visible,
+.theme-choice input:focus-visible {
+    outline: var(--strokeWidthThick) solid var(--colorStrokeFocus2);
+    outline-offset: var(--strokeWidthThin);
+}
+
+.profile-panel .sign-out {
+    width: 100%;
+}
+
+/* The library's base styles fix the body to the viewport and hide its overflow, so the static pages scroll here. */
+.plain-shell {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    overflow-y: auto;
+    background-color: var(--colorNeutralBackground2);
+    color: var(--colorNeutralForeground1);
+}
+
+.plain-header {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--spacingHorizontalM);
+    min-height: var(--appHeaderHeight);
+    padding: 0 var(--spacingHorizontalM);
+    background-color: var(--colorNeutralBackground1);
+    border-bottom: var(--strokeWidthThin) solid var(--colorNeutralStroke2);
+    box-shadow: var(--shadow2);
+}
+
+.plain-header .user-name {
+    margin-left: auto;
+}
+
+.plain-page {
+    padding: var(--spacingVerticalXXL) var(--spacingHorizontalXXL);
+}
+
+@media (max-width: 639.98px) {
+    .brand-name {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+
+    .page,
+    .plain-page {
+        padding: var(--spacingVerticalM) var(--spacingHorizontalM) var(--spacingVerticalXXL);
+    }
+
+    .app-shell ::deep .fluent-layout-item.app-content[area="content"] > .fluent-message-bar-provider:not(:empty) {
+        padding: var(--spacingVerticalM) var(--spacingHorizontalM) 0;
+    }
 }
 
 #blazor-error-ui {
-    color-scheme: light only;
-    background: lightyellow;
+    background: var(--colorStatusWarningBackground1);
+    color: var(--colorNeutralForeground1);
     bottom: 0;
-    box-shadow: 0 -1px 2px rgba(0, 0, 0, 0.2);
+    box-shadow: var(--shadow8);
     box-sizing: border-box;
     display: none;
     left: 0;
-    padding: 0.6rem 1.25rem 0.7rem 1.25rem;
+    padding: var(--spacingVerticalS) var(--spacingHorizontalXL);
     position: fixed;
     width: 100%;
     z-index: 1000;
@@ -53,6 +294,6 @@
     #blazor-error-ui .dismiss {
         cursor: pointer;
         position: absolute;
-        right: 0.75rem;
-        top: 0.5rem;
+        right: var(--spacingHorizontalM);
+        top: var(--spacingVerticalS);
     }

@@ -8,6 +8,21 @@
         "resolved": "10.0.13",
         "contentHash": "Y2cXnMnqht5fvja2H8kkr5WA2fYItIPwXiBVo83+/9oySuKZCrz4T+yyZRFtLpxxDScvtYDt7e+J0eNElJ+AiA=="
       },
+      "Microsoft.FluentUI.AspNetCore.Components": {
+        "type": "Direct",
+        "requested": "[5.1.0, )",
+        "resolved": "5.1.0",
+        "contentHash": "9d68Jk4PI4hf9+uhF/3IdeKNkLm9fJ+n4BsG4IuZ1p6cC5ZrSV69e19GbXtpBAOfxT36DV8/U/HWxDUj7rgcaQ=="
+      },
+      "Microsoft.FluentUI.AspNetCore.Components.Icons": {
+        "type": "Direct",
+        "requested": "[5.1.0, )",
+        "resolved": "5.1.0",
+        "contentHash": "qisq1Qj9oiuG2ubj/f4aBtLd+XuCHGYunhLnwLIRRXDf0NRjAiQsq7EL1UrvYSkdgWVfR3jBhbR9NvK/u9QgvQ==",
+        "dependencies": {
+          "Microsoft.FluentUI.AspNetCore.Components": "4.14.5"
+        }
+      },
       "Microsoft.Identity.Web": {
         "type": "Direct",
         "requested": "[4.18.0, )",
@@ -497,7 +512,9 @@
         "type": "Project",
         "dependencies": {
           "Decasoft.DevOpsPlatform.Application": "[1.0.0, )",
-          "Microsoft.AspNetCore.Components.QuickGrid": "[10.0.15, )"
+          "Microsoft.AspNetCore.Components.QuickGrid": "[10.0.15, )",
+          "Microsoft.FluentUI.AspNetCore.Components": "[5.1.0, )",
+          "Microsoft.FluentUI.AspNetCore.Components.Icons": "[5.1.0, )"
         }
       },
       "Azure.Identity": {

@@ -25,7 +25,7 @@ public sealed class SignInTests : BrowserTest
         await Expect(page.GetByTestId(TestIds.LayoutUserName)).ToHaveTextAsync(name);
         foreach (var resource in SeededResources)
         {
-            await Expect(page.GetByTestId(TestIds.InventoryGrid).GetByRole(AriaRole.Row).Filter(new() { HasText = resource })).ToHaveCountAsync(1);
+            await Expect(InventoryItem(page, resource)).ToHaveCountAsync(1);
         }
 
         var scanNow = page.GetByTestId(TestIds.InventoryScanNow);
@@ -52,6 +52,7 @@ public sealed class SignInTests : BrowserTest
         await Expect(page.GetByTestId(TestIds.AccessDeniedTitle)).ToBeVisibleAsync();
         await Expect(page.GetByTestId(TestIds.LayoutUserName)).ToHaveTextAsync("Local Roleless");
         await Expect(page.GetByTestId(TestIds.InventoryGrid)).ToHaveCountAsync(0);
+        await Expect(page.GetByTestId(TestIds.InventoryCards)).ToHaveCountAsync(0);
 
         await page.GetByTestId(TestIds.SignOut).ClickAsync();
 

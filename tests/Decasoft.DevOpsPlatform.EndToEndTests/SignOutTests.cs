@@ -20,12 +20,14 @@ public sealed class SignOutTests : BrowserTest
         await otherTab.GotoAsync(new Uri(Host.Root, "inventory").AbsoluteUri);
         await WaitForInventoryRowsAsync(otherTab);
 
+        await OpenProfileMenuAsync(page);
         await page.GetByTestId(TestIds.SignOut).ClickAsync();
         await WaitForPathAsync(page, "/signed-out");
 
         // The other tab's circuit outlives the cookie; only the server-side end of the session takes its data away.
         await Expect(otherTab.GetByTestId(TestIds.AccessMessage)).ToContainTextAsync(DomainErrorTranslator.SessionEnded.Text, new() { Timeout = 15_000 });
         await Expect(otherTab.GetByTestId(TestIds.InventoryGrid)).ToHaveCountAsync(0);
+        await Expect(otherTab.GetByTestId(TestIds.InventoryCards)).ToHaveCountAsync(0);
         await AssertStaysAbsentAsync(otherTab.GetByTestId(TestIds.LayoutUserName), TimeSpan.FromSeconds(1));
 
         await page.GotoAsync(new Uri(Host.Root, "inventory").AbsoluteUri);

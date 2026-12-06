@@ -36,3 +36,39 @@ h1:focus {
 .form-floating > .form-control-plaintext:focus::placeholder, .form-floating > .form-control:focus::placeholder {
     text-align: start;
 }
+/* Static SSR pages: plain HTML on tokens, no library component (docs/17 "UI component library"). */
+.plain-card {
+    max-width: 40rem;
+    padding: var(--spacingVerticalXL) var(--spacingHorizontalXL);
+    background-color: var(--colorNeutralBackground1);
+    border: var(--strokeWidthThin) solid var(--colorNeutralStroke3);
+    border-radius: var(--borderRadiusXLarge);
+    box-shadow: var(--shadow4);
+    color: var(--colorNeutralForeground1);
+}
+
+.plain-card h1 {
+    margin: 0 0 var(--spacingVerticalS);
+    font-size: var(--fontSizeBase600);
+    line-height: var(--lineHeightBase600);
+    font-weight: var(--fontWeightSemibold);
+}
+
+.plain-card h2 {
+    margin: var(--spacingVerticalL) 0 var(--spacingVerticalXS);
+    font-size: var(--fontSizeBase400);
+    line-height: var(--lineHeightBase400);
+    font-weight: var(--fontWeightSemibold);
+}
+
+.plain-card p {
+    margin: 0 0 var(--spacingVerticalS);
+}
+
+.plain-card a {
+    color: var(--colorBrandForegroundLink);
+}
+
+.plain-card .plain-danger {
+    color: var(--colorStatusDangerForeground1);
+}
