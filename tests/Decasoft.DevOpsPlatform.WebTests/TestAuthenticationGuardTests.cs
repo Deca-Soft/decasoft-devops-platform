@@ -18,6 +18,7 @@ using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.AspNetCore.DataProtection.XmlEncryption;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -402,6 +403,53 @@ public sealed class TestAuthenticationGuardTests
         var exception = Assert.Throws<InvalidOperationException>(() => factory.CreateHttpsClient());
 
         Assert.Contains(nameof(WrappedProvider), exception.Message);
+    }
+
+    // Program.cs registers the host's logging wrapper alone; a second registration or one through a factory is not that.
+    [TestMethod]
+    [DataRow("InPlaceOfTheWrapper")]
+    [DataRow("WrapperThroughAFactory")]
+    [DataRow("WrapperTwice")]
+    [DataRow("AspNetCoreBesideTheWrapper")]
+    public void TheHostRefusesToStartInProductionWithAResultHandlerOtherThanTheWrapperAlone(string registration)
+    {
+        var wrapper = typeof(Program).Assembly.GetType("Decasoft.DevOpsPlatform.Hosts.Web.ForbiddenRequestLogging", throwOnError: true)!;
+        using var factory = new WebHostFactory("Production", configureServices: services =>
+        {
+            switch (registration)
+            {
+                case "InPlaceOfTheWrapper":
+                    services.Replace(ServiceDescriptor.Singleton<IAuthorizationMiddlewareResultHandler, ReplacedAuthorizationResultHandler>());
+                    break;
+                case "WrapperThroughAFactory":
+                    services.Replace(ServiceDescriptor.Singleton(typeof(IAuthorizationMiddlewareResultHandler), sp => ActivatorUtilities.CreateInstance(sp, wrapper)));
+                    break;
+                case "WrapperTwice":
+                    services.Add(ServiceDescriptor.Singleton(typeof(IAuthorizationMiddlewareResultHandler), wrapper));
+                    break;
+                case "AspNetCoreBesideTheWrapper":
+                    services.AddSingleton<IAuthorizationMiddlewareResultHandler, AuthorizationMiddlewareResultHandler>();
+                    break;
+                default:
+                    Assert.Fail("Unknown registration " + registration);
+                    break;
+            }
+        });
+
+        var exception = Assert.Throws<InvalidOperationException>(() => factory.CreateHttpsClient());
+
+        Assert.Contains(nameof(IAuthorizationMiddlewareResultHandler), exception.Message);
+    }
+
+    [TestMethod]
+    public void TheHostStartsInProductionWithOnlyAspNetCoresResultHandler()
+    {
+        using var factory = new WebHostFactory("Production", configureServices: services =>
+            services.Replace(ServiceDescriptor.Singleton<IAuthorizationMiddlewareResultHandler, AuthorizationMiddlewareResultHandler>()));
+
+        using var client = factory.CreateHttpsClient();
+
+        Assert.IsNotNull(client);
     }
 
     [TestMethod]

@@ -45,7 +45,6 @@ internal static class TestAuthenticationGuard
         (typeof(IAuthorizationPolicyProvider), typeof(DefaultAuthorizationPolicyProvider)),
         (typeof(IAuthorizationEvaluator), typeof(DefaultAuthorizationEvaluator)),
         (typeof(IAuthorizationHandler), typeof(PassThroughAuthorizationHandler)),
-        (typeof(IAuthorizationMiddlewareResultHandler), typeof(AuthorizationMiddlewareResultHandler)),
     ];
 
     private static readonly Assembly Host = typeof(TestAuthenticationGuard).Assembly;
@@ -95,6 +94,7 @@ internal static class TestAuthenticationGuard
             }
         }
 
+        ThrowIfResultHandlerReplaced(registrations);
         ThrowIfDataProtectionReplaced(services, registrations);
 
         var schemes = await services.GetRequiredService<IAuthenticationSchemeProvider>().GetAllSchemesAsync();
@@ -139,6 +139,21 @@ internal static class TestAuthenticationGuard
                 ThrowIfNotFrom(scheme, "DataProtectionProvider", ReferenceEquals(options.DataProtectionProvider, protection), options.DataProtectionProvider);
                 ThrowIfEventsReplaced(scheme, options.EventsType, options.Events, typeof(OpenIdConnectEvents));
             }
+        }
+    }
+
+    // The host's logging wrapper, alone, or only ASP.NET Core's handler; any other host type is refused like a foreign one.
+    private static void ThrowIfResultHandlerReplaced(IServiceCollection registrations)
+    {
+        var handlers = registrations.Where(descriptor => !descriptor.IsKeyedService && descriptor.ServiceType == typeof(IAuthorizationMiddlewareResultHandler)).ToList();
+        var onlyTheHostWrapper = handlers is [{ ImplementationType: var wrapper }] && wrapper == typeof(ForbiddenRequestLogging);
+        var notAspNetCore = handlers.Where(descriptor => descriptor.ImplementationType?.Assembly != typeof(AuthorizationMiddlewareResultHandler).Assembly).ToList();
+        var other = notAspNetCore.FirstOrDefault(descriptor => descriptor.ImplementationType != typeof(ForbiddenRequestLogging)) ?? notAspNetCore.FirstOrDefault();
+        if (!onlyTheHostWrapper && other is not null)
+        {
+            throw new InvalidOperationException(
+                $"{nameof(IAuthorizationMiddlewareResultHandler)} is registered as {Describe(other)}, neither ASP.NET Core's nor only the host's "
+                + $"{nameof(ForbiddenRequestLogging)}, and is refused outside the '{TestingEnvironment}' environment.");
         }
     }
 
