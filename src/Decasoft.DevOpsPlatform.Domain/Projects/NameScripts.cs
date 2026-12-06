@@ -10,6 +10,9 @@ namespace Decasoft.DevOpsPlatform.Domain.Projects;
 /// </summary>
 internal static class NameScripts
 {
+    // U+02BC is a letter for Unicode but an apostrophe to the reader ("Hawai'i"), and its script is Common.
+    private const int ModifierApostrophe = 0x02BC;
+
     private static readonly string[][] AllowedMixes =
     [
         ["Latin", "Han", "Hiragana", "Katakana"],
@@ -22,8 +25,12 @@ internal static class NameScripts
     private static readonly (int First, int Last, string Script)[] Ranges =
     [
         (0x0041, 0x005A, "Latin"), (0x0061, 0x007A, "Latin"), (0x00AA, 0x00AA, "Latin"), (0x00BA, 0x00BA, "Latin"),
-        (0x00C0, 0x02FF, "Latin"), (0x1D00, 0x1DBF, "Latin"), (0x1E00, 0x1EFF, "Latin"), (0x2071, 0x207F, "Latin"),
-        (0x2090, 0x209C, "Latin"), (0x2C60, 0x2C7F, "Latin"), (0xA720, 0xA7FF, "Latin"), (0xAB30, 0xAB6F, "Latin"),
+        (0x00C0, 0x02FF, "Latin"),
+        (0x1D00, 0x1D25, "Latin"), (0x1D26, 0x1D2A, "Greek"), (0x1D2B, 0x1D2B, "Cyrillic"), (0x1D2C, 0x1D5C, "Latin"),
+        (0x1D5D, 0x1D61, "Greek"), (0x1D62, 0x1D65, "Latin"), (0x1D66, 0x1D6A, "Greek"), (0x1D6B, 0x1D77, "Latin"),
+        (0x1D78, 0x1D78, "Cyrillic"), (0x1D79, 0x1DBE, "Latin"), (0x1DBF, 0x1DBF, "Greek"), (0x1E00, 0x1EFF, "Latin"), (0x2071, 0x207F, "Latin"),
+        (0x2090, 0x209C, "Latin"), (0x2C60, 0x2C7F, "Latin"), (0xA720, 0xA7FF, "Latin"),
+        (0xAB30, 0xAB64, "Latin"), (0xAB65, 0xAB65, "Greek"), (0xAB66, 0xAB6F, "Latin"),
         (0xFB00, 0xFB06, "Latin"), (0xFF21, 0xFF3A, "Latin"), (0xFF41, 0xFF5A, "Latin"), (0x10780, 0x107BF, "Latin"),
         (0x1DF00, 0x1DFFF, "Latin"),
         (0x0370, 0x03FF, "Greek"), (0x1F00, 0x1FFF, "Greek"),
@@ -45,7 +52,7 @@ internal static class NameScripts
         var scripts = new HashSet<string>(StringComparer.Ordinal);
         foreach (var rune in name.EnumerateRunes())
         {
-            if (Rune.IsLetter(rune))
+            if (Rune.IsLetter(rune) && rune.Value != ModifierApostrophe)
             {
                 scripts.Add(ScriptOf(rune.Value));
             }

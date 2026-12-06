@@ -51,6 +51,16 @@ public sealed class ProjectDomainTests
     [DataRow("\u041F\u043B\u0430\u0442\u0435\u0436\u0438 \u03B1", DisplayName = "Cyrillic and Greek")]
     [DataRow("Payments \u10D0", DisplayName = "Latin and Georgian")]
     [DataRow("Pay\u0570ents", DisplayName = "Latin with an Armenian h")]
+    [DataRow("Pay\u1D26ments", DisplayName = "Latin with Greek small capital gamma, U+1D26")]
+    [DataRow("Pay\u1D2Aments", DisplayName = "Latin with Greek small capital psi, U+1D2A")]
+    [DataRow("Pay\u1D2Bments", DisplayName = "Latin with Cyrillic small capital el, U+1D2B")]
+    [DataRow("Pay\u1D5Dments", DisplayName = "Latin with modifier small beta, U+1D5D")]
+    [DataRow("Pay\u1D61ments", DisplayName = "Latin with modifier small chi, U+1D61")]
+    [DataRow("Pay\u1D66ments", DisplayName = "Latin with Greek subscript beta, U+1D66")]
+    [DataRow("Pay\u1D6Aments", DisplayName = "Latin with Greek subscript chi, U+1D6A")]
+    [DataRow("Pay\u1D78ments", DisplayName = "Latin with modifier Cyrillic en, U+1D78")]
+    [DataRow("Pay\u1DBFments", DisplayName = "Latin with modifier small theta, U+1DBF")]
+    [DataRow("Pay\uAB65ments", DisplayName = "Latin with Greek small capital omega, U+AB65")]
     public void ANameMixingLettersOfTwoScriptsIsRefused(string name)
     {
         var project = Project.Create(Guid.NewGuid(), "payments", "Payments");
@@ -63,6 +73,8 @@ public sealed class ProjectDomainTests
 
     [TestMethod]
     [DataRow("Payments EU-2 (prod)", DisplayName = "Latin with digits and punctuation")]
+    [DataRow("Hawai\u02BCi", DisplayName = "Latin with the modifier apostrophe, U+02BC")]
+    [DataRow("\u041F\u02BC\u044F\u0442\u044C", DisplayName = "Cyrillic with the modifier apostrophe, U+02BC")]
     [DataRow("\u041F\u043B\u0430\u0442\u0435\u0436\u0438 2", DisplayName = "Cyrillic only")]
     [DataRow("\u03A0\u03BB\u03B7\u03C1\u03C9\u03BC\u03AD\u03C2", DisplayName = "Greek only")]
     [DataRow("Pagos se\u0301ptimo", DisplayName = "Latin with a combining accent")]

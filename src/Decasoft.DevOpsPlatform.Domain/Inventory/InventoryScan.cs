@@ -141,6 +141,7 @@ public sealed class InventoryScan
     public void Complete(int itemsSeen, int itemsRemoved, DateTimeOffset finishedAtUtc)
     {
         EnsureRunning();
+        ResourceGroupKey = ResourceGroupNames.KeyOf(ResourceGroup);
         ItemsSeen = Math.Max(itemsSeen, 0);
         ItemsRemoved = Math.Max(itemsRemoved, 0);
         Status = InventoryScanStatus.Completed;
@@ -152,6 +153,7 @@ public sealed class InventoryScan
         ArgumentException.ThrowIfNullOrWhiteSpace(failureCode);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(failureCode.Length, FailureCodeMaxLength, nameof(failureCode));
         EnsureRunning();
+        ResourceGroupKey = ResourceGroupNames.KeyOf(ResourceGroup);
         ItemsSeen = Math.Max(itemsSeen, 0);
         FailureCode = failureCode;
         Status = InventoryScanStatus.Failed;

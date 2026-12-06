@@ -23,6 +23,39 @@ public sealed class GroupKeyHealingTests
     }
 
     [TestMethod]
+    [DataRow(2, DisplayName = "Marked seen by a newer scan")]
+    [DataRow(1, DisplayName = "Marked seen by an older scan, which changes nothing else")]
+    public void AnItemMarkedSeenGetsTheCurrentKey(int scanId)
+    {
+        var item = InventoryItem.Create($"/subscriptions/{Subscription}/resourceGroups/rg-ı/providers/Microsoft.Web/sites/app", Subscription, "rg-ı", "app", "Microsoft.Web/sites", "westeurope", "{}", scanId: 2, At);
+        Stale(item, "RG-I");
+
+        item.MarkSeen(scanId, At);
+
+        Assert.AreEqual(ResourceGroupNames.KeyOf("rg-ı"), item.ResourceGroupKey);
+    }
+
+    [TestMethod]
+    [DataRow(true, DisplayName = "Completed")]
+    [DataRow(false, DisplayName = "Failed")]
+    public void AScanFinishingGetsTheCurrentKey(bool completes)
+    {
+        var scan = InventoryScan.Start(Subscription, "rg-ı", At, inventoryRunId: 1);
+        Stale(scan, "RG-I");
+
+        if (completes)
+        {
+            scan.Complete(1, 0, At);
+        }
+        else
+        {
+            scan.Fail(0, InventoryScan.ScanErrorCode, At);
+        }
+
+        Assert.AreEqual(ResourceGroupNames.KeyOf("rg-ı"), scan.ResourceGroupKey);
+    }
+
+    [TestMethod]
     public void ARefusalRefusedAgainGetsTheCurrentKey()
     {
         var hash = InventoryRemovalRefusal.HashRows([InventoryItem.HashResourceId("/gone")]);

@@ -37,7 +37,7 @@ public interface IProjectEnvironmentRepository
 
     /// <summary>
     /// Those of <paramref name="groups"/> (at most <see cref="InventoryScan.LatestPerGroupMaxCount"/>) that <paramref name="scope"/>
-    /// sees, matched ignoring case, in the order given.
+    /// sees, matched by <see cref="ResourceGroupNames"/> (ASCII case only), in the order given.
     /// </summary>
     Task<IReadOnlyList<InventoryGroupKey>> ListVisibleAmongAsync(InventoryScope scope, IReadOnlyCollection<InventoryGroupKey> groups, CancellationToken cancellationToken);
 

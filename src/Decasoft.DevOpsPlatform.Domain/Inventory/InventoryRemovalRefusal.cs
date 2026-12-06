@@ -302,7 +302,7 @@ public sealed class InventoryRemovalRefusal
         return hash.GetHashAndReset();
     }
 
-    /// <summary>The groups the unconfigured removal would delete with their row counts, in any order; names ignore case, as in Azure.</summary>
+    /// <summary>The groups the unconfigured removal would delete with their row counts, in any order; names compared by <see cref="ResourceGroupNames"/> (ASCII case only).</summary>
     public static byte[] HashGroups(IEnumerable<InventoryGroupCount> groups) =>
         SHA256.HashData(Encoding.UTF8.GetBytes(Normalized(groups, g => ResourceGroupNames.KeyOf(g.ResourceGroup))));
 

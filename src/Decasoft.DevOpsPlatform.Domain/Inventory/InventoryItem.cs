@@ -88,7 +88,7 @@ public sealed class InventoryItem
         var validType = Required(type, TypeMaxLength, nameof(type));
         var validLocation = Optional(location, LocationMaxLength, nameof(location));
 
-        // Rewritten on every write, so a row whose key an earlier rule computed heals.
+        // Rewritten whenever a scan writes the row, so a row whose key an earlier rule computed heals.
         ResourceGroupKey = ResourceGroupNames.KeyOf(ResourceGroup);
 
         // An older overlapping scan never takes the row back, so the newer scan's completion still sees it. Two scans load the
@@ -117,6 +117,7 @@ public sealed class InventoryItem
             throw new DomainException("inventory.scan_required", DomainErrorKind.Validation, "An inventory item is always written by a scan.");
         }
 
+        ResourceGroupKey = ResourceGroupNames.KeyOf(ResourceGroup);
         if (scanId < LastScanId)
         {
             return;
