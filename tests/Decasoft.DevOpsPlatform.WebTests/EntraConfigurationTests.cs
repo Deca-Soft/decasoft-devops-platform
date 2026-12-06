@@ -3,8 +3,10 @@ using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
+using Microsoft.IdentityModel.Validators;
 
 namespace Decasoft.DevOpsPlatform.WebTests;
 
@@ -245,8 +247,8 @@ public sealed class EntraConfigurationTests
         Assert.IsNotNull(client);
     }
 
-    // Configuration does not reach these today (Microsoft.Identity.Web overwrites or does not bind them); the check
-    // covers any other route, such as a later Microsoft.Identity.Web version or a Configure call in code.
+    // Configuration does not reach these today (Microsoft.Identity.Web overwrites or does not bind them); they can still
+    // come from a later Microsoft.Identity.Web version or a Configure call in code.
     [TestMethod]
     [DataRow("ResponseType")]
     [DataRow("RequireNonce")]
@@ -263,6 +265,10 @@ public sealed class EntraConfigurationTests
     [DataRow("IssuerSigningKeys")]
     [DataRow("IssuerSigningKeyResolver")]
     [DataRow("IssuerSigningKeyResolverUsingConfiguration")]
+    [DataRow("TypeValidator")]
+    [DataRow("AlgorithmValidator")]
+    [DataRow("TransformBeforeSignatureValidation")]
+    [DataRow("TokenReader")]
     public void TheHostRefusesHandlerOptionsWeakenedOutsideConfiguration(string setting)
     {
         using var factory = new WebHostFactory("Production", configureServices: services =>
@@ -271,6 +277,18 @@ public sealed class EntraConfigurationTests
                 var parameters = options.TokenValidationParameters;
                 switch (setting)
                 {
+                    case "TypeValidator":
+                        parameters.TypeValidator = (type, _, _) => type;
+                        break;
+                    case "AlgorithmValidator":
+                        parameters.AlgorithmValidator = (_, _, _, _) => true;
+                        break;
+                    case "TransformBeforeSignatureValidation":
+                        parameters.TransformBeforeSignatureValidation = (token, _) => token;
+                        break;
+                    case "TokenReader":
+                        parameters.TokenReader = (token, _) => new JsonWebToken(token);
+                        break;
                     case "IssuerValidator":
                         parameters.IssuerValidator = (issuer, _, _) => issuer;
                         break;
@@ -322,6 +340,62 @@ public sealed class EntraConfigurationTests
         var exception = Assert.Throws<OptionsValidationException>(() => factory.CreateHttpsClient());
 
         Assert.Contains(setting, exception.Message);
+    }
+
+    [TestMethod]
+    [DataRow("an authority for every work account", "Authority")]
+    [DataRow("metadata read from the common endpoint", "ConfigurationManager")]
+    [DataRow("metadata handed over in code", "ConfigurationManager")]
+    [DataRow("an Entra issuer validator for every tenant", "IssuerValidator")]
+    [DataRow("a static issuer of another tenant", "Configuration")]
+    public void TheHostRefusesHandlerOptionsThatTrustAnotherTenant(string route, string expected)
+    {
+        const string Common = WebHostFactory.LoginHost + "common/v2.0";
+        using var factory = new WebHostFactory("Production", configureServices: services =>
+            services.PostConfigure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, options =>
+            {
+                switch (route)
+                {
+                    case "an authority for every work account":
+                        options.Authority = WebHostFactory.LoginHost + "organizations/v2.0";
+                        break;
+                    case "metadata read from the common endpoint":
+                        options.ConfigurationManager = new ConfigurationManager<OpenIdConnectConfiguration>(
+                            Common + "/.well-known/openid-configuration", new OpenIdConnectConfigurationRetriever());
+                        break;
+                    case "metadata handed over in code":
+                        options.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(new OpenIdConnectConfiguration { Issuer = Common });
+                        break;
+                    case "an Entra issuer validator for every tenant":
+                        options.TokenValidationParameters.IssuerValidator = AadIssuerValidator.GetAadIssuerValidator(Common).Validate;
+                        break;
+                    default:
+                        options.Configuration = new OpenIdConnectConfiguration { Issuer = WebHostFactory.LoginHost + "72f988bf-86f1-41af-91ab-2d7cd011db47/v2.0" };
+                        break;
+                }
+            }));
+
+        var exception = Assert.Throws<OptionsValidationException>(() => factory.CreateHttpsClient(), route);
+
+        Assert.Contains(expected, exception.Message, route);
+    }
+
+    // Microsoft.Identity.Web builds a B2C authority from Domain and the policy, and the TenantId check no longer applies.
+    [TestMethod]
+    [DataRow("AzureAd:SignUpSignInPolicyId")]
+    [DataRow("AzureAd:ResetPasswordPolicyId")]
+    [DataRow("AzureAd:EditProfilePolicyId")]
+    public void TheHostRefusesAB2CPolicy(string key)
+    {
+        using var factory = new WebHostFactory("Production", editAzureAd: settings =>
+        {
+            settings["AzureAd:Domain"] = "organizations";
+            settings[key] = "B2C_1_signin";
+        });
+
+        var exception = Assert.Throws<OptionsValidationException>(() => factory.CreateHttpsClient());
+
+        Assert.Contains(key, exception.Message);
     }
 
     [TestMethod]

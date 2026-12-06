@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
@@ -12,6 +13,8 @@ public sealed class LayerReferenceTests
 {
     private const string Prefix = "Decasoft.DevOpsPlatform.";
     private static readonly string[] ProductionFolders = ["src", "hosts"];
+
+    public TestContext TestContext { get; set; } = null!;
 
     [TestMethod]
     public void DomainReferencesNoOtherProject() =>
@@ -117,17 +120,27 @@ public sealed class LayerReferenceTests
     }
 
     [TestMethod]
-    public void NoBuildFileOfAProductionProjectBringsInCodeFromToolsOrTests()
+    public async Task NoProductionProjectCompilesOrImportsCodeFromOutsideSrcAndHosts()
     {
         var root = RepositoryRoot();
         var productionProjects = ProductionFolders
             .SelectMany(folder => Directory.EnumerateFiles(Path.Combine(root, folder), "*.csproj", SearchOption.AllDirectories))
             .ToArray();
         Assert.IsNotEmpty(productionProjects);
+        var offenders = new ConcurrentBag<string>();
 
-        var offenders = productionProjects.SelectMany(project => ProductionBuildFiles.CodeFromOutsideProduction(root, project)).ToArray();
+        await Parallel.ForEachAsync(
+            productionProjects,
+            new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = TestContext.CancellationToken },
+            async (project, cancellationToken) =>
+            {
+                foreach (var offender in await ProductionBuildFiles.CodeFromOutsideProductionAsync(root, project, restore: false, cancellationToken))
+                {
+                    offenders.Add(offender);
+                }
+            });
 
-        Assert.IsEmpty(offenders, string.Join(Environment.NewLine, offenders));
+        Assert.IsEmpty(offenders, string.Join(Environment.NewLine, offenders.Order(StringComparer.Ordinal)));
     }
 
     [TestMethod]

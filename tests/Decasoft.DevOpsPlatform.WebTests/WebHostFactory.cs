@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Decasoft.DevOpsPlatform.Domain.Users;
 using Decasoft.DevOpsPlatform.TestAuth;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
@@ -10,6 +11,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
 
 namespace Decasoft.DevOpsPlatform.WebTests;
 
@@ -128,13 +130,21 @@ internal sealed class WebHostFactory(
             AuthorizationEndpoint = root + "/oauth2/v2.0/authorize",
             TokenEndpoint = root + "/oauth2/v2.0/token",
             EndSessionEndpoint = root + "/oauth2/v2.0/logout",
+            JwksUri = root + "/discovery/v2.0/keys",
         };
-        options.Configuration = configuration;
-        options.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(configuration);
+        var metadataAddress = authority + "/.well-known/openid-configuration";
+        JsonWebKey[] keys = localEntra is null ? [] : [JsonWebKeyConverter.ConvertFromRSASecurityKey((RsaSecurityKey)localEntra.SigningKey)];
+        var documents = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [metadataAddress] = OpenIdConnectConfiguration.Write(configuration),
+            [configuration.JwksUri] = JsonSerializer.Serialize(new { keys = keys.Select(key => new { kty = key.Kty, use = "sig", kid = key.Kid, n = key.N, e = key.E }) }),
+        };
+        // The handler's own manager type and discovery address (the host refuses anything else), answered from memory.
+        options.ConfigurationManager = new ConfigurationManager<OpenIdConnectConfiguration>(
+            metadataAddress, new OpenIdConnectConfigurationRetriever(), new InMemoryDocuments(documents));
 
         if (localEntra is not null)
         {
-            configuration.SigningKeys.Add(localEntra.SigningKey);
             // The Entra issuer validator reads the issuer from live metadata; the local issuer is pinned instead.
             options.TokenValidationParameters.IssuerValidator = null;
             options.TokenValidationParameters.ValidIssuer = LocalEntra.Issuer;
@@ -146,6 +156,14 @@ internal sealed class WebHostFactory(
                 return Task.CompletedTask;
             };
         }
+    }
+
+    private sealed class InMemoryDocuments(IReadOnlyDictionary<string, string> documents) : IDocumentRetriever
+    {
+        public Task<string> GetDocumentAsync(string address, CancellationToken cancel) =>
+            documents.TryGetValue(address, out var document)
+                ? Task.FromResult(document)
+                : throw new InvalidOperationException($"The test host asked for {address}, which it does not serve.");
     }
 }
 

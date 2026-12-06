@@ -1,151 +1,272 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
 using System.Xml.Linq;
 
 namespace Decasoft.DevOpsPlatform.ArchitectureTests;
 
-// Reads a production project's MSBuild files without MSBuild: the .csproj, every Directory.Build.props/.targets and
-// Directory.Packages.props between it and the repository root, and what they import. Conditions count as true, and
-// anything this cannot resolve is reported instead of skipped.
+// Asks MSBuild what a production project really compiles in Release and which files it imports; a short static check
+// covers what that run cannot see: targets that run tasks, and conditions on the properties the run itself sets.
 internal static class ProductionBuildFiles
 {
-    private const string Prefix = "Decasoft.DevOpsPlatform.";
     private static readonly string[] ProductionFolders = ["src", "hosts"];
-    private static readonly string[] DirectoryFiles = ["Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props"];
-    private static readonly string[] PathItems = ["Compile", "Analyzer", "ProjectReference", "Reference"];
-    private static readonly string[] PackageItems = ["PackageReference", "GlobalPackageReference"];
+    private static readonly string[] RootBuildFiles = ["Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props"];
+    private static readonly string[] SourceOptions = ["additionalfile", "embed"];
+    private static readonly string[] AssemblyOptions = ["reference", "analyzer", "link", "addmodule"];
+    private static readonly string[] EvaluationProperties = ["SkipCompilerExecution", "ProvideCommandLineArgs", "BuildProjectReferences", "NonExistentFile"];
+    private static readonly TimeSpan MSBuildTimeout = TimeSpan.FromMinutes(3);
 
-    public static IReadOnlyList<string> CodeFromOutsideProduction(string root, string project)
+    public static async Task<IReadOnlyList<string>> CodeFromOutsideProductionAsync(string root, string project, bool restore, CancellationToken cancellationToken)
     {
-        var projectDirectory = Path.GetDirectoryName(Path.GetFullPath(project))!;
-        var productionRoots = ProductionFolders.Select(folder => Path.Combine(root, folder) + Path.DirectorySeparatorChar).ToArray();
+        root = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        project = Path.GetFullPath(project);
+        var shown = Path.GetFileName(project);
+        var places = new Places(root);
         var offenders = new List<string>();
-        var pending = new Queue<string>(DirectoryFilesAbove(root, projectDirectory).Prepend(Path.GetFullPath(project)));
-        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        while (pending.TryDequeue(out var file))
+        for (var directory = Path.GetDirectoryName(project); directory is not null && IsUnder(directory + Path.DirectorySeparatorChar, [root]); directory = Path.GetDirectoryName(directory))
         {
-            if (!visited.Add(file))
+            if (File.Exists(Path.Combine(directory, "Directory.Build.rsp")))
             {
-                continue;
+                offenders.Add($"{shown}: {Path.GetRelativePath(root, Path.Combine(directory, "Directory.Build.rsp"))} passes MSBuild switches to every build.");
+            }
+        }
+
+        var preprocessed = Path.Combine(Path.GetTempPath(), $"devopsapp-pp-{Guid.NewGuid():N}.xml");
+        try
+        {
+            var (preprocessExit, preprocessOutput, preprocessError) = await RunMSBuildAsync(root, [project, "-p:Configuration=Release", $"-pp:{preprocessed}"], cancellationToken);
+            if (preprocessExit != 0 || !File.Exists(preprocessed))
+            {
+                offenders.Add($"{shown}: MSBuild could not evaluate it: {Tail(preprocessOutput + preprocessError)}");
+                return offenders;
             }
 
-            var fileDirectory = Path.GetDirectoryName(file)!;
-            var shown = $"{Path.GetFileName(project)} ({Path.GetRelativePath(root, file)})";
-            foreach (var element in XDocument.Load(file).Descendants())
+            CheckImports(offenders, shown, root, project, places, XDocument.Load(preprocessed));
+        }
+        finally
+        {
+            File.Delete(preprocessed);
+        }
+
+        // NonExistentFile is an input of CoreCompile: naming a missing file makes it run even when the build is up to date.
+        string[] arguments =
+        [
+            project, "-p:Configuration=Release", "-t:CoreCompile", "-p:SkipCompilerExecution=true", "-p:ProvideCommandLineArgs=true",
+            "-p:BuildProjectReferences=false", "-p:NonExistentFile=__NonExistentSubDir__/__NonExistentFile__",
+            "-getItem:CscCommandLineArgs,Compile,ProjectReference,Reference,ReferencePath,Analyzer",
+        ];
+        var (exit, output, error) = await RunMSBuildAsync(root, restore ? [.. arguments, "-restore"] : arguments, cancellationToken);
+        var items = exit == 0 ? ReadItems(output) : [];
+        if (!items.TryGetValue("CscCommandLineArgs", out var compilerArguments) || compilerArguments.Count == 0)
+        {
+            offenders.Add($"{shown}: MSBuild gave no compiler arguments: {Tail(output + error)}");
+            return offenders;
+        }
+
+        // Items count even when they never reach the compiler (an unresolved reference, a project not built yet).
+        var projectDirectory = Path.GetDirectoryName(project)!;
+        string[] assemblyPlaces = [.. places.Production, places.DotnetRoot, places.NuGetRoot];
+        var itemRules = new (string Type, string[] Allowed)[]
+        {
+            ("Compile", places.Production),
+            ("ProjectReference", places.Production),
+            ("Reference", assemblyPlaces),
+            ("ReferencePath", assemblyPlaces),
+            ("Analyzer", assemblyPlaces),
+        };
+        foreach (var (type, allowed) in itemRules)
+        {
+            foreach (var item in items.GetValueOrDefault(type, []))
             {
-                var kind = element.Name.LocalName;
-                if (kind == "Import")
+                RequireUnder(offenders, shown, type, item.GetValueOrDefault("FullPath", item["Identity"]), allowed);
+                if (item.TryGetValue("HintPath", out var hintPath) && hintPath.Length > 0)
                 {
-                    if (element.Attribute("Sdk") is not null)
-                    {
-                        continue;
-                    }
-
-                    var value = (string?)element.Attribute("Project") ?? string.Empty;
-                    // An import path is relative to the file that imports it.
-                    var imported = Resolve(value, fileDirectory, fileDirectory, projectDirectory);
-                    if (imported is null || imported.IndexOfAny(['*', '?']) >= 0)
-                    {
-                        offenders.Add($"{shown} imports '{value}', which this test cannot follow.");
-                    }
-                    else if (File.Exists(imported))
-                    {
-                        pending.Enqueue(imported);
-                    }
-
-                    continue;
+                    RequireUnder(offenders, shown, "HintPath", Resolve(projectDirectory, hintPath), allowed);
                 }
+            }
+        }
 
-                foreach (var include in ((string?)element.Attribute("Include") ?? string.Empty).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                {
-                    if (PackageItems.Contains(kind) || (kind == "Reference" && !LooksLikePath(include)))
-                    {
-                        if (IsToolOrTestName(include.Split(',')[0].Trim()))
-                        {
-                            offenders.Add($"{shown}: {kind} '{include}' is a tool or test assembly.");
-                        }
-                    }
-                    else if (PathItems.Contains(kind))
-                    {
-                        // An item path is relative to the project being built, wherever the item is declared.
-                        CheckPath(offenders, shown, kind, include, Resolve(include, projectDirectory, fileDirectory, projectDirectory), productionRoots);
-                    }
-                }
-
-                if (kind == "HintPath")
-                {
-                    CheckPath(offenders, shown, kind, element.Value, Resolve(element.Value.Trim(), projectDirectory, fileDirectory, projectDirectory), productionRoots);
-                }
+        foreach (var argument in compilerArguments.Select(item => item["Identity"]))
+        {
+            var (option, value) = Split(argument);
+            if (option is null || SourceOptions.Contains(option))
+            {
+                RequireUnder(offenders, shown, option ?? "source", Resolve(projectDirectory, value), places.Production);
+            }
+            else if (AssemblyOptions.Contains(option))
+            {
+                RequireUnder(offenders, shown, option, Resolve(projectDirectory, value), [.. places.Production, places.DotnetRoot, places.NuGetRoot]);
             }
         }
 
         return offenders;
     }
 
-    private static IEnumerable<string> DirectoryFilesAbove(string root, string projectDirectory)
+    private static void CheckImports(List<string> offenders, string shown, string root, string project, Places places, XDocument preprocessed)
     {
-        var fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar);
-        for (var directory = new DirectoryInfo(projectDirectory); directory is not null; directory = directory.Parent)
+        var repositoryFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { project };
+        foreach (var comment in preprocessed.DescendantNodes().OfType<XComment>())
         {
-            foreach (var name in DirectoryFiles)
+            var fromSdk = comment.Value.Contains("Sdk=\"", StringComparison.Ordinal);
+            var files = comment.Value.Split('\n')
+                .Select(line => line.Trim())
+                .Where(line => Path.IsPathRooted(line) && File.Exists(line))
+                .Select(Path.GetFullPath);
+            foreach (var file in files)
             {
-                var candidate = Path.Combine(directory.FullName, name);
-                if (File.Exists(candidate))
+                if (fromSdk && !IsUnder(file, [places.DotnetRoot]))
                 {
-                    yield return candidate;
+                    offenders.Add($"{shown}: an MSBuild SDK resolves to {file}, outside the installed .NET SDK.");
+                }
+                else if (IsUnder(file, [root]))
+                {
+                    if (!IsUnder(file, places.Production) && !RootBuildFiles.Any(name => string.Equals(file, root + name, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        offenders.Add($"{shown}: imports {Path.GetRelativePath(root, file)}, outside src/ and hosts/.");
+                    }
+
+                    repositoryFiles.Add(file);
+                }
+                else if (!IsUnder(file, [places.DotnetRoot, places.NuGetRoot]))
+                {
+                    offenders.Add($"{shown}: imports {file}, outside the repository, the .NET SDK and the NuGet packages folder.");
                 }
             }
+        }
 
-            if (string.Equals(directory.FullName.TrimEnd(Path.DirectorySeparatorChar), fullRoot, StringComparison.OrdinalIgnoreCase))
+        foreach (var file in repositoryFiles)
+        {
+            var text = File.ReadAllText(file);
+            var shownFile = Path.GetRelativePath(root, file);
+            if (XDocument.Parse(text).Descendants().Any(element =>
+                element.Name.LocalName.Equals("Target", StringComparison.OrdinalIgnoreCase)
+                || element.Name.LocalName.Equals("UsingTask", StringComparison.OrdinalIgnoreCase)))
             {
-                yield break;
+                offenders.Add($"{shown}: {shownFile} declares a Target or UsingTask, which can copy or generate code this test cannot see.");
+            }
+
+            foreach (var property in EvaluationProperties.Where(property => text.Contains(property, StringComparison.OrdinalIgnoreCase)))
+            {
+                offenders.Add($"{shown}: {shownFile} uses {property}, which this test sets to read the compiler's arguments.");
             }
         }
     }
 
-    private static void CheckPath(List<string> offenders, string shown, string kind, string include, string? path, string[] productionRoots)
+    private static Dictionary<string, List<Dictionary<string, string>>> ReadItems(string output)
     {
-        if (path is null)
+        var start = output.IndexOf('{', StringComparison.Ordinal);
+        if (start < 0)
         {
-            offenders.Add($"{shown}: {kind} '{include}' cannot be resolved by this test.");
+            return [];
         }
-        else if (!productionRoots.Any(productionRoot => path.StartsWith(productionRoot, StringComparison.OrdinalIgnoreCase)))
+
+        // MSBuild may print warnings after the JSON, so only the first value is read.
+        var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(output[start..]));
+        using var json = JsonDocument.ParseValue(ref reader);
+        if (!json.RootElement.TryGetProperty("Items", out var items))
         {
-            offenders.Add($"{shown}: {kind} '{include}' is outside src/ and hosts/: tools and tests never ship with the app.");
+            return [];
+        }
+
+        return items.EnumerateObject().ToDictionary(
+            type => type.Name,
+            type => type.Value.EnumerateArray()
+                .Select(item => item.EnumerateObject().ToDictionary(metadata => metadata.Name, metadata => metadata.Value.GetString() ?? string.Empty))
+                .ToList());
+    }
+
+    // A rooted Unix source path also starts with '/', but has another '/' before any ':'.
+    private static (string? Option, string Value) Split(string argument)
+    {
+        if (argument.StartsWith('/'))
+        {
+            var colon = argument.IndexOf(':', StringComparison.Ordinal);
+            var name = colon < 0 ? argument[1..] : argument[1..colon];
+            if (!name.Contains('/', StringComparison.Ordinal))
+            {
+                return (name.ToLowerInvariant(), colon < 0 ? string.Empty : argument[(colon + 1)..]);
+            }
+        }
+
+        return (null, argument);
+    }
+
+    private static string Resolve(string projectDirectory, string value) =>
+        Path.GetFullPath(Path.Combine(projectDirectory, value.Trim('"').Replace('\\', Path.DirectorySeparatorChar)));
+
+    private static void RequireUnder(List<string> offenders, string shown, string kind, string path, IReadOnlyCollection<string> allowed)
+    {
+        if (!IsUnder(path, allowed))
+        {
+            offenders.Add($"{shown}: {kind} {path} is outside src/ and hosts/: tools and tests never ship with the app.");
         }
     }
 
-    private static string? Resolve(string value, string baseDirectory, string fileDirectory, string projectDirectory)
+    private static bool IsUnder(string path, IEnumerable<string> folders) =>
+        folders.Any(folder => path.StartsWith(folder, StringComparison.OrdinalIgnoreCase));
+
+    private static async Task<(int ExitCode, string Output, string Error)> RunMSBuildAsync(string root, IEnumerable<string> arguments, CancellationToken cancellationToken)
     {
-        var separator = Path.DirectorySeparatorChar;
-        var text = value
-            .Replace("$(MSBuildThisFileDirectory)", fileDirectory + separator, StringComparison.OrdinalIgnoreCase)
-            .Replace("$(MSBuildProjectDirectory)", projectDirectory, StringComparison.OrdinalIgnoreCase)
-            .Replace('\\', separator)
-            .Replace('/', separator);
-        if (text.Contains("$(", StringComparison.Ordinal) || text.Contains("@(", StringComparison.Ordinal) || text.Contains("%(", StringComparison.Ordinal))
+        var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
         {
-            return null;
+            // From the repository root, so its global.json picks the SDK.
+            WorkingDirectory = root,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (var argument in (string[])["msbuild", "-nologo", "-nodeReuse:false", .. arguments])
+        {
+            start.ArgumentList.Add(argument);
         }
 
-        // A wildcard can match any depth, so a '..' after it could climb out of any folder.
-        var wildcard = text.IndexOfAny(['*', '?']);
-        if (wildcard >= 0 && text[wildcard..].Split(separator).Contains(".."))
+        // Variables the test run inherits from its own MSBuild would steer the child away from what a plain build sees.
+        foreach (var name in start.Environment.Keys.Where(name => name.StartsWith("MSBuild", StringComparison.OrdinalIgnoreCase)).ToArray())
         {
-            return null;
+            start.Environment.Remove(name);
         }
 
-        return Path.GetFullPath(Path.Combine(baseDirectory, text));
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("dotnet msbuild did not start.");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(MSBuildTimeout);
+        try
+        {
+            var output = process.StandardOutput.ReadToEndAsync(timeout.Token);
+            var error = process.StandardError.ReadToEndAsync(timeout.Token);
+            await process.WaitForExitAsync(timeout.Token);
+            return (process.ExitCode, await output, await error);
+        }
+        catch (OperationCanceledException)
+        {
+            process.Kill(entireProcessTree: true);
+            throw;
+        }
     }
 
-    private static bool LooksLikePath(string include) =>
-        include.Contains('/', StringComparison.Ordinal)
-        || include.Contains('\\', StringComparison.Ordinal)
-        || include.Contains("$(", StringComparison.Ordinal)
-        || include.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
-        || include.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+    private static string Tail(string output) => output.Length <= 2000 ? output : output[^2000..];
 
-    private static bool IsToolOrTestName(string name) =>
-        name.StartsWith(Prefix + "Tools.", StringComparison.OrdinalIgnoreCase)
-        || name.Contains("Tests", StringComparison.OrdinalIgnoreCase)
-        || name.EndsWith(".TestAuth", StringComparison.OrdinalIgnoreCase);
+    private sealed class Places
+    {
+        public Places(string root)
+        {
+            Production = [.. ProductionFolders.Select(folder => root + folder + Path.DirectorySeparatorChar)];
+            // From the test process, not from MSBuild properties a build file could redefine.
+            DotnetRoot = Folder(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", ".."));
+            NuGetRoot = Folder(Environment.GetEnvironmentVariable("NUGET_PACKAGES")
+                ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages"));
+            if (IsUnder(DotnetRoot, [root]) || IsUnder(NuGetRoot, [root]))
+            {
+                throw new InvalidOperationException("The .NET SDK or the NuGet packages folder is inside the repository, so this test cannot tell them apart.");
+            }
+        }
+
+        public string[] Production { get; }
+
+        public string DotnetRoot { get; }
+
+        public string NuGetRoot { get; }
+
+        private static string Folder(string path) => Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+    }
 }

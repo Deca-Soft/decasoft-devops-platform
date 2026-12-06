@@ -15,6 +15,12 @@ internal sealed class EntraSignInOptions
 
     public string? ClientId { get; set; }
 
+    public string? SignUpSignInPolicyId { get; set; }
+
+    public string? ResetPasswordPolicyId { get; set; }
+
+    public string? EditProfilePolicyId { get; set; }
+
     public IList<EntraClientCredentialOptions> ClientCredentials { get; } = [];
 }
 
@@ -57,6 +63,18 @@ internal sealed class EntraSignInOptionsValidator(IHostEnvironment environment) 
         if (!IsNonEmptyGuid(options.ClientId))
         {
             failures.Add("AzureAd:ClientId must be the app registration's GUID.");
+        }
+
+        // A sign-up policy turns Microsoft.Identity.Web into B2C mode, which builds the authority from Domain instead of TenantId.
+        foreach (var (key, value) in (ReadOnlySpan<(string, string?)>)[
+            ("SignUpSignInPolicyId", options.SignUpSignInPolicyId),
+            ("ResetPasswordPolicyId", options.ResetPasswordPolicyId),
+            ("EditProfilePolicyId", options.EditProfilePolicyId)])
+        {
+            if (!string.IsNullOrEmpty(value))
+            {
+                failures.Add($"AzureAd:{key} is for Azure AD B2C and must stay empty.");
+            }
         }
 
         if (options.ClientCredentials.Count == 0 || options.ClientCredentials.Any(credential => string.IsNullOrWhiteSpace(credential.SourceType)))
