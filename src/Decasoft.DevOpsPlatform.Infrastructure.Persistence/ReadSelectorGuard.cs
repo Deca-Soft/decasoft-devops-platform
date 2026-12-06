@@ -7,44 +7,42 @@ using Microsoft.EntityFrameworkCore.Metadata;
 namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence;
 
 // Reads run with NoTracking, so a returned entity would silently lose every later change. Navigations read
-// inside the selector are fine; only what the selector puts into its result is checked.
+// inside the selector are fine; only what the selector can put into its result is checked.
 internal static class ReadSelectorGuard
 {
-    private const int MaxDepth = 3;
-
     private static readonly ConditionalWeakTable<IModel, ModelEntities> Models = new();
 
-    private static readonly HashSet<string> SequencePassThrough =
+    private static readonly HashSet<string> ScalarAggregates =
     [
-        nameof(Enumerable.AsEnumerable), nameof(Queryable.AsQueryable), nameof(Enumerable.Cast), nameof(Enumerable.OfType),
-        nameof(Enumerable.ToList), nameof(Enumerable.ToArray), nameof(Enumerable.ToHashSet),
-        nameof(Enumerable.Where), nameof(Enumerable.OrderBy), nameof(Enumerable.OrderByDescending),
-        nameof(Enumerable.ThenBy), nameof(Enumerable.ThenByDescending), nameof(Enumerable.Take), nameof(Enumerable.Skip),
-        nameof(Enumerable.Distinct), nameof(Enumerable.DefaultIfEmpty), nameof(Enumerable.Concat), nameof(Enumerable.Union),
-        nameof(Enumerable.First), nameof(Enumerable.FirstOrDefault), nameof(Enumerable.Single), nameof(Enumerable.SingleOrDefault),
-        nameof(Enumerable.Last), nameof(Enumerable.LastOrDefault), nameof(Enumerable.ElementAt), nameof(Enumerable.ElementAtOrDefault),
+        nameof(Enumerable.Count), nameof(Enumerable.LongCount), nameof(Enumerable.Any), nameof(Enumerable.All),
+        nameof(Enumerable.Contains), nameof(Enumerable.Sum), nameof(Enumerable.Average), nameof(Enumerable.Min), nameof(Enumerable.Max),
     ];
 
-    public static void EnsureNoEntity<TSource, TResult>(IModel model, Expression<Func<TSource, TResult>> selector)
+    public static void EnsureNoEntity(IModel model, LambdaExpression selector)
     {
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(selector);
 
         var entities = Models.GetValue(model, static m => new ModelEntities(m));
-        if (entities.ContainsEntity(typeof(TResult)) || PutsEntityInResult(selector.Body, entities))
+        if (Carries(selector.Body, entities))
         {
             throw new InvalidOperationException(
-                $"A read selector returns '{typeof(TResult).Name}', which is or contains an entity. Project to a DTO, or use a GetForUpdate method.");
+                $"A read selector returns '{selector.ReturnType.Name}', which is or contains an entity. Project to a DTO, or use a GetForUpdate method.");
         }
     }
 
-    // The static type misses an entity stored as object or an interface, so the expressions that become the
-    // result (constructor arguments, member bindings, array items, branches, projected sequences) are walked too.
-    private static bool PutsEntityInResult(Expression? expression, ModelEntities entities)
+    // The static type misses an entity typed as object, so every expression that can reach the result is walked.
+    // Fail closed: a method call other than a LINQ projection or scalar aggregate carries whatever it is given.
+    private static bool Carries(Expression? expression, ModelEntities entities)
     {
-        if (expression is null)
+        switch (expression)
         {
-            return false;
+            case null:
+                return false;
+            case LambdaExpression lambda:
+                return Carries(lambda.Body, entities);
+            case UnaryExpression { NodeType: ExpressionType.Quote } quote:
+                return Carries(quote.Operand, entities);
         }
 
         if (entities.ContainsEntity(expression.Type))
@@ -55,71 +53,88 @@ internal static class ReadSelectorGuard
         return expression switch
         {
             UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs } unary =>
-                PutsEntityInResult(unary.Operand, entities),
-            NewExpression created => created.Arguments.Any(argument => PutsEntityInResult(argument, entities)),
-            MemberInitExpression init => PutsEntityInResult(init.NewExpression, entities) || init.Bindings.Any(binding => BindsEntity(binding, entities)),
-            ListInitExpression list => PutsEntityInResult(list.NewExpression, entities)
-                || list.Initializers.Any(item => item.Arguments.Any(argument => PutsEntityInResult(argument, entities))),
-            NewArrayExpression array => array.Expressions.Any(item => PutsEntityInResult(item, entities)),
-            ConditionalExpression conditional => PutsEntityInResult(conditional.IfTrue, entities) || PutsEntityInResult(conditional.IfFalse, entities),
-            BinaryExpression { NodeType: ExpressionType.Coalesce } coalesce => PutsEntityInResult(coalesce.Left, entities) || PutsEntityInResult(coalesce.Right, entities),
-            MethodCallExpression call => CallPutsEntityInResult(call, entities),
-            _ => false,
+                Carries(unary.Operand, entities),
+            NewExpression created => created.Arguments.Any(argument => Carries(argument, entities)),
+            MemberInitExpression init => Carries(init.NewExpression, entities) || init.Bindings.Any(binding => BindsEntity(binding, entities)),
+            ListInitExpression list => Carries(list.NewExpression, entities) || InitializersCarry(list.Initializers, entities),
+            NewArrayExpression array => array.Expressions.Any(item => Carries(item, entities)),
+            ConditionalExpression conditional => Carries(conditional.IfTrue, entities) || Carries(conditional.IfFalse, entities),
+            BinaryExpression { NodeType: ExpressionType.Coalesce } coalesce => Carries(coalesce.Left, entities) || Carries(coalesce.Right, entities),
+            BinaryExpression { NodeType: ExpressionType.ArrayIndex } index => Carries(index.Left, entities),
+            InvocationExpression invocation => Carries(invocation.Expression, entities) || invocation.Arguments.Any(argument => Carries(argument, entities)),
+            MemberExpression member => entities.CanHide(member.Type) && Carries(member.Expression, entities),
+            MethodCallExpression call => CallCarries(call, entities),
+            ParameterExpression or ConstantExpression => false,
+            _ => entities.CanHide(expression.Type),
         };
     }
 
-    private static bool CallPutsEntityInResult(MethodCallExpression call, ModelEntities entities)
+    private static bool CallCarries(MethodCallExpression call, ModelEntities entities)
     {
-        if (call.Method.DeclaringType != typeof(Enumerable) && call.Method.DeclaringType != typeof(Queryable))
+        var linq = call.Method.DeclaringType == typeof(Enumerable) || call.Method.DeclaringType == typeof(Queryable);
+        if (linq && ScalarAggregates.Contains(call.Method.Name) && !entities.CanHide(call.Type))
         {
             return false;
         }
 
-        if (call.Method.Name is nameof(Enumerable.Select) or nameof(Enumerable.SelectMany))
+        if (linq && call.Method.Name is nameof(Enumerable.Select) or nameof(Enumerable.SelectMany)
+            && call.Arguments.Skip(1).Select(StripQuote).OfType<LambdaExpression>().ToList() is [.., var result] lambdas)
         {
-            return call.Arguments.Skip(1).Any(argument => StripQuote(argument) is LambdaExpression lambda && PutsEntityInResult(lambda.Body, entities));
+            return ProjectionCarries(call.Arguments[0], lambdas, result, entities);
         }
 
-        return SequencePassThrough.Contains(call.Method.Name)
-            && call.Arguments.Any(argument => StripQuote(argument) is not LambdaExpression && PutsEntityInResult(argument, entities));
+        return Carries(call.Object, entities) || call.Arguments.Any(argument => Carries(argument, entities));
     }
+
+    // An entity-typed lambda parameter shows in the body's types; one typed as object can hide what its source holds.
+    private static bool ProjectionCarries(Expression source, List<LambdaExpression> lambdas, LambdaExpression result, ModelEntities entities) =>
+        Carries(result.Body, entities)
+        || (!entities.ContainsEntity(result.Parameters[0].Type) && Carries(source, entities))
+        || (lambdas.Count == 2 && !entities.ContainsEntity(result.Parameters[1].Type) && Carries(lambdas[0].Body, entities));
 
     private static Expression StripQuote(Expression expression) =>
         expression is UnaryExpression { NodeType: ExpressionType.Quote } quote ? quote.Operand : expression;
 
+    private static bool InitializersCarry(IEnumerable<ElementInit> initializers, ModelEntities entities) =>
+        initializers.Any(item => item.Arguments.Any(argument => Carries(argument, entities)));
+
     private static bool BindsEntity(MemberBinding binding, ModelEntities entities) => binding switch
     {
-        MemberAssignment assignment => PutsEntityInResult(assignment.Expression, entities),
+        MemberAssignment assignment => Carries(assignment.Expression, entities),
         MemberMemberBinding nested => nested.Bindings.Any(inner => BindsEntity(inner, entities)),
-        MemberListBinding list => list.Initializers.Any(item => item.Arguments.Any(argument => PutsEntityInResult(argument, entities))),
-        _ => false,
+        MemberListBinding list => InitializersCarry(list.Initializers, entities),
+        _ => true,
     };
 
     private sealed class ModelEntities(IModel model)
     {
         private readonly Type[] _entityTypes = [.. model.GetEntityTypes().Where(e => !e.HasSharedClrType).Select(e => e.ClrType).Distinct()];
-        private readonly ConcurrentDictionary<Type, bool> _verdicts = new();
+        private readonly ConcurrentDictionary<Type, bool> _containsEntity = new();
+        private readonly ConcurrentDictionary<Type, bool> _canHide = new();
 
-        public bool ContainsEntity(Type type) => _verdicts.GetOrAdd(type, t => Inspect(t, depth: 0));
+        public bool ContainsEntity(Type type) => _containsEntity.GetOrAdd(type, t => Search(t, IsEntityOrEntityBase, []));
 
-        private bool Inspect(Type type, int depth)
+        // Whether a value of this type can hold an entity that its static type doesn't show.
+        public bool CanHide(Type type) => _canHide.GetOrAdd(type, t => Search(t, IsUntypedSlot, []));
+
+        private static bool Search(Type type, Func<Type, bool> isTarget, HashSet<Type> visited)
         {
-            if (depth > MaxDepth || type.IsPrimitive || type.IsEnum || type == typeof(string))
+            if (type.IsPrimitive || type.IsEnum || type == typeof(string) || !visited.Add(type))
             {
                 return false;
             }
 
-            if (IsEntityOrEntityBase(type))
+            if (isTarget(type))
             {
                 return true;
             }
 
             if (type.IsArray)
             {
-                return Inspect(type.GetElementType()!, depth + 1);
+                return Search(type.GetElementType()!, isTarget, visited);
             }
 
-            if (type.IsGenericType && type.GetGenericArguments().Any(argument => Inspect(argument, depth + 1)))
+            if (type.IsGenericType && type.GetGenericArguments().Any(argument => Search(argument, isTarget, visited)))
             {
                 return true;
             }
@@ -130,9 +145,11 @@ internal static class ReadSelectorGuard
                 return false;
             }
 
-            return type.GetProperties(BindingFlags.Public | BindingFlags.Instance).Any(property => Inspect(property.PropertyType, depth + 1))
-                || type.GetFields(BindingFlags.Public | BindingFlags.Instance).Any(field => Inspect(field.FieldType, depth + 1));
+            return type.GetProperties(BindingFlags.Public | BindingFlags.Instance).Any(property => Search(property.PropertyType, isTarget, visited))
+                || type.GetFields(BindingFlags.Public | BindingFlags.Instance).Any(field => Search(field.FieldType, isTarget, visited));
         }
+
+        private static bool IsUntypedSlot(Type type) => type == typeof(object) || type.Namespace == "System.Collections";
 
         // A base class or interface of an entity can hold one too; object is left to the expression walk.
         private bool IsEntityOrEntityBase(Type type) =>
