@@ -19,7 +19,7 @@ internal static class TestAuthenticationGuard
         (typeof(IPolicyEvaluator), typeof(PolicyEvaluator)),
     ];
 
-    // Reads registrations instead of resolving: these services are scoped, and only the operation runners open scopes (docs/17).
+    // Reads registrations instead of resolving: the authentication service and handler provider are scoped, and only the operation runners open scopes (docs/17).
     public static async Task ThrowIfTestSchemeOutsideTestingAsync(IServiceProvider services, IServiceCollection registrations, IHostEnvironment environment)
     {
         if (environment.IsEnvironment(TestingEnvironment))
