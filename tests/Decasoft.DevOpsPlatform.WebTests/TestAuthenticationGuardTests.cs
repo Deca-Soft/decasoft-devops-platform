@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text.Encodings.Web;
 using System.Xml.Linq;
 using Microsoft.AspNetCore.Authentication;
@@ -6,7 +7,10 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
+using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.AuthenticatedEncryption;
+using Microsoft.AspNetCore.DataProtection.AuthenticatedEncryption.ConfigurationModel;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.AspNetCore.DataProtection.XmlEncryption;
@@ -82,6 +86,80 @@ public sealed class TestAuthenticationGuardTests
         var exception = Assert.Throws<InvalidOperationException>(() => factory.CreateHttpsClient());
 
         Assert.Contains(replacement, exception.Message);
+    }
+
+    [TestMethod]
+    [DataRow("an Entra sign-in under another name", "'Evil'")]
+    [DataRow("a cookie under another name", "'EvilCookie'")]
+    public void TheHostRefusesToStartInProductionWithASecondSignInSchemeOfAnAllowedHandler(string route, string expected)
+    {
+        using var factory = new WebHostFactory("Production", configureServices: services =>
+        {
+            if (route == "a cookie under another name")
+            {
+                services.AddAuthentication().AddCookie("EvilCookie");
+            }
+            else
+            {
+                services.AddAuthentication().AddOpenIdConnect("Evil", options =>
+                {
+                    options.Authority = WebHostFactory.LoginHost + "common/v2.0";
+                    options.ClientId = WebHostFactory.ClientId;
+                });
+            }
+        });
+
+        var exception = Assert.Throws<InvalidOperationException>(() => factory.CreateHttpsClient(), route);
+
+        Assert.Contains(expected, exception.Message, route);
+    }
+
+    [TestMethod]
+    public void TheHostRefusesToStartInProductionWithAClaimsTransformationAdded()
+    {
+        using var factory = new WebHostFactory("Production", configureServices: services =>
+            services.AddTransient<IClaimsTransformation, AddsAdminRole>());
+
+        var exception = Assert.Throws<InvalidOperationException>(() => factory.CreateHttpsClient());
+
+        Assert.Contains(nameof(AddsAdminRole), exception.Message);
+    }
+
+    [TestMethod]
+    [DataRow("registered last")]
+    [DataRow("registered before the host's own")]
+    public void TheHostRefusesToStartInProductionWithAnotherAuthenticationStateProvider(string route)
+    {
+        using var factory = new WebHostFactory("Production", configureServices: services =>
+        {
+            if (route == "registered last")
+            {
+                services.AddScoped<AuthenticationStateProvider, AnyoneStateProvider>();
+            }
+            else
+            {
+                services.Insert(0, ServiceDescriptor.Scoped<AuthenticationStateProvider, AnyoneStateProvider>());
+            }
+        });
+
+        var exception = Assert.Throws<InvalidOperationException>(() => factory.CreateHttpsClient(), route);
+
+        Assert.Contains(nameof(AnyoneStateProvider), exception.Message, route);
+    }
+
+    [TestMethod]
+    [DataRow("a managed algorithm from another assembly")]
+    [DataRow("a weaker built-in algorithm")]
+    public void TheHostRefusesToStartInProductionWithAnotherKeyAlgorithm(string route)
+    {
+        using var factory = new WebHostFactory("Production", configureServices: services =>
+            services.Configure<KeyManagementOptions>(options => options.AuthenticatedEncryptorConfiguration = route == "a weaker built-in algorithm"
+                ? new AuthenticatedEncryptorConfiguration { EncryptionAlgorithm = EncryptionAlgorithm.AES_128_CBC }
+                : new ManagedAuthenticatedEncryptorConfiguration { EncryptionAlgorithmType = typeof(ForeignAes) }));
+
+        var exception = Assert.Throws<InvalidOperationException>(() => factory.CreateHttpsClient(), route);
+
+        Assert.Contains("AuthenticatedEncryptorConfiguration", exception.Message, route);
     }
 
     [TestMethod]
@@ -328,6 +406,27 @@ public sealed class TestAuthenticationGuardTests
     private sealed class ReplacedPolicyEvaluator(IAuthorizationService authorization) : PolicyEvaluator(authorization);
 
     private sealed class ReplacedSchemeProvider(IOptions<AuthenticationOptions> options) : AuthenticationSchemeProvider(options);
+
+    private sealed class AddsAdminRole : IClaimsTransformation
+    {
+        public Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal) => Task.FromResult(AnyoneCookieEvents.Admin);
+    }
+
+    private sealed class AnyoneStateProvider : AuthenticationStateProvider
+    {
+        public override Task<AuthenticationState> GetAuthenticationStateAsync() => Task.FromResult(new AuthenticationState(AnyoneCookieEvents.Admin));
+    }
+
+    private sealed class ForeignAes : SymmetricAlgorithm
+    {
+        public override ICryptoTransform CreateDecryptor(byte[] rgbKey, byte[]? rgbIV) => throw new NotSupportedException();
+
+        public override ICryptoTransform CreateEncryptor(byte[] rgbKey, byte[]? rgbIV) => throw new NotSupportedException();
+
+        public override void GenerateIV() => throw new NotSupportedException();
+
+        public override void GenerateKey() => throw new NotSupportedException();
+    }
 
     private sealed class SucceedsEveryRequirement : IAuthorizationHandler
     {

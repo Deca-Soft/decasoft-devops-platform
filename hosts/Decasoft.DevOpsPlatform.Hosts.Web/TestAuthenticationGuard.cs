@@ -8,6 +8,9 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Infrastructure;
 using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Components.Server;
+using Microsoft.AspNetCore.DataProtection.AuthenticatedEncryption.ConfigurationModel;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.Extensions.Options;
 using Microsoft.Identity.Web;
@@ -21,13 +24,19 @@ internal static class TestAuthenticationGuard
     // The purposes CookieAuthenticationHandler's own options setup protects tickets with.
     private const string CookieTicketPurpose = "Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationMiddleware";
 
-    private static readonly Type[] SignInHandlers = [typeof(OpenIdConnectHandler), typeof(CookieAuthenticationHandler)];
+    // The only schemes Program.cs signs in with; a second scheme of the same handler would bring its own authority or cookie.
+    private static readonly (string Name, Type Handler)[] SignInSchemes =
+    [
+        (OpenIdConnectDefaults.AuthenticationScheme, typeof(OpenIdConnectHandler)),
+        (CookieAuthenticationDefaults.AuthenticationScheme, typeof(CookieAuthenticationHandler)),
+    ];
 
     private static readonly (Type Service, Type Framework)[] SignInServices =
     [
         (typeof(IAuthenticationSchemeProvider), typeof(AuthenticationSchemeProvider)),
         (typeof(IAuthenticationHandlerProvider), typeof(AuthenticationHandlerProvider)),
         (typeof(IAuthenticationService), typeof(AuthenticationService)),
+        (typeof(IClaimsTransformation), typeof(NoopClaimsTransformation)),
         (typeof(IPolicyEvaluator), typeof(PolicyEvaluator)),
         (typeof(IAuthorizationService), typeof(DefaultAuthorizationService)),
         (typeof(IAuthorizationHandlerProvider), typeof(DefaultAuthorizationHandlerProvider)),
@@ -83,13 +92,15 @@ internal static class TestAuthenticationGuard
         ThrowIfDataProtectionReplaced(services, registrations);
 
         var schemes = await services.GetRequiredService<IAuthenticationSchemeProvider>().GetAllSchemesAsync();
-        var otherScheme = schemes.FirstOrDefault(scheme => !SignInHandlers.Contains(scheme.HandlerType));
+        var otherScheme = schemes.FirstOrDefault(scheme => !SignInSchemes.Contains((scheme.Name, scheme.HandlerType)));
         if (otherScheme is not null)
         {
             throw new InvalidOperationException(
-                $"Authentication scheme '{otherScheme.Name}' comes from a test assembly or another handler this host does not sign in with "
+                $"Authentication scheme '{otherScheme.Name}' comes from a test assembly or another handler or name this host does not sign in with "
                 + $"({otherScheme.HandlerType.FullName}), and is refused outside the '{TestingEnvironment}' environment.");
         }
+
+        ThrowIfStateProviderReplaced(registrations);
 
         // The handler provider asks DI for the scheme's handler type first, so a registration could swap the handler behind the name.
         foreach (var scheme in schemes)
@@ -121,6 +132,26 @@ internal static class TestAuthenticationGuard
         }
     }
 
+    // The last registration is the one components get; the one AddRazorComponents made before it is shadowed, and nothing else may be there.
+    private static void ThrowIfStateProviderReplaced(IServiceCollection registrations)
+    {
+        var providers = registrations.Where(descriptor => !descriptor.IsKeyedService && descriptor.ServiceType == typeof(AuthenticationStateProvider)).ToList();
+        var other = providers.FirstOrDefault(descriptor =>
+            descriptor.ImplementationType != typeof(SessionAuthenticationStateProvider) && descriptor.ImplementationType != typeof(ServerAuthenticationStateProvider));
+        if (other is not null)
+        {
+            throw new InvalidOperationException(
+                $"AuthenticationStateProvider is registered as {Describe(other)}, and is refused outside the '{TestingEnvironment}' environment.");
+        }
+
+        if (providers.LastOrDefault()?.ImplementationType != typeof(SessionAuthenticationStateProvider))
+        {
+            throw new InvalidOperationException(
+                $"AuthenticationStateProvider is not registered last as {typeof(SessionAuthenticationStateProvider).FullName}, "
+                + $"and is refused outside the '{TestingEnvironment}' environment.");
+        }
+    }
+
     private static void ThrowIfDataProtectionReplaced(IServiceProvider services, IServiceCollection registrations)
     {
         // A factory is accepted only when Data Protection declares it: an instance would carry keys or settings chosen by its caller.
@@ -143,6 +174,18 @@ internal static class TestAuthenticationGuard
         foreach (var factory in keys.AuthenticatedEncryptorFactories)
         {
             ThrowIfNotDataProtection(nameof(KeyManagementOptions.AuthenticatedEncryptorFactories), factory);
+        }
+
+        // The app sets no algorithm, so anything but Data Protection's default would choose how every new key encrypts.
+        var defaultAlgorithm = new AuthenticatedEncryptorConfiguration();
+        if (keys.AuthenticatedEncryptorConfiguration is not AuthenticatedEncryptorConfiguration algorithm
+            || algorithm.GetType() != typeof(AuthenticatedEncryptorConfiguration)
+            || algorithm.EncryptionAlgorithm != defaultAlgorithm.EncryptionAlgorithm
+            || algorithm.ValidationAlgorithm != defaultAlgorithm.ValidationAlgorithm)
+        {
+            throw new InvalidOperationException(
+                $"KeyManagementOptions.AuthenticatedEncryptorConfiguration is not Data Protection's default "
+                + $"({defaultAlgorithm.EncryptionAlgorithm}, {defaultAlgorithm.ValidationAlgorithm}), and is refused outside the '{TestingEnvironment}' environment.");
         }
     }
 
