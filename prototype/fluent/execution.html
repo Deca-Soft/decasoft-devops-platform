@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Execution · Decasoft Agentic DevOps Platform</title>
+<link rel="stylesheet" href="assets/styles.css">
+<script src="assets/data.js"></script>
+<script src="assets/app.js"></script>
+</head>
+<body>
+<!--
+  Page: Execution and verification (simulated step-by-step run, manual mode, failure and recovery)
+  Components: MainLayout, AppHeader, NavMenu, AppFooter, RunList, RunListItem, RunHeader, ExecutionModeSelector,
+              RunControls, StepRunner, ScriptShape, FailurePanel, PartialState, RecoveryOptions, VerificationPanel, WhatIfTable, RunHistory
+-->
+<div class="shell" data-component="MainLayout">
+  <header id="app-header" data-component="AppHeader"></header>
+  <div class="shell-body">
+    <nav id="app-nav" data-component="NavMenu"></nav>
+    <main class="page" id="main">
+      <div class="page-head" data-component="PageHeader">
+        <div><h1>Execution</h1><div class="sub">Approved scripts run manually in Azure CLI. After every run the platform re-runs the what-if and compares it with the approved preview.</div></div>
+      </div>
+      <div class="cols">
+        <aside class="card col-list" data-component="RunList" aria-label="Runs" style="max-width:320px">
+          <div class="card-h"><h2>Runs</h2><span class="meta" id="runs-meta"></span></div>
+          <div id="runs"></div>
+        </aside>
+        <div class="col-main stack" id="detail" aria-live="polite"></div>
+      </div>
+    </main>
+  </div>
+  <footer id="app-footer" data-component="AppFooter"></footer>
+</div>
+
+<script>
+(function () {
+  var A = window.App, esc = A.esc;
+  var V = { id: null, busy: false, note: null };
+  var GROUPS = [ [ 'Ready to run', [ 'Approved' ] ], [ 'Running', [ 'Running' ] ], [ 'Failed', [ 'Failed' ] ], [ 'Executed, verifying', [ 'Executed' ] ], [ 'Verified', [ 'Verified' ] ] ];
+  var STEP_LABEL = { pending: 'Not run', running: 'Running', done: 'Done', failed: 'Failed', skipped: 'Not run' };
+
+  function renderList() {
+    var reqs = A.state.requests.filter(function (r) { return [ 'Approved', 'Running', 'Failed', 'Executed', 'Verified' ].indexOf(r.status) >= 0; });
+    A.$('#runs-meta').textContent = reqs.length + ' total';
+    A.$('#runs').innerHTML = GROUPS.map(function (g) {
+      var list = reqs.filter(function (r) { return g[1].indexOf(r.status) >= 0; })
+        .sort(function (a, b) { var la = A.lastRun(a), lb = A.lastRun(b); return Date.parse((lb && lb.startedAt) || b.submittedAt) - Date.parse((la && la.startedAt) || a.submittedAt); });
+      if (!list.length) return '';
+      return '<div class="nav-group-label" style="padding:10px 14px 4px">' + esc(g[0]) + '</div><ul class="item-list">' + list.map(function (r) {
+        var run = A.lastRun(r);
+        return '<li data-component="RunListItem"><a class="item" href="?id=' + esc(r.id) + '" data-id="' + esc(r.id) + '" aria-current="' + (r.id === V.id) + '"><div class="top"><span>' + esc(r.id) + ' · v' + r.currentVersion + '</span><span>' + (run ? A.fmtDateTime(run.startedAt) : 'not started') + '</span></div>' +
+          '<div class="title">' + esc(r.title) + '</div><div class="foot">' + A.ui.statusBadge(r.status) + ' ' + A.ui.reqEnvBadge(r) + (run && run.status === 'Failed' ? ' <span class="danger-text strong">step ' + run.failedStep + ' of ' + run.steps.length + '</span>' : '') + '</div></a></li>';
+      }).join('') + '</ul>';
+    }).join('') || '<div class="empty">Nothing approved yet.</div>';
+  }
+
+  function stepIcon(st) {
+    if (st === 'running') return '<span class="spinner" aria-hidden="true"></span>';
+    if (st === 'done') return A.icon('check', 14);
+    if (st === 'failed') return A.icon('x', 14);
+    return '<span class="dot" aria-hidden="true"></span>';
+  }
+
+  function renderDetail() {
+    var req = V.id && A.request(V.id), el = A.$('#detail');
+    if (!req) { el.innerHTML = '<div class="placeholder-box">Select a run on the left.</div>'; return; }
+    var v = A.currentVersion(req), run = A.lastRun(req), runForV = run && run.versionNo === v.no ? run : null;
+    var canRun = A.canRun(A.me().id), approval = (req.decisions || []).filter(function (d) { return d.decision === 'Approved' && d.versionNo === v.no; });
+    var h = '';
+    h += '<section class="card' + (A.isProdReq(req) ? ' prod' : '') + '" data-component="RunHeader"><div class="card-b stack-sm"><div class="row-between" style="align-items:flex-start"><div style="min-width:0">' +
+      '<div class="small muted">' + esc(req.id) + ' · v' + v.no + ' · ' + esc(A.project(req.projectId).name) + ' · requested by ' + esc(A.user(req.requesterId).name) + '</div>' +
+      '<h2 style="font-size:20px;margin-top:2px">' + esc(req.title) + ' ' + A.ui.reqEnvBadge(req) + ' ' + A.ui.statusBadge(req.status) + '</h2>' +
+      '<div class="small muted">' + (approval.length ? 'Approved by ' + approval.map(function (d) { return esc(A.user(d.userId).name) + ' (' + A.fmtDateTime(d.at) + ')'; }).join(' and ') : 'Not approved for v' + v.no + ' yet') + ' · target <code>' + esc(A.targetLabel(req)) + '</code></div></div>' +
+      '<span class="badge b-ink">Manual mode</span></div></div></section>';
+
+    if (!canRun) h += '<div class="callout callout-info">' + A.icon('info') + '<div>Read-only: only the DevOps approver or the backup approver run approved scripts. Switch roles in the header.</div></div>';
+    if (V.note) h += V.note;
+
+    // ExecutionModeSelector + RunControls
+    var startable = canRun && req.status === 'Approved' && !V.busy;
+    h += '<section class="card" data-component="RunControls"><div class="card-b stack-sm">' +
+      '<fieldset class="plain" data-component="ExecutionModeSelector"><legend>Execution mode</legend><div class="row" style="gap:8px 12px">' +
+      '<label class="radio-card on"><input type="radio" name="mode" checked> Manual: run the approved script in Azure CLI</label>' +
+      '<label class="radio-card disabled" title="Available in Phase 3"><input type="radio" name="mode" disabled> Run: the platform runs the approved script (fresh MFA, bound to the bundle hash) <span class="badge b-phase">Phase 3</span></label></div></fieldset>' +
+      '<div class="row"><button type="button" class="btn" id="view-script">' + A.icon('code', 14) + 'View script</button><button type="button" class="btn" id="copy">' + A.icon('copy', 14) + 'Copy script</button>' +
+      '<button type="button" class="btn btn-ink" id="simulate"' + (startable ? '' : ' disabled') + '>' + A.icon('play', 14) + 'Simulate run step by step</button>' +
+      '<button type="button" class="btn btn-primary" id="mark-manual"' + (startable ? '' : ' disabled') + '>' + A.icon('check', 14) + 'Mark as run manually</button></div>' +
+      '<div class="small muted">Manual mode: you run each command in Azure CLI; the platform follows the deployment operations in Azure and records the result. "Mark as run manually" records the whole run at once.</div></div></section>';
+
+    // StepRunner
+    var states = runForV ? runForV.steps : v.steps.map(function () { return 'pending'; });
+    h += '<section class="card" data-component="StepRunner"><div class="card-h"><h2>Steps · v' + v.no + '</h2><span class="meta">' + (runForV ? 'Attempt ' + runForV.attempt + ' · started ' + A.fmtDateTime(runForV.startedAt) : 'Not started') + '</span></div><ol class="steps run">' +
+      v.steps.map(function (s, i) {
+        var st = states[i];
+        return '<li class="' + (st === 'running' ? 'is-running' : st === 'failed' ? 'is-failed' : s.tone ? 'tone-' + s.tone : '') + '"><span class="n">' + (i + 1) + '</span><code>' + esc(s.command) + '</code><span class="ex">' + A.ui.oobBadge(s) + esc(s.explanation) + '</span>' +
+          '<span class="step-status st-' + st + '">' + stepIcon(st) + STEP_LABEL[st] + '</span></li>';
+      }).join('') + '</ol><div class="card-b small muted" data-component="ScriptShape" style="padding-top:0">' + esc(A.ui.scriptShape(v)) + '</div></section>';
+
+    // FailurePanel
+    if (runForV && runForV.status === 'Failed') {
+      var f = v.failure || { created: [], notCreated: [] };
+      h += '<section class="card prod" data-component="FailurePanel"><div class="card-h"><h2 class="danger-text">Failed at step ' + runForV.failedStep + ' of ' + runForV.steps.length + '</h2><span class="meta">' + A.fmtDateTime(runForV.finishedAt) + '</span></div><div class="card-b stack">' +
+        '<pre class="code" style="white-space:pre-wrap">' + esc(runForV.error) + '</pre>' + (f.cause ? '<div class="callout callout-warn">' + A.icon('info') + '<div><strong>Why:</strong> ' + esc(f.cause) + '</div></div>' : '') +
+        (f.note ? '<div class="small text-2">' + esc(f.note) + '</div>' : '') +
+        '<div class="grid-2" data-component="PartialState"><div><h3>What was applied' + (f.note ? ' (inside step ' + runForV.failedStep + ')' : '') + '</h3><ul class="list-plain ok-text" style="margin-top:6px">' + f.created.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></div>' +
+        '<div><h3>Not applied</h3><ul class="list-plain danger-text" style="margin-top:6px">' + f.notCreated.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></div></div>' +
+        '<div data-component="RecoveryOptions"><h3 style="margin-bottom:8px">How do you want to recover?</h3><div class="grid-auto">' +
+        '<div class="card stat"><div class="strong">Retry</div><div class="small muted" style="margin:4px 0 10px">Runs v' + v.no + ' again. Useful for transient errors.</div><button type="button" class="btn btn-sm" id="retry"' + (canRun && !V.busy ? '' : ' disabled') + '>Retry v' + v.no + '</button></div>' +
+        '<div class="card stat"><div class="strong">Fix as new version</div><div class="small muted" style="margin:4px 0 10px">The assistant drafts v' + (v.no + 1) + ' from the error. It needs a new approval.</div><button type="button" class="btn btn-sm btn-primary" id="fix"' + (canRun && !V.busy ? '' : ' disabled') + '>Create v' + (v.no + 1) + '</button></div>' +
+        '<div class="card stat"><div class="strong">Redeploy last good</div><div class="small muted" style="margin:4px 0 10px">Undo the partial changes with the last verified deployment. New request.</div><button type="button" class="btn btn-sm btn-danger" id="rollback"' + (canRun && !V.busy ? '' : ' disabled') + '>Request redeploy</button></div>' +
+        '</div></div></div></section>';
+    }
+
+    // VerificationPanel
+    var ver = runForV ? runForV.verification : { status: 'NotRun' };
+    var vh = '';
+    if (ver.status === 'NotRun') vh = '<div class="small muted">Runs automatically after the script: <code>az deployment group what-if</code> against the approved template. Empty means Azure matches what was approved.</div>';
+    else if (ver.status === 'Running') vh = '<div class="row st-running"><span class="spinner" aria-hidden="true"></span><span>Running what-if against <code>' + esc(A.targetLabel(req)) + '</code>…</span></div>';
+    else if (ver.status === 'Empty') vh = '<div class="callout callout-ok">' + A.icon('check') + '<div><strong>Empty what-if.</strong> Azure matches the approved preview of v' + runForV.versionNo + '. Request verified ' + A.fmtDateTime(ver.at) + '.</div></div>';
+    else vh = '<div class="callout callout-danger">' + A.icon('alert') + '<div><strong>Not empty: ' + ver.diff.length + ' differences remain.</strong> Azure does not match the approved preview.</div></div>' + A.ui.whatIfTable(ver.diff);
+    h += '<section class="card" data-component="VerificationPanel"><div class="card-h"><h2>Verification what-if</h2><span class="meta">Compares Azure with the approved preview</span></div><div class="card-b stack-sm">' + vh + '</div></section>';
+
+    // RunHistory
+    if (req.runs && req.runs.length) {
+      h += '<section class="card" data-component="RunHistory"><div class="card-h"><h2>Run history</h2><a class="small" href="history.html?request=' + esc(req.id) + '">In history</a></div><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Version</th><th>Attempt</th><th>Started</th><th>Result</th><th>Verification</th></tr></thead><tbody>' +
+        req.runs.map(function (r) {
+          return '<tr><td>v' + r.versionNo + '</td><td>' + (r.attempt || 1) + '</td><td>' + A.fmtDateTime(r.startedAt) + '</td><td>' + (r.status === 'Failed' ? '<span class="danger-text strong">Failed at step ' + r.failedStep + '</span>' : r.status === 'Succeeded' ? '<span class="ok-text strong">Succeeded</span>' : esc(r.status)) + '</td>' +
+            '<td>' + (r.verification.status === 'Empty' ? 'Empty' : r.verification.status === 'Diff' ? '<span class="danger-text">' + r.verification.diff.length + ' differences</span>' : esc(r.verification.status)) + '</td></tr>';
+        }).join('') + '</tbody></table></div></section>';
+    }
+    el.innerHTML = h;
+  }
+  function render() { renderList(); renderDetail(); }
+
+  /* ---------- Simulation ---------- */
+  function animate(req, done) {
+    var run = A.lastRun(req), v = A.currentVersion(req), failAt = v.failure ? v.failure.step - 1 : -1, i = 0;
+    V.busy = true;
+    function next() {
+      if (i >= run.steps.length) { V.busy = false; done(true); return; }
+      run.steps[i] = 'running'; render();
+      setTimeout(function () {
+        if (i === failAt) { V.busy = false; A.failRun(req, i); done(false); return; }
+        run.steps[i] = 'done'; A.save(); i++; next();
+      }, 420);
+    }
+    next();
+  }
+  function afterSuccess(req, manual) {
+    A.finishRun(req, manual); render();
+    setTimeout(function () {
+      A.verify(req); A.refreshShell(); render();
+      A.toast({ title: req.id + ' verified', body: 'Verification what-if is empty. ' + A.user(req.requesterId).name + ' was notified.' });
+    }, 900);
+  }
+  function afterFailure(req) {
+    A.refreshShell(); render();
+    var run = A.lastRun(req);
+    A.toast({ title: req.id + ' failed at step ' + run.failedStep + ' of ' + run.steps.length, body: (A.currentVersion(req).failure || {}).code || 'Step failed', icon: 'alert' });
+  }
+
+  A.mount({
+    page: 'execution',
+    render: function () {
+      V.id = A.qs('id');
+      if (!V.id) { var f = A.state.requests.filter(function (r) { return r.status === 'Approved' || r.status === 'Failed'; })[0]; V.id = f ? f.id : null; }
+      render();
+      var main = A.$('#main');
+      A.on(main, 'click', '[data-id]', function (e, a) {
+        e.preventDefault(); if (V.busy) return; V.id = a.getAttribute('data-id'); V.note = null;
+        try { history.replaceState(null, '', '?id=' + encodeURIComponent(V.id)); } catch (err) { /* ignore */ }
+        render();
+      });
+      A.on(main, 'click', '#view-script', function () { var req = A.request(V.id); A.showScript(req, A.currentVersion(req)); });
+      A.on(main, 'click', '#copy', function () {
+        var req = A.request(V.id), v = A.currentVersion(req);
+        A.copyText(A.scriptText(req, v)); A.tick(1);
+        A.addEvent({ type: 'ScriptCopied', projectId: req.projectId, requestId: req.id, versionNo: v.no, summary: 'Script of v' + v.no + ' copied to run in Azure CLI' });
+        A.save(); A.toast({ title: 'Script copied', body: req.id + ' v' + v.no + ' · ' + v.steps.length + ' steps' });
+      });
+      A.on(main, 'click', '#simulate', function () {
+        var req = A.request(V.id); V.note = null;
+        A.startRun(req);
+        animate(req, function (ok) { if (ok) afterSuccess(req, false); else afterFailure(req); });
+      });
+      A.on(main, 'click', '#mark-manual', function () {
+        var req = A.request(V.id), v = A.currentVersion(req);
+        A.modal({ title: 'Mark ' + req.id + ' v' + v.no + ' as run manually?', component: 'ConfirmManualRun',
+          body: '<p>Confirm you ran all ' + v.steps.length + ' steps of the approved script in Azure CLI. The platform then reads the deployment history and runs the verification what-if.</p>',
+          actions: [ { label: 'Cancel' }, { label: 'Mark as run', cls: 'btn-primary', onClick: function () {
+            V.note = null;
+            A.startRun(req);
+            if (v.failure) {
+              A.failRun(req, v.failure.step - 1);
+              V.note = '<div class="callout callout-warn">' + A.icon('info') + '<div>The platform read the deployment history in Azure: the deployment in step ' + v.failure.step + ' did not complete.</div></div>';
+              afterFailure(req);
+            } else afterSuccess(req, true);
+          } } ] });
+      });
+      A.on(main, 'click', '#retry', function () {
+        var req = A.request(V.id); req.status = 'Approved'; V.note = null;
+        A.startRun(req);
+        animate(req, function (ok) {
+          if (ok) afterSuccess(req, false);
+          else { afterFailure(req); V.note = '<div class="callout callout-warn">' + A.icon('info') + '<div>Retry failed the same way: the error is not transient. Fix it with a new version or redeploy the last good state.</div></div>'; render(); }
+        });
+      });
+      A.on(main, 'click', '#fix', function () {
+        var req = A.request(V.id);
+        var nv = A.createNextVersion(req, 'Fix after the run failed');
+        var ev = A.state.events[A.state.events.length - 1]; ev.related = [ req.failureEventId ];
+        var fe = A.state.events.filter(function (x) { return x.id === req.failureEventId; })[0]; if (fe) { fe.related = fe.related || []; fe.related.push(ev.id); }
+        A.submit(req);
+        V.note = '<div class="callout callout-info">' + A.icon('info') + '<div><strong>v' + nv.no + ' created and sent for approval.</strong> ' + esc(nv.reason) + '. <a href="approval-inbox.html?id=' + esc(req.id) + '">Review it in the inbox</a>.</div></div>';
+        A.toast({ title: req.id + ' v' + nv.no + ' sent for approval', body: nv.reason });
+        A.refreshShell(); render();
+      });
+      A.on(main, 'click', '#rollback', function () {
+        var req = A.request(V.id);
+        var nr = A.addRequest(A.build.rollback(req));
+        A.submit(nr);
+        V.note = '<div class="callout callout-info">' + A.icon('info') + '<div><strong>' + esc(nr.id) + ' created:</strong> ' + esc(nr.title) + '. It needs its own approval' + (nr.requesterId === 'u-srojo' ? ' (other approvers, because you requested it)' : '') + '. <a href="approval-inbox.html?id=' + esc(nr.id) + '">Open</a></div></div>';
+        A.refreshShell(); render();
+      });
+    }
+  });
+})();
+</script>
+<link rel="stylesheet" href="tour/tour.css">
+<script src="tour/tour.js"></script>
+</body>
+</html>

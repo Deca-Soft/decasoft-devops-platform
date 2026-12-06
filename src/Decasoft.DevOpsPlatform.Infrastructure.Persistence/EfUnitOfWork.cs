@@ -42,6 +42,12 @@ internal sealed class EfUnitOfWork(PlatformDbContext context) : IUnitOfWork
         {
             await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         }
+        catch (DbUpdateConcurrencyException)
+        {
+            // The stale entities keep their old Version and would conflict on every later save: drop them.
+            context.ChangeTracker.Clear();
+            throw new DomainException(PersistenceErrorCodes.ConcurrencyConflict, DomainErrorKind.Conflict, "The row was changed or deleted after it was loaded.");
+        }
         catch (DbUpdateException error) when (error.InnerException is SqlException { Number: DuplicateKeyInUniqueIndex or DuplicateKeyInConstraint })
         {
             // The rejected rows stay tracked and would be sent again on the next save: drop them.

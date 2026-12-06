@@ -1,9 +1,12 @@
+using System.Linq.Expressions;
 using System.Net;
 using System.Security.Claims;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Users;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Decasoft.DevOpsPlatform.WebTests;
 
@@ -94,20 +97,213 @@ public sealed class SessionSecurityTests
     }
 
     [TestMethod]
-    public async Task ASignInAfterSigningOutWorks()
+    public async Task ASignInAfterSigningOutWorksEvenWithinTheSameMillisecond()
     {
+        var now = DateTimeOffset.UtcNow;
+        var time = new FakeTimeProvider(new DateTimeOffset(now.UtcTicks - (now.UtcTicks % TimeSpan.TicksPerMillisecond), TimeSpan.Zero).AddMicroseconds(400));
         using var entra = new LocalEntra { Roles = ["Requester"] };
-        await using var factory = new WebHostFactory(localEntra: entra);
+        await using var factory = new WebHostFactory(localEntra: entra, timeProvider: time);
         using var client = factory.CreateHttpsClient();
         await EntraSignIn.SignInThroughTheCallbackAsync(client, TestContext.CancellationToken);
         await EntraSignIn.SignOutAsync(client, TestContext.CancellationToken);
-        await Task.Delay(TimeSpan.FromMilliseconds(5), TestContext.CancellationToken);
+        time.Advance(TimeSpan.FromMicroseconds(300));
 
         await EntraSignIn.SignInThroughTheCallbackAsync(client, TestContext.CancellationToken);
         await using var circuit = TestCircuit.Open(factory.Services, await EntraSignIn.ReadSessionUserAsync(client, TestContext.CancellationToken));
 
         var seen = await circuit.RunReadingTheCurrentUserAsync(TestContext.CancellationToken);
         Assert.AreEqual(Guid.Parse(LocalEntra.DefaultObjectId), seen.ObjectId);
+    }
+
+    [TestMethod]
+    public async Task ASessionIssuedAtTheMomentOfSigningOutIsEnded()
+    {
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        using var entra = new LocalEntra { Roles = ["Requester"] };
+        await using var factory = new WebHostFactory(localEntra: entra, timeProvider: time);
+        using var signsOut = factory.CreateHttpsClient();
+        using var sameMoment = factory.CreateHttpsClient();
+        await EntraSignIn.SignInThroughTheCallbackAsync(signsOut, TestContext.CancellationToken);
+        await EntraSignIn.SignInThroughTheCallbackAsync(sameMoment, TestContext.CancellationToken);
+
+        await EntraSignIn.SignOutAsync(signsOut, TestContext.CancellationToken);
+
+        using var page = await sameMoment.GetAsync(new Uri("/inventory", UriKind.Relative), TestContext.CancellationToken);
+        Assert.AreEqual(HttpStatusCode.Redirect, page.StatusCode, "Signing out ends every session begun at or before it.");
+    }
+
+    [TestMethod]
+    public async Task ATokenWithTwoObjectIdClaimsSignsNobodyInAndAddsNoUser()
+    {
+        using var entra = new LocalEntra { Roles = ["Admin"] };
+        entra.ExtraClaims["OID"] = Guid.NewGuid().ToString();
+        await using var factory = new WebHostFactory(localEntra: entra);
+        using var client = factory.CreateHttpsClient();
+
+        using var callback = await EntraSignIn.PostCallbackAsync(client, TestContext.CancellationToken);
+        using var session = await client.GetAsync(new Uri(ClaimsEchoStartupFilter.Path, UriKind.Relative), TestContext.CancellationToken);
+
+        Assert.AreNotEqual("/inventory", callback.Headers.Location?.OriginalString);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, session.StatusCode, "No session cookie was issued.");
+        Assert.AreEqual(0, ((InMemoryUserRepository)factory.Services.GetRequiredService<IUserRepository>()).Count);
+    }
+
+    [TestMethod]
+    [DataRow("Roles", "Admin")]
+    [DataRow("ROLES", "Admin")]
+    [DataRow("Oid", "00000000-0000-0000-0000-000000000003")]
+    [DataRow("Name", "Someone Else")]
+    public async Task ATokenWithClaimTypesThatDifferOnlyInCaseSignsNobodyIn(string claimType, string value)
+    {
+        using var entra = new LocalEntra { Roles = ["Requester"] };
+        entra.ExtraClaims[claimType] = value;
+        await using var factory = new WebHostFactory(localEntra: entra);
+        using var client = factory.CreateHttpsClient();
+
+        using var callback = await EntraSignIn.PostCallbackAsync(client, TestContext.CancellationToken);
+        using var session = await client.GetAsync(new Uri(ClaimsEchoStartupFilter.Path, UriKind.Relative), TestContext.CancellationToken);
+
+        Assert.AreNotEqual("/inventory", callback.Headers.Location?.OriginalString);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, session.StatusCode, "No session cookie was issued.");
+        Assert.AreEqual(0, ((InMemoryUserRepository)factory.Services.GetRequiredService<IUserRepository>()).Count);
+    }
+
+    [TestMethod]
+    [DataRow(null, "Requester", "OID", "00000000-0000-0000-0000-000000000003")]
+    [DataRow(LocalEntra.DefaultObjectId, null, "Roles", "Admin")]
+    public async Task ATokenWhosePlatformClaimIsMiscasedSignsNobodyIn(string? objectId, string? role, string claimType, string value)
+    {
+        using var entra = new LocalEntra { ObjectId = objectId, Roles = role is null ? [] : [role] };
+        entra.ExtraClaims[claimType] = value;
+        await using var factory = new WebHostFactory(localEntra: entra);
+        using var client = factory.CreateHttpsClient();
+
+        using var callback = await EntraSignIn.PostCallbackAsync(client, TestContext.CancellationToken);
+        using var session = await client.GetAsync(new Uri(ClaimsEchoStartupFilter.Path, UriKind.Relative), TestContext.CancellationToken);
+
+        Assert.AreNotEqual("/inventory", callback.Headers.Location?.OriginalString);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, session.StatusCode, "No session cookie was issued.");
+        Assert.AreEqual(0, ((InMemoryUserRepository)factory.Services.GetRequiredService<IUserRepository>()).Count);
+    }
+
+    [TestMethod]
+    [DataRow("/not-found")]
+    [DataRow("/access-denied")]
+    [DataRow("/Error")]
+    [DataRow("/does-not-exist")]
+    public async Task AnEndedSessionOnAnAnonymousPageShowsNoSignOutFormAndLosesItsCookie(string path)
+    {
+        using var entra = new LocalEntra { Roles = ["Requester"] };
+        await using var factory = new WebHostFactory(localEntra: entra);
+        using var signsOut = factory.CreateHttpsClient();
+        using var ended = factory.CreateHttpsClient();
+        await EntraSignIn.SignInThroughTheCallbackAsync(signsOut, TestContext.CancellationToken);
+        await EntraSignIn.SignInThroughTheCallbackAsync(ended, TestContext.CancellationToken);
+        await EntraSignIn.SignOutAsync(signsOut, TestContext.CancellationToken);
+
+        using var page = await ended.GetAsync(new Uri(path, UriKind.Relative), TestContext.CancellationToken);
+        var html = await page.Content.ReadAsStringAsync(TestContext.CancellationToken);
+
+        Assert.DoesNotContain("action=\"/authentication/sign-out\"", html);
+        Assert.IsTrue(EntraSignIn.ClearsTheSessionCookie(page), "The ended session's cookie was not cleared.");
+    }
+
+    [TestMethod]
+    public async Task SigningOutWithAnEndedSessionClearsTheCookieAndGoesToTheEntraLogout()
+    {
+        using var entra = new LocalEntra { Roles = ["Requester"] };
+        await using var factory = new WebHostFactory(localEntra: entra);
+        using var signsOut = factory.CreateHttpsClient();
+        using var ended = factory.CreateHttpsClient();
+        await EntraSignIn.SignInThroughTheCallbackAsync(signsOut, TestContext.CancellationToken);
+        await EntraSignIn.SignInThroughTheCallbackAsync(ended, TestContext.CancellationToken);
+        using var formRenderedWhileOpen = await EntraSignIn.SignOutFormAsync(ended, TestContext.CancellationToken);
+        await EntraSignIn.SignOutAsync(signsOut, TestContext.CancellationToken);
+
+        using var signOut = await EntraSignIn.PostSignOutAsync(ended, formRenderedWhileOpen, TestContext.CancellationToken);
+
+        Assert.AreEqual(HttpStatusCode.Redirect, signOut.StatusCode);
+        Assert.StartsWith(WebHostFactory.LoginHost + WebHostFactory.TenantId + "/oauth2/v2.0/logout?", signOut.Headers.Location!.AbsoluteUri);
+        Assert.IsTrue(EntraSignIn.ClearsTheSessionCookie(signOut), "Sign-out did not clear the session cookie.");
+    }
+
+    [TestMethod]
+    public async Task ASignOutWhoseRevokeFailsStillClearsTheCookieAndGoesToTheEntraLogout()
+    {
+        using var entra = new LocalEntra { Roles = ["Requester"] };
+        await using var factory = new WebHostFactory(
+            localEntra: entra,
+            configureServices: services =>
+            {
+                services.RemoveAll<IUserRepository>();
+                services.AddSingleton<IUserRepository>(new RevokeFails(new InMemoryUserRepository()));
+            });
+        using var client = factory.CreateHttpsClient();
+        await EntraSignIn.SignInThroughTheCallbackAsync(client, TestContext.CancellationToken);
+        using var form = await EntraSignIn.SignOutFormAsync(client, TestContext.CancellationToken);
+
+        using var signOut = await EntraSignIn.PostSignOutAsync(client, form, TestContext.CancellationToken);
+
+        Assert.AreEqual(HttpStatusCode.Redirect, signOut.StatusCode);
+        Assert.StartsWith(WebHostFactory.LoginHost + WebHostFactory.TenantId + "/oauth2/v2.0/logout?", signOut.Headers.Location!.AbsoluteUri);
+        Assert.IsTrue(EntraSignIn.ClearsTheSessionCookie(signOut), "Sign-out did not clear the session cookie.");
+    }
+
+    [TestMethod]
+    [DataRow("/app.css")]
+    [DataRow("/_framework/blazor.web.js")]
+    public async Task AStaticAssetWithASessionCookieReadsNoUser(string path)
+    {
+        using var entra = new LocalEntra { Roles = ["Requester"] };
+        await using var factory = new WebHostFactory(localEntra: entra);
+        using var client = factory.CreateHttpsClient();
+        await EntraSignIn.SignInThroughTheCallbackAsync(client, TestContext.CancellationToken);
+        var users = (InMemoryUserRepository)factory.Services.GetRequiredService<IUserRepository>();
+        var before = users.ReadsById;
+
+        using var response = await client.GetAsync(new Uri(path, UriKind.Relative), TestContext.CancellationToken);
+
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.AreEqual(0, users.ReadsById - before);
+    }
+
+    [TestMethod]
+    [DataRow("GET", "/")]
+    [DataRow("GET", "/not-found")]
+    [DataRow("GET", "/access-denied")]
+    [DataRow("GET", "/signed-out")]
+    [DataRow("POST", "/_blazor/negotiate?negotiateVersion=1")]
+    public async Task APageOrTheCircuitHubWithASessionCookieChecksTheSessionOnce(string method, string path)
+    {
+        using var entra = new LocalEntra { Roles = ["Requester"] };
+        await using var factory = new WebHostFactory(localEntra: entra);
+        using var client = factory.CreateHttpsClient();
+        await EntraSignIn.SignInThroughTheCallbackAsync(client, TestContext.CancellationToken);
+        var users = (InMemoryUserRepository)factory.Services.GetRequiredService<IUserRepository>();
+        var before = users.ReadsById;
+        using var request = new HttpRequestMessage(new HttpMethod(method), new Uri(path, UriKind.Relative));
+
+        using var response = await client.SendAsync(request, TestContext.CancellationToken);
+
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.AreEqual(1, users.ReadsById - before);
+    }
+
+    [TestMethod]
+    public async Task SigningOutChecksTheSessionFirst()
+    {
+        using var entra = new LocalEntra { Roles = ["Requester"] };
+        await using var factory = new WebHostFactory(localEntra: entra);
+        using var client = factory.CreateHttpsClient();
+        await EntraSignIn.SignInThroughTheCallbackAsync(client, TestContext.CancellationToken);
+        using var form = await EntraSignIn.SignOutFormAsync(client, TestContext.CancellationToken);
+        var users = (InMemoryUserRepository)factory.Services.GetRequiredService<IUserRepository>();
+        var before = users.ReadsById;
+
+        using var signOut = await EntraSignIn.PostSignOutAsync(client, form, TestContext.CancellationToken);
+
+        Assert.AreEqual(HttpStatusCode.Redirect, signOut.StatusCode);
+        Assert.AreEqual(1, users.ReadsById - before);
     }
 
     [TestMethod]
@@ -122,6 +318,20 @@ public sealed class SessionSecurityTests
 
         Assert.AreEqual(0, ((InMemoryUserRepository)factory.Services.GetRequiredService<IUserRepository>()).Count);
         Assert.AreEqual("/access-denied", inventory.Headers.Location?.AbsolutePath);
+    }
+
+    private sealed class RevokeFails(IUserRepository inner) : IUserRepository
+    {
+        public Task<TResult?> FindByObjectIdAsync<TResult>(Guid objectId, Expression<Func<User, TResult>> selector, CancellationToken cancellationToken) =>
+            inner.FindByObjectIdAsync(objectId, selector, cancellationToken);
+
+        public Task<TResult?> FindByIdAsync<TResult>(int userId, Expression<Func<User, TResult>> selector, CancellationToken cancellationToken) =>
+            inner.FindByIdAsync(userId, selector, cancellationToken);
+
+        public Task<User?> GetForUpdateAsync(int userId, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("The database is unavailable.");
+
+        public void Add(User user) => inner.Add(user);
     }
 
     private static Task<AuthenticationState> WhenSignedOut(AuthenticationStateProvider authentication)

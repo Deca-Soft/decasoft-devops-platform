@@ -26,7 +26,7 @@ public sealed class SignOutTests : BrowserTest
         // The other tab's circuit outlives the cookie; only the server-side end of the session takes its data away.
         await Expect(otherTab.GetByTestId(TestIds.AccessMessage)).ToContainTextAsync(DomainErrorTranslator.SessionEnded.Text, new() { Timeout = 15_000 });
         await Expect(otherTab.GetByTestId(TestIds.InventoryGrid)).ToHaveCountAsync(0);
-        await Expect(otherTab.GetByTestId(TestIds.LayoutUserName)).ToHaveCountAsync(0);
+        await AssertStaysAbsentAsync(otherTab.GetByTestId(TestIds.LayoutUserName), TimeSpan.FromSeconds(1));
 
         await page.GotoAsync(new Uri(Host.Root, "inventory").AbsoluteUri);
         await page.WaitForURLAsync(url => url.StartsWith(Provider.AuthorizeEndpoint + "?", StringComparison.Ordinal));
