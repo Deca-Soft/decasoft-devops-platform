@@ -220,7 +220,8 @@ public sealed class ScanCostTests
     }
 
     // Past a PATH row and a line of dots, even rows fill the name column by their readable characters and odd ones by their written
-    // ones, so each is judged as a name, odd ones by scanned columns too; each table's first two name a password.
+    // ones; each table's first two name a password. Rows inside a 1,000-line table window are judged as names, odd ones by
+    // scanned columns too; the few past it are read as prose.
     internal static string NamesFillingTheirColumn(int rows)
     {
         var builder = new System.Text.StringBuilder();
