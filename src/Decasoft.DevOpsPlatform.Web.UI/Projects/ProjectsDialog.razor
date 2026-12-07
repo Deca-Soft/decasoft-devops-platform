@@ -92,7 +92,10 @@
                     }
                 </ul>
             }
-            <span class="status" role="status">@StatusText(choices)</span>
+            @if (listing)
+            {
+                <span class="status" role="status">@StatusText(choices)</span>
+            }
             @if (field.Error is not null)
             {
                 <span id="@MessageId(field)" class="error">@field.Error</span>

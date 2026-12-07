@@ -233,6 +233,9 @@ internal static class ScreenChecks
         await page.SetViewportSizeAsync(viewport.Width, Math.Max(viewport.Height, fullHeight));
         try
         {
+            // axe-core doesn't model the top layer and judges a modal's text against the page behind it. That page is made
+            // transparent for the run, which keeps its landmarks for axe; its own screens check it with no dialog open.
+            await page.EvaluateAsync(HideBehindModalScript);
             var result = await page.RunAxe(new AxeRunOptions
             {
                 RunOnly = new RunOnlyOptions { Type = "tag", Values = [.. AccessibilityTags] },
@@ -243,9 +246,62 @@ internal static class ScreenChecks
         }
         finally
         {
+            await page.EvaluateAsync(RestoreBehindModalScript);
             await page.SetViewportSizeAsync(viewport.Width, viewport.Height);
         }
     }
+
+    private const string HideBehindModalScript = """
+        () => {
+            const modals = [];
+            const visit = root => {
+                modals.push(...root.querySelectorAll('dialog:modal'));
+                for (const element of root.querySelectorAll('*')) {
+                    if (element.shadowRoot) {
+                        visit(element.shadowRoot);
+                    }
+                }
+            };
+            visit(document);
+            const kept = new Set();
+            for (const modal of modals) {
+                for (let node = modal; node; node = node.parentElement ?? node.getRootNode().host) {
+                    kept.add(node);
+                }
+            }
+            const hidden = [];
+            for (const node of kept) {
+                for (const sibling of node.parentNode?.children ?? []) {
+                    if (!kept.has(sibling) && !hidden.some(entry => entry.element === sibling)) {
+                        hidden.push({
+                            element: sibling,
+                            hadStyle: sibling.hasAttribute('style'),
+                            value: sibling.style.getPropertyValue('opacity'),
+                            priority: sibling.style.getPropertyPriority('opacity'),
+                        });
+                        sibling.style.setProperty('opacity', '0', 'important');
+                    }
+                }
+            }
+            window.__hiddenBehindModal = hidden;
+        }
+        """;
+
+    private const string RestoreBehindModalScript = """
+        () => {
+            for (const { element, hadStyle, value, priority } of window.__hiddenBehindModal ?? []) {
+                if (value) {
+                    element.style.setProperty('opacity', value, priority);
+                } else {
+                    element.style.removeProperty('opacity');
+                }
+                if (!hadStyle && element.getAttribute('style') === '') {
+                    element.removeAttribute('style');
+                }
+            }
+            delete window.__hiddenBehindModal;
+        }
+        """;
 
     private const string FullHeightScript = """
         () => Math.ceil(Math.max(document.documentElement.scrollHeight, ...[...document.querySelectorAll('*')]

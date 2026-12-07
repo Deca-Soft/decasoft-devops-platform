@@ -34,7 +34,7 @@
     padding-bottom: var(--spacingVerticalXXS);
 }
 
-.field:has(.status:not(:empty), .note, .error) {
+.field:has(.status, .note, .error) {
     gap: var(--spacingVerticalS);
     padding-bottom: 0;
 }
@@ -86,8 +86,9 @@
     color: var(--colorNeutralForeground3);
 }
 
-.status:empty {
-    display: none;
+/* Kept one line tall while empty, so the lists finishing loading don't change the dialog's height. */
+.status {
+    min-height: var(--lineHeightBase200);
 }
 
 .error {

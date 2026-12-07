@@ -336,6 +336,10 @@ public abstract partial class BrowserTest : IAsyncDisposable
     internal static ILocator ProjectsDialog(IPage page) =>
         page.Locator("fluent-dialog").Filter(new() { Has = page.GetByTestId(TestIds.ProjectsDialog) });
 
+    /// <summary>Where the dialog's box starts: the native dialog inside the Fluent element's shadow root.</summary>
+    internal static Task<double> DialogTopAsync(ILocator dialog) =>
+        dialog.EvaluateAsync<double>("host => host.shadowRoot.querySelector('dialog').getBoundingClientRect().top");
+
     /// <summary>The text box of a Projects dialog field: inside a Fluent text input's open shadow root, or a native input for a field with a list.</summary>
     internal static ILocator FieldInput(ILocator dialog, string field) =>
         dialog.Locator($"input[data-field='{field}'], [data-field='{field}'] input");
@@ -454,11 +458,11 @@ public abstract partial class BrowserTest : IAsyncDisposable
                 await WaitForScopeListsAsync(ProjectsDialog(page));
                 await FieldInput(ProjectsDialog(page), ProjectField.ResourceGroup).ClickAsync();
                 await Assertions.Expect(ProjectsDialog(page).GetByTestId(TestIds.FieldOptions).GetByRole(AriaRole.Option)).ToHaveCountAsync(4);
-                // The open list re-centres the dialog, leaving the pointer over an option; its hover would enter the image.
+                // The pointer is left on the clicked input; its hover border would enter the image.
                 await page.Mouse.MoveAsync(0, 0);
                 break;
             case Screen.ProjectsMemberSearch:
-                // No shared badges behind the dialog: axe-core 4.14 doesn't model the top layer, and its overlap check looks through the modal.
+                // No shared badges behind the dialog: the approved images of both picker screens were taken without them.
                 SeedScope(shared: false);
                 await SignInAsync(page, "admin");
                 await WaitForInventoryRowsAsync(page, SeededResources.Length + 2);

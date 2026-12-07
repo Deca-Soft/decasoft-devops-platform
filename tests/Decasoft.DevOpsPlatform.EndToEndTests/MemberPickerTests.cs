@@ -65,6 +65,30 @@ public sealed class MemberPickerTests : BrowserTest
     [TestMethod]
     [DataRow(DesktopWidth)]
     [DataRow(PhoneWidth)]
+    public async Task TheDialogStaysPutWhilePeopleAreListedAndPicked(int width)
+    {
+        var page = await OpenScreenAsync(Screen.Projects, width);
+        await ChooseProjectActionAsync(page, ProjectCard(page, "billing"), "Add member");
+        var dialog = ProjectsDialog(page);
+        var search = dialog.GetByTestId(TestIds.MemberSearch);
+        var options = dialog.GetByTestId(TestIds.MemberOptions).GetByRole(AriaRole.Option);
+        await Expect(search).ToBeFocusedAsync();
+        var opened = await DialogTopAsync(dialog);
+
+        await search.FillAsync("ana");
+        await Expect(options).ToHaveCountAsync(2);
+        var listed = await DialogTopAsync(dialog);
+        await options.Last.ClickAsync();
+        await Expect(dialog.GetByTestId(TestIds.MemberPicked)).ToBeVisibleAsync();
+        var picked = await DialogTopAsync(dialog);
+
+        Assert.AreEqual(opened, listed, 0.5, "The dialog moved when people were listed.");
+        Assert.AreEqual(listed, picked, 0.5, "The dialog moved when a person was picked.");
+    }
+
+    [TestMethod]
+    [DataRow(DesktopWidth)]
+    [DataRow(PhoneWidth)]
     public async Task WhenTheDirectoryCannotBeSearchedTheDialogSaysSoAndAPastedObjectIdStillAddsTheMember(int width)
     {
         var page = await OpenScreenAsync(Screen.Projects, width);

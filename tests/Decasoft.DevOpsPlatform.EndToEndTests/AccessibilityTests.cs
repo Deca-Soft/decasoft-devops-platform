@@ -85,6 +85,31 @@ public sealed class AccessibilityTests : BrowserTest
     }
 
     [TestMethod]
+    public async Task ThePageBehindAnOpenDialogIsVisibleAgainAfterTheAccessibilityCheck()
+    {
+        var page = await OpenScreenAsync(Screen.ProjectsDialog, DesktopWidth);
+        var visible = await page.EvaluateAsync<int>(VisibleElementsScript);
+        var styled = await page.Locator("[style*='opacity']").CountAsync();
+
+        await ScreenChecks.AccessibilityProblemsAsync(page);
+
+        Assert.AreEqual(visible, await page.EvaluateAsync<int>(VisibleElementsScript));
+        Assert.AreEqual(styled, await page.Locator("[style*='opacity']").CountAsync());
+        await Expect(ProjectCard(page, "billing")).ToBeVisibleAsync();
+    }
+
+    [TestMethod]
+    public async Task TheAccessibilityCheckStillJudgesWhatIsInsideAnOpenDialog()
+    {
+        var page = await OpenScreenAsync(Screen.ProjectsDialog, DesktopWidth);
+        await page.GetByTestId(TestIds.ProjectsDialog).EvaluateAsync("form => form.append(document.createElement('input'))");
+
+        var problems = await ScreenChecks.AccessibilityProblemsAsync(page);
+
+        Assert.IsTrue(problems.Any(problem => problem.StartsWith("label ", StringComparison.Ordinal)), string.Join(Environment.NewLine, problems));
+    }
+
+    [TestMethod]
     public async Task TheAccessibilityCheckFailsOnAContrastAxeCannotDecide()
     {
         var page = await OpenScreenAsync(Screen.InventoryViewer, DesktopWidth);
@@ -101,4 +126,7 @@ public sealed class AccessibilityTests : BrowserTest
 
         Assert.IsTrue(problems.Any(problem => problem.StartsWith("color-contrast ", StringComparison.Ordinal)), string.Join(Environment.NewLine, problems));
     }
+
+    private const string VisibleElementsScript =
+        "() => [...document.querySelectorAll('*')].filter(e => e.checkVisibility({ opacityProperty: true, visibilityProperty: true })).length";
 }

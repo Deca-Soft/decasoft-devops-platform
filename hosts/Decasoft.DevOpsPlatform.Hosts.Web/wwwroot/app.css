@@ -72,3 +72,19 @@ h1:focus {
 .plain-card .plain-danger {
     color: var(--colorStatusDangerForeground1);
 }
+
+/* A centred modal moves its top edge whenever its content grows; these dialogs grow downward from a fixed top instead. */
+fluent-dialog.pinned-top {
+    --pinned-top: calc(var(--appHeaderHeight) + var(--spacingVerticalXXXL));
+}
+
+fluent-dialog.pinned-top::part(dialog) {
+    margin-block: var(--pinned-top) auto;
+    max-height: calc(100dvh - var(--pinned-top) - var(--spacingVerticalXXL));
+}
+
+@media (max-width: 639.98px) {
+    fluent-dialog.pinned-top {
+        --pinned-top: var(--spacingVerticalXXL);
+    }
+}
