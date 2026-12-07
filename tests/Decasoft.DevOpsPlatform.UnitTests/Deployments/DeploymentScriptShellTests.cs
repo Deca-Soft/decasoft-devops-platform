@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Deployments;
@@ -40,6 +41,9 @@ public sealed class DeploymentScriptShellTests
         [ScriptShells.Bash, " deploy\n"], [ScriptShells.PowerShell, " deploy\n"],
         [ScriptShells.Bash, "deploy\t\n"], [ScriptShells.PowerShell, "deploy\t\n"],
         [ScriptShells.Bash, "deploy\r\n"], [ScriptShells.PowerShell, "deploy\r\n"],
+        [ScriptShells.Bash, "﻿deploy\n"], [ScriptShells.PowerShell, "﻿deploy\n"],
+        [ScriptShells.Bash, "deploy\0\n"], [ScriptShells.PowerShell, "deploy\0\n"],
+        [ScriptShells.Bash, "de­ploy\n"], [ScriptShells.PowerShell, "de­ploy\n"],
         [ScriptShells.Bash, null], [ScriptShells.PowerShell, null],
     ];
 
@@ -111,6 +115,27 @@ public sealed class DeploymentScriptShellTests
         Assert.HasCount(1, run.AzCalls, run.Output + run.Error);
         Assert.AreEqual("deployment group what-if", string.Join(" ", run.AzCalls[0].Take(3)));
         Assert.IsFalse(run.AzCalls.Any(call => call[0] == "stack"), "The stack was created without the operator typing deploy.");
+    }
+
+    // Without it, a code page that turned U+FEFF into "?" on its way to pwsh would let the refusal rows pass untested.
+    [TestMethod]
+    [DataRow("﻿deploy\n")]
+    [DataRow("de­ploy\n")]
+    public async Task AnInvisibleCharacterReachesThePowerShellComparisonUnchanged(string answer)
+    {
+        using var folder = new TemporaryFolder();
+        var generated = DeploymentFixture.Generate();
+        folder.Write(generated, ScriptShells.PowerShell);
+        const string comparison = "if (-not [string]::Equals($answer, \"deploy\", [System.StringComparison]::Ordinal)) {";
+        Assert.Contains(comparison, generated.PowerShell.Content);
+        folder.Replace(
+            DeploymentScriptGenerator.PowerShellFileName,
+            generated.PowerShell.Content.Replace(comparison, "$codes = @($answer.ToCharArray() | ForEach-Object { ([int]$_).ToString(\"X4\") })\naz @codes\nexit 0\n" + comparison, StringComparison.Ordinal));
+
+        var run = await ScriptShells.RunWithFakeAzAsync(ScriptShells.PowerShell, folder.Path, TestContext.CancellationToken, answer);
+
+        Assert.HasCount(2, run.AzCalls, run.Output + run.Error);
+        CollectionAssert.AreEqual(answer.TrimEnd('\n').Select(character => ((int)character).ToString("X4", CultureInfo.InvariantCulture)).ToArray(), run.AzCalls[1].ToArray());
     }
 
     [TestMethod]

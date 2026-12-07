@@ -144,13 +144,29 @@ public sealed partial class DeploymentScriptGenerator(ISecretScanner secrets)
 
         foreach (var step in Steps(input))
         {
+            // A plain read drops NUL bytes without a sign, so redirected input is read a character at a time with NUL as the
+            // delimiter, which read -n 1 returns as an empty character. At a terminal the plain read keeps line editing.
             if (step.ConfirmFirst)
             {
                 script.Append('\n')
                     .Append("printf \"%s: \" ").Append(FixedText(ConfirmationPrompt)).Append('\n')
                     .Append("answer=\"\"\n")
-                    .Append("IFS= read -r answer || true\n")
-                    .Append("if [ \"${answer}\" != ").Append(FixedText(ConfirmationWord)).Append(" ]; then\n")
+                    .Append("held_nul=\"\"\n")
+                    .Append("if [ -t 0 ]; then\n")
+                    .Append("  IFS= read -r answer || true\n")
+                    .Append("else\n")
+                    .Append("  printf -v newline \"\\n\"\n")
+                    .Append("  while IFS= read -r -n 1 -d \"\" char; do\n")
+                    .Append("    if [ -z \"${char}\" ]; then\n")
+                    .Append("      held_nul=1\n")
+                    .Append("    elif [ \"${char}\" = \"${newline}\" ]; then\n")
+                    .Append("      break\n")
+                    .Append("    else\n")
+                    .Append("      answer+=\"${char}\"\n")
+                    .Append("    fi\n")
+                    .Append("  done\n")
+                    .Append("fi\n")
+                    .Append("if [ -n \"${held_nul}\" ] || [ \"${answer}\" != ").Append(FixedText(ConfirmationWord)).Append(" ]; then\n")
                     .Append("  echo ").Append(FixedText(Stopped)).Append('\n')
                     .Append("  exit 0\n")
                     .Append("fi\n");
@@ -187,7 +203,7 @@ public sealed partial class DeploymentScriptGenerator(ISecretScanner secrets)
             .Append("    catch {\n")
             .Append("        $actual = $null\n")
             .Append("    }\n\n")
-            .Append("    if ($actual -cne $Expected) {\n")
+            .Append("    if (-not [string]::Equals($actual, $Expected, [System.StringComparison]::Ordinal)) {\n")
             .Append("        [Console]::Error.WriteLine(\"$Path does not match the approved SHA-256. Nothing was run.\")\n")
             .Append(CultureInfo.InvariantCulture, $"        exit {NotApprovedExitCode}\n")
             .Append("    }\n")
@@ -198,6 +214,7 @@ public sealed partial class DeploymentScriptGenerator(ISecretScanner secrets)
         foreach (var step in Steps(input))
         {
             // Read-Host drops a trailing carriage return from redirected input, so there the line is read raw and "deploy\r" is refused.
+            // -cne compares with the invariant culture, under which ICU ignores U+0000, U+00AD and U+FEFF.
             if (step.ConfirmFirst)
             {
                 script.Append('\n')
@@ -212,7 +229,7 @@ public sealed partial class DeploymentScriptGenerator(ISecretScanner secrets)
                     .Append("else {\n")
                     .Append("    $answer = Read-Host ").Append(FixedText(ConfirmationPrompt)).Append('\n')
                     .Append("}\n\n")
-                    .Append("if ($answer -cne ").Append(FixedText(ConfirmationWord)).Append(") {\n")
+                    .Append("if (-not [string]::Equals($answer, ").Append(FixedText(ConfirmationWord)).Append(", [System.StringComparison]::Ordinal)) {\n")
                     .Append("    Write-Host ").Append(FixedText(Stopped)).Append('\n')
                     .Append("    exit 0\n")
                     .Append("}\n");
