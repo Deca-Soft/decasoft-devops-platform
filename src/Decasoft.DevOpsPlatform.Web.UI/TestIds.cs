@@ -35,6 +35,12 @@ public static class TestIds
     public const string ProjectsEmpty = "projects-empty";
     public const string ProjectsCapped = "projects-capped";
     public const string ProjectsUnmappedCapped = "projects-unmapped-capped";
+    public const string MemberSearch = "member-search";
+    public const string MemberOptions = "member-options";
+    public const string MemberSearchStatus = "member-search-status";
+    public const string MemberSearchUnavailable = "member-search-unavailable";
+    public const string MemberPicked = "member-picked";
+    public const string MemberPaste = "member-paste";
     public const string AccessMessage = "access-message";
     public const string LayoutUserName = "layout-user-name";
     public const string LayoutEnvironment = "layout-environment";

@@ -37,6 +37,8 @@ Nothing leaves the machine, and each test checks it:
 
 - the Azure ports (`IInventoryReader`, `IChangeFeed`, `IPreviewService`) are `RefusedAzure`, which records and
   fails every call;
+- the Entra ID people search of Add member (`IEntraPeopleSearch`) is `DirectoryPeople`, which answers from a fixed
+  list of three people, or fails as Graph does when a test sets it unavailable;
 - `Azure:Credential` is pinned to `None` (no credential can be built) and `OTEL_EXPORTER_OTLP_ENDPOINT` to empty,
   whatever the machine's environment says; each test fails at start if either is not in effect;
 - the database connection string points at `127.0.0.1` port 1, so a stray database call is refused locally;

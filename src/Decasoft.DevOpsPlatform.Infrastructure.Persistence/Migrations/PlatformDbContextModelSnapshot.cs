@@ -675,6 +675,14 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("CreationKey")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("DisplayName")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<string>("Email")
+                        .HasMaxLength(320)
+                        .HasColumnType("nvarchar(320)");
+
                     b.Property<Guid>("MemberObjectId")
                         .HasColumnType("uniqueidentifier");
 

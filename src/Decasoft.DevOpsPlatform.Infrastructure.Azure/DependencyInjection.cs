@@ -14,7 +14,7 @@ using Microsoft.Extensions.Options;
 namespace Decasoft.DevOpsPlatform.Infrastructure.Azure;
 
 /// <summary>
-/// Registration of the Azure adapters (inventory, previews, change feed, Entra ID account check).
+/// Registration of the Azure adapters (inventory, previews, change feed, Entra ID account check and people search).
 /// Azure SDK clients are Singletons and never go through IHttpClientFactory (docs/17, "HTTP clients").
 /// </summary>
 public static class DependencyInjection
@@ -56,6 +56,8 @@ public static class DependencyInjection
         services.AddSingleton(sp => new Lazy<TokenCredential>(sp.GetRequiredService<TokenCredential>, LazyThreadSafetyMode.PublicationOnly));
         // Transient, as IHttpClientFactory registers a typed client: Microsoft Graph has no Azure SDK client here (docs/17 "HTTP clients").
         services.AddHttpClient<IEntraDirectory, GraphEntraDirectory>(client => client.BaseAddress = GraphEntraDirectory.GraphRoot);
+        // Transient, as the typed client above.
+        services.AddHttpClient<IEntraPeopleSearch, GraphEntraPeopleSearch>(client => client.BaseAddress = GraphEntraDirectory.GraphRoot);
 
         return services;
     }

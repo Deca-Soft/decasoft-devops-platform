@@ -1,0 +1,178 @@
+@inherits FluentDialogInstance
+@implements IDisposable
+@using Decasoft.DevOpsPlatform.Application.Projects
+
+<FluentDialogBody>
+    @* The title is rendered here as text: the header's Title option goes through a markup sanitizer, and project names are typed by users. *@
+    <TitleTemplate>@Form.Title</TitleTemplate>
+    <ChildContent>
+        <div class="dialog-content" data-testid="@TestIds.ProjectsDialog">
+            @if (Form.Caption is not null)
+            {
+                <p class="dialog-caption">@Form.Caption</p>
+            }
+            @if (Form.Error is not null)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" role="alert">@Form.Error</FluentMessageBar>
+            }
+
+            <div class="field">
+                <label for="@SearchId">Search people</label>
+                @* A native input in the WAI-ARIA combobox pattern, not FluentAutocomplete: with its 5.1 list open, axe can't decide
+                   the contrast of the options (checked in DOP-78), and the accessibility tests count that as a failure. *@
+                <div class="search-wrap">
+                    <FluentIcon Value="@(new Icons.Regular.Size20.Search())" aria-hidden="true" />
+                    <input id="@SearchId" class="search" type="text" role="combobox" autocomplete="off" spellcheck="false"
+                           aria-autocomplete="list" aria-expanded="@(Form.Search.IsOpen ? "true" : "false")"
+                           aria-controls="@(Form.Search.IsOpen ? ListId : null)" aria-activedescendant="@ActiveOptionId"
+                           aria-describedby="@HintId" aria-invalid="@(Form.PersonError is null ? null : "true")"
+                           maxlength="@ProjectMemberSearch.MaxTermLength" placeholder="Name or email"
+                           value="@shownText" @oninput="TypeAsync" @onkeydown="Key" autofocus data-testid="@TestIds.MemberSearch" />
+                </div>
+                <span id="@HintId" class="hint">Type at least @ProjectMemberSearch.MinTermLength characters of a name or email. Use the arrow keys and Enter to pick.</span>
+                @if (Form.Search.IsOpen)
+                {
+                    <ul id="@ListId" class="options" role="listbox" aria-label="People found" data-testid="@TestIds.MemberOptions">
+                        @for (var i = 0; i < Form.Search.Options.Count; i++)
+                        {
+                            var index = i;
+                            var person = Form.Search.Options[index];
+                            <li id="@OptionId(index)" class="option" role="option" aria-selected="@(index == Form.Search.Active ? "true" : "false")"
+                                @onclick="() => Pick(index)" @onmousedown:preventDefault>
+                                <span class="option-name">@person.Name</span>
+                                @if (person.Detail is { } detail)
+                                {
+                                    <span class="option-detail">@detail</span>
+                                }
+                            </li>
+                        }
+                    </ul>
+                }
+                <span class="status" role="status" data-testid="@TestIds.MemberSearchStatus">@StatusText</span>
+                @if (Form.PersonError is not null)
+                {
+                    <span class="error">@Form.PersonError</span>
+                }
+            </div>
+
+            @if (Form.Search.Status == PeopleSearchStatus.Unavailable)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" data-testid="@TestIds.MemberSearchUnavailable">@ProjectsViewModelMapper.SearchUnavailable</FluentMessageBar>
+            }
+            @if (Form.Picked is { } picked)
+            {
+                <p class="picked" data-testid="@TestIds.MemberPicked">
+                    Adding <strong>@picked.Name</strong>@(picked.Detail is { } email ? $" ({email})" : null)
+                </p>
+            }
+
+            <FluentTextInput Label="Paste object ID instead" Value="@Form.PastedObjectId" ValueChanged="Form.Paste" MaxLength="36"
+                             Placeholder="00000000-0000-0000-0000-000000000000"
+                             Message="@Form.PastedError" MessageState="@(Form.PastedError is null ? null : MessageState.Error)"
+                             data-field="@ProjectField.ObjectId" data-testid="@TestIds.MemberPaste" />
+        </div>
+    </ChildContent>
+</FluentDialogBody>
+
+@code {
+    private readonly string id = $"member-{Guid.NewGuid():N}";
+    private readonly CancellationTokenSource closing = new();
+    private bool saving;
+
+    // Changes only when a person is picked: a value rendered after each keystroke could arrive behind the typing and undo it.
+    private string? shownText;
+
+    [Parameter, EditorRequired]
+    public required MemberPickerForm Form { get; set; }
+
+    private string SearchId => $"{id}-search";
+
+    private string HintId => $"{id}-hint";
+
+    private string ListId => $"{id}-options";
+
+    private string OptionId(int index) => $"{id}-option-{index}";
+
+    private string? ActiveOptionId => Form.Search.IsOpen && Form.Search.Active >= 0 ? OptionId(Form.Search.Active) : null;
+
+    private string StatusText => Form.Search.Status switch
+    {
+        PeopleSearchStatus.Searching => "Searching…",
+        PeopleSearchStatus.NoMatch => "No one in the directory matches.",
+        PeopleSearchStatus.Found when Form.Search.IsCapped => $"Showing the first {Form.Search.Options.Count} people. Type more to narrow the list.",
+        PeopleSearchStatus.Found => Form.Search.Options.Count == 1 ? "1 person found." : $"{Form.Search.Options.Count} people found.",
+        _ => string.Empty,
+    };
+
+    private async Task TypeAsync(ChangeEventArgs change)
+    {
+        try
+        {
+            await Form.TypeAsync(change.Value as string, closing.Token);
+        }
+        catch (OperationCanceledException) when (closing.IsCancellationRequested)
+        {
+            // The dialog closed while a search waited or ran.
+        }
+    }
+
+    private void Key(KeyboardEventArgs key)
+    {
+        switch (key.Key)
+        {
+            case "ArrowDown":
+                Form.Search.MoveNext();
+                break;
+            case "ArrowUp":
+                Form.Search.MovePrevious();
+                break;
+            case "Enter" when Form.Search.Active >= 0:
+                Pick(Form.Search.Active);
+                break;
+            case "Escape":
+                Form.Search.Close();
+                break;
+        }
+    }
+
+    private void Pick(int index)
+    {
+        Form.Pick(index);
+        shownText = Form.Search.Text;
+    }
+
+    protected override async Task OnActionClickedAsync(bool primary)
+    {
+        if (!primary)
+        {
+            await DialogInstance.CancelAsync();
+            return;
+        }
+
+        if (saving || Form.Validate() is not { } person)
+        {
+            return;
+        }
+
+        saving = true;
+        DialogInstance.Options.Footer.PrimaryAction.Disabled = true;
+        try
+        {
+            if (Form.Apply(await Form.SaveAsync(person)))
+            {
+                await DialogInstance.CloseAsync();
+            }
+        }
+        finally
+        {
+            saving = false;
+            DialogInstance.Options.Footer.PrimaryAction.Disabled = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        closing.Cancel();
+        closing.Dispose();
+    }
+}

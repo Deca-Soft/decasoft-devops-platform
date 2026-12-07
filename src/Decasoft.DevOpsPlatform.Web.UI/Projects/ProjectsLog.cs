@@ -13,4 +13,8 @@ internal static partial class ProjectsLog
 
     [LoggerMessage(EventId = 13, EventName = "ProjectsChangeFailed", Level = LogLevel.Warning, Message = "Projects page change failed with {ErrorType}.")]
     public static partial void ChangeFailed(ILogger logger, string errorType);
+
+    // Never the term typed: it names a person.
+    [LoggerMessage(EventId = 14, EventName = "ProjectsPeopleSearchFailed", Level = LogLevel.Warning, Message = "People search failed with {ErrorType} ({Failure}).")]
+    public static partial void PeopleSearchFailed(ILogger logger, string errorType, string failure);
 }
