@@ -1159,21 +1159,18 @@ public sealed partial class SecretScanner
                     break;
                 }
 
-                var cells = layouts is not null ? FixedRow(copy, row, layouts) : Cells(line, shape, lines[row].Start);
+                var cells = layouts is not null ? FixedRow(copy, row, layouts, namedRows ? nameColumn : -1, pastBareLine) : Cells(line, shape, lines[row].Start);
+                if (cells is null)
+                {
+                    continue;
+                }
+
                 if (shape == TableShape.Commas && cells.Count != headerCellCount)
                 {
                     break;
                 }
 
                 var name = namedRows && nameColumn < cells.Count ? CellText(copy.Text, cells[nameColumn]) : null;
-
-                // A line of prose in a Name/Value table is passed over, not taken as its end: rows can follow it. A name of many
-                // words is a row's only when the next column's text starts at its dashes, as a padded or cut name leaves it.
-                if (shape == TableShape.Fixed && name is not null && name.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries).Length > MostColumnNameWords
-                    && !StartsAtItsColumn(copy.Text, cells, nameColumn + 1, pastBareLine))
-                {
-                    continue;
-                }
 
                 var rowKeyword = name is null ? null : Keyword.OfName(name);
                 for (var column = 0; column < keywords.Count && column < cells.Count; column++)
@@ -1254,20 +1251,20 @@ public sealed partial class SecretScanner
     }
 
     // Format-Table pads by the characters as written, but a rule led by an invisible character, or a name padded to its visible
-    // width, lines up only by the readable copy's columns: the header and each row are read by whichever layout fits them.
+    // width, lines up only by the copy's own columns; a copy keeping escape bytes as text has only the scanned text's.
     private static (List<FixedLayout>? Layouts, List<string>? Names) FixedHeader(CopyText copy, int header)
     {
         var (ruleStart, ruleLength) = copy.Lines[header + 1];
         var rule = Cells(copy.Text.Substring(ruleStart, ruleLength), TableShape.Fixed, ruleStart);
-        var readable = rule.ConvertAll(cell => cell.Start - ruleStart);
-        List<FixedLayout> layouts = [new(readable, ByScannedColumns: false)];
+        var own = rule.ConvertAll(cell => cell.Start - ruleStart);
+        List<FixedLayout> layouts = copy.HasOwnColumns ? [new(own, ByScannedColumns: false)] : [];
         if (copy.HasScannedColumns)
         {
             var scanned = rule.ConvertAll(cell => copy.ColumnOf(cell.Start, ruleStart));
-            layouts.Insert(0, new(scanned, ByScannedColumns: true));
-            if (!scanned.SequenceEqual(readable))
+            layouts.Add(new(scanned, ByScannedColumns: true));
+            if (copy.HasOwnColumns && !scanned.SequenceEqual(own))
             {
-                layouts.Add(new(readable, ByScannedColumns: true));
+                layouts.Add(new(own, ByScannedColumns: true));
             }
         }
 
@@ -1277,30 +1274,51 @@ public sealed partial class SecretScanner
             var cells = FixedSpans(copy, header, layout);
             return (Layout: layout, Names: HeaderNames(copy.Text, cells, TableShape.Fixed), Fit: FitOf(copy.Text, lineStart, cells));
         });
-        var names = read.Find(candidate => candidate.Names is not null && candidate.Fit != ColumnFit.Split).Names
-            ?? read.Find(candidate => candidate.Names is not null).Names;
-        return names is null
-            ? (null, null)
-            : (read.Where(candidate => candidate.Names?.SequenceEqual(names) == true).Select(candidate => candidate.Layout).ToList(), names);
+        var chosen = read.FindIndex(candidate => candidate.Names is not null && candidate.Fit != ColumnFit.Split);
+        chosen = chosen >= 0 ? chosen : read.FindIndex(candidate => candidate.Names is not null);
+        if (chosen < 0 || read[chosen].Names is not { } names)
+        {
+            return (null, null);
+        }
+
+        List<FixedLayout> lined = [read[chosen].Layout];
+        lined.AddRange(read.Where((candidate, at) => at != chosen && candidate.Names?.SequenceEqual(names) == true).Select(candidate => candidate.Layout));
+        return (lined, names);
     }
 
-    private static List<(int Start, int Length)> FixedRow(CopyText copy, int row, List<FixedLayout> layouts)
+    // The header's layout reads any row, even one it splits ("administrator" run into the next column); another reads only a row
+    // it lines up padded as Format-Table pads one, as prose holding an invisible character can line up by the scanned columns.
+    private static List<(int Start, int Length)>? FixedRow(CopyText copy, int row, List<FixedLayout> layouts, int nameColumn, bool pastBareLine)
     {
         var lineStart = copy.Lines[row].Start;
-        var best = FixedSpans(copy, row, layouts[0]);
-        var bestFit = FitOf(copy.Text, lineStart, best);
-        for (var layout = 1; layout < layouts.Count && bestFit != ColumnFit.Exact; layout++)
+        var first = FixedSpans(copy, row, layouts[0]);
+        for (var layout = 0; layout < layouts.Count; layout++)
         {
-            var cells = FixedSpans(copy, row, layouts[layout]);
+            var cells = layout == 0 ? first : FixedSpans(copy, row, layouts[layout]);
             var fit = FitOf(copy.Text, lineStart, cells);
-            if (fit < bestFit)
+            if (fit != ColumnFit.Split && (layout == 0 || (fit == ColumnFit.Exact && IsPadded(copy.Text, lineStart, cells)))
+                && ReadsAsRow(copy.Text, cells, nameColumn, pastBareLine))
             {
-                (best, bestFit) = (cells, fit);
+                return cells;
             }
         }
 
-        return best;
+        return ReadsAsRow(copy.Text, first, nameColumn, pastBareLine) ? first : null;
     }
+
+    // A line of prose in a Name/Value table is passed over, not taken as its end: rows can follow it. A name of many words is
+    // a row's only when the next column's text starts at its dashes, as a padded or cut name leaves it.
+    private static bool ReadsAsRow(string text, List<(int Start, int Length)> cells, int nameColumn, bool pastBareLine) =>
+        nameColumn < 0 || nameColumn >= cells.Count
+        || CellText(text, cells[nameColumn]).Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries).Length <= MostColumnNameWords
+        || StartsAtItsColumn(text, cells, nameColumn + 1, pastBareLine);
+
+    private static bool IsPadded(string text, int lineStart, List<(int Start, int Length)> cells) =>
+        cells.TrueForAll(cell => cell.Start <= lineStart || text.AsSpan(cell.Start, cell.Length).IsWhiteSpace()
+            || IsCutAtColumn(text, cell) || IsCutBefore(text, cell) || HasBlanksBefore(text, cell.Start, MostSpacesInProse + 1));
+
+    private static bool HasBlanksBefore(string text, int at, int count) =>
+        at >= count && text.AsSpan(at - count, count).IndexOfAnyExcept(' ', '\t') < 0;
 
     // A fixed-width cell runs from its column's dashes to the next column's; the last one to the end of the line.
     private static List<(int Start, int Length)> FixedSpans(CopyText copy, int line, FixedLayout layout)
@@ -1360,10 +1378,8 @@ public sealed partial class SecretScanner
         }
 
         var cell = cells[next];
-        var padding = pastBareLine ? MostSpacesInProse + 1 : 1;
         return IsCutAtColumn(text, cell) || IsCutBefore(text, cell)
-            || (cell.Length > 0 && !char.IsWhiteSpace(text[cell.Start]) && cell.Start >= padding
-                && text.AsSpan(cell.Start - padding, padding).IndexOfAnyExcept(' ', '\t') < 0);
+            || (cell.Length > 0 && !char.IsWhiteSpace(text[cell.Start]) && HasBlanksBefore(text, cell.Start, pastBareLine ? MostSpacesInProse + 1 : 1));
     }
 
     // The readable copy's NFKC turns the "…" ending a name cut to its column into "...", two characters wider.
@@ -2261,6 +2277,8 @@ public sealed partial class SecretScanner
         public string Line(int index) => Text.Substring(Lines[index].Start, Lines[index].Length);
 
         public bool HasScannedColumns => readable is not null;
+
+        public bool HasOwnColumns => readable is not { KeepsEscapeText: true };
 
         // Format-Table pads by the characters as written, which the readable copy folds (a trademark sign to "TM") or drops (a
         // zero-width space, a combining mark), and not by the escape sequences that colour it: columns are the scanned text's.

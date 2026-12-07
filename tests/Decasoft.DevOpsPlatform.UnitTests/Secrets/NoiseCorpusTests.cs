@@ -198,6 +198,10 @@ public sealed class NoiseCorpusTests
         ["r10 prose past a closing fence whose last word starts at the value column", "```\nName                           Value\n----                           -----\nPATH                           C:\\Windows\n```\nDo not share the root password anywhere\n"],
         ["r10 prose past a line of dots with two spaces before a word at the value column", "Name                           Value\n----                           -----\nPATH                           C:\\Windows\n...\nWe keep the admin password in  KeyVault\n"],
         ["r11 prose padded past an empty type to the value column of a name, type and value table", "Name                           Type   Value\n----                           ----   -----\nPATH                           Env    C:\\Windows\nThe SQL admin password                isrotated\n"],
+        ["r12 prose under a name and value table holding a zero-width space", "Name                           Value\n----                           -----\nWe ​keep the admin password in KeyVault\n"],
+        ["r12 prose under a name, type and value table holding a colour reset", "Name                           Type   Value\n----                           ----   -----\nWe \u001B[0mkeep the admin password in         hunter2\n"],
+        ["r12 prose under a name, type and value table holding a colour reset, a word split by a column", "Name                           Type   Value\n----                           ----   -----\nWe \u001B[0mkeep the admin password in   KeyVault\n"],
+        ["r12 prose under a name and value table holding a colour reset, a word split by a column", "Name                           Value\n----                           -----\nAdmin \u001B[0mpassword     secret-store\n"],
     ];
 
     // Ordinary lines of the kinds the chat carries, every one of which must stay clean (round 3 false-positive sample).

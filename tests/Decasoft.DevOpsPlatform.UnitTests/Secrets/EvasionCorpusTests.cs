@@ -725,6 +725,11 @@ public sealed class EvasionCorpusTests
         ["r11 env table row whose name is cut, past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\nAzure SQL Admin Password for \u2026 ", "sunshine", ""],
         ["r11 env table row whose name is cut, past a lone ellipsis", EnvTable + "PATH                           C:\\Windows\n\u2026\nAzure SQL Admin Password for \u2026 ", "sunshine", ""],
         ["r11 env table row whose name is cut, past a closing fence", "```\n" + EnvTable + "PATH                           C:\\Windows\n```\nAzure SQL Admin Password for \u2026 ", "sunshine", ""],
+
+        // DOP-108 round 2: a cut name holding two invisible characters, padded to its visible width, past a line with no blank.
+        ["r12 env table row whose cut name holds two zero-width spaces, past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\n\u200B\u200BAzure SQL Admin Password for \u2026 ", "sunshine", ""],
+        ["r12 env table row whose cut name holds two soft hyphens, past a closing fence", "```\n" + EnvTable + "PATH                           C:\\Windows\n```\n\u00AD\u00ADAzure SQL Admin Password for \u2026 ", "sunshine", ""],
+        ["r12 env table row whose cut name holds two left-to-right marks, past a bare word", EnvTable + "PATH                           C:\\Windows\nEMPTY\n\u200E\u200EAzure SQL Admin Password for \u2026 ", "sunshine", ""],
     ];
 
     // Technical lines the scanner does not catch yet, listed in docs/23 §9 "Known gaps". A row moves to Rows when its gap is
@@ -763,7 +768,7 @@ public sealed class EvasionCorpusTests
     [TestMethod]
     public void TheCorpusHasEveryRow()
     {
-        Assert.IsGreaterThanOrEqualTo(604, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
+        Assert.IsGreaterThanOrEqualTo(607, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
     }
 
     [TestMethod]
