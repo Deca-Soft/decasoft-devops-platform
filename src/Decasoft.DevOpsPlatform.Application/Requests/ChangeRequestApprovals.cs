@@ -121,7 +121,6 @@ public sealed class ChangeRequestApprovals(
         var actor = user.UserId;
         var attempts = 0;
         int? changedVersion = null;
-        int? replayedEntryId = null;
         IReadOnlyList<int> notified = [];
         try
         {
@@ -130,13 +129,17 @@ public sealed class ChangeRequestApprovals(
                 {
                     attempts++;
                     changedVersion = null;
-                    replayedEntryId = null;
                     notified = [];
                     if (await CommandKeys.EntryOfAsync(audit, command.CreationKey, action, command.ChangeRequestId, actor, ct).ConfigureAwait(false) is { } entryId)
                     {
                         // Only a re-run within this call publishes again. A separate repeat publishes nothing: its first call did, unless
                         // that call's retries gave up after the commit, and then open pages and bells catch up only on their next read.
-                        replayedEntryId = attempts > 1 ? entryId : null;
+                        if (attempts > 1)
+                        {
+                            var waitEnded = await notifications.WaitEndedAsync(command.ChangeRequestId, actor, ct).ConfigureAwait(false);
+                            (changedVersion, notified) = await CommandKeys.ReadReplayAsync(requests, notifications, command.ChangeRequestId, scope, entryId, waitEnded, ct).ConfigureAwait(false);
+                        }
+
                         return;
                     }
 
@@ -153,7 +156,8 @@ public sealed class ChangeRequestApprovals(
                     audit.Add(entry);
                     // The notifications name the entry's id, which its insert gives.
                     await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
-                    notified = await NotifyAsync(request, entry.Id, ct).ConfigureAwait(false);
+                    notified = [.. await NotifyAsync(request, entry.Id, ct).ConfigureAwait(false),
+                        .. await notifications.WaitEndedAsync(command.ChangeRequestId, actor, ct).ConfigureAwait(false)];
                     changedVersion = request.Version;
                 },
                 cancellationToken).ConfigureAwait(false);
@@ -169,17 +173,9 @@ public sealed class ChangeRequestApprovals(
             notified = [];
         }
 
-        if (replayedEntryId is { } replayed)
-        {
-            var waitEnded = await notifications.WaitEndedAsync(command.ChangeRequestId, actor, cancellationToken).ConfigureAwait(false);
-            await CommandKeys.PublishReplayAsync(requests, notifications, events, command.ChangeRequestId, scope, replayed, waitEnded, cancellationToken).ConfigureAwait(false);
-            return;
-        }
-
         if (changedVersion is { } version)
         {
             events.PublishRequestChanged(command.ChangeRequestId, version);
-            notified = [.. notified, .. await notifications.WaitEndedAsync(command.ChangeRequestId, actor, cancellationToken).ConfigureAwait(false)];
         }
 
         events.PublishNotificationsChanged(notified);

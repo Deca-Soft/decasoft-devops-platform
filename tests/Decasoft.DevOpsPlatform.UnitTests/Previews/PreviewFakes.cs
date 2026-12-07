@@ -44,6 +44,9 @@ internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRe
     /// <summary>Plays a commit whose answer was lost: the next transaction commits, and its operation runs again as the execution strategy would.</summary>
     public bool LoseNextCommitAnswer { get; set; }
 
+    /// <summary>Plays a database that fails every read of whom to tell outside a transaction, as one that went away after a commit would.</summary>
+    public Exception? RecipientsReadFailsOutsideTransactions { get; set; }
+
     /// <summary>Committed entries only.</summary>
     public List<AuditEntry> Audit { get; } = [];
 
@@ -262,8 +265,10 @@ internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRe
         throw new NotSupportedException();
 
     public Task<IReadOnlyList<int>> ListRecipientsOfSourceAsync(NotificationSource sourceKind, int sourceId, CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyList<int>>([.. Notifications.Where(n => n.SourceKind == sourceKind && n.SourceId == sourceId)
-            .Select(n => n.RecipientUserId).Distinct().Order().Take(Notification.MaxRecipientsPerSource)]);
+        _transactions == 0 && RecipientsReadFailsOutsideTransactions is { } failure
+            ? Task.FromException<IReadOnlyList<int>>(failure)
+            : Task.FromResult<IReadOnlyList<int>>([.. Notifications.Where(n => n.SourceKind == sourceKind && n.SourceId == sourceId)
+                .Select(n => n.RecipientUserId).Distinct().Order().Take(Notification.MaxRecipientsPerSource)]);
 
     public Task<IReadOnlyList<int>> ListRecipientsOfRequestAsync(int changeRequestId, NotificationType type, CancellationToken cancellationToken) =>
         throw new NotSupportedException("A preview asks nobody to decide.");

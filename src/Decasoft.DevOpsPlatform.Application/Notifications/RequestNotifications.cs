@@ -16,7 +16,7 @@ public sealed partial class RequestNotifications(INotificationRepository notific
 {
     /// <summary>
     /// To everyone whose latest sign-in carried a role that decides on requests, except the requester and, for a production
-    /// change's second approval, its first approver; at most <see cref="Notification.MaxApproversNotified"/>, the lowest ids.
+    /// change's second approval, its first approver, among the <see cref="Notification.MaxApproversNotified"/> lowest ids.
     /// </summary>
     /// <param name="auditEntryId">The saved entry of the submission or of the first approval.</param>
     public async Task<IReadOnlyList<int>> AddApprovalNeededAsync(ChangeRequest request, int auditEntryId, CancellationToken cancellationToken)
@@ -56,7 +56,8 @@ public sealed partial class RequestNotifications(INotificationRepository notific
 
     /// <summary>
     /// Everyone the request asked to decide: a committed command that ends or restarts its wait tells them, as their approval
-    /// items stop counting. Nothing is added: their bells read again.
+    /// items stop counting. Nothing is added: their bells read again. Read inside the command's transaction: a read failing after
+    /// the commit would report a committed command as failed.
     /// </summary>
     public Task<IReadOnlyList<int>> AskedToDecideAsync(int changeRequestId, CancellationToken cancellationToken) =>
         notifications.ListRecipientsOfRequestAsync(changeRequestId, NotificationType.ApprovalNeeded, cancellationToken);
@@ -80,6 +81,6 @@ public sealed partial class RequestNotifications(INotificationRepository notific
         return [run.RequestedByUserId];
     }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "More people than {MaxCount} could decide on requests; only the {MaxCount} with the lowest user ids were told a request needs a decision.")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "More people than {MaxCount} could decide on requests; only those among the {MaxCount} lowest user ids were told a request needs a decision.")]
     private static partial void LogApproversCut(ILogger logger, int maxCount);
 }

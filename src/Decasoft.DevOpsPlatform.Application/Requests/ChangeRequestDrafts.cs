@@ -151,16 +151,27 @@ public sealed class ChangeRequestDrafts(
         IReadOnlyList<ParameterSource> parameters = [.. prepared.Blueprint.Fields.Select(field => new ParameterSource(field.Name, ParameterProvenance.Person))];
         var scope = visibility.ResolveRequests(roles);
         var actor = user.UserId;
+        var attempts = 0;
         var number = 0;
         int? changedVersion = null;
+        IReadOnlyList<int> asked = NoOne;
         try
         {
             await unitOfWork.ExecuteInTransactionAsync(
                 async ct =>
                 {
+                    attempts++;
+                    changedVersion = null;
+                    asked = NoOne;
                     if (await audit.ExistsAsync(command.CreationKey, ct).ConfigureAwait(false))
                     {
                         number = await AddedVersionAsync(command, scope, ct).ConfigureAwait(false);
+                        if (attempts > 1)
+                        {
+                            changedVersion = (await requests.GetVisibleAsync(command.ChangeRequestId, scope, ChangeRequestProjections.RowVersion, ct).ConfigureAwait(false))?.Version;
+                            asked = await notifications.AskedToDecideAsync(command.ChangeRequestId, ct).ConfigureAwait(false);
+                        }
+
                         return;
                     }
 
@@ -178,6 +189,7 @@ public sealed class ChangeRequestDrafts(
                     var version = request.AddVersion(command.ExpectedVersion, command.CreationKey, actor, bundleHash, parameters, time.GetUtcNow());
                     audit.Add(AuditEntry.RequestVersionAdded(command.CreationKey, actor, request, time.GetUtcNow()));
                     number = version.Number;
+                    asked = await notifications.AskedToDecideAsync(command.ChangeRequestId, ct).ConfigureAwait(false);
                     changedVersion = request.Version;
                 },
                 cancellationToken).ConfigureAwait(false);
@@ -195,11 +207,7 @@ public sealed class ChangeRequestDrafts(
         }
 
         PublishChanged(command.ChangeRequestId, changedVersion);
-        if (changedVersion is not null)
-        {
-            events.PublishNotificationsChanged(await notifications.AskedToDecideAsync(command.ChangeRequestId, cancellationToken).ConfigureAwait(false));
-        }
-
+        events.PublishNotificationsChanged(asked);
         return number;
     }
 
@@ -296,7 +304,6 @@ public sealed class ChangeRequestDrafts(
         var actor = user.UserId;
         var attempts = 0;
         int? changedVersion = null;
-        int? replayedEntryId = null;
         IReadOnlyList<int> notified = NoOne;
         try
         {
@@ -305,13 +312,18 @@ public sealed class ChangeRequestDrafts(
                 {
                     attempts++;
                     changedVersion = null;
-                    replayedEntryId = null;
                     notified = NoOne;
                     if (await CommandKeys.EntryOfAsync(audit, command.CommandKey, action, command.ChangeRequestId, actor, ct).ConfigureAwait(false) is { } entryId)
                     {
                         // Only a re-run within this call publishes again. A separate repeat publishes nothing: its first call did, unless
                         // that call's retries gave up after the commit, and then open pages and bells catch up only on their next read.
-                        replayedEntryId = attempts > 1 ? entryId : null;
+                        if (attempts > 1)
+                        {
+                            (changedVersion, notified) = await CommandKeys.ReadReplayAsync(
+                                requests, notifications, command.ChangeRequestId, scope, entryId, await WaitEndedAsync(endsWait, command.ChangeRequestId, actor, ct).ConfigureAwait(false), ct)
+                                .ConfigureAwait(false);
+                        }
+
                         return;
                     }
 
@@ -327,7 +339,7 @@ public sealed class ChangeRequestDrafts(
                     audit.Add(entry);
                     // The notifications name the entry's id, which its insert gives.
                     await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
-                    notified = await notify(request, entry.Id, ct).ConfigureAwait(false);
+                    notified = [.. await notify(request, entry.Id, ct).ConfigureAwait(false), .. await WaitEndedAsync(endsWait, command.ChangeRequestId, actor, ct).ConfigureAwait(false)];
                     changedVersion = request.Version;
                 },
                 cancellationToken).ConfigureAwait(false);
@@ -342,21 +354,12 @@ public sealed class ChangeRequestDrafts(
             notified = NoOne;
         }
 
-        if (replayedEntryId is { } replayed)
-        {
-            var waitEnded = endsWait ? await notifications.WaitEndedAsync(command.ChangeRequestId, actor, cancellationToken).ConfigureAwait(false) : NoOne;
-            await CommandKeys.PublishReplayAsync(requests, notifications, events, command.ChangeRequestId, scope, replayed, waitEnded, cancellationToken).ConfigureAwait(false);
-            return;
-        }
-
         PublishChanged(command.ChangeRequestId, changedVersion);
-        if (endsWait && changedVersion is not null)
-        {
-            notified = [.. notified, .. await notifications.WaitEndedAsync(command.ChangeRequestId, actor, cancellationToken).ConfigureAwait(false)];
-        }
-
         events.PublishNotificationsChanged(notified);
     }
+
+    private async Task<IReadOnlyList<int>> WaitEndedAsync(bool endsWait, int changeRequestId, int actor, CancellationToken cancellationToken) =>
+        endsWait ? await notifications.WaitEndedAsync(changeRequestId, actor, cancellationToken).ConfigureAwait(false) : NoOne;
 
     // Only once the change committed, and never what changed: an open page of the request reads it again for its own user.
     private void PublishChanged(int changeRequestId, int? changedVersion)

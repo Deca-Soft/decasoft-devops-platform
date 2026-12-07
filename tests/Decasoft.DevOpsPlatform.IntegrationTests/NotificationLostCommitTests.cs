@@ -2,6 +2,7 @@ using Decasoft.DevOpsPlatform.Application.Notifications;
 using Decasoft.DevOpsPlatform.Application.Requests;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Notifications;
+using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -51,6 +52,25 @@ public sealed partial class ChangeRequestServicePersistenceTests
         Assert.AreEqual($"{_requesterId} {requestId} {NotificationSource.AuditEntry} {entry.Id}", string.Join(';', approved));
         Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, await VersionOfAsync(requestId)), Assert.ContainsSingle(changes));
         CollectionAssert.AreEquivalent(new[] { _requesterId, _approverId, _secondApproverId, _adminId }, Assert.ContainsSingle(heard).ToArray());
+    }
+
+    [TestMethod]
+    public async Task ANewVersionWhoseCommitAnswerWasLostIsAddedOnceAndTellsEveryoneTheRequestAskedToDecideWhenItRunsAgain()
+    {
+        await SignInRolesAsync();
+        var requestId = await SubmittedAsync();
+        var key = Guid.NewGuid();
+        var (changes, heard) = Listen();
+
+        _commits.LoseNextAnswer();
+        var number = await AddVersionAsync(requestId, key);
+
+        var detail = await DetailAsync(requestId);
+        Assert.AreEqual(1, _commits.Lost);
+        Assert.AreEqual($"2|{ChangeRequestStatus.Draft}|2", $"{number}|{detail.Summary.Status}|{detail.Versions.Count}");
+        Assert.AreEqual(1, (await LedgerAsync()).Count(e => e.CreationKey == key));
+        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, detail.Summary.Version), Assert.ContainsSingle(changes));
+        CollectionAssert.AreEquivalent(new[] { _approverId, _secondApproverId, _adminId }, Assert.ContainsSingle(heard).ToArray());
     }
 
     [TestMethod]

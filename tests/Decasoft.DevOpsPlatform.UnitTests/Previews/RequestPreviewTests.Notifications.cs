@@ -89,12 +89,15 @@ public sealed partial class RequestPreviewTests
     }
 
     [TestMethod]
-    public async Task AResultWhoseCommitAnswerWasLostTellsTheRequestersBellWhenItIsRecordedAgain()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task AResultWhoseCommitAnswerWasLostTellsTheRequestersBellWhenItIsRecordedAgain(bool recipientsReadFailsAfterCommit)
     {
         var setup = new Setup();
         var previewRunId = await setup.QueueAsync();
         var claimed = (await setup.Runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken))!;
         setup.Store.LoseNextCommitAnswer = true;
+        setup.Store.RecipientsReadFailsOutsideTransactions = FailureIf(recipientsReadFailsAfterCommit);
 
         await setup.Runs.FailAsync(previewRunId, claimed.Version, PreviewFailureCodes.Error, azureErrorCode: null, TestContext.CancellationToken);
 
@@ -103,12 +106,15 @@ public sealed partial class RequestPreviewTests
     }
 
     [TestMethod]
-    public async Task AnExpiryFinishedByAClaimWhoseCommitAnswerWasLostIsPublishedWhenTheClaimRunsAgain()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task AnExpiryFinishedByAClaimWhoseCommitAnswerWasLostIsPublishedWhenTheClaimRunsAgain(bool recipientsReadFailsAfterCommit)
     {
         var setup = new Setup();
         var expired = await setup.QueueAsync();
         setup.Time.Advance(PreviewRun.Timeout);
         setup.Store.LoseNextCommitAnswer = true;
+        setup.Store.RecipientsReadFailsOutsideTransactions = FailureIf(recipientsReadFailsAfterCommit);
 
         await setup.Runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken);
 
@@ -120,12 +126,15 @@ public sealed partial class RequestPreviewTests
     }
 
     [TestMethod]
-    public async Task AnExpiryFinishedByAQueueWhoseCommitAnswerWasLostIsPublishedWhenTheQueueRunsAgain()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task AnExpiryFinishedByAQueueWhoseCommitAnswerWasLostIsPublishedWhenTheQueueRunsAgain(bool recipientsReadFailsAfterCommit)
     {
         var setup = new Setup();
         var expired = await setup.QueueAsync();
         setup.Time.Advance(PreviewRun.Timeout);
         setup.Store.LoseNextCommitAnswer = true;
+        setup.Store.RecipientsReadFailsOutsideTransactions = FailureIf(recipientsReadFailsAfterCommit);
 
         await setup.QueueAsync();
 
@@ -135,6 +144,8 @@ public sealed partial class RequestPreviewTests
             Assert.ContainsSingle(setup.Events.Published));
         Assert.AreEqual(Requester, Assert.ContainsSingle(Assert.ContainsSingle(setup.Events.NotifiedRecipients)));
     }
+
+    private static TimeoutException? FailureIf(bool fails) => fails ? new TimeoutException("The server went away.") : null;
 
     private static string Row(Setup setup)
     {

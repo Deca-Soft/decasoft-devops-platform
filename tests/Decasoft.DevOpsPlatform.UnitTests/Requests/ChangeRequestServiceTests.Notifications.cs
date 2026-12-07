@@ -250,6 +250,107 @@ public sealed partial class ChangeRequestServiceTests
         Assert.IsEmpty(heard);
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ADecisionSucceedsAndTellsEveryoneEvenWhenWhomToTellCanNoLongerBeReadAfterItsCommit(bool cancelled)
+    {
+        var setup = new Setup();
+        SignedIn(setup);
+        var requestId = await setup.SubmittedAsync();
+        var (changes, heard) = Listen(setup);
+        setup.Store.RecipientsReadFailsOutsideTransactions = Failure(cancelled);
+
+        await setup.ApproveAsync(requestId, new RequestUser(Approver, AppRoles.Approver));
+
+        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, setup.Request(requestId).Version), Assert.ContainsSingle(changes));
+        CollectionAssert.AreEquivalent(new[] { Requester, Approver, SecondApprover, Admin }, Assert.ContainsSingle(heard).ToArray());
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task AnAdminsCancelSucceedsAndTellsEveryoneEvenWhenWhomToTellCanNoLongerBeReadAfterItsCommit(bool cancelled)
+    {
+        var setup = new Setup();
+        SignedIn(setup);
+        var requestId = await setup.SubmittedAsync();
+        var (changes, heard) = Listen(setup);
+        setup.Store.RecipientsReadFailsOutsideTransactions = Failure(cancelled);
+
+        await setup.Drafts(new RequestUser(Admin, AppRoles.Admin)).CancelAsync(new(Guid.NewGuid(), requestId, setup.Request(requestId).Version), CancellationToken.None);
+
+        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, setup.Request(requestId).Version), Assert.ContainsSingle(changes));
+        CollectionAssert.AreEquivalent(new[] { Requester, Approver, SecondApprover, Admin }, Assert.ContainsSingle(heard).ToArray());
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ANewVersionSucceedsAndTellsEveryoneItAskedToDecideEvenWhenTheyCanNoLongerBeReadAfterItsCommit(bool cancelled)
+    {
+        var setup = new Setup();
+        SignedIn(setup);
+        var requestId = await setup.SubmittedAsync();
+        var (changes, heard) = Listen(setup);
+        setup.Store.RecipientsReadFailsOutsideTransactions = Failure(cancelled);
+
+        var number = await setup.Drafts(new RequestUser(Requester, AppRoles.Requester))
+            .AddVersionAsync(new(Guid.NewGuid(), requestId, setup.Request(requestId).Version), Setup.Inputs(requestId), StackSettings.Default, CancellationToken.None);
+
+        Assert.AreEqual(2, number);
+        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, setup.Request(requestId).Version), Assert.ContainsSingle(changes));
+        CollectionAssert.AreEquivalent(new[] { Approver, SecondApprover, Admin }, Assert.ContainsSingle(heard).ToArray());
+    }
+
+    [TestMethod]
+    public async Task ADecisionRunAgainAfterItsCommitAnswerWasLostTellsEveryoneEvenWhenTheyCanNoLongerBeReadAfterThatCommit()
+    {
+        var setup = new Setup();
+        SignedIn(setup);
+        var requestId = await setup.SubmittedAsync();
+        var (changes, heard) = Listen(setup);
+        setup.Store.LoseNextCommitAnswer = true;
+        setup.Store.RecipientsReadFailsOutsideTransactions = Failure(cancelled: false);
+
+        await setup.ApproveAsync(requestId, new RequestUser(Approver, AppRoles.Approver));
+
+        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, setup.Request(requestId).Version), Assert.ContainsSingle(changes));
+        CollectionAssert.AreEquivalent(new[] { Requester, Approver, SecondApprover, Admin }, Assert.ContainsSingle(heard).ToArray());
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ANewVersionRunAgainAfterItsCommitAnswerWasLostPublishesTheRequestAndTellsEveryoneItAskedToDecideOnce(bool recipientsReadFailsAfterCommit)
+    {
+        var setup = new Setup();
+        SignedIn(setup);
+        var requestId = await setup.SubmittedAsync();
+        var (changes, heard) = Listen(setup);
+        setup.Store.LoseNextCommitAnswer = true;
+        setup.Store.RecipientsReadFailsOutsideTransactions = recipientsReadFailsAfterCommit ? Failure(cancelled: false) : null;
+
+        var number = await setup.Drafts(new RequestUser(Requester, AppRoles.Requester))
+            .AddVersionAsync(new(Guid.NewGuid(), requestId, setup.Request(requestId).Version), Setup.Inputs(requestId), StackSettings.Default, CancellationToken.None);
+
+        Assert.AreEqual(2, number);
+        Assert.HasCount(2, setup.Request(requestId).Versions);
+        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, setup.Request(requestId).Version), Assert.ContainsSingle(changes));
+        CollectionAssert.AreEquivalent(new[] { Approver, SecondApprover, Admin }, Assert.ContainsSingle(heard).ToArray());
+    }
+
+    private static (List<RequestEvent> Changes, List<IReadOnlyList<int>> Heard) Listen(Setup setup)
+    {
+        var changes = new List<RequestEvent>();
+        var heard = new List<IReadOnlyList<int>>();
+        setup.Events.Events.Subscribe(changes.Add);
+        setup.Events.Events.SubscribeToNotifications(heard.Add);
+        return (changes, heard);
+    }
+
+    private static Exception Failure(bool cancelled) => cancelled ? new OperationCanceledException() : new TimeoutException("The server went away.");
+
     // Who signed in last with which roles; the requester also holds Approver, and nobody else decides.
     private static void SignedIn(Setup setup)
     {

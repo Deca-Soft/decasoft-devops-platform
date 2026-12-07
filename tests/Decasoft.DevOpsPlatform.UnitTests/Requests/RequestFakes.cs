@@ -55,6 +55,9 @@ internal sealed class FakeRequestStore :
     /// <summary>Plays a commit whose answer was lost: the next transaction commits, and its operation runs again as the execution strategy would.</summary>
     public bool LoseNextCommitAnswer { get; set; }
 
+    /// <summary>Plays a database that fails every read of whom to tell outside a transaction, as one that went away after a commit would.</summary>
+    public Exception? RecipientsReadFailsOutsideTransactions { get; set; }
+
     public void Add(ChangeRequest request) => _pendingRequests.Add(request);
 
     public void Add(AuditEntry entry) => _pendingAudit.Add(entry);
@@ -312,12 +315,15 @@ internal sealed class FakeRequestStore :
         throw new NotSupportedException("The cleanup has its own tests.");
 
     public Task<IReadOnlyList<int>> ListRecipientsOfSourceAsync(NotificationSource sourceKind, int sourceId, CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyList<int>>([.. Notifications.Where(n => n.SourceKind == sourceKind && n.SourceId == sourceId)
-            .Select(n => n.RecipientUserId).Distinct().Order().Take(Notification.MaxRecipientsPerSource)]);
+        Recipients(Notifications.Where(n => n.SourceKind == sourceKind && n.SourceId == sourceId));
 
     public Task<IReadOnlyList<int>> ListRecipientsOfRequestAsync(int changeRequestId, NotificationType type, CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyList<int>>([.. Notifications.Where(n => n.ChangeRequestId == changeRequestId && n.Type == type)
-            .Select(n => n.RecipientUserId).Distinct().Order().Take(Notification.MaxRecipientsPerSource)]);
+        Recipients(Notifications.Where(n => n.ChangeRequestId == changeRequestId && n.Type == type));
+
+    private Task<IReadOnlyList<int>> Recipients(IEnumerable<Notification> rows) =>
+        _transactions == 0 && RecipientsReadFailsOutsideTransactions is { } failure
+            ? Task.FromException<IReadOnlyList<int>>(failure)
+            : Task.FromResult<IReadOnlyList<int>>([.. rows.Select(n => n.RecipientUserId).Distinct().Order().Take(Notification.MaxRecipientsPerSource)]);
 
     private static int MarkRead(IEnumerable<Notification> rows, DateTimeOffset readAtUtc)
     {
