@@ -39,6 +39,8 @@ public sealed class ScanCostTests
         ["terraform sensitive attributes", "\"sensitive_attributes\": [[{\"type\": \"get_attr\", \"value\": \"value\"}]], \"value\": \"x\", ", 125],
         ["verb chains", "the password is a b c d e f to g en h ", 125],
         ["html tags", "<td>password</td><td>x</td> ", 125],
+        ["sensitive placeholders", "<sensitive>", 125],
+        ["sensitive placeholder assignments", "x = <sensitive> ", 125],
         ["bearer words", "Bearer Bearer ", 125],
         ["tool names on one line", "curl plink lftp winrs rar ssh-keygen gh secret set nuget push kubectl pulumi vault kv get variable ", 125],
         ["misspelled keywords", "pasword: p@ssw0rd p a s s w o r d contra ", 125],
@@ -53,6 +55,8 @@ public sealed class ScanCostTests
         ["flag soup", FlagSoup(), false],
         ["a line of contra", ContraLine(), false],
         ["a line of contra before values", ContraBeforeValues(), false],
+        ["a line of sensitive placeholders", LineOf("<sensitive>"), false],
+        ["a line of sensitive placeholder assignments", LineOf("x = <sensitive> "), false],
         ["code fences", CodeFences(), true],
         ["mixed lines with one tag", MixedLines(), true],
         ["name and value table rows with an invisible character in each name", NameValueRows(), false],
@@ -89,6 +93,17 @@ public sealed class ScanCostTests
     public void AQuarterMegabyteLineOfContraFinishesWithinTheBudgetOfAClockRunningTwiceAsFast()
     {
         var scan = new SecretScanner(CanarySet.None, new ScaledTimeProvider(2)).Scan(ContraLine());
+
+        Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
+    }
+
+    // Terraform's "<sensitive>" is read as an HTML tag: a quarter-megabyte line of them is one tagged run laid out as text.
+    [TestMethod]
+    [DataRow("<sensitive>")]
+    [DataRow("x = <sensitive> ")]
+    public void AQuarterMegabyteLineOfSensitivePlaceholdersFinishesWithinTheBudgetOfAClockRunningTwiceAsFast(string piece)
+    {
+        var scan = new SecretScanner(CanarySet.None, new ScaledTimeProvider(2)).Scan(LineOf(piece));
 
         Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
     }
@@ -189,6 +204,8 @@ public sealed class ScanCostTests
         const string piece = " -password-token-secret-";
         return string.Concat(Enumerable.Repeat(piece, 250 * 1024 / piece.Length));
     }
+
+    private static string LineOf(string piece) => string.Concat(Enumerable.Repeat(piece, 250 * 1024 / piece.Length));
 
     private static string ContraLine()
     {
