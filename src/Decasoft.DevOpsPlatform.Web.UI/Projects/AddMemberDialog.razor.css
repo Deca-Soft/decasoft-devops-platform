@@ -1,0 +1,145 @@
+.dialog-content {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacingVerticalM);
+}
+
+.dialog-caption {
+    margin: 0;
+    font-size: var(--fontSizeBase200);
+    line-height: var(--lineHeightBase200);
+    color: var(--colorNeutralForeground2);
+    overflow-wrap: anywhere;
+}
+
+.field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacingVerticalXS);
+    min-width: 0;
+}
+
+.field label {
+    font-size: var(--fontSizeBase300);
+    line-height: var(--lineHeightBase300);
+    color: var(--colorNeutralForeground1);
+}
+
+.search-wrap {
+    position: relative;
+    display: flex;
+}
+
+.search-wrap ::deep svg {
+    position: absolute;
+    top: 50%;
+    left: var(--spacingHorizontalMNudge);
+    translate: 0 -50%;
+    color: var(--colorNeutralForeground3);
+    pointer-events: none;
+}
+
+/* Drawn like FluentTextInput below it. */
+.search {
+    flex: 1;
+    min-width: 0;
+    box-sizing: border-box;
+    height: var(--appControlHeight);
+    padding: 0 var(--spacingHorizontalMNudge) 0 calc(var(--spacingHorizontalXXL) + var(--spacingHorizontalSNudge));
+    border: var(--strokeWidthThin) solid var(--colorNeutralStroke1);
+    border-bottom-color: var(--colorNeutralStrokeAccessible);
+    border-radius: var(--borderRadiusMedium);
+    background-color: var(--colorNeutralBackground1);
+    color: var(--colorNeutralForeground1);
+    font: inherit;
+}
+
+.search::placeholder {
+    color: var(--colorNeutralForeground3);
+}
+
+.search:hover {
+    border-color: var(--colorNeutralStroke1Hover);
+    border-bottom-color: var(--colorNeutralStrokeAccessible);
+}
+
+.search:focus-visible {
+    outline: var(--strokeWidthThick) solid var(--colorStrokeFocus2);
+    outline-offset: var(--strokeWidthThin);
+}
+
+.search[aria-invalid="true"] {
+    border-color: var(--colorStatusDangerBorder1);
+}
+
+.hint,
+.status {
+    font-size: var(--fontSizeBase200);
+    line-height: var(--lineHeightBase200);
+    color: var(--colorNeutralForeground3);
+}
+
+.status:empty {
+    display: none;
+}
+
+.error {
+    font-size: var(--fontSizeBase200);
+    line-height: var(--lineHeightBase200);
+    color: var(--colorStatusDangerForeground1);
+}
+
+.options {
+    margin: 0;
+    padding: var(--spacingVerticalXS) 0;
+    list-style: none;
+    border: var(--strokeWidthThin) solid var(--colorNeutralStroke2);
+    border-radius: var(--borderRadiusMedium);
+    background-color: var(--colorNeutralBackground1);
+    box-shadow: var(--shadow8);
+    max-height: 18rem;
+    overflow-y: auto;
+}
+
+.option {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacingVerticalXXS);
+    padding: var(--spacingVerticalS) var(--spacingHorizontalM);
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.option:hover {
+    background-color: var(--colorNeutralBackground1Hover);
+}
+
+/* The option the arrow keys moved to: the input keeps focus, so this is the visible focus indicator. */
+.option[aria-selected="true"] {
+    background-color: var(--colorNeutralBackground1Selected);
+    box-shadow: inset var(--strokeWidthThicker) 0 0 var(--colorCompoundBrandStroke);
+}
+
+.option-name {
+    font-size: var(--fontSizeBase300);
+    line-height: var(--lineHeightBase300);
+    color: var(--colorNeutralForeground1);
+}
+
+.option-detail {
+    font-size: var(--fontSizeBase200);
+    line-height: var(--lineHeightBase200);
+    color: var(--colorNeutralForeground2);
+}
+
+.picked {
+    margin: 0;
+    font-size: var(--fontSizeBase300);
+    line-height: var(--lineHeightBase300);
+    color: var(--colorNeutralForeground1);
+    overflow-wrap: anywhere;
+}
+
+.dialog-content ::deep fluent-text-input {
+    width: 100%;
+}

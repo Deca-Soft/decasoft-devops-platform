@@ -1,0 +1,16 @@
+@foreach (var part in Value.Parts)
+{
+    if (part.Time is { } time)
+    {
+        <LocalTime Value="time" />
+    }
+    else
+    {
+        @part.Text
+    }
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public required TimedText Value { get; set; }
+}

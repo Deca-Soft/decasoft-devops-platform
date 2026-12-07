@@ -74,7 +74,7 @@ public sealed class LatestScanReadsTests
     {
         await SeedAsync([.. CompletedGroups(), Failed("rg-zz-failed")]);
 
-        var lines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest: null, await ReadAsync(q => q.ListLatestFailedScanPerGroupAsync(TestContext.CancellationToken)), isConfigured: true);
+        var lines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest: null, await ReadAsync(q => q.ListLatestFailedScanPerGroupAsync(TestContext.CancellationToken)), isConfigured: true, timeZoneId: null);
 
         Assert.StartsWith("The last scan of rg-zz-failed failed at", Assert.ContainsSingle(lines));
     }
@@ -85,7 +85,7 @@ public sealed class LatestScanReadsTests
         await SeedAsync([.. Enumerable.Range(0, InventoryScan.LatestPerGroupMaxCount + 1).Select(n => Failed($"rg-{n:D4}"))]);
 
         var failed = await ReadAsync(q => q.ListLatestFailedScanPerGroupAsync(TestContext.CancellationToken));
-        var lines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest: null, failed, isConfigured: true);
+        var lines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest: null, failed, isConfigured: true, timeZoneId: null);
 
         Assert.HasCount(InventoryScan.LatestPerGroupMaxCount + 1, lines);
         Assert.StartsWith("The last scan of rg-0099 failed at", lines[^2]);
@@ -97,7 +97,7 @@ public sealed class LatestScanReadsTests
     {
         await SeedAsync([.. Enumerable.Range(0, InventoryScan.LatestPerGroupMaxCount).Select(n => Failed($"rg-{n:D4}"))]);
 
-        var lines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest: null, await ReadAsync(q => q.ListLatestFailedScanPerGroupAsync(TestContext.CancellationToken)), isConfigured: true);
+        var lines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest: null, await ReadAsync(q => q.ListLatestFailedScanPerGroupAsync(TestContext.CancellationToken)), isConfigured: true, timeZoneId: null);
 
         Assert.HasCount(InventoryScan.LatestPerGroupMaxCount, lines);
         Assert.StartsWith("The last scan of rg-0099 failed at", lines[^1]);
@@ -118,7 +118,7 @@ public sealed class LatestScanReadsTests
         await SeedAsync([removedThenScannedAgain]);
 
         var run = await ReadAsync(q => q.ListLatestRemovalRunAsync(TestContext.CancellationToken));
-        var line = InventoryViewModelMapper.DescribeLatestRemoval(run, isConfigured: true);
+        var line = InventoryViewModelMapper.DescribeLatestRemoval(run, isConfigured: true, timeZoneId: null)?.Plain;
 
         Assert.AreEqual("rg-zz-removed", Assert.ContainsSingle(run).ResourceGroup, "Not the earlier run, nor an empty removal, nor a group scanned again since.");
         Assert.AreEqual("Removed 3 resources of rg-zz-removed at Dec 5, 09:00 UTC (no longer configured in Inventory:ResourceGroups).", line);
@@ -139,7 +139,7 @@ public sealed class LatestScanReadsTests
         var run = await ReadAsync(q => q.ListLatestRemovalRunAsync(TestContext.CancellationToken));
 
         Assert.IsEmpty(run, "rg-older was removed by an earlier run; showing it as the latest would date it wrongly.");
-        Assert.IsNull(InventoryViewModelMapper.DescribeLatestRemoval(run, isConfigured: true));
+        Assert.IsNull(InventoryViewModelMapper.DescribeLatestRemoval(run, isConfigured: true, timeZoneId: null));
     }
 
     [TestMethod]
@@ -213,7 +213,7 @@ public sealed class LatestScanReadsTests
         _trigger.Configure(Subscription, "rg-a", "rg-b");
 
         var lines = await DescribeOtherGroupsAsync();
-        var scanLine = InventoryViewModelMapper.DescribeScan(await ReadAsync(q => q.GetLatestScanAsync(TestContext.CancellationToken)), isConfigured: true);
+        var scanLine = InventoryViewModelMapper.DescribeScan(await ReadAsync(q => q.GetLatestScanAsync(TestContext.CancellationToken)), isConfigured: true, timeZoneId: null).Plain;
 
         Assert.IsEmpty(lines);
         Assert.AreEqual("Scanning rg-a since Dec 5, 14:00 UTC…", scanLine);
@@ -323,7 +323,7 @@ public sealed class LatestScanReadsTests
         await using var scope = _services!.CreateAsyncScope();
         scope.ServiceProvider.GetRequiredService<ScopeUser>().SignInAsAdmin();
         var unscanned = await scope.ServiceProvider.GetRequiredService<InventoryScanRequests>().ListUnscannedGroupsAsync(TestContext.CancellationToken);
-        return InventoryViewModelMapper.DescribeOtherFailedGroups(latest, failed, unscanned, isConfigured: true);
+        return InventoryViewModelMapper.DescribeOtherFailedGroups(latest, failed, unscanned, isConfigured: true, timeZoneId: null);
     }
 
     // Exactly the cap of groups whose latest scan completed, all sorting before "rg-zz".

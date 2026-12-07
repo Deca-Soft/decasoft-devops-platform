@@ -16,4 +16,8 @@ internal static partial class InventoryLog
 
     [LoggerMessage(EventId = 4, EventName = "InventoryRemovalApprovalFailed", Level = LogLevel.Warning, Message = "Inventory removal approval failed with {ErrorType}.")]
     public static partial void ApprovalFailed(ILogger logger, string errorType);
+
+    // Information: the page still works and shows its times in UTC. The zone itself is never logged.
+    [LoggerMessage(EventId = 5, EventName = "InventoryTimeZoneReadFailed", Level = LogLevel.Information, Message = "Reading the browser's time zone failed with {ErrorType}; times show in UTC.")]
+    public static partial void TimeZoneReadFailed(ILogger logger, string errorType);
 }

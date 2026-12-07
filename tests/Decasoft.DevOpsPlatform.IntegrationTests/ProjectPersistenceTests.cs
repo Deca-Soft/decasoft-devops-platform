@@ -24,6 +24,10 @@ namespace Decasoft.DevOpsPlatform.IntegrationTests;
 public sealed class ProjectPersistenceTests
 {
     private static readonly Guid Subscription = Guid.Parse("55555555-5555-5555-5555-555555555555");
+    private static readonly Guid PaymentsMember = Guid.Parse("11111111-0000-0000-0000-000000000001");
+    private static readonly Guid BillingMember = Guid.Parse("11111111-0000-0000-0000-000000000002");
+    private static readonly Guid AuditMember = Guid.Parse("11111111-0000-0000-0000-000000000003");
+    private static readonly string[] SharingNames = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf"];
 
     private ServiceProvider? _services;
     private int _adminId;
@@ -256,6 +260,29 @@ public sealed class ProjectPersistenceTests
         Assert.AreEqual(AuditEntry.ProjectCreated, Assert.ContainsSingle(await LedgerAsync()).Action);
     }
 
+    // A member added by object ID alone (every row from before the snapshot columns) reads back without a name or email.
+    [TestMethod]
+    public async Task AMemberPickedFromTheDirectoryIsStoredWithTheNameAndEmailAndOnlyThoseReadBack()
+    {
+        var projectId = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
+        var picked = Guid.Parse("77777777-7777-7777-7777-777777777777");
+        var pasted = Guid.Parse("88888888-8888-8888-8888-888888888888");
+        var name = "Zoë Ñúñez " + new string('x', ProjectMember.DisplayNameMaxLength - 10);
+        var email = new string('z', ProjectMember.EmailMaxLength - 20) + "@contoso.example.com";
+
+        var pickedId = await AdminAsync((s, ct) => s.AddMemberAsync(new AddMemberCommand(Guid.NewGuid(), projectId, 0, picked, name, email), ct));
+        await AdminAsync((s, ct) => s.AddMemberAsync(new AddMemberCommand(Guid.NewGuid(), projectId, 1, pasted), ct));
+
+        var members = (await AdminAsync((s, ct) => s.ListAsync(ct))).Members;
+        Assert.HasCount(2, members);
+        Assert.AreEqual(new ProjectMemberDto(members[0].ProjectMemberId, 0, projectId, picked, name, email), members[0], "Full length, accents kept.");
+        Assert.AreEqual(new ProjectMemberDto(members[1].ProjectMemberId, 0, projectId, pasted, null, null), members[1]);
+        Assert.AreEqual(0, await ScalarAsync<int>($"SELECT COUNT(*) AS [Value] FROM [AuditEntries] WHERE [ChangeJson] LIKE N'%{picked}%' OR [ChangeJson] LIKE N'%Zo%' OR [ChangeJson] LIKE N'%contoso%'"),
+            "The ledger holds neither the member's object ID nor their name or email.");
+        await AdminAsync((s, ct) => s.RemoveMemberAsync(new RemoveMemberCommand(Guid.NewGuid(), pickedId, 0), ct));
+        Assert.AreEqual(email, await ScalarAsync<string>($"SELECT [Email] AS [Value] FROM [ProjectMembersHistory] WHERE [Id] = {pickedId}"), "The history table has the columns too.");
+    }
+
     [TestMethod]
     public async Task ARemovalThatFailsAfterItsAuditRowLeavesTheMemberAndNoRow()
     {
@@ -288,18 +315,177 @@ public sealed class ProjectPersistenceTests
     }
 
     [TestMethod]
-    public async Task AGroupBelongsToOneEnvironmentIgnoringCase()
+    public async Task TwoProjectsCanEachMapTheSameGroup()
     {
-        var first = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
-        var second = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "billing", "Billing"), ct));
-        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), first, 0, "Production", Subscription, "rg-shared"), ct));
+        var payments = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
+        var billing = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "billing", "Billing"), ct));
 
-        var error = await Assert.ThrowsExactlyAsync<DomainException>(() =>
-            AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), second, 0, "Production", Subscription, "RG-SHARED"), ct)));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), payments, 0, "Production", Subscription, "Deca"), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), billing, 0, "Production", Subscription, "Deca"), ct));
 
-        Assert.AreEqual(PersistenceErrorCodes.DuplicateKey, error.Code);
-        Assert.AreEqual(1, await CountAsync<ProjectEnvironment>());
-        Assert.HasCount(3, await LedgerAsync(), "Two creates and the first environment; the refused one left no row.");
+        Assert.AreEqual(2, await CountAsync<ProjectEnvironment>());
+        Assert.HasCount(4, await LedgerAsync());
+    }
+
+    [TestMethod]
+    public async Task OneProjectCannotMapAGroupTwiceIgnoringCase()
+    {
+        var payments = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), payments, 0, "Production", Subscription, "Deca"), ct));
+        var test = await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), payments, 1, "Test", Subscription, "rg-test"), ct));
+
+        var added = await Assert.ThrowsExactlyAsync<DomainException>(() =>
+            AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), payments, 2, "Staging", Subscription, "DECA"), ct)));
+        var changed = await Assert.ThrowsExactlyAsync<DomainException>(() =>
+            AdminAsync((s, ct) => s.ChangeEnvironmentAsync(new ChangeEnvironmentCommand(Guid.NewGuid(), test, 0, "Test", Subscription, "deca"), ct)));
+
+        Assert.AreEqual($"{PersistenceErrorCodes.DuplicateKey}|{PersistenceErrorCodes.DuplicateKey}", $"{added.Code}|{changed.Code}");
+        Assert.AreEqual(2, await CountAsync<ProjectEnvironment>());
+        Assert.HasCount(3, await LedgerAsync(), "The create and two environments; the refused add and change left no row.");
+    }
+
+    [TestMethod]
+    [DataRow("11111111-0000-0000-0000-000000000001", "app-deca", DisplayName = "A member of Payments")]
+    [DataRow("11111111-0000-0000-0000-000000000002", "app-deca", DisplayName = "A member of Billing")]
+    [DataRow("11111111-0000-0000-0000-000000000003", "app-other", DisplayName = "A member of neither")]
+    public async Task AMemberOfEitherProjectSeesASharedGroupsItemsAndNobodyElseDoes(string objectId, string rows)
+    {
+        await SeedSharedAsync();
+        var member = Guid.Parse(objectId);
+
+        var visible = await ReadAsync(AppRoles.Requester, member, q => q.ListPageAsync(new InventoryItemFilter(), new PageRequest<InventoryItemSort>(0, 50, InventoryItemSort.Name, false), TestContext.CancellationToken));
+        var filtered = await ReadAsync(AppRoles.Requester, member, q => q.CountAsync(new InventoryItemFilter("deca"), TestContext.CancellationToken));
+
+        Assert.AreEqual(rows, string.Join(';', visible.Select(r => r.Name)));
+        Assert.AreEqual(rows == "app-deca" ? 1 : 0, filtered);
+    }
+
+    [TestMethod]
+    [DataRow(AppRoles.Admin, "Billing;Payments")]
+    [DataRow(AppRoles.Approver, "Billing;Payments")]
+    [DataRow(AppRoles.BackupApprover, "Billing;Payments")]
+    [DataRow(AppRoles.Requester, "")]
+    [DataRow(AppRoles.Viewer, "")]
+    public async Task ASharedGroupsRowsNameItsProjectsOnlyToThoseWhoSeeEveryMappedGroup(string role, string names)
+    {
+        await SeedSharedAsync();
+
+        var rows = await ReadAsync(role, PaymentsMember, q => q.ListPageAsync(new InventoryItemFilter(), new PageRequest<InventoryItemSort>(0, 50, InventoryItemSort.Name, false), TestContext.CancellationToken));
+
+        var deca = rows.Single(r => r.Name == "app-deca");
+        Assert.IsNotNull(deca.Sharing, "Two projects map Deca.");
+        Assert.AreEqual(names, string.Join(';', deca.Sharing.ProjectNames));
+        Assert.IsFalse(deca.Sharing.MoreProjects);
+        Assert.IsTrue(rows.Where(r => r.Name != "app-deca").All(r => r.Sharing is null), "Only Audit maps rg-other.");
+    }
+
+    [TestMethod]
+    public async Task TheOverviewMarksASharedEnvironmentWithTheOtherProjectsOnly()
+    {
+        await SeedSharedAsync();
+
+        var overview = await AdminAsync((s, ct) => s.ListAsync(ct));
+
+        var names = overview.Projects.ToDictionary(p => p.ProjectId, p => p.Name);
+        Assert.AreEqual(
+            "Audit:;Billing:Payments;Payments:Billing",
+            string.Join(';', overview.Environments.Select(e => $"{names[e.ProjectId]}:{string.Join(',', e.Sharing?.ProjectNames ?? [])}").Order(StringComparer.Ordinal)));
+    }
+
+    [TestMethod]
+    public async Task AHundredGroupsAllSharedByTwoProjectsAllReadAsMappedAndShared()
+    {
+        var payments = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
+        var billing = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "billing", "Billing"), ct));
+        InventoryGroupKey[] groups = [.. Enumerable.Range(0, InventoryScan.LatestPerGroupMaxCount).Select(i => new InventoryGroupKey(Subscription, $"rg-{i:000}"))];
+        await SeedEnvironmentsAsync(payments, groups);
+        await SeedEnvironmentsAsync(billing, groups);
+
+        var mapped = await InScopeAsync<IProjectEnvironmentRepository, IReadOnlyList<InventoryGroupKey>>(r => r.ListVisibleAmongAsync(InventoryScope.Mapped, groups, TestContext.CancellationToken));
+        var shared = await InScopeAsync<IProjectEnvironmentRepository, IReadOnlyList<SharedGroup>>(r => r.ListSharedAmongAsync(groups, TestContext.CancellationToken));
+
+        Assert.AreEqual(string.Join(';', groups.Select(g => g.ResourceGroup)), string.Join(';', mapped.Select(g => g.ResourceGroup)), "Each pair counts once, however many projects map it.");
+        Assert.AreEqual(string.Join(';', groups.Select(g => $"{g.ResourceGroup}:Billing,Payments")), string.Join(';', shared.Select(g => $"{g.Group.ResourceGroup}:{string.Join(',', g.Projects.Select(p => p.Name))}")));
+    }
+
+    [TestMethod]
+    [DataRow(6, "Alpha;Bravo;Charlie;Delta;Echo;Foxtrot", false)]
+    [DataRow(7, "Alpha;Bravo;Charlie;Delta;Echo;Foxtrot", true)]
+    public async Task ASharedGroupListsOneProjectMoreThanItNamesByNameAndSaysWhetherThereAreMore(int projects, string listed, bool more)
+    {
+        var group = await SeedSharedByAsync(projects);
+
+        var shared = Assert.ContainsSingle(await InScopeAsync<IProjectEnvironmentRepository, IReadOnlyList<SharedGroup>>(r => r.ListSharedAmongAsync([group], TestContext.CancellationToken)));
+
+        Assert.AreEqual(listed, string.Join(';', shared.Projects.Select(p => p.Name)));
+        Assert.AreEqual(more, shared.MoreProjects);
+    }
+
+    [TestMethod]
+    [DataRow(6, "Alpha", "Bravo;Charlie;Delta;Echo;Foxtrot", false, DisplayName = "Six projects, the environment's first")]
+    [DataRow(6, "Foxtrot", "Alpha;Bravo;Charlie;Delta;Echo", false, DisplayName = "Six projects, the environment's last")]
+    [DataRow(7, "Alpha", "Bravo;Charlie;Delta;Echo;Foxtrot", true, DisplayName = "Seven projects, the environment's first")]
+    [DataRow(7, "Golf", "Alpha;Bravo;Charlie;Delta;Echo", true, DisplayName = "Seven projects, the environment's last")]
+    public async Task AnEnvironmentNamesUpToFiveOtherProjectsAndSaysOthersOnlyWhenMoreExist(int projects, string own, string names, bool more)
+    {
+        await SeedSharedByAsync(projects);
+
+        var overview = await AdminAsync((s, ct) => s.ListAsync(ct));
+
+        var ownId = overview.Projects.Single(p => p.Name == own).ProjectId;
+        var sharing = overview.Environments.Single(e => e.ProjectId == ownId).Sharing;
+        Assert.IsNotNull(sharing);
+        Assert.AreEqual(names, string.Join(';', sharing.ProjectNames));
+        Assert.AreEqual(more, sharing.MoreProjects);
+    }
+
+    [TestMethod]
+    [DataRow(5, false)]
+    [DataRow(6, true)]
+    [DataRow(7, true)]
+    public async Task AnInventoryRowNamesUpToFiveProjectsAndSaysOthersOnlyWhenMoreExist(int projects, bool more)
+    {
+        await SeedSharedByAsync(projects);
+        await InScopeAsync<PlatformDbContext>(async db =>
+        {
+            db.Add(InventoryItem.Create($"/subscriptions/{Subscription}/resourceGroups/Deca/providers/Microsoft.Web/sites/app-deca", Subscription, "Deca", "app-deca", "Microsoft.Web/sites", "westeurope", "{}", scanId: 1, new DateTimeOffset(2026, 12, 6, 8, 0, 0, TimeSpan.Zero)));
+            await db.SaveChangesAsync(TestContext.CancellationToken);
+        });
+
+        var row = Assert.ContainsSingle(await ReadAsync(AppRoles.Admin, Guid.NewGuid(), q => q.ListPageAsync(new InventoryItemFilter(), new PageRequest<InventoryItemSort>(0, 50, InventoryItemSort.Name, false), TestContext.CancellationToken)));
+
+        Assert.IsNotNull(row.Sharing);
+        Assert.AreEqual("Alpha;Bravo;Charlie;Delta;Echo", string.Join(';', row.Sharing.ProjectNames));
+        Assert.AreEqual(more, row.Sharing.MoreProjects);
+    }
+
+    [TestMethod]
+    public async Task TheSharedGroupsMigrationKeepsExistingEnvironmentsAndLeavesAGroupSeek()
+    {
+        await InScopeAsync<PlatformDbContext>(db => db.Database.MigrateAsync("20261206205615_GroupKeysAsciiFold", TestContext.CancellationToken));
+        var payments = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
+        var billing = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "billing", "Billing"), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), payments, 0, "Production", Subscription, "rg-pay"), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), payments, 1, "Test", Subscription, "rg-pay-test"), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), billing, 0, "Production", Subscription, "rg-bill"), ct));
+
+        await InScopeAsync<PlatformDbContext>(db => db.Database.MigrateAsync(TestContext.CancellationToken));
+
+        Assert.AreEqual(3, await CountAsync<ProjectEnvironment>());
+        Assert.AreEqual(
+            "IX_Environments_CreatedByUserId(CreatedByUserId); IX_Environments_ModifiedByUserId(ModifiedByUserId); IX_Environments_ProjectId(ProjectId); "
+            + "IX_Environments_SubscriptionId_ResourceGroupKey(SubscriptionId,ResourceGroupKey); PK_Environments(Id) unique; "
+            + "UX_Environments_CreationKey(CreationKey) unique; UX_Environments_ProjectId_SubscriptionId_ResourceGroupKey(ProjectId,SubscriptionId,ResourceGroupKey) unique",
+            await ScalarAsync<string>("""
+                SELECT STRING_AGG(CONCAT(i.[name], N'(', k.[Columns], N')', IIF(i.[is_unique] = 1, N' unique', N'')), N'; ') WITHIN GROUP (ORDER BY i.[name]) AS [Value]
+                FROM sys.indexes i
+                CROSS APPLY (
+                    SELECT STRING_AGG(c.[name], N',') WITHIN GROUP (ORDER BY ic.[key_ordinal]) AS [Columns]
+                    FROM sys.index_columns ic
+                    JOIN sys.columns c ON c.[object_id] = ic.[object_id] AND c.[column_id] = ic.[column_id]
+                    WHERE ic.[object_id] = i.[object_id] AND ic.[index_id] = i.[index_id] AND ic.[is_included_column] = 0) k
+                WHERE i.[object_id] = OBJECT_ID(N'[dbo].[Environments]') AND i.[type] > 0
+                """));
     }
 
     [TestMethod]
@@ -331,7 +517,7 @@ public sealed class ProjectPersistenceTests
 
         var visible = await ReadAsync(role, member, q => q.ListPageAsync(new InventoryItemFilter(), new PageRequest<InventoryItemSort>(0, 50, InventoryItemSort.Name, false), TestContext.CancellationToken));
         var count = await ReadAsync(role, member, q => q.CountAsync(new InventoryItemFilter(), TestContext.CancellationToken));
-        var types = await ReadAsync(role, member, q => q.ListTypesAsync(TestContext.CancellationToken));
+        var types = await ReadAsync(role, member, q => q.ListTypesAsync(includeHidden: false, TestContext.CancellationToken));
         var failed = await ReadAsync(role, member, q => q.ListLatestFailedScanPerGroupAsync(TestContext.CancellationToken));
         var latest = await ReadAsync(role, member, q => q.GetLatestScanAsync(TestContext.CancellationToken));
 
@@ -409,7 +595,7 @@ public sealed class ProjectPersistenceTests
         foreach (var role in new[] { AppRoles.Requester, AppRoles.Approver })
         {
             Assert.AreEqual(0, await ReadAsync(role, member, q => q.CountAsync(new InventoryItemFilter(), TestContext.CancellationToken)), role);
-            Assert.IsEmpty(await ReadAsync(role, member, q => q.ListTypesAsync(TestContext.CancellationToken)), role);
+            Assert.IsEmpty(await ReadAsync(role, member, q => q.ListTypesAsync(includeHidden: false, TestContext.CancellationToken)), role);
             Assert.IsEmpty(await ReadAsync(role, member, q => q.ListLatestFailedScanPerGroupAsync(TestContext.CancellationToken)), role);
             Assert.IsNull(await ReadAsync(role, member, q => q.GetLatestScanAsync(TestContext.CancellationToken)), role);
         }
@@ -530,6 +716,58 @@ public sealed class ProjectPersistenceTests
 
             await db.SaveChangesAsync(TestContext.CancellationToken);
         });
+    }
+
+    // Payments and Billing both map Deca, each with a member of its own; Audit maps rg-other, with a member of neither.
+    private async Task SeedSharedAsync()
+    {
+        var payments = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
+        var billing = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "billing", "Billing"), ct));
+        var audit = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "audit", "Audit"), ct));
+        foreach (var (project, group, member) in new[] { (payments, "Deca", PaymentsMember), (billing, "DECA", BillingMember), (audit, "rg-other", AuditMember) })
+        {
+            await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), project, 0, "Production", Subscription, group), ct));
+            await AdminAsync((s, ct) => s.AddMemberAsync(new AddMemberCommand(Guid.NewGuid(), project, 1, member), ct));
+        }
+
+        await InScopeAsync<PlatformDbContext>(async db =>
+        {
+            var at = new DateTimeOffset(2026, 12, 6, 8, 0, 0, TimeSpan.Zero);
+            foreach (var (name, group) in new[] { ("app-deca", "Deca"), ("app-other", "rg-other") })
+            {
+                db.Add(InventoryItem.Create($"/subscriptions/{Subscription}/resourceGroups/{group}/providers/Microsoft.Web/sites/{name}", Subscription, group, name, "Microsoft.Web/sites", "westeurope", "{}", scanId: 1, at));
+            }
+
+            await db.SaveChangesAsync(TestContext.CancellationToken);
+        });
+    }
+
+    // Created last to first so ids run against name order: the lists must order by name, not by id.
+    private async Task<InventoryGroupKey> SeedSharedByAsync(int projects)
+    {
+        var group = new InventoryGroupKey(Subscription, "Deca");
+        foreach (var name in SharingNames.Take(projects).Reverse())
+        {
+            var project = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), name.ToLowerInvariant(), name), ct));
+            await SeedEnvironmentsAsync(project, [group]);
+        }
+
+        return group;
+    }
+
+    // Straight through the repositories: the service would take one transaction and one Entra check per environment.
+    private async Task SeedEnvironmentsAsync(int projectId, IEnumerable<InventoryGroupKey> groups)
+    {
+        await using var scope = _services!.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<ScopeUser>().SignIn(_adminId, AppRoles.Admin, Guid.NewGuid());
+        var project = (await scope.ServiceProvider.GetRequiredService<IProjectRepository>().GetForUpdateAsync(projectId, TestContext.CancellationToken))!;
+        var environments = scope.ServiceProvider.GetRequiredService<IProjectEnvironmentRepository>();
+        foreach (var group in groups)
+        {
+            environments.Add(project.AddEnvironment(project.Version, Guid.NewGuid(), group.ResourceGroup, group.SubscriptionId, group.ResourceGroup));
+        }
+
+        await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().SaveAsync(TestContext.CancellationToken);
     }
 
     private async Task<TResult> ReadAsync<TResult>(string role, Guid objectId, Func<InventoryQueries, Task<TResult>> read)

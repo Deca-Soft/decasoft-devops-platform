@@ -73,6 +73,13 @@ else
                     {
                         <span class="caption">@caption</span>
                     }
+                    @if (project.SharedTitle is { } shares)
+                    {
+                        <span class="title-badge">
+                            <FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Informative" Content="Has shared groups"
+                                         title="@shares" data-testid="@TestIds.ProjectHasSharedGroups" />
+                        </span>
+                    }
                 </div>
                 @Actions($"project-{project.ProjectId}", project.Name, wideCount: 2,
                     new RowAction("Rename", () => RenameAsync(project)),
@@ -103,6 +110,11 @@ else
                             <FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Informative" Content="Not inventoried"
                                          title="The group isn't in Inventory:ResourceGroups, so the sync doesn't scan it." data-testid="@TestIds.ProjectNotInventoried" />
                         }
+                        @if (environment.SharedTitle is { } sharedTitle)
+                        {
+                            <FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Informative" Content="Shared group"
+                                         title="@sharedTitle" data-testid="@TestIds.ProjectSharedGroup" />
+                        }
                         @Actions($"environment-{environment.EnvironmentId}", environment.Name, wideCount: 2,
                             new RowAction("Edit", () => EditEnvironmentAsync(project, environment)),
                             new RowAction("Remove", () => RemoveEnvironmentAsync(project, environment)))
@@ -117,16 +129,22 @@ else
             </div>
             @if (project.Members.Count == 0)
             {
-                <p class="none">No members yet: only approvers and Admins see this project's resources.</p>
+                <p class="none">@(project.SharedTitle is null
+                    ? "No members yet: only approvers and Admins see this project's resources."
+                    : "No members yet: only approvers and Admins see this project's resources, and members of the projects it shares groups with see those groups.")</p>
             }
             <ul class="rows" aria-label="Members of @project.Name">
                 @foreach (var member in project.Members)
                 {
                     <li class="row" data-testid="@TestIds.ProjectMember">
-                        <div class="row-text">
-                            <span class="row-name mono">@member.ObjectId</span>
+                        <div class="row-text" title="@($"Object ID {member.ObjectId}")">
+                            <span class="@(member.IsNamed ? "row-name" : "row-name mono")">@member.Name</span>
+                            @if (member.Detail is { } email)
+                            {
+                                <span class="row-meta">@email</span>
+                            }
                         </div>
-                        @Actions($"member-{member.ProjectMemberId}", member.ObjectId, wideCount: 1,
+                        @Actions($"member-{member.ProjectMemberId}", member.Name, wideCount: 1,
                             new RowAction("Remove", () => RemoveMemberAsync(project, member)))
                     </li>
                 }
@@ -154,6 +172,10 @@ else
     private bool loaded;
     private string? error;
     private UserMessage? blocked;
+
+    // The page's, so a circuit has at most one directory search in flight whatever dialogs it opens. Never disposed: a search
+    // answered after the page went away still releases it, and a disposed one would throw there and end the circuit.
+    private readonly SemaphoreSlim peopleSearches = new(1, 1);
 
     private sealed record RowAction(string Text, Func<Task> RunAsync);
 
@@ -270,7 +292,7 @@ else
             var command = new AddEnvironmentCommand(
                 Guid.NewGuid(), project.ProjectId, project.Version, form.Value(ProjectField.Name),
                 ProjectsViewModelMapper.ParseGuid(form.Value(ProjectField.Subscription)), form.Value(ProjectField.ResourceGroup));
-            return SaveAsync((s, ct) => s.AddEnvironmentAsync(command, ct), "That resource group already belongs to an environment.", ProjectField.ResourceGroup);
+            return SaveAsync((s, ct) => s.AddEnvironmentAsync(command, ct), "That resource group already belongs to an environment of this project.", ProjectField.ResourceGroup);
         },
     });
 
@@ -284,7 +306,7 @@ else
             var command = new ChangeEnvironmentCommand(
                 Guid.NewGuid(), environment.EnvironmentId, environment.Version, form.Value(ProjectField.Name),
                 ProjectsViewModelMapper.ParseGuid(form.Value(ProjectField.Subscription)), form.Value(ProjectField.ResourceGroup));
-            return SaveAsync((s, ct) => s.ChangeEnvironmentAsync(command, ct), "That resource group already belongs to an environment.", ProjectField.ResourceGroup);
+            return SaveAsync((s, ct) => s.ChangeEnvironmentAsync(command, ct), "That resource group already belongs to an environment of this project.", ProjectField.ResourceGroup);
         },
     });
 
@@ -292,7 +314,9 @@ else
     {
         Title = $"Remove {environment.Name} from {project.Name}",
         Caption = KeyCaption(project),
-        Message = $"The environment {environment.Name} goes away. Members of {Named(project)} and approvers stop seeing the resources of {environment.ResourceGroup}; Admins see them as unmapped.",
+        Message = environment.SharedTitle is null
+            ? $"The environment {environment.Name} goes away. Members of {Named(project)} and approvers stop seeing the resources of {environment.ResourceGroup}; Admins see them as unmapped."
+            : $"The environment {environment.Name} goes away. Other projects still map {environment.ResourceGroup}: their members and approvers keep seeing its resources, and members of {Named(project)} see them only through those projects.",
         SaveAsync = _ =>
         {
             var command = new RemoveEnvironmentCommand(Guid.NewGuid(), environment.EnvironmentId, environment.Version);
@@ -300,30 +324,57 @@ else
         },
     });
 
-    private Task AddMemberAsync(ProjectViewModel project) => OpenAsync("Add member", new DialogForm
-    {
-        Title = $"Add a member to {project.Name}",
-        Caption = KeyCaption(project),
-        Fields =
-        [
-            new DialogField(ProjectField.ObjectId, "Microsoft Entra object ID", 36, ProjectsViewModelMapper.MemberInvalid)
-            {
-                Placeholder = "00000000-0000-0000-0000-000000000000",
-                IsGuid = true,
-            },
-        ],
-        SaveAsync = form =>
+    private Task AddMemberAsync(ProjectViewModel project) =>
+        Dialogs.ShowDialogAsync<AddMemberDialog>(options =>
         {
-            var command = new AddMemberCommand(Guid.NewGuid(), project.ProjectId, project.Version, ProjectsViewModelMapper.ParseGuid(form.Value(ProjectField.ObjectId)));
-            return SaveAsync((s, ct) => s.AddMemberAsync(command, ct), "That person is already a member of this project.", ProjectField.ObjectId);
-        },
-    });
+            options.Modal = true;
+            options.Parameters.Add(nameof(AddMemberDialog.Form), new MemberPickerForm
+            {
+                Title = $"Add a member to {project.Name}",
+                Caption = KeyCaption(project),
+                Search = new PeopleSearchBox(SearchPeopleAsync, peopleSearches, TimeProvider.System),
+                SaveAsync = person =>
+                {
+                    var command = new AddMemberCommand(Guid.NewGuid(), project.ProjectId, project.Version, person.ObjectId, person.DisplayName, person.Email);
+                    return SaveAsync((s, ct) => s.AddMemberAsync(command, ct), "That person is already a member of this project.", ProjectField.Person);
+                },
+            });
+            options.Footer.PrimaryAction.Label = "Add member";
+            options.Footer.SecondaryAction.Label = "Cancel";
+        });
+
+    private async Task<IReadOnlyList<PersonOption>?> SearchPeopleAsync(string term, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var people = await Runner.RunAsync<ProjectMemberSearch, IReadOnlyList<PersonDto>>((s, ct) => s.SearchPeopleAsync(term, ct), cancellationToken);
+            return [.. people.Select(p => new PersonOption(p.ObjectId, p.DisplayName, p.Email))];
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (DomainException exception)
+        {
+            ProjectsLog.Refused(Logger, exception.Code);
+            return null;
+        }
+#pragma warning disable CA1031 // An exception escaping an event handler would end the user's circuit.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            ProjectsLog.PeopleSearchFailed(Logger, exception.GetType().Name, (exception as EntraDirectoryException)?.Failure.ToString() ?? "none");
+            return null;
+        }
+    }
 
     private Task RemoveMemberAsync(ProjectViewModel project, MemberViewModel member) => OpenAsync("Remove member", new DialogForm
     {
         Title = $"Remove a member from {project.Name}",
         Caption = KeyCaption(project),
-        Message = $"{member.ObjectId} stops being a member of {Named(project)} and stops seeing its resources.",
+        Message = project.SharedTitle is null
+            ? $"{Described(member)} stops being a member of {Named(project)} and stops seeing its resources."
+            : $"{Described(member)} stops being a member of {Named(project)} and stops seeing its resources, except those in groups it shares with another project they're a member of.",
         SaveAsync = _ =>
         {
             var command = new RemoveMemberCommand(Guid.NewGuid(), member.ProjectMemberId, member.Version);
@@ -353,6 +404,10 @@ else
     private static string Named(ProjectViewModel project) => $"{project.Name} (key {project.Key})";
 
     private static string KeyCaption(ProjectViewModel project) => $"Project key: {project.Key}";
+
+    // Two people can share a name; the email or the object ID tells them apart.
+    private static string Described(MemberViewModel member) =>
+        member.IsNamed ? $"{member.Name} ({member.Detail ?? member.ObjectId})" : member.ObjectId;
 
     /// <param name="primary">The verb of the primary button; null leaves only Close.</param>
     private Task OpenAsync(string? primary, DialogForm form) =>

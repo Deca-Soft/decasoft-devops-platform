@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Decasoft.DevOpsPlatform.Application.Azure.Changes;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Azure.Previews;
+using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Users;
 using Decasoft.DevOpsPlatform.WebTests;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
@@ -26,12 +27,14 @@ internal sealed class PlatformHost : WebApplicationFactory<Program>
     private readonly LocalOidcServer _provider;
     private readonly InMemoryInventory _inventory;
     private readonly TimeProvider _time;
+    private readonly IReadOnlyDictionary<string, string> _settings;
 
-    public PlatformHost(LocalOidcServer provider, InMemoryInventory inventory, TimeProvider time)
+    public PlatformHost(LocalOidcServer provider, InMemoryInventory inventory, TimeProvider time, IReadOnlyDictionary<string, string>? settings = null)
     {
         _provider = provider;
         _inventory = inventory;
         _time = time;
+        _settings = settings ?? new Dictionary<string, string>();
         Port = EndToEnd.FreeLoopbackPort();
         UseKestrel(kestrel => kestrel.ListenLocalhost(Port, listen => listen.UseHttps()));
     }
@@ -47,6 +50,8 @@ internal sealed class PlatformHost : WebApplicationFactory<Program>
     public ConcurrentQueue<Uri> ProviderCalls { get; } = new();
 
     public RefusedAzure Azure { get; } = new();
+
+    public DirectoryPeople People { get; } = new();
 
     /// <summary>Empty when the host stayed on this machine: no call outside the provider and none to an Azure port.</summary>
     public string Leaks() =>
@@ -89,6 +94,10 @@ internal sealed class PlatformHost : WebApplicationFactory<Program>
         builder.UseSetting("AzureAd:Authority", _provider.Authority);
         builder.UseSetting("AzureAd:ClientCredentials:0:SourceType", "ClientSecret");
         builder.UseSetting("AzureAd:ClientCredentials:0:ClientSecret", "local-oidc");
+        foreach (var (key, value) in _settings)
+        {
+            builder.UseSetting(key, value);
+        }
 
         builder.ConfigureTestServices(services =>
         {
@@ -106,6 +115,8 @@ internal sealed class PlatformHost : WebApplicationFactory<Program>
             services.AddSingleton<IInventoryReader>(Azure);
             services.AddSingleton<IChangeFeed>(Azure);
             services.AddSingleton<IPreviewService>(Azure);
+            services.RemoveAll<IEntraPeopleSearch>();
+            services.AddSingleton<IEntraPeopleSearch>(People);
 
             services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, options =>
                 options.BackchannelHttpHandler = CreateProviderHandler());

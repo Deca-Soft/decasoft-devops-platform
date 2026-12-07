@@ -89,12 +89,19 @@
     line-height: var(--lineHeightBase300);
 }
 
-.filters {
+.filter-row {
     display: flex;
     flex-wrap: wrap;
     align-items: flex-end;
     gap: var(--spacingVerticalM) var(--spacingHorizontalM);
     margin: var(--spacingVerticalL) 0 var(--spacingVerticalM);
+}
+
+.filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--spacingVerticalM) var(--spacingHorizontalM);
 }
 
 /* The library gives every field a vertical margin and a gap before its empty message row; either would lift the
@@ -175,6 +182,13 @@
 .filter-actions {
     display: flex;
     gap: var(--spacingHorizontalS);
+}
+
+/* As tall as the controls beside it, so the box lines up with their text instead of their bottom edge. */
+.filter-row ::deep fluent-field.show-hidden {
+    height: var(--appControlHeight);
+    margin: 0;
+    align-content: center;
 }
 
 .results {
@@ -413,6 +427,11 @@ html[data-app-theme="dark-ds"] .pager ::deep .paginator-nav button:focus-visible
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
         align-items: end;
+    }
+
+    .filter-row {
+        flex-direction: column;
+        align-items: stretch;
     }
 
     .filters ::deep fluent-field:first-of-type,

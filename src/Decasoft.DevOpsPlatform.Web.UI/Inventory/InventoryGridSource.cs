@@ -14,16 +14,18 @@ public enum InventoryGridOutcome
     Superseded,
 }
 
-public sealed record InventoryGridPage(IReadOnlyList<InventoryRowViewModel> Rows, int Total, InventoryGridOutcome Outcome, UserMessage? Refusal = null);
+/// <param name="HiddenTotal">The rows of hidden types the filter left out; counted only when it found no other row.</param>
+public sealed record InventoryGridPage(IReadOnlyList<InventoryRowViewModel> Rows, int Total, InventoryGridOutcome Outcome, UserMessage? Refusal = null, int HiddenTotal = 0);
 
 public sealed class InventoryGridSource(IOperationRunner runner, ILogger logger)
 {
     private InventoryItemFilter? countedFilter;
     private int total;
+    private int hiddenTotal;
 
     public void ForgetCount() => countedFilter = null;
 
-    public async Task<InventoryGridPage> LoadAsync(InventoryItemFilter filter, PageRequest<InventoryItemSort> page, CancellationToken cancellationToken)
+    public async Task<InventoryGridPage> LoadAsync(InventoryItemFilter filter, PageRequest<InventoryItemSort> page, string? timeZoneId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(filter);
         ArgumentNullException.ThrowIfNull(page);
@@ -31,7 +33,8 @@ public sealed class InventoryGridSource(IOperationRunner runner, ILogger logger)
         {
             // Calls can overlap at every await (QuickGrid cancels the old one), so work on locals and publish
             // to the shared fields only from a call that wasn't superseded.
-            var count = countedFilter == filter
+            var counted = countedFilter == filter;
+            var count = counted
                 ? total
                 : await runner.RunAsync<InventoryQueries, int>((q, token) => q.CountAsync(filter, token), cancellationToken);
 
@@ -41,12 +44,18 @@ public sealed class InventoryGridSource(IOperationRunner runner, ILogger logger)
             if (rows.Count < page.EffectiveCount && page.StartIndex + rows.Count != count)
             {
                 count = await runner.RunAsync<InventoryQueries, int>((q, token) => q.CountAsync(filter, token), cancellationToken);
+                counted = false;
             }
+
+            var hidden = counted ? hiddenTotal
+                : count > 0 || filter.IncludeHidden ? 0
+                : await runner.RunAsync<InventoryQueries, int>((q, token) => q.CountAsync(filter with { IncludeHidden = true }, token), cancellationToken);
 
             cancellationToken.ThrowIfCancellationRequested();
             total = count;
+            hiddenTotal = hidden;
             countedFilter = filter;
-            return new InventoryGridPage([.. rows.Select(r => r.ToViewModel())], count, InventoryGridOutcome.Loaded);
+            return new InventoryGridPage([.. rows.Select(r => r.ToViewModel(timeZoneId))], count, InventoryGridOutcome.Loaded, HiddenTotal: hidden);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

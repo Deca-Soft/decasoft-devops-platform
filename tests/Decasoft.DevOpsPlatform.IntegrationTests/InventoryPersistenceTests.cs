@@ -220,7 +220,7 @@ public sealed class InventoryPersistenceTests
             [Resource("b-one", "Aatypes.Beta/things", scope), Resource("a-one", "Aatypes.Alpha/things", scope),
              Resource("a-two", "aatypes.alpha/things", scope), Resource("a-three", "Aatypes.Alpha/things", scope)], ct));
 
-        var types = await ReadAsAdminAsync<IReadOnlyList<string>>(services, q => q.ListTypesAsync(ct));
+        var types = await ReadAsAdminAsync<IReadOnlyList<string>>(services, q => q.ListTypesAsync(includeHidden: false, ct));
 
         var ours = types.Where(type => type.StartsWith("Aatypes.", StringComparison.OrdinalIgnoreCase)).ToList();
         Assert.HasCount(2, ours, string.Join(", ", ours));
@@ -239,9 +239,61 @@ public sealed class InventoryPersistenceTests
         await InScopeAsync<InventorySync>(services, s => s.ApplyBatchAsync(scan, scope,
             [.. Enumerable.Range(0, InventoryItem.TypesMaxCount + 1).Select(n => Resource($"r-{n}", $"Captypes.T{n:D3}/things", scope))], ct));
 
-        var types = await ReadAsAdminAsync<IReadOnlyList<string>>(services, q => q.ListTypesAsync(ct));
+        var types = await ReadAsAdminAsync<IReadOnlyList<string>>(services, q => q.ListTypesAsync(includeHidden: false, ct));
 
         Assert.HasCount(InventoryItem.TypesMaxCount, types);
+    }
+
+    [TestMethod]
+    public async Task ByDefaultTheCountAndThePagesLeaveOutHiddenTypesAndShowingHiddenTypesBringsThemBack()
+    {
+        var services = RequireDatabase();
+        var ct = TestContext.CancellationToken;
+        var scope = ResourceGroupScope.Create(Scope.SubscriptionId, "rg-hidden-types");
+        var scan = await StartAsync(services, scope);
+        await InScopeAsync<InventorySync>(services, s => s.ApplyBatchAsync(scan, scope,
+            [Resource("a-site", "Microsoft.Web/sites", scope), Resource("b-group", "Microsoft.Insights/actionGroups", scope),
+             Resource("c-db", "Microsoft.Sql/servers/databases", scope), Resource("d-detector", "microsoft.alertsmanagement/smartdetectoralertrules", scope),
+             Resource("e-domain", "MICROSOFT.COMMUNICATION/EMAILSERVICES/DOMAINS", scope), Resource("f-gadget", "Contoso.Widgets/gadgets", scope),
+             Resource("a-site", "Microsoft.Insights/metricAlerts", scope)], ct));
+        var shown = new InventoryItemFilter(scope.ResourceGroupName);
+        var withHidden = shown with { IncludeHidden = true };
+
+        Assert.AreEqual(3, await CountAsync(services, shown));
+        Assert.AreEqual("a-site,c-db,f-gadget", Names(await ListAsync(services, shown, InventoryItemSort.Name)));
+        Assert.AreEqual(7, await CountAsync(services, withHidden));
+        Assert.AreEqual("a-site,a-site,b-group,c-db,d-detector,e-domain,f-gadget", Names(await ListAsync(services, withHidden, InventoryItemSort.Name)));
+        Assert.AreEqual(0, await CountAsync(services, shown with { Type = "microsoft.insights/actiongroups" }), "A hidden type asked for by name stays hidden.");
+        Assert.AreEqual(1, await CountAsync(services, withHidden with { Type = "microsoft.insights/actiongroups" }));
+
+        // Invariant 3: one row a page walks every row once, the two "a-site" rows told apart by Id.
+        var oneByOne = new List<InventoryItemDto>();
+        for (var index = 0; index < 7; index++)
+        {
+            oneByOne.AddRange(await ListAsync(services, withHidden, InventoryItemSort.Name, descending: true, startIndex: index, count: 1));
+        }
+
+        Assert.AreEqual("f-gadget,e-domain,d-detector,c-db,b-group,a-site,a-site", Names(oneByOne));
+        Assert.HasCount(7, oneByOne.Select(row => row.ResourceId).Distinct(StringComparer.OrdinalIgnoreCase));
+    }
+
+    [TestMethod]
+    public async Task HidingTypesKeepsThePageCapped()
+    {
+        var services = RequireDatabase();
+        var ct = TestContext.CancellationToken;
+        var scope = ResourceGroupScope.Create(Scope.SubscriptionId, "rg-hidden-cap");
+        var scan = await StartAsync(services, scope);
+        await InScopeAsync<InventorySync>(services, s => s.ApplyBatchAsync(scan, scope,
+            [.. Enumerable.Range(0, PageRequest<InventoryItemSort>.MaxCount + 2).Select(n => Resource($"site-{n:D3}", "Microsoft.Web/sites", scope)),
+             .. Enumerable.Range(0, 3).Select(n => Resource($"alert-{n}", "Microsoft.Insights/metricAlerts", scope))], ct));
+        var shown = new InventoryItemFilter(scope.ResourceGroupName);
+        var withHidden = shown with { IncludeHidden = true };
+
+        Assert.AreEqual(PageRequest<InventoryItemSort>.MaxCount + 2, await CountAsync(services, shown));
+        Assert.AreEqual(PageRequest<InventoryItemSort>.MaxCount + 5, await CountAsync(services, withHidden));
+        Assert.HasCount(PageRequest<InventoryItemSort>.MaxCount, await ListAsync(services, shown, InventoryItemSort.Name, count: 1000));
+        Assert.HasCount(PageRequest<InventoryItemSort>.MaxCount, await ListAsync(services, withHidden, InventoryItemSort.Name, count: 1000));
     }
 
     [TestMethod]
@@ -264,6 +316,11 @@ public sealed class InventoryPersistenceTests
     private async Task<IReadOnlyList<InventoryItemDto>> ListAsync(ServiceProvider services, InventoryItemFilter filter, InventoryItemSort sort, bool descending = false, int startIndex = 0, int count = 50) =>
         await ReadAsAdminAsync<IReadOnlyList<InventoryItemDto>>(services,
             q => q.ListPageAsync(filter, new PageRequest<InventoryItemSort>(startIndex, count, sort, descending), TestContext.CancellationToken));
+
+    private Task<int> CountAsync(ServiceProvider services, InventoryItemFilter filter) =>
+        ReadAsAdminAsync<int>(services, q => q.CountAsync(filter, TestContext.CancellationToken));
+
+    private static string Names(IEnumerable<InventoryItemDto> rows) => string.Join(',', rows.Select(r => r.Name));
 
     private static async Task<TResult> InScopeAsync<TService, TResult>(ServiceProvider services, Func<TService, Task<TResult>> operation)
         where TService : notnull

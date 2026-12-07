@@ -34,6 +34,21 @@ public sealed class InventoryPageTests
         Assert.Contains(Resource, html);
     }
 
+    // No circuit, so the browser's zone is never read: the state every page starts in.
+    [TestMethod]
+    public async Task UntilTheBrowsersZoneIsKnownLastSeenShowsInUtcWithItsExactUtcTimeAsATooltip()
+    {
+        using var entra = new LocalEntra { Roles = ["Viewer"] };
+        await using var factory = CreateFactory(entra);
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+
+        await using var page = await RenderedPage.RenderAsync<Inventory>(circuit, "/inventory");
+        var html = WebUtility.HtmlDecode(await page.HtmlAsync());
+
+        const string lastSeen = "<time datetime=\"2026-12-05T10:00:00Z\" title=\"2026-12-05 10:00:00 UTC\">Dec 5, 10:00 UTC</time>";
+        Assert.AreEqual(2, html.Split(lastSeen).Length - 1, "Once in the grid and once on the phone card.");
+    }
+
     [TestMethod]
     public async Task ARowsReadThatFailsShowsTheLoadError()
     {
@@ -184,10 +199,10 @@ public sealed class InventoryPageTests
         await using var page = await RenderedPage.RenderAsync<Inventory>(circuit, "/inventory");
         var html = WebUtility.HtmlDecode(await page.HtmlAsync());
 
-        Assert.Contains("The last scan of rg-a failed at Dec 5, 10:01 UTC", html);
+        Assert.Contains("The last scan of rg-a failed at <time datetime=\"2026-12-05T10:01:00Z\" title=\"2026-12-05 10:01:00 UTC\">Dec 5, 10:01 UTC</time>;", html);
         Assert.DoesNotContain("Read from Azure Resource Graph", html);
         Assert.Contains($"data-testid=\"{TestIds.InventoryRemovalLine}\"", html);
-        Assert.Contains(">Removed 3 resources of rg-b at Dec 5, 10:02 UTC (no longer configured in Inventory:ResourceGroups).</p>", html);
+        Assert.Contains(">Removed 3 resources of rg-b at <time datetime=\"2026-12-05T10:02:00Z\" title=\"2026-12-05 10:02:00 UTC\">Dec 5, 10:02 UTC</time> (no longer configured in Inventory:ResourceGroups). The count may include hidden types.</p>", html);
     }
 
     [TestMethod]
@@ -205,7 +220,7 @@ public sealed class InventoryPageTests
         await using var page = await RenderedPage.RenderAsync<Inventory>(circuit, "/inventory");
         var html = WebUtility.HtmlDecode(await page.HtmlAsync());
 
-        Assert.Contains(">Removed 12 resources of rg-b, rg-c at Dec 5, 10:02 UTC (no longer configured in Inventory:ResourceGroups).</p>", html);
+        Assert.Contains(">Removed 12 resources of rg-b, rg-c at <time datetime=\"2026-12-05T10:02:00Z\" title=\"2026-12-05 10:02:00 UTC\">Dec 5, 10:02 UTC</time> (no longer configured in Inventory:ResourceGroups). The count may include hidden types.</p>", html);
     }
 
     [TestMethod]
@@ -225,9 +240,9 @@ public sealed class InventoryPageTests
         await using var page = await RenderedPage.RenderAsync<Inventory>(circuit, "/inventory");
         var html = WebUtility.HtmlDecode(await page.HtmlAsync());
 
-        Assert.Contains("Read from Azure Resource Graph · last scan Dec 5, 16:01 UTC", html);
+        Assert.Contains("Read from Azure Resource Graph · last scan <time datetime=\"2026-12-05T16:01:00Z\" title=\"2026-12-05 16:01:00 UTC\">Dec 5, 16:01 UTC</time></p>", html);
         Assert.Contains($"data-testid=\"{TestIds.InventoryFailedScanLine}\"", html);
-        Assert.Contains(">rg-a couldn't be scanned in the latest run; the list shows its data from Dec 5, 10:00 UTC.</span>", html);
+        Assert.Contains(">rg-a couldn't be scanned in the latest run; the list shows its data from <time datetime=\"2026-12-05T10:00:00Z\" title=\"2026-12-05 10:00:00 UTC\">Dec 5, 10:00 UTC</time>.</span>", html);
         Assert.Contains("intent=\"warning\"", html);
         Assert.DoesNotContain("intent=\"error\"", html);
     }
@@ -268,7 +283,7 @@ public sealed class InventoryPageTests
         await using var page = await RenderedPage.RenderAsync<Inventory>(circuit, "/inventory");
         var html = WebUtility.HtmlDecode(await page.HtmlAsync());
 
-        Assert.Contains("Scanning rg-a since Dec 5, 16:00 UTC…", html);
+        Assert.Contains("Scanning rg-a since <time datetime=\"2026-12-05T16:00:00Z\" title=\"2026-12-05 16:00:00 UTC\">Dec 5, 16:00 UTC</time>…", html);
         Assert.DoesNotContain("couldn't be scanned", html);
     }
 

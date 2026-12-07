@@ -16,6 +16,7 @@ public static class ProjectErrorCodes
     public const string SubscriptionInvalid = "projects.subscription_invalid";
     public const string ResourceGroupInvalid = "projects.resource_group_invalid";
     public const string MemberInvalid = "projects.member_invalid";
+    public const string MemberSnapshotInvalid = "projects.member_snapshot_invalid";
     public const string ProjectNotEmpty = "projects.project_not_empty";
     public const string ProjectNotFound = "projects.project_not_found";
     public const string EnvironmentNotFound = "projects.environment_not_found";
@@ -39,6 +40,12 @@ public static class ProjectErrorCodes
         string.IsNullOrWhiteSpace(value) || value.Trim().Length > maxLength || value.EnumerateRunes().Any(IsControlOrFormat) || !NameScripts.IsSingleScript(value)
             ? throw new DomainException(code, DomainErrorKind.Validation, message)
             : value.Trim();
+
+    internal static string? OptionalText(string? value, int maxLength, string code, string message) =>
+        string.IsNullOrWhiteSpace(value) ? null
+            : value.Trim().Length > maxLength || value.EnumerateRunes().Any(IsControlOrFormat)
+                ? throw new DomainException(code, DomainErrorKind.Validation, message)
+                : value.Trim();
 
     private static bool IsControlOrFormat(Rune rune) =>
         Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format;
@@ -109,10 +116,10 @@ public sealed partial class Project : AuditableEntity
         return environment;
     }
 
-    public ProjectMember AddMember(int expectedVersion, Guid creationKey, Guid memberObjectId)
+    public ProjectMember AddMember(int expectedVersion, Guid creationKey, Guid memberObjectId, string? displayName = null, string? email = null)
     {
         RequireVersion(expectedVersion);
-        var member = ProjectMember.Create(Id, creationKey, memberObjectId);
+        var member = ProjectMember.Create(Id, creationKey, memberObjectId, displayName, email);
         Touch();
         return member;
     }
@@ -143,8 +150,9 @@ public sealed partial class Project : AuditableEntity
 }
 
 /// <summary>
-/// One Azure resource group of a project. The (subscription, group) pair belongs to one environment at most, compared by
-/// <see cref="ResourceGroupNames"/>. An environment never changes what the sync scans: that stays Inventory:ResourceGroups.
+/// One Azure resource group of a project. A project maps a (subscription, group) pair once, compared by
+/// <see cref="ResourceGroupNames"/>; other projects may map the same pair, which makes it a shared group (DOP-85). An
+/// environment never changes what the sync scans: that stays Inventory:ResourceGroups.
 /// </summary>
 public sealed class ProjectEnvironment : AuditableEntity
 {
@@ -167,7 +175,7 @@ public sealed class ProjectEnvironment : AuditableEntity
 
     public string ResourceGroup { get; private set; } = string.Empty;
 
-    /// <summary><see cref="ResourceGroupNames.KeyOf"/> of <see cref="ResourceGroup"/>: unique per subscription, and what visibility matches.</summary>
+    /// <summary><see cref="ResourceGroupNames.KeyOf"/> of <see cref="ResourceGroup"/>: unique per project and subscription, and what visibility matches.</summary>
     public string ResourceGroupKey { get; private set; } = string.Empty;
 
     internal static ProjectEnvironment Create(int projectId, Guid creationKey, string name, Guid subscriptionId, string resourceGroup)
@@ -213,10 +221,15 @@ public sealed class ProjectEnvironment : AuditableEntity
     }
 }
 
-/// <summary>A person who may see a project's inventory, by Entra object ID, so a member can be added before a first sign-in.</summary>
+/// <summary>
+/// A person who may see a project's inventory, by Entra object ID, so a member can be added before a first sign-in. The name
+/// and email are what Entra ID said when the person was picked, kept for display only and never updated.
+/// </summary>
 public sealed class ProjectMember : AuditableEntity
 {
     public const int ListMaxCount = 1000;
+    public const int DisplayNameMaxLength = 256;
+    public const int EmailMaxLength = 320;
 
     private ProjectMember()
     {
@@ -228,7 +241,11 @@ public sealed class ProjectMember : AuditableEntity
 
     public Guid MemberObjectId { get; private set; }
 
-    internal static ProjectMember Create(int projectId, Guid creationKey, Guid memberObjectId)
+    public string? DisplayName { get; private set; }
+
+    public string? Email { get; private set; }
+
+    internal static ProjectMember Create(int projectId, Guid creationKey, Guid memberObjectId, string? displayName, string? email)
     {
         ProjectErrorCodes.RequireKey(creationKey);
         if (memberObjectId == Guid.Empty)
@@ -236,7 +253,15 @@ public sealed class ProjectMember : AuditableEntity
             throw new DomainException(ProjectErrorCodes.MemberInvalid, DomainErrorKind.Validation, "A member is the Entra object ID of a person.");
         }
 
-        return new ProjectMember { ProjectId = projectId, CreationKey = creationKey, MemberObjectId = memberObjectId };
+        const string unsafeSnapshot = "A member's name is up to 256 characters and their email up to 320, with no control or formatting characters.";
+        return new ProjectMember
+        {
+            ProjectId = projectId,
+            CreationKey = creationKey,
+            MemberObjectId = memberObjectId,
+            DisplayName = ProjectErrorCodes.OptionalText(displayName, DisplayNameMaxLength, ProjectErrorCodes.MemberSnapshotInvalid, unsafeSnapshot),
+            Email = ProjectErrorCodes.OptionalText(email, EmailMaxLength, ProjectErrorCodes.MemberSnapshotInvalid, unsafeSnapshot),
+        };
     }
 
     public void ConfirmVersion(int expectedVersion)

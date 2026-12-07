@@ -8,6 +8,7 @@ public enum AppAction
     ApproveInventoryRemoval = 3,
     ReadProjects = 4,
     ManageProjects = 5,
+    SearchPeople = 6,
 }
 
 /// <summary>Decides for the operation's current user. Deny by default: an action with no row, or a user with no listed role, is refused.</summary>

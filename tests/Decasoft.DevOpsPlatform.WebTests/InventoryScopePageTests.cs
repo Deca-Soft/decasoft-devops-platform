@@ -56,6 +56,44 @@ public sealed class InventoryScopePageTests
     }
 
     [TestMethod]
+    [DataRow("Requester")]
+    [DataRow("Viewer")]
+    public async Task AMemberSeesASharedGroupMarkedButNoOtherProjectsName(string role)
+    {
+        var html = await RenderHtmlAsync(role, SharedSeeded(member: true));
+
+        Assert.AreEqual(2, CountOf(html, $"data-testid=\"{TestIds.InventoryShared}\""), "One chip in the grid and one on the phone card, for the shared row.");
+        Assert.AreEqual(2, CountOf(html, "title=\"Also used by other projects\""));
+        Assert.DoesNotContain("gamma", html, "The other project's name is outside a member's scope.");
+    }
+
+    [TestMethod]
+    [DataRow("Admin")]
+    [DataRow("Approver")]
+    [DataRow("BackupApprover")]
+    public async Task ThoseWhoSeeEveryMappedGroupSeeTheProjectsThatShareIt(string role)
+    {
+        var html = await RenderHtmlAsync(role, SharedSeeded(member: false));
+
+        Assert.AreEqual(2, CountOf(html, $"data-testid=\"{TestIds.InventoryShared}\""), "Only rg-alpha is shared: one chip in the grid, one on the card.");
+        Assert.AreEqual(2, CountOf(html, "title=\"Used by alpha and gamma\""));
+    }
+
+    [TestMethod]
+    public async Task ARequesterReadsASharedGroupWithoutAnyProjectName()
+    {
+        var inventory = SharedSeeded(member: true);
+        using var entra = new LocalEntra { Roles = ["Requester"] };
+        await using var factory = new WebHostFactory(localEntra: entra, configureServices: inventory.ReplaceRepositories);
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+
+        var rows = await circuit.Runner.RunAsync<InventoryQueries, IReadOnlyList<InventoryItemDto>>(
+            (q, ct) => q.ListPageAsync(new InventoryItemFilter(), new PageRequest<InventoryItemSort>(0, 50, InventoryItemSort.Name, false), ct), TestContext.CancellationToken);
+
+        Assert.AreEqual(SharedGroupDto.Unnamed, Assert.ContainsSingle(rows).Sharing);
+    }
+
+    [TestMethod]
     public async Task AViewerWithNoMembershipSeesAnEmptyInventoryThatSaysWhy()
     {
         var html = await RenderHtmlAsync("Viewer", member: false);
@@ -92,7 +130,7 @@ public sealed class InventoryScopePageTests
         await using var factory = new WebHostFactory(localEntra: entra, configureServices: inventory.ReplaceRepositories);
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
 
-        var types = await circuit.Runner.RunAsync<InventoryQueries, IReadOnlyList<string>>((q, ct) => q.ListTypesAsync(ct), TestContext.CancellationToken);
+        var types = await circuit.Runner.RunAsync<InventoryQueries, IReadOnlyList<string>>((q, ct) => q.ListTypesAsync(includeHidden: false, ct), TestContext.CancellationToken);
 
         Assert.AreEqual("Microsoft.Web/sites", Assert.ContainsSingle(types));
     }
@@ -147,9 +185,13 @@ public sealed class InventoryScopePageTests
         return inventory.WithProject("alpha", ["RG-ALPHA"], members).WithProject("beta", ["rg-beta"]);
     }
 
-    private async Task<string> RenderHtmlAsync(string role, bool member)
+    // Gamma maps alpha's group too; nobody signed in is a member of it.
+    private static InMemoryInventory SharedSeeded(bool member) => Seeded(member).WithProject("gamma", ["rg-alpha"]);
+
+    private Task<string> RenderHtmlAsync(string role, bool member) => RenderHtmlAsync(role, Seeded(member));
+
+    private async Task<string> RenderHtmlAsync(string role, InMemoryInventory inventory)
     {
-        var inventory = Seeded(member);
         using var entra = new LocalEntra { Roles = [role] };
         await using var factory = new WebHostFactory(localEntra: entra, configureServices: inventory.ReplaceRepositories);
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);

@@ -27,7 +27,12 @@ public sealed class InventoryQueries(
         authorizer.Demand(AppAction.ReadInventory);
         var scope = visibility.Resolve();
         var rows = await items.ListPageAsync(Normalize(filter), scope, page, InventoryProjections.Row, cancellationToken).ConfigureAwait(false);
-        return scope.Kind == InventoryScopeKind.All ? await MarkUnmappedAsync(rows, cancellationToken).ConfigureAwait(false) : rows;
+        if (scope.Kind == InventoryScopeKind.All)
+        {
+            rows = await MarkUnmappedAsync(rows, cancellationToken).ConfigureAwait(false);
+        }
+
+        return await MarkSharedAsync(rows, withNames: scope.Kind >= InventoryScopeKind.Mapped, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<int> CountAsync(InventoryItemFilter filter, CancellationToken cancellationToken)
@@ -44,10 +49,10 @@ public sealed class InventoryQueries(
         return new InventoryVisibilityDto(scope.Kind, await environments.AnyVisibleAsync(scope, cancellationToken).ConfigureAwait(false));
     }
 
-    public Task<IReadOnlyList<string>> ListTypesAsync(CancellationToken cancellationToken)
+    public Task<IReadOnlyList<string>> ListTypesAsync(bool includeHidden, CancellationToken cancellationToken)
     {
         authorizer.Demand(AppAction.ReadInventory);
-        return items.ListTypesAsync(visibility.Resolve(), cancellationToken);
+        return items.ListTypesAsync(visibility.Resolve(), includeHidden, cancellationToken);
     }
 
     public Task<InventoryScanDto?> GetLatestScanAsync(CancellationToken cancellationToken)
@@ -75,7 +80,8 @@ public sealed class InventoryQueries(
     internal static InventoryItemFilter Normalize(InventoryItemFilter filter) => new(
         Clean(filter.ResourceGroup),
         Clean(filter.Type),
-        Clean(filter.NameContains));
+        Clean(filter.NameContains),
+        filter.IncludeHidden);
 
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
@@ -89,6 +95,27 @@ public sealed class InventoryQueries(
         }
 
         return [.. rows.Select(r => mapped.Contains(new InventoryGroupKey(r.SubscriptionId, r.ResourceGroup)) ? r : r with { Unmapped = true })];
+    }
+
+    // A member learns that other projects use the group, never which: their names are outside the member's scope (docs/23 §5).
+    private async Task<IReadOnlyList<InventoryItemDto>> MarkSharedAsync(IReadOnlyList<InventoryItemDto> rows, bool withNames, CancellationToken cancellationToken)
+    {
+        var shared = new Dictionary<InventoryGroupKey, SharedGroup>(GroupKeyComparer.Instance);
+        var groups = rows.Select(r => new InventoryGroupKey(r.SubscriptionId, r.ResourceGroup)).Distinct(GroupKeyComparer.Instance).ToList();
+        foreach (var chunk in groups.Chunk(InventoryScan.LatestPerGroupMaxCount))
+        {
+            foreach (var group in await environments.ListSharedAmongAsync(chunk, cancellationToken).ConfigureAwait(false))
+            {
+                shared[group.Group] = group;
+            }
+        }
+
+        return
+        [
+            .. rows.Select(r => shared.TryGetValue(new InventoryGroupKey(r.SubscriptionId, r.ResourceGroup), out var group)
+                ? r with { Sharing = withNames ? SharedGroupNames.All(group) : SharedGroupDto.Unnamed }
+                : r),
+        ];
     }
 }
 

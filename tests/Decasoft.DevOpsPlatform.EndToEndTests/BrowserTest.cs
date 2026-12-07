@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Decasoft.DevOpsPlatform.Web.UI;
 using Decasoft.DevOpsPlatform.WebTests;
 using Microsoft.Extensions.Time.Testing;
@@ -20,7 +21,7 @@ public enum Screen
     AccessDenied,
     SignedOut,
 
-    /// <summary>With a second project nobody signed in belongs to, and an unmapped group (<see cref="BrowserTest.SeedScope"/>).</summary>
+    /// <summary>With a second project nobody signed in belongs to, sharing the first one's group, and an unmapped group (<see cref="BrowserTest.SeedScope"/>).</summary>
     InventoryScopeAdmin,
     InventoryScopeApprover,
     InventoryScopeRequester,
@@ -31,13 +32,16 @@ public enum Screen
 
     /// <summary>The Projects page with the Add environment dialog open on the billing project.</summary>
     ProjectsDialog,
+
+    /// <summary>The Add member dialog on the billing project, "ana" typed and two people found.</summary>
+    ProjectsMemberSearch,
 }
 
 /// <summary>
 /// A fresh provider, web host and browser context per test: a sign-out stamps the in-memory user, and the fake clock
 /// stands still, so a later sign-in of that user on a shared host would count as begun before the sign-out.
 /// </summary>
-public abstract class BrowserTest : IAsyncDisposable
+public abstract partial class BrowserTest : IAsyncDisposable
 {
     public const int DesktopWidth = 1280;
     public const int PhoneWidth = 390;
@@ -175,7 +179,8 @@ public abstract class BrowserTest : IAsyncDisposable
         GC.SuppressFinalize(this);
     }
 
-    internal async Task<IPage> OpenAsync(int width, ColorScheme colorScheme = ColorScheme.Light)
+    internal async Task<IPage> OpenAsync(
+        int width, ColorScheme colorScheme = ColorScheme.Light, string timeZoneId = "UTC", IReadOnlyDictionary<string, string>? settings = null)
     {
         var inventory = _inventory = new InMemoryInventory();
         foreach (var (name, type) in Seeded)
@@ -183,12 +188,14 @@ public abstract class BrowserTest : IAsyncDisposable
             inventory.WithResource(name, type);
         }
 
-        inventory.WithProject("platform", [InMemoryInventory.DefaultGroup], RequesterObjectId, ViewerObjectId);
+        inventory.WithProject("platform", [InMemoryInventory.DefaultGroup], ViewerObjectId);
+        // Picked from the directory, so the Projects screen shows a member by name beside one added by object ID.
+        inventory.Projects.AddMember(inventory.Projects.Projects.Single(p => p.Key == "platform"), RequesterObjectId, "Local Requester", "requester@local-oidc.invalid");
 
         _provider = new LocalOidcServer();
         _provider.StartServer();
         // Starts at the real time: the browser judges cookie expiry by its own clock.
-        _host = new PlatformHost(_provider, inventory, new FakeTimeProvider(DateTimeOffset.UtcNow));
+        _host = new PlatformHost(_provider, inventory, new FakeTimeProvider(DateTimeOffset.UtcNow), settings);
         _host.StartServer();
         Assert.AreEqual(string.Empty, _host.UnsafeSettings());
 
@@ -198,7 +205,7 @@ public abstract class BrowserTest : IAsyncDisposable
             ViewportSize = new() { Width = width, Height = width == PhoneWidth ? 844 : 800 },
             DeviceScaleFactor = 1,
             Locale = "en-US",
-            TimezoneId = "UTC",
+            TimezoneId = timeZoneId,
             ColorScheme = colorScheme,
             ReducedMotion = ReducedMotion.Reduce,
         });
@@ -249,12 +256,15 @@ public abstract class BrowserTest : IAsyncDisposable
 
     internal static bool IsPhone(IPage page) => page.ViewportSize is { Width: < ShellBreakpoint };
 
-    /// <summary>A resource in a second project's group, nobody signed in a member of it, and one in a group no project maps.</summary>
-    internal void SeedScope() =>
+    /// <summary>
+    /// A resource in a second project's group, nobody signed in a member of it, and one in a group no project maps. With
+    /// <paramref name="shared"/>, the second project also maps the seeded resources' group, so that group is shared.
+    /// </summary>
+    internal void SeedScope(bool shared = true) =>
         Inventory
             .WithResource(OtherProjectResource, "Microsoft.Web/sites", "rg-billing")
             .WithResource(UnmappedResource, "Microsoft.Storage/storageAccounts", "rg-sandbox")
-            .WithProject("billing", ["rg-billing"]);
+            .WithProject("billing", shared ? ["rg-billing", InMemoryInventory.DefaultGroup] : ["rg-billing"]);
 
     internal static async Task WaitForInventoryRowsAsync(IPage page, int? resources = null)
     {
@@ -262,13 +272,20 @@ public abstract class BrowserTest : IAsyncDisposable
         if (IsPhone(page))
         {
             await Assertions.Expect(page.GetByTestId(TestIds.InventoryCards).GetByRole(AriaRole.Listitem)).ToHaveCountAsync(expected);
-            return;
+        }
+        else
+        {
+            // The header row plus one per resource; QuickGrid's hidden placeholder rows have no role for the browser.
+            var rows = page.GetByTestId(TestIds.InventoryGrid).GetByRole(AriaRole.Row);
+            await Assertions.Expect(rows).ToHaveCountAsync(expected + 1);
         }
 
-        // The header row plus one per resource; QuickGrid's hidden placeholder rows have no role for the browser.
-        var rows = page.GetByTestId(TestIds.InventoryGrid).GetByRole(AriaRole.Row);
-        await Assertions.Expect(rows).ToHaveCountAsync(expected + 1);
+        // The rows first show in UTC and again once the page reads the browser's zone, which every test context sets.
+        await Assertions.Expect(page.Locator("time").Filter(new() { HasTextRegex = UtcFallback() })).ToHaveCountAsync(0);
     }
+
+    [GeneratedRegex(" UTC$")]
+    private static partial Regex UtcFallback();
 
     /// <summary>The visible list's entry for a resource: a grid row on a desktop, a card under the shell's breakpoint.</summary>
     internal static ILocator InventoryItem(IPage page, string resource) =>
@@ -367,6 +384,16 @@ public abstract class BrowserTest : IAsyncDisposable
                 await page.GotoAsync(new Uri(Host.Root, "projects").AbsoluteUri);
                 await ChooseProjectActionAsync(page, ProjectCard(page, "billing"), "Add environment");
                 await Assertions.Expect(ProjectsDialog(page).GetByTestId(TestIds.ProjectsDialog)).ToBeVisibleAsync();
+                break;
+            case Screen.ProjectsMemberSearch:
+                // No shared badges behind the dialog: axe-core 4.14 doesn't model the top layer, and its overlap check looks through the modal.
+                SeedScope(shared: false);
+                await SignInAsync(page, "admin");
+                await WaitForInventoryRowsAsync(page, SeededResources.Length + 2);
+                await page.GotoAsync(new Uri(Host.Root, "projects").AbsoluteUri);
+                await ChooseProjectActionAsync(page, ProjectCard(page, "billing"), "Add member");
+                await page.GetByTestId(TestIds.MemberSearch).FillAsync("ana");
+                await Assertions.Expect(page.GetByTestId(TestIds.MemberOptions).GetByRole(AriaRole.Option)).ToHaveCountAsync(2);
                 break;
             case Screen.SignedOut:
                 await SignInAsync(page, "viewer");

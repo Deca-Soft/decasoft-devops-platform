@@ -24,7 +24,9 @@ public sealed class ServiceRoleCheckTests
         [typeof(InventoryItemFilter)] = new InventoryItemFilter(),
         [typeof(PageRequest<InventoryItemSort>)] = new PageRequest<InventoryItemSort>(0, null, InventoryItemSort.Name, Descending: false),
         [typeof(int)] = 1,
+        [typeof(bool)] = true,
         [typeof(Guid)] = Guid.Parse("00000000-0000-0000-0000-0000000000b1"),
+        [typeof(string)] = "ana",
         [typeof(CreateProjectCommand)] = new CreateProjectCommand(Guid.Parse("00000000-0000-0000-0000-0000000000c1"), "payments", "Payments"),
         [typeof(RenameProjectCommand)] = new RenameProjectCommand(Guid.Parse("00000000-0000-0000-0000-0000000000c2"), 1, 0, "Payments"),
         [typeof(DeleteProjectCommand)] = new DeleteProjectCommand(Guid.Parse("00000000-0000-0000-0000-0000000000c3"), 1, 0),
@@ -50,6 +52,7 @@ public sealed class ServiceRoleCheckTests
         typeof(IProjectRepository),
         typeof(IProjectEnvironmentRepository),
         typeof(IProjectMemberRepository),
+        typeof(IEntraPeopleSearch),
     ];
 
     // Hold no data a role check protects: the signed-in user the authorizer itself reads, the scope the role table gives
@@ -69,6 +72,7 @@ public sealed class ServiceRoleCheckTests
         Assert.Contains(typeof(InventoryQueries), services);
         Assert.Contains(typeof(InventoryScanRequests), services);
         Assert.Contains(typeof(ProjectAdministration), services);
+        Assert.Contains(typeof(ProjectMemberSearch), services);
     }
 
     [TestMethod]
@@ -83,6 +87,7 @@ public sealed class ServiceRoleCheckTests
         var inventory = new InMemoryInventory().WithResource("app-one");
         var trigger = new TouchCountingSyncTrigger();
         var directory = new CountingEntraDirectory();
+        var people = new CountingPeopleSearch();
         var unitOfWork = new TouchCountingUnitOfWork();
         using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
         await using var factory = new WebHostFactory(localEntra: entra, configureServices: services =>
@@ -91,6 +96,8 @@ public sealed class ServiceRoleCheckTests
             trigger.Replace(services);
             services.RemoveAll<IEntraDirectory>();
             services.AddSingleton<IEntraDirectory>(directory);
+            services.RemoveAll<IEntraPeopleSearch>();
+            services.AddSingleton<IEntraPeopleSearch>(people);
             unitOfWork.Wrap(services);
         });
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken, withoutRoles: true);
@@ -105,6 +112,7 @@ public sealed class ServiceRoleCheckTests
         Assert.AreEqual(0, inventory.Projects.Reads);
         Assert.AreEqual(0, trigger.Touches);
         Assert.AreEqual(0, directory.Calls, "The guard checks the token's roles before asking Entra ID.");
+        Assert.AreEqual(0, people.Calls, "Nobody is looked up in Entra ID before the role check.");
         Assert.AreEqual(unitOfWorkTouchesBefore, unitOfWork.Touches, "Signing in saves the user; the refused call must save nothing.");
     }
 
@@ -206,6 +214,19 @@ public sealed class ServiceRoleCheckTests
         {
             Interlocked.Increment(ref _calls);
             return Task.FromResult<EntraAccount?>(new EntraAccount(AccountEnabled: true, AppRoles.All));
+        }
+    }
+
+    private sealed class CountingPeopleSearch : IEntraPeopleSearch
+    {
+        private int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public Task<IReadOnlyList<EntraPerson>> SearchAsync(string term, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _calls);
+            return Task.FromResult<IReadOnlyList<EntraPerson>>([]);
         }
     }
 

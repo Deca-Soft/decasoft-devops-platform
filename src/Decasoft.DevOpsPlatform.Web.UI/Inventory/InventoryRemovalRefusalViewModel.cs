@@ -1,6 +1,6 @@
-using System.Globalization;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Web.UI.Time;
 
 namespace Decasoft.DevOpsPlatform.Web.UI.Inventory;
 
@@ -12,34 +12,35 @@ public sealed record InventoryRemovalRefusalViewModel(
     InventoryRemovalGuard Guard,
     Guid? SubscriptionId,
     string? ResourceGroup,
-    string Text,
-    string? ApprovalText,
+    TimedText Text,
+    TimedText? ApprovalText,
     bool CanApprove);
 
 public static class InventoryRemovalRefusalMapper
 {
     private const int GroupsNamedMax = 5;
 
-    public static InventoryRemovalRefusalViewModel ToViewModel(this InventoryRemovalRefusalDto dto, bool canApprove, DateTimeOffset nowUtc)
+    public static InventoryRemovalRefusalViewModel ToViewModel(this InventoryRemovalRefusalDto dto, bool canApprove, DateTimeOffset nowUtc, string? timeZoneId, bool hidingTypes = false)
     {
         ArgumentNullException.ThrowIfNull(dto);
         var lapsed = dto.Status == InventoryRemovalRefusalStatus.Approved && nowUtc >= dto.ApprovalExpiresAtUtc;
-        var refusedAt = FormatUtc(dto.RefusedAtUtc);
+        var refusedAt = LocalTimeFormatter.Format(dto.RefusedAtUtc, timeZoneId);
+        var hint = InventoryViewModelMapper.HiddenTypesHint(hidingTypes);
         var text = (dto.Guard, dto.Reason) switch
         {
             (InventoryRemovalGuard.UnconfiguredGroups, InventoryRemovalRefusalReason.NoGroupConfigured) =>
-                $"Removing the resource groups no longer configured was refused at {refusedAt}: no resource group is configured in Inventory:ResourceGroups. Nothing was deleted.",
+                TimedText.Of($"Removing the resource groups no longer configured was refused at {refusedAt}: no resource group is configured in Inventory:ResourceGroups. Nothing was deleted."),
             (InventoryRemovalGuard.UnconfiguredGroups, InventoryRemovalRefusalReason.TooManyGroups) =>
-                $"Removing the resource groups no longer configured was refused at {refusedAt}: there are too many resource groups to judge it. Nothing was deleted.",
+                TimedText.Of($"Removing the resource groups no longer configured was refused at {refusedAt}: there are too many resource groups to judge it. Nothing was deleted."),
             (InventoryRemovalGuard.UnconfiguredGroups, _) =>
-                $"Removing the resource groups no longer configured in Inventory:ResourceGroups ({NameGroups(dto.RemovedGroups)}) was refused at {refusedAt}: it would delete {dto.Removing} of {dto.Total} resources, which looks like a configuration mistake. Nothing was deleted.",
-            _ => $"The last scan of {dto.ResourceGroup} would remove {dto.Removing} of its {dto.Total} resources, which usually means lost read access. Nothing was deleted.",
+                TimedText.Of($"Removing the resource groups no longer configured in Inventory:ResourceGroups ({NameGroups(dto.RemovedGroups)}) was refused at {refusedAt}: it would delete {dto.Removing} of {dto.Total} resources, which looks like a configuration mistake. Nothing was deleted.{hint}"),
+            _ => TimedText.FromText($"The last scan of {dto.ResourceGroup} would remove {dto.Removing} of its {dto.Total} resources, which usually means lost read access. Nothing was deleted.{hint}"),
         };
-        string? approval = dto switch
+        var approval = dto switch
         {
             { Status: InventoryRemovalRefusalStatus.Approved, ApprovedAtUtc: { } at, ApprovalExpiresAtUtc: { } until } when !lapsed =>
-                $"An Admin approved this removal at {FormatUtc(at)}. The next run deletes exactly these {dto.Removing} resources if they are still the ones to go; the approval ends with that run or at {FormatUtc(until)}.",
-            { ApprovedAtUtc: { } at } when lapsed => $"The approval given at {FormatUtc(at)} expired unused.",
+                TimedText.Of($"An Admin approved this removal at {LocalTimeFormatter.Format(at, timeZoneId)}. The next run deletes exactly these {dto.Removing} resources if they are still the ones to go; the approval ends with that run or at {LocalTimeFormatter.Format(until, timeZoneId)}.{hint}"),
+            { ApprovedAtUtc: { } at } when lapsed => TimedText.Of($"The approval given at {LocalTimeFormatter.Format(at, timeZoneId)} expired unused."),
             _ => null,
         };
         var awaitsApproval = dto.Status == InventoryRemovalRefusalStatus.Refused || lapsed;
@@ -64,8 +65,4 @@ public static class InventoryRemovalRefusalMapper
         var named = string.Join(", ", names.Take(GroupsNamedMax));
         return names.Count > GroupsNamedMax ? $"{named} and {names.Count - GroupsNamedMax} more" : named;
     }
-
-    // The server doesn't know the viewer's time zone yet, so times are shown in UTC and say so.
-    private static string FormatUtc(DateTimeOffset value) =>
-        value.UtcDateTime.ToString("MMM d, HH:mm 'UTC'", CultureInfo.InvariantCulture);
 }
