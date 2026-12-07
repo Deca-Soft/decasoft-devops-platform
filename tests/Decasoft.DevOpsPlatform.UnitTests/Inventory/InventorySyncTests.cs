@@ -392,7 +392,7 @@ public sealed class InventorySyncTests
         var queries = InventoryReads.Queries(store, AppRoles.Admin);
         var latest = await queries.GetLatestScanAsync(CancellationToken.None);
         var perGroup = await queries.ListLatestFailedScanPerGroupAsync(CancellationToken.None);
-        var failedLines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest, perGroup, isConfigured: true);
+        var failedLines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest, perGroup, isConfigured: true, timeZoneId: null);
 
         Assert.AreEqual(InventoryScanStatus.Completed, latest?.Status, "rg-b was scanned last.");
         var line = Assert.ContainsSingle(failedLines);
@@ -411,7 +411,7 @@ public sealed class InventorySyncTests
 
         var queries = InventoryReads.Queries(store, AppRoles.Admin);
         var failedLines = InventoryViewModelMapper.DescribeOtherFailedGroups(
-            await queries.GetLatestScanAsync(CancellationToken.None), await queries.ListLatestFailedScanPerGroupAsync(CancellationToken.None), isConfigured: true);
+            await queries.GetLatestScanAsync(CancellationToken.None), await queries.ListLatestFailedScanPerGroupAsync(CancellationToken.None), isConfigured: true, timeZoneId: null);
 
         Assert.IsEmpty(failedLines);
     }

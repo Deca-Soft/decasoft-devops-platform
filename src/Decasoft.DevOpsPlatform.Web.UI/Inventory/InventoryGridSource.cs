@@ -23,7 +23,7 @@ public sealed class InventoryGridSource(IOperationRunner runner, ILogger logger)
 
     public void ForgetCount() => countedFilter = null;
 
-    public async Task<InventoryGridPage> LoadAsync(InventoryItemFilter filter, PageRequest<InventoryItemSort> page, CancellationToken cancellationToken)
+    public async Task<InventoryGridPage> LoadAsync(InventoryItemFilter filter, PageRequest<InventoryItemSort> page, string? timeZoneId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(filter);
         ArgumentNullException.ThrowIfNull(page);
@@ -46,7 +46,7 @@ public sealed class InventoryGridSource(IOperationRunner runner, ILogger logger)
             cancellationToken.ThrowIfCancellationRequested();
             total = count;
             countedFilter = filter;
-            return new InventoryGridPage([.. rows.Select(r => r.ToViewModel())], count, InventoryGridOutcome.Loaded);
+            return new InventoryGridPage([.. rows.Select(r => r.ToViewModel(timeZoneId))], count, InventoryGridOutcome.Loaded);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

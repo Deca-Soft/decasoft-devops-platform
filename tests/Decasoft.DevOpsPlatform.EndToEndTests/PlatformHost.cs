@@ -27,12 +27,14 @@ internal sealed class PlatformHost : WebApplicationFactory<Program>
     private readonly LocalOidcServer _provider;
     private readonly InMemoryInventory _inventory;
     private readonly TimeProvider _time;
+    private readonly IReadOnlyDictionary<string, string> _settings;
 
-    public PlatformHost(LocalOidcServer provider, InMemoryInventory inventory, TimeProvider time)
+    public PlatformHost(LocalOidcServer provider, InMemoryInventory inventory, TimeProvider time, IReadOnlyDictionary<string, string>? settings = null)
     {
         _provider = provider;
         _inventory = inventory;
         _time = time;
+        _settings = settings ?? new Dictionary<string, string>();
         Port = EndToEnd.FreeLoopbackPort();
         UseKestrel(kestrel => kestrel.ListenLocalhost(Port, listen => listen.UseHttps()));
     }
@@ -92,6 +94,10 @@ internal sealed class PlatformHost : WebApplicationFactory<Program>
         builder.UseSetting("AzureAd:Authority", _provider.Authority);
         builder.UseSetting("AzureAd:ClientCredentials:0:SourceType", "ClientSecret");
         builder.UseSetting("AzureAd:ClientCredentials:0:ClientSecret", "local-oidc");
+        foreach (var (key, value) in _settings)
+        {
+            builder.UseSetting(key, value);
+        }
 
         builder.ConfigureTestServices(services =>
         {

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Decasoft.DevOpsPlatform.Web.UI;
 using Decasoft.DevOpsPlatform.WebTests;
 using Microsoft.Extensions.Time.Testing;
@@ -40,7 +41,7 @@ public enum Screen
 /// A fresh provider, web host and browser context per test: a sign-out stamps the in-memory user, and the fake clock
 /// stands still, so a later sign-in of that user on a shared host would count as begun before the sign-out.
 /// </summary>
-public abstract class BrowserTest : IAsyncDisposable
+public abstract partial class BrowserTest : IAsyncDisposable
 {
     public const int DesktopWidth = 1280;
     public const int PhoneWidth = 390;
@@ -178,7 +179,8 @@ public abstract class BrowserTest : IAsyncDisposable
         GC.SuppressFinalize(this);
     }
 
-    internal async Task<IPage> OpenAsync(int width, ColorScheme colorScheme = ColorScheme.Light)
+    internal async Task<IPage> OpenAsync(
+        int width, ColorScheme colorScheme = ColorScheme.Light, string timeZoneId = "UTC", IReadOnlyDictionary<string, string>? settings = null)
     {
         var inventory = _inventory = new InMemoryInventory();
         foreach (var (name, type) in Seeded)
@@ -193,7 +195,7 @@ public abstract class BrowserTest : IAsyncDisposable
         _provider = new LocalOidcServer();
         _provider.StartServer();
         // Starts at the real time: the browser judges cookie expiry by its own clock.
-        _host = new PlatformHost(_provider, inventory, new FakeTimeProvider(DateTimeOffset.UtcNow));
+        _host = new PlatformHost(_provider, inventory, new FakeTimeProvider(DateTimeOffset.UtcNow), settings);
         _host.StartServer();
         Assert.AreEqual(string.Empty, _host.UnsafeSettings());
 
@@ -203,7 +205,7 @@ public abstract class BrowserTest : IAsyncDisposable
             ViewportSize = new() { Width = width, Height = width == PhoneWidth ? 844 : 800 },
             DeviceScaleFactor = 1,
             Locale = "en-US",
-            TimezoneId = "UTC",
+            TimezoneId = timeZoneId,
             ColorScheme = colorScheme,
             ReducedMotion = ReducedMotion.Reduce,
         });
@@ -267,13 +269,20 @@ public abstract class BrowserTest : IAsyncDisposable
         if (IsPhone(page))
         {
             await Assertions.Expect(page.GetByTestId(TestIds.InventoryCards).GetByRole(AriaRole.Listitem)).ToHaveCountAsync(expected);
-            return;
+        }
+        else
+        {
+            // The header row plus one per resource; QuickGrid's hidden placeholder rows have no role for the browser.
+            var rows = page.GetByTestId(TestIds.InventoryGrid).GetByRole(AriaRole.Row);
+            await Assertions.Expect(rows).ToHaveCountAsync(expected + 1);
         }
 
-        // The header row plus one per resource; QuickGrid's hidden placeholder rows have no role for the browser.
-        var rows = page.GetByTestId(TestIds.InventoryGrid).GetByRole(AriaRole.Row);
-        await Assertions.Expect(rows).ToHaveCountAsync(expected + 1);
+        // The rows first show in UTC and again once the page reads the browser's zone, which every test context sets.
+        await Assertions.Expect(page.Locator("time").Filter(new() { HasTextRegex = UtcFallback() })).ToHaveCountAsync(0);
     }
+
+    [GeneratedRegex(" UTC$")]
+    private static partial Regex UtcFallback();
 
     /// <summary>The visible list's entry for a resource: a grid row on a desktop, a card under the shell's breakpoint.</summary>
     internal static ILocator InventoryItem(IPage page, string resource) =>
