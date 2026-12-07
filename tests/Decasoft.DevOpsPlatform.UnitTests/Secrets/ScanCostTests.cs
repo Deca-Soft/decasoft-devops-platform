@@ -56,6 +56,7 @@ public sealed class ScanCostTests
         ["code fences", CodeFences(), true],
         ["mixed lines with one tag", MixedLines(), true],
         ["name and value table rows with an invisible character in each name", NameValueRows(), false],
+        ["name and value tables past a PATH row and a line of dots, six-word names holding an invisible character", NamesFillingTheirColumn(5_150), false],
     ];
 
     // A quarter megabyte of an IIS log, read with a clock that runs twice as fast as the real one.
@@ -213,6 +214,27 @@ public sealed class ScanCostTests
             }
 
             builder.Append(System.Globalization.CultureInfo.InvariantCulture, $"VAR\u200B_{row,-25} C:\\Windows\\x{row}\n");
+        }
+
+        return builder.ToString();
+    }
+
+    // Past a PATH row and a line of dots, even rows fill the name column by their readable characters and odd ones by their written
+    // ones; each table's first two name a password. Rows inside a 1,000-line table window are judged as names, odd ones by
+    // scanned columns too; the few past it are read as prose.
+    internal static string NamesFillingTheirColumn(int rows)
+    {
+        var builder = new System.Text.StringBuilder();
+        for (var row = 0; row < rows; row++)
+        {
+            if (row % 500 == 0)
+            {
+                builder.Append("Name                           Value\n----                           -----\nPATH                           /usr/bin\n...\n");
+            }
+
+            var stem = row % 500 < 2 ? "Azure SQL\u200B Admin Pass For Prod" : "Azure SQL\u200B Admin Port For Prod";
+            var name = row % 2 == 0 ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{stem}{row % 10}") : stem;
+            builder.Append(System.Globalization.CultureInfo.InvariantCulture, $"{name} C:\\Windows\\x{row}\n");
         }
 
         return builder.ToString();
