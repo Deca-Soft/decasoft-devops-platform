@@ -529,7 +529,7 @@ public sealed class RequestPagesTests : ComponentTest
     }
 
     [TestMethod]
-    [DataRow("a‮b​c", "a[U+202E]b[U+200B]c")]
+    [DataRow("a\u202Eb\u200Bc", "a[U+202E]b[U+200B]c")]
     [DataRow("tag\U000E0041\U000E007Fend", "tag[U+E0041][U+E007F]end")]
     [DataRow("beam\U0001D173\U0001D17Ax", "beam[U+1D173][U+1D17A]x")]
     [DataRow("storage \U0001F600 stays", "storage \U0001F600 stays")]

@@ -73,7 +73,10 @@ public sealed class ChangeRequestDownloads(
         return tokens.Issue(actor, changeRequestId, versionNumber, bundleHash);
     }
 
-    /// <summary>The files of a prepared download; its token is used up whatever the answer.</summary>
+    /// <summary>
+    /// The files of a prepared download. The token is used up when its own user presents it for its own request, expired or
+    /// not, whatever the later checks answer; presented by another user or for another request, it is refused and kept.
+    /// </summary>
     /// <exception cref="DomainException">
     /// <see cref="ChangeRequestErrorCodes.DownloadTokenInvalid"/> (Forbidden) for a token never issued, used, expired, or another
     /// user's or request's; then as <see cref="PrepareDownloadAsync"/>, checked again.

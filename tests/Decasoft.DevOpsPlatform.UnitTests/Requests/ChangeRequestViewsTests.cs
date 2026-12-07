@@ -228,6 +228,31 @@ public sealed partial class ChangeRequestServiceTests
     }
 
     [TestMethod]
+    public async Task ATokenRefusedForAnotherUserOrRequestStillWorksForItsOwnerAndOneItsOwnerPresentedIsSpentWhateverTheAnswer()
+    {
+        var setup = new Setup();
+        var requestId = await setup.ApprovedAsync();
+        var request = setup.Request(requestId);
+        var requester = setup.Downloads(new RequestUser(Requester, AppRoles.Requester));
+        var token = await requester.PrepareDownloadAsync(requestId, request.VersionCount, request.LatestBundleHash!, CancellationToken.None);
+        var outdated = await requester.PrepareDownloadAsync(requestId, request.VersionCount, request.LatestBundleHash!, CancellationToken.None);
+        var approvedHash = request.LatestBundleHash;
+
+        var anotherUser = await CodeAsync(() => setup.Downloads(new RequestUser(Approver, AppRoles.Approver)).DownloadAsync(requestId, token, CancellationToken.None));
+        var anotherRequest = await CodeAsync(() => requester.DownloadAsync(requestId + 1, token, CancellationToken.None));
+        var owners = await requester.DownloadAsync(requestId, token, CancellationToken.None);
+        await setup.Drafts(new RequestUser(Requester, AppRoles.Requester))
+            .AddVersionAsync(new(Guid.NewGuid(), requestId, request.Version), Setup.Inputs(requestId, sku: "Standard_ZRS"), StackSettings.Default, CancellationToken.None);
+        var refusedAfterUse = await CodeAsync(() => requester.DownloadAsync(requestId, outdated, CancellationToken.None));
+        var presentedAgain = await CodeAsync(() => requester.DownloadAsync(requestId, outdated, CancellationToken.None));
+
+        Assert.AreEqual($"{ChangeRequestErrorCodes.DownloadTokenInvalid}|{ChangeRequestErrorCodes.DownloadTokenInvalid}", $"{anotherUser}|{anotherRequest}");
+        Assert.AreEqual(approvedHash, owners.BundleHash, "The refusals for another user and another request kept the token.");
+        Assert.AreEqual(ChangeRequestErrorCodes.ScriptsNotApproved, refusedAfterUse, "Arranged: the owner's token was refused after it was taken.");
+        Assert.AreEqual(ChangeRequestErrorCodes.DownloadTokenInvalid, presentedAgain, "Taken by its owner, the token is spent even though that answer was a refusal.");
+    }
+
+    [TestMethod]
     public async Task AMemberWhoDidNotRequestTheChangeMayNotDownloadItsScriptsAndNothingIsAudited()
     {
         var setup = new Setup();
