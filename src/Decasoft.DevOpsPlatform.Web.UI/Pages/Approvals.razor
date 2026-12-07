@@ -1,0 +1,148 @@
+@page "/approvals"
+@attribute [Authorize(Roles = RequestRoles.Deciding)]
+@using Decasoft.DevOpsPlatform.Application.Operations
+@using Decasoft.DevOpsPlatform.Application.Requests
+@using Decasoft.DevOpsPlatform.Domain.Common
+@using Decasoft.DevOpsPlatform.Domain.Requests
+@using Decasoft.DevOpsPlatform.Web.UI.Requests
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.Extensions.Logging
+@inject IOperationRunner Runner
+@inject IUserTimeZone TimeZone
+@inject ILogger<Approvals> Logger
+
+<PageTitle>Approvals · Decasoft Agentic DevOps Platform</PageTitle>
+
+<nav class="breadcrumb" aria-label="Breadcrumb">
+    <ol>
+        <li><a href="/">Home</a></li>
+        <li><FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" aria-hidden="true" /><span aria-current="page">Approvals</span></li>
+    </ol>
+</nav>
+
+<header class="page-head">
+    <h1 data-testid="@TestIds.ApprovalsTitle">Approvals</h1>
+    <p class="sub">Submitted requests waiting for your decision, oldest first. You never decide on your own requests.</p>
+</header>
+
+@if (blocked is not null)
+{
+    <AccessMessage Message="blocked" />
+}
+else
+{
+    <div class="messages">
+        @if (error is not null)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" role="alert" data-testid="@TestIds.ApprovalsError">@error</FluentMessageBar>
+        }
+        @if (moreThanListed)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false" data-testid="@TestIds.ApprovalsCapped">Showing the @ChangeRequest.ListMaxCount oldest requests.</FluentMessageBar>
+        }
+    </div>
+
+    <div class="inbox">
+        <section class="inbox-list" aria-labelledby="pending-title">
+            <div class="list-head">
+                <h2 id="pending-title">Pending</h2>
+                @if (loaded)
+                {
+                    <p class="list-count">@PendingCount</p>
+                }
+            </div>
+            @if (!loaded)
+            {
+                @if (error is null)
+                {
+                    <p class="loading" role="status">Loading the requests…</p>
+                }
+            }
+            else if (items.Count == 0)
+            {
+                <div class="panel empty" role="status" data-testid="@TestIds.ApprovalsEmpty">
+                    <p>Nothing waits for your decision.</p>
+                </div>
+            }
+            else
+            {
+                <RequestList Items="items" Href="ItemHref" SelectedId="Shown" Label="Requests awaiting your decision" TestId="@TestIds.ApprovalsList" TimeZoneId="@TimeZone.TimeZoneId" />
+            }
+        </section>
+
+        <div class="inbox-detail">
+            @if (Shown is { } shown)
+            {
+                <RequestDetail ChangeRequestId="shown" Standalone="false" Changed="LoadAsync" />
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private IReadOnlyList<RequestListItem> items = [];
+    private bool loaded;
+    private bool moreThanListed;
+    private string? error;
+    private UserMessage? blocked;
+    private int? opened;
+
+    [SupplyParameterFromQuery(Name = "request")]
+    public int? RequestId { get; set; }
+
+    // The oldest at first; a request just decided leaves the list but stays open until another is chosen.
+    private int? Shown => RequestId ?? opened;
+
+    private string PendingCount => items.Count == 1 ? "1 awaiting a decision" : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{items.Count} awaiting a decision");
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    // Everything loaded so far was mapped in UTC.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        var read = await TimeZone.ReadAsync();
+        if (read.FailedWith is { } errorType)
+        {
+            RequestsLog.TimeZoneReadFailed(Logger, errorType);
+        }
+
+        if (read.BecameKnown)
+        {
+            StateHasChanged();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            var listed = await Runner.RunAsync<ChangeRequestApprovals, ChangeRequestListDto>((s, ct) => s.ListAwaitingDecisionAsync(ct), CancellationToken.None);
+            var environmentIds = RequestNames.EnvironmentIdsOf(listed);
+            var names = new RequestNames(await Runner.RunAsync<ChangeRequestViews, RequestListNamesDto>((s, ct) => s.GetListNamesAsync(environmentIds, ct), CancellationToken.None));
+            items = [.. listed.Requests.Select(names.Item)];
+            opened ??= items.Count > 0 ? items[0].ChangeRequestId : null;
+            moreThanListed = listed.MoreThanListed;
+            error = null;
+            loaded = true;
+        }
+        catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
+        {
+            RequestsLog.Refused(Logger, exception.Code);
+            blocked = message;
+        }
+#pragma warning disable CA1031 // An exception escaping a lifecycle method or handler would end the user's circuit.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            RequestsLog.LoadFailed(Logger, exception.GetType().Name);
+            error = "The requests awaiting your decision couldn't be loaded. Try again in a moment.";
+        }
+    }
+
+    private static string ItemHref(int changeRequestId) => $"/approvals?request={changeRequestId.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+}

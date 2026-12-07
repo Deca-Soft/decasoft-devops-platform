@@ -20,6 +20,8 @@ public enum RequestScopeKind
 /// </summary>
 public sealed record RequestScope
 {
+    public const string MemberRequiredCode = "change_requests.scope_member_required";
+
     private RequestScope(RequestScopeKind kind, Guid? memberObjectId)
     {
         Kind = kind;
@@ -37,7 +39,7 @@ public sealed record RequestScope
 
     public static RequestScope Member(Guid memberObjectId) =>
         memberObjectId == Guid.Empty
-            ? throw new DomainException("change_requests.scope_member_required", DomainErrorKind.Validation, "A member scope needs the person's Entra object ID.")
+            ? throw new DomainException(MemberRequiredCode, DomainErrorKind.Validation, "A member scope needs the person's Entra object ID.")
             : new RequestScope(RequestScopeKind.Member, memberObjectId);
 
     public RequestScope Union(RequestScope other)

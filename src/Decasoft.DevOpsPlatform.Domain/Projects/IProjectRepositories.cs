@@ -18,6 +18,18 @@ public interface IProjectRepository
 
     /// <summary>In name order; at most one more than <see cref="Project.ListMaxCount"/>, so the caller knows when the list is cut.</summary>
     Task<IReadOnlyList<TResult>> ListAsync<TResult>(Expression<Func<Project, TResult>> selector, CancellationToken cancellationToken);
+
+    /// <summary>The projects <paramref name="memberObjectId"/> is a member of, in name order; at most one more than <see cref="Project.ListMaxCount"/>.</summary>
+    Task<IReadOnlyList<TResult>> ListForMemberAsync<TResult>(Guid memberObjectId, Expression<Func<Project, TResult>> selector, CancellationToken cancellationToken);
+
+    /// <summary>Not scoped: the caller has already decided the reader may see the project, for example through a request it sees.</summary>
+    Task<TResult?> GetAsync<TResult>(int projectId, Expression<Func<Project, TResult>> selector, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Those of <paramref name="projectIds"/> (at most <see cref="Project.ListMaxCount"/>) that exist, in id order. Not scoped:
+    /// the caller has already decided the reader may see them.
+    /// </summary>
+    Task<IReadOnlyList<TResult>> ListAmongAsync<TResult>(IReadOnlyCollection<int> projectIds, Expression<Func<Project, TResult>> selector, CancellationToken cancellationToken);
 }
 
 public interface IProjectEnvironmentRepository
@@ -34,6 +46,19 @@ public interface IProjectEnvironmentRepository
 
     /// <summary>In project, name and id order; at most one more than <see cref="ProjectEnvironment.ListMaxCount"/>.</summary>
     Task<IReadOnlyList<TResult>> ListAsync<TResult>(Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The environments of <paramref name="projectIds"/> (at most <see cref="Project.ListMaxCount"/>), in project, name and id
+    /// order; at most one more than <see cref="ProjectEnvironment.ListMaxCount"/>.
+    /// </summary>
+    Task<IReadOnlyList<TResult>> ListInProjectsAsync<TResult>(IReadOnlyCollection<int> projectIds, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Those of <paramref name="environmentIds"/> (at most <see cref="Requests.ChangeRequest.ListMaxCount"/>) whose project
+    /// <paramref name="scope"/> sees, in id order.
+    /// </summary>
+    Task<IReadOnlyList<TResult>> ListAmongAsync<TResult>(
+        IReadOnlyCollection<int> environmentIds, Requests.RequestScope scope, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken);
 
     /// <summary>
     /// Those of <paramref name="groups"/> (at most <see cref="InventoryScan.LatestPerGroupMaxCount"/>) that <paramref name="scope"/>
@@ -59,6 +84,9 @@ public interface IProjectEnvironmentRepository
 
     /// <summary>The environment when <paramref name="scope"/> sees it; null when it is missing or hidden alike.</summary>
     Task<TResult?> GetVisibleAsync<TResult>(int environmentId, InventoryScope scope, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken);
+
+    /// <summary>Not scoped: the caller has already decided the reader may see the environment, for example through a request it sees.</summary>
+    Task<TResult?> GetAsync<TResult>(int environmentId, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken);
 }
 
 /// <summary>A resource group that environments of more than one project map (DOP-85).</summary>

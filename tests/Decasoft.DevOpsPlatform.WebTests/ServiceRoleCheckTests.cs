@@ -37,6 +37,7 @@ public sealed class ServiceRoleCheckTests
         [typeof(bool)] = true,
         [typeof(Guid)] = Guid.Parse("00000000-0000-0000-0000-0000000000b1"),
         [typeof(string)] = "ana",
+        [typeof(IReadOnlyCollection<int>)] = new[] { 1 },
         [typeof(CreateProjectCommand)] = new CreateProjectCommand(Guid.Parse("00000000-0000-0000-0000-0000000000c1"), "payments", "Payments"),
         [typeof(RenameProjectCommand)] = new RenameProjectCommand(Guid.Parse("00000000-0000-0000-0000-0000000000c2"), 1, 0, "Payments"),
         [typeof(DeleteProjectCommand)] = new DeleteProjectCommand(Guid.Parse("00000000-0000-0000-0000-0000000000c3"), 1, 0),
@@ -82,13 +83,18 @@ public sealed class ServiceRoleCheckTests
         typeof(IAzureScopeDirectory),
         typeof(IPreviewRunRepository),
         typeof(IPreviewQueueTrigger),
+        typeof(IRequestEventPublisher),
+        typeof(ScriptDownloadTokens),
     ];
 
     // Hold no data a role check protects: the signed-in user the authorizer itself reads, the scope the role table gives
-    // that same user, the clock, the groups the host's configuration lists, and the template gate, which checks only the
-    // text it is handed.
+    // that same user, the clock, the groups the host's configuration lists, and the template gate, the secret scanner and the
+    // script generator, which only read or build the text they are handed.
     private static readonly HashSet<Type> AmbientConstructorParameters =
-        [typeof(ICurrentUser), typeof(IVisibleScopeResolver), typeof(TimeProvider), typeof(InventoryConfiguredGroups), typeof(TemplateGate)];
+    [
+        typeof(ICurrentUser), typeof(IVisibleScopeResolver), typeof(TimeProvider), typeof(InventoryConfiguredGroups), typeof(TemplateGate),
+        typeof(Application.Secrets.ISecretScanner), typeof(DeploymentScriptGenerator),
+    ];
 
     // Reach data only through what they take, which this test checks in turn.
     private static readonly HashSet<Type> CountedThroughTheirPorts = [typeof(InventoryGroups)];
@@ -110,6 +116,8 @@ public sealed class ServiceRoleCheckTests
         Assert.Contains(typeof(EnvironmentScopeChoices), services);
         Assert.Contains(typeof(ChangeRequestDrafts), services);
         Assert.Contains(typeof(ChangeRequestApprovals), services);
+        Assert.Contains(typeof(ChangeRequestViews), services);
+        Assert.Contains(typeof(ChangeRequestDownloads), services);
     }
 
     [TestMethod]
@@ -136,6 +144,7 @@ public sealed class ServiceRoleCheckTests
         var scopes = new CountingScopeDirectory();
         var unitOfWork = new TouchCountingUnitOfWork();
         var previews = new CountingPreviewRuns();
+        var requestEvents = new CountingRequestEvents();
         using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
         await using var factory = new WebHostFactory(localEntra: entra, configureServices: services =>
         {
@@ -148,10 +157,13 @@ public sealed class ServiceRoleCheckTests
             services.RemoveAll<IAzureScopeDirectory>();
             services.AddSingleton<IAzureScopeDirectory>(scopes);
             previews.Replace(services);
+            requestEvents.Replace(services);
             unitOfWork.Wrap(services);
         });
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken, withoutRoles: true);
         var unitOfWorkTouchesBefore = unitOfWork.Touches;
+        var tokens = factory.Services.GetRequiredService<ScriptDownloadTokens>();
+        var tokensBefore = tokens.Count;
 
         var error = await Assert.ThrowsExactlyAsync<DomainException>(() =>
             RunAsync(circuit.Runner, serviceType, service => awaitResult(methodInfo.Invoke(service, BindingFlags.DoNotWrapExceptions, null, arguments, null)), TestContext.CancellationToken));
@@ -165,6 +177,8 @@ public sealed class ServiceRoleCheckTests
         Assert.AreEqual(0, people.Calls, "Nobody is looked up in Entra ID before the role check.");
         Assert.AreEqual(0, scopes.Calls, "No subscription or group is read from Azure before the role check.");
         Assert.AreEqual(0, previews.Calls, "No preview is read, queued or woken before the role check.");
+        Assert.AreEqual(0, requestEvents.Calls, "No open request page is told to read again before the role check.");
+        Assert.AreEqual(tokensBefore, tokens.Count, "No download token is issued before the role check.");
         Assert.AreEqual(unitOfWorkTouchesBefore, unitOfWork.Touches, "Signing in saves the user; the refused call must save nothing.");
     }
 
@@ -355,6 +369,23 @@ public sealed class ServiceRoleCheckTests
             Interlocked.Increment(ref _calls);
             return Task.FromResult(value);
         }
+    }
+
+    private sealed class CountingRequestEvents : IRequestEventPublisher
+    {
+        private int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public void Replace(IServiceCollection services)
+        {
+            services.RemoveAll<IRequestEventPublisher>();
+            services.AddSingleton<IRequestEventPublisher>(this);
+        }
+
+        public void PublishPreviewFinished(int changeRequestId) => Interlocked.Increment(ref _calls);
+
+        public void PublishRequestChanged(int changeRequestId, int version) => Interlocked.Increment(ref _calls);
     }
 
     private sealed class TouchCountingSyncTrigger : IInventorySyncTrigger

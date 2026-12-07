@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Operations;
+using Decasoft.DevOpsPlatform.Application.Requests;
 using Decasoft.DevOpsPlatform.Application.Users;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.Logging;
@@ -71,6 +72,9 @@ public sealed class AllowedInjectionProbe : ComponentBase
     public IInventoryRunEvents RunEvents { get; set; } = default!;
 
     [Inject]
+    public IRequestEvents RequestEvents { get; set; } = default!;
+
+    [Inject]
     public TimeProvider Time { get; set; } = default!;
 }
 
@@ -81,6 +85,15 @@ public sealed class RunNotifierProbe : ComponentBase
 
     [Inject]
     public IInventoryRunPublisher Publisher { get; set; } = default!;
+}
+
+public sealed class RequestNotifierProbe : ComponentBase
+{
+    [Inject]
+    public RequestEventNotifier Notifier { get; set; } = default!;
+
+    [Inject]
+    public IRequestEventPublisher Publisher { get; set; } = default!;
 }
 
 public sealed class FluentServicesProbe : ComponentBase

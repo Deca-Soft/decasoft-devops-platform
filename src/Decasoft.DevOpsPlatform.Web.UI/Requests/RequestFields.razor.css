@@ -1,0 +1,63 @@
+.field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacingVerticalXXS);
+    min-width: 0;
+}
+
+.field label,
+.label {
+    font-weight: var(--fontWeightSemibold);
+    color: var(--colorNeutralForeground1);
+}
+
+.locked {
+    overflow-wrap: anywhere;
+}
+
+.mono {
+    font-family: var(--fontFamilyMonospace);
+    font-size: var(--fontSizeBase200);
+    color: var(--colorNeutralForeground1);
+}
+
+.select-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.select {
+    flex: 1 1 auto;
+    min-height: var(--appControlHeight);
+    padding: 0 calc(var(--spacingHorizontalM) + var(--spacingHorizontalXXL)) 0 var(--spacingHorizontalM);
+    border: var(--strokeWidthThin) solid var(--colorNeutralStroke1);
+    border-bottom-color: var(--colorNeutralStrokeAccessible);
+    border-radius: var(--borderRadiusMedium);
+    background-color: var(--colorNeutralBackground1);
+    color: var(--colorNeutralForeground1);
+    font: inherit;
+    appearance: none;
+}
+
+.select:focus-visible {
+    outline: var(--strokeWidthThick) solid var(--colorStrokeFocus2);
+    outline-offset: var(--strokeWidthThin);
+}
+
+.select-wrap ::deep svg {
+    position: absolute;
+    inset-inline-end: var(--spacingHorizontalM);
+    pointer-events: none;
+    fill: var(--colorNeutralForeground3);
+}
+
+.note {
+    font-size: var(--fontSizeBase200);
+    color: var(--colorNeutralForeground3);
+}
+
+.error {
+    font-size: var(--fontSizeBase200);
+    color: var(--colorStatusDangerForeground1);
+}

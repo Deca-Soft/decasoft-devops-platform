@@ -26,6 +26,9 @@ public static class AuthorizationTable
 
         // A Viewer passes, and its request scope is empty: a request reads as not found to it, as to a non-member.
         [AppAction.ReadRequests] = AppRoles.All.ToFrozenSet(StringComparer.Ordinal),
+
+        // The requester-capable roles and those that read any request's previews; the service still asks which one applies.
+        [AppAction.DownloadRequestScripts] = new[] { AppRoles.Requester, AppRoles.Approver, AppRoles.BackupApprover, AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
     }.ToFrozenDictionary();
 
     /// <summary>Every other action is a write, so a new action left off this list gets the Entra check (fails closed).</summary>

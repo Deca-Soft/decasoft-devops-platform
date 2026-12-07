@@ -36,6 +36,7 @@ public sealed class ChangeRequestDrafts(
     IActionGuard guard,
     IVisibleScopeResolver visibility,
     ICurrentUser user,
+    IRequestEventPublisher events,
     TimeProvider time)
 {
     /// <returns>The request's id; the same id for a command repeated with its key.</returns>
@@ -58,6 +59,7 @@ public sealed class ChangeRequestDrafts(
         for (var attempt = 1; ; attempt++)
         {
             var requestId = 0;
+            int? changedVersion = null;
             string? stackKey = null;
             try
             {
@@ -90,8 +92,10 @@ public sealed class ChangeRequestDrafts(
                         await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
                         audit.Add(AuditEntry.RequestCreated(command.CreationKey, actor, request, time.GetUtcNow()));
                         requestId = request.Id;
+                        changedVersion = request.Version;
                     },
                     cancellationToken).ConfigureAwait(false);
+                PublishChanged(requestId, changedVersion);
                 return requestId;
             }
             catch (DomainException error) when (error.Code is PersistenceErrorCodes.DuplicateKey or PersistenceErrorCodes.ConcurrencyConflict)
@@ -143,6 +147,7 @@ public sealed class ChangeRequestDrafts(
         var scope = visibility.ResolveRequests(roles);
         var actor = user.UserId;
         var number = 0;
+        int? changedVersion = null;
         try
         {
             await unitOfWork.ExecuteInTransactionAsync(
@@ -168,6 +173,7 @@ public sealed class ChangeRequestDrafts(
                     var version = request.AddVersion(command.ExpectedVersion, command.CreationKey, actor, bundleHash, parameters, time.GetUtcNow());
                     audit.Add(AuditEntry.RequestVersionAdded(command.CreationKey, actor, request, time.GetUtcNow()));
                     number = version.Number;
+                    changedVersion = request.Version;
                 },
                 cancellationToken).ConfigureAwait(false);
         }
@@ -183,6 +189,7 @@ public sealed class ChangeRequestDrafts(
             throw VersionConflict();
         }
 
+        PublishChanged(command.ChangeRequestId, changedVersion);
         return number;
     }
 
@@ -267,6 +274,7 @@ public sealed class ChangeRequestDrafts(
         CancellationToken cancellationToken)
     {
         var actor = user.UserId;
+        int? changedVersion = null;
         try
         {
             await unitOfWork.ExecuteInTransactionAsync(
@@ -286,6 +294,7 @@ public sealed class ChangeRequestDrafts(
 
                     var request = await requests.GetForUpdateAsync(command.ChangeRequestId, ct).ConfigureAwait(false) ?? throw ChangeRequest.NotFoundError();
                     audit.Add(await step(request, ct).ConfigureAwait(false));
+                    changedVersion = request.Version;
                 },
                 cancellationToken).ConfigureAwait(false);
         }
@@ -295,6 +304,17 @@ public sealed class ChangeRequestDrafts(
             {
                 throw;
             }
+        }
+
+        PublishChanged(command.ChangeRequestId, changedVersion);
+    }
+
+    // Only once the change committed, and never what changed: an open page of the request reads it again for its own user.
+    private void PublishChanged(int changeRequestId, int? changedVersion)
+    {
+        if (changedVersion is { } version)
+        {
+            events.PublishRequestChanged(changeRequestId, version);
         }
     }
 

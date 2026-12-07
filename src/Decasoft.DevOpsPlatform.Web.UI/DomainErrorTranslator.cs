@@ -1,5 +1,12 @@
+using System.Collections.Frozen;
+using Decasoft.DevOpsPlatform.Application.Blueprints;
 using Decasoft.DevOpsPlatform.Application.Security;
+using Decasoft.DevOpsPlatform.Domain.Blueprints;
 using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Deployments;
+using Decasoft.DevOpsPlatform.Domain.Previews;
+using Decasoft.DevOpsPlatform.Domain.Projects;
+using Decasoft.DevOpsPlatform.Domain.Requests;
 
 namespace Decasoft.DevOpsPlatform.Web.UI;
 
@@ -13,6 +20,93 @@ public static class DomainErrorTranslator
 
     public static UserMessage AccountChanged { get; } = new("Your account or role changed in Microsoft Entra ID, so your session is being ended. Sign in again.", OffersSignIn: true);
 
+    public const string ChangedElsewhere = "This request changed in another tab or by someone else. Reload to see the latest version.";
+
+    private const string TemplateRefused = "The blueprint's template was refused by the platform's template check. Nothing was saved; tell an Admin.";
+
+    private static readonly FrozenDictionary<string, string> Messages = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        [ChangeRequestErrorCodes.VersionConflict] = ChangedElsewhere,
+        [ChangeRequestErrorCodes.BundleChanged] = ChangedElsewhere,
+        [PersistenceErrorCodes.ConcurrencyConflict] = ChangedElsewhere,
+        [ChangeRequestErrorCodes.CreationKeyRequired] = "The change couldn't be saved. Reload the page and try again.",
+        [ChangeRequestErrorCodes.ReferenceInvalid] = "The change couldn't be saved. Reload the page and try again.",
+        [ChangeRequestErrorCodes.NotAllowedInStatus] = "The request is no longer in a state that allows this. Reload to see where it is.",
+        [ChangeRequestErrorCodes.ApproverIsRequester] = "You made this request, so you can't approve or reject it.",
+        [ChangeRequestErrorCodes.BundleHashInvalid] = "The change couldn't be saved. Reload the page and try again.",
+        [ChangeRequestErrorCodes.NoVersion] = "Save a version of the request before you submit it.",
+        [ChangeRequestErrorCodes.TooManyVersions] = "This request has reached its limit of versions. Cancel it and start a new request.",
+        [ChangeRequestErrorCodes.ParameterInvalid] = "A parameter name isn't valid. Check the parameters and try again.",
+        [ChangeRequestErrorCodes.ApproverAlreadyDecided] = "You already approved this version. A production change needs its second approval from another approver.",
+        [ChangeRequestErrorCodes.NotFound] = "This request doesn't exist, or you can't see it.",
+        [ChangeRequestErrorCodes.EnvironmentNotFound] = "That environment doesn't exist, or you can't make requests for it.",
+        [ChangeRequestErrorCodes.NotRequester] = "Only the person who made the request can change it.",
+        [ChangeRequestErrorCodes.StackHasOpenRequest] = "Another open request already changes this instance. Finish or cancel that request first.",
+        [ChangeRequestErrorCodes.PreviewRequired] = "The latest version needs a successful preview first. Preview it, then try again.",
+        [ChangeRequestErrorCodes.CreationKeyInUse] = "The change couldn't be saved. Reload the page and try again.",
+        [ChangeRequestErrorCodes.DeploymentMismatch] = "The environment changed since you opened the request. Reload and save the version again.",
+        [ChangeRequestErrorCodes.ScriptsChanged] = "The platform's deployment scripts changed since this version was made. Save a new version and preview it.",
+        [ChangeRequestErrorCodes.ReasonRequired] = "Write a reason for the requester.",
+        [ChangeRequestErrorCodes.ReasonTooLong] = "A reason is at most 500 characters. Shorten it and try again.",
+        [ChangeRequestErrorCodes.ReasonHoldsSecret] = "The reason holds text that looks like a secret. Remove it and try again.",
+        [ChangeRequestErrorCodes.ScriptUnavailable] = "The scripts are ready once the latest version has a preview.",
+        [ChangeRequestErrorCodes.ScriptsNotApproved] = "Scripts are downloaded once the request is approved. Until then, read them on this page.",
+        [ChangeRequestErrorCodes.DownloadTokenInvalid] = "That download link has expired or was already used. Download the scripts again from the request page.",
+        [RequestScope.MemberRequiredCode] = "Your account has no Microsoft Entra object ID, so the requests you may see can't be worked out. Sign in again; if this keeps happening, tell an Admin.",
+        [PreviewErrorCodes.CreationKeyRequired] = "The preview couldn't be queued. Reload the page and try again.",
+        [PreviewErrorCodes.ReferenceInvalid] = "The preview couldn't be queued. Reload the page and try again.",
+        [PreviewErrorCodes.DeploymentInvalid] = "The stored deployment of this version can't be read. Save a new version.",
+        [PreviewErrorCodes.VersionConflict] = ChangedElsewhere,
+        [PreviewErrorCodes.NotAllowedInStatus] = "A closed request isn't previewed.",
+        [PreviewErrorCodes.RequestNotFound] = "This request doesn't exist, or you can't see it.",
+        [PreviewErrorCodes.VersionNotFound] = ChangedElsewhere,
+        [PreviewErrorCodes.NotAuthor] = "Only the person who wrote this version can preview it.",
+        [PreviewErrorCodes.BundleMismatch] = ChangedElsewhere,
+        [PreviewErrorCodes.RunNotFound] = "That preview doesn't exist. Reload the page.",
+        [PreviewErrorCodes.EnvironmentMismatch] = "The environment changed since you opened the request. Reload and save the version again.",
+        [PreviewErrorCodes.CreationKeyInUse] = "The preview couldn't be queued. Reload the page and try again.",
+        [PreviewErrorCodes.TooManyOpen] = "You already have 5 previews waiting or running. Wait for one to finish, then try again.",
+        [PreviewErrorCodes.OpenRunExists] = "This version already has a preview waiting or running.",
+        [PreviewFailureCodes.AzureError] = "Azure refused the preview. Change the parameters and preview again.",
+        [PreviewFailureCodes.IdentityUnavailable] = "The preview couldn't sign in to Azure. Try again later; an Admin may need to check the preview identity.",
+        [PreviewFailureCodes.TimedOut] = "The preview took too long and stopped. Preview again.",
+        [PreviewFailureCodes.BundleChanged] = "The deployment changed since this version was made. Save a new version and preview it.",
+        [PreviewFailureCodes.Error] = "The preview failed. Preview again in a moment.",
+        [DeploymentErrorCodes.BlueprintUnknown] = "That blueprint isn't available any more. Choose another one.",
+        [DeploymentErrorCodes.ParameterRepeated] = "A parameter was given twice. Check the parameters and try again.",
+        [DeploymentErrorCodes.ProjectKeyInvalid] = "This project's key can't name a deployment. Ask an Admin to check the project.",
+        [DeploymentErrorCodes.EnvironmentIdInvalid] = "That environment can't take a deployment. Choose another one.",
+        [DeploymentErrorCodes.EnvironmentNameInvalid] = "This environment's name can't go into a deployment. Ask an Admin to check it.",
+        [DeploymentErrorCodes.RequestIdInvalid] = "The change couldn't be saved. Reload the page and try again.",
+        [DeploymentErrorCodes.StackNameInvalid] = "The instance name, project key and blueprint together make a name Azure would refuse. Use a shorter instance name.",
+        [DeploymentErrorCodes.StackSettingsInvalid] = "The deployment's stack settings aren't valid. Tell an Admin.",
+        [DeploymentErrorCodes.SecretInParameters] = "A parameter holds text that looks like a secret. Secrets never go into a request; remove it and try again.",
+        [DeploymentErrorCodes.ResourceGroupNotScriptSafe] = "This environment's resource group name can't be used in a deployment script. Ask an Admin to check it.",
+        [DeploymentErrorCodes.UnmanageModeNotPreviewable] = "This deployment would delete what it no longer manages, which no preview can show yet.",
+        [BlueprintErrorCodes.ParameterMissing] = "Fill in every parameter.",
+        [BlueprintErrorCodes.ParameterUnknown] = "A parameter isn't one this blueprint takes. Reload the page and try again.",
+        [BlueprintErrorCodes.ParameterLength] = "A parameter is too short or too long. Check the lengths shown under each field.",
+        [BlueprintErrorCodes.ParameterCharacters] = "A parameter holds characters this blueprint doesn't allow. Check the hints under each field.",
+        [BlueprintErrorCodes.ParameterNotAllowed] = "A parameter has a value this blueprint doesn't offer. Pick one from its list.",
+        [TemplateGateCodes.Malformed] = TemplateRefused,
+        [TemplateGateCodes.TooLarge] = TemplateRefused,
+        [TemplateGateCodes.DeploymentScript] = TemplateRefused,
+        [TemplateGateCodes.TemplateLink] = TemplateRefused,
+        [TemplateGateCodes.ListInOutput] = TemplateRefused,
+        [TemplateGateCodes.ReferenceInOutput] = TemplateRefused,
+        [TemplateGateCodes.ResourceReadNotAllowed] = TemplateRefused,
+        [TemplateGateCodes.RoleNotAllowed] = TemplateRefused,
+        [TemplateGateCodes.ResourceTypeNotAllowed] = TemplateRefused,
+        [TemplateGateCodes.ApiVersionNotAllowed] = TemplateRefused,
+        [TemplateGateCodes.Module] = TemplateRefused,
+        [TemplateGateCodes.Extension] = TemplateRefused,
+        [TemplateGateCodes.PolicyExemption] = TemplateRefused,
+        [TemplateGateCodes.SecretLiteral] = TemplateRefused,
+        [ProjectErrorCodes.EnvironmentHasChangeRequests] = "This environment has change requests, which are kept for the record, so it can't be removed.",
+        [ProjectErrorCodes.EnvironmentHasOpenChangeRequests] = "This environment has open change requests, so it can't start or stop being production. Wait until they close.",
+        [AuthErrorCodes.AccountUnverified] = "Microsoft Entra ID couldn't confirm your account, so nothing was saved. Try again in a moment.",
+    }.ToFrozenDictionary(StringComparer.Ordinal);
+
     /// <returns>Null for kinds the page words itself.</returns>
     public static UserMessage? Translate(DomainException error)
     {
@@ -22,4 +116,10 @@ public static class DomainErrorTranslator
             : error.Kind == DomainErrorKind.Forbidden ? Forbidden
             : null;
     }
+
+    /// <returns>The English message for a refusal the request pages show; null for a code they don't know.</returns>
+    public static string? Describe(string code) => Messages.GetValueOrDefault(code);
+
+    /// <summary>Whether the refusal means the page shows an older state than the server holds.</summary>
+    public static bool IsStale(string code) => Messages.GetValueOrDefault(code) == ChangedElsewhere;
 }

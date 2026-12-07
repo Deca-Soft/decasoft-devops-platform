@@ -1,0 +1,21 @@
+@page "/requests/{ChangeRequestId:int}"
+@attribute [Authorize(Policy = AuthorizationPolicies.AnyAppRole)]
+@using Decasoft.DevOpsPlatform.Web.UI.Requests
+@using Microsoft.AspNetCore.Authorization
+
+<PageTitle>@RequestText.Code(ChangeRequestId) · Decasoft Agentic DevOps Platform</PageTitle>
+
+<nav class="breadcrumb" aria-label="Breadcrumb">
+    <ol>
+        <li><a href="/">Home</a></li>
+        <li><FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" aria-hidden="true" /><a href="/requests">My requests</a></li>
+        <li><FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" aria-hidden="true" /><span aria-current="page">@RequestText.Code(ChangeRequestId)</span></li>
+    </ol>
+</nav>
+
+<RequestDetail ChangeRequestId="ChangeRequestId" />
+
+@code {
+    [Parameter]
+    public int ChangeRequestId { get; set; }
+}

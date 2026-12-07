@@ -50,11 +50,15 @@ public sealed class AuditEntry
 
     public const string ChangeRequestPreviewQueued = "change_request.preview_queued";
 
+    public const string ChangeRequestScriptDownloaded = "change_request.script_downloaded";
+
+    public const int RequestHistoryMaxCount = 200;
+
     private static readonly HashSet<string> ProjectActions =
         [ProjectCreated, ProjectRenamed, ProjectDeleted, EnvironmentAdded, EnvironmentChanged, EnvironmentRemoved, MemberAdded, MemberRemoved];
 
     private static readonly HashSet<string> ChangeRequestActions =
-        [ChangeRequestCreated, ChangeRequestVersionAdded, ChangeRequestSubmitted, ChangeRequestApproved, ChangeRequestRejected, ChangeRequestCancelled, ChangeRequestMarkedRun, ChangeRequestVerified, ChangeRequestFailed, ChangeRequestPreviewQueued];
+        [ChangeRequestCreated, ChangeRequestVersionAdded, ChangeRequestSubmitted, ChangeRequestApproved, ChangeRequestRejected, ChangeRequestCancelled, ChangeRequestMarkedRun, ChangeRequestVerified, ChangeRequestFailed, ChangeRequestPreviewQueued, ChangeRequestScriptDownloaded];
 
     private AuditEntry()
     {
@@ -93,7 +97,10 @@ public sealed class AuditEntry
 
     public int? SubjectId { get; private set; }
 
-    /// <summary>The changed values before and after, as JSON; for a create only after, for a delete only before.</summary>
+    /// <summary>
+    /// As JSON: a project change's values before and after (for a create only after, for a delete only before); a request's
+    /// rejection reason.
+    /// </summary>
     public string? ChangeJson { get; private set; }
 
     public int? ChangeRequestId { get; private set; }
@@ -129,8 +136,22 @@ public sealed class AuditEntry
     public static AuditEntry RequestApproved(Guid creationKey, ChangeRequestDecision decision, DateTimeOffset occurredAtUtc) =>
         Decision(creationKey, ChangeRequestApproved, ChangeRequestOutcome.Approved, decision, occurredAtUtc);
 
-    public static AuditEntry RequestRejected(Guid creationKey, ChangeRequestDecision decision, DateTimeOffset occurredAtUtc) =>
-        Decision(creationKey, ChangeRequestRejected, ChangeRequestOutcome.Rejected, decision, occurredAtUtc);
+    /// <param name="reasonJson">The approver's reason as a JSON document: the decisions ledger has no column for it.</param>
+    public static AuditEntry RequestRejected(Guid creationKey, ChangeRequestDecision decision, string reasonJson, DateTimeOffset occurredAtUtc)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reasonJson);
+        var entry = Decision(creationKey, ChangeRequestRejected, ChangeRequestOutcome.Rejected, decision, occurredAtUtc);
+        entry.ChangeJson = reasonJson;
+        return entry;
+    }
+
+    /// <summary>Written before the scripts of <paramref name="versionNumber"/> leave the platform.</summary>
+    public static AuditEntry ScriptDownloaded(Guid creationKey, int actorUserId, int changeRequestId, int versionNumber, string bundleHash, DateTimeOffset occurredAtUtc)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(versionNumber);
+        ArgumentException.ThrowIfNullOrWhiteSpace(bundleHash);
+        return ChangeRequestEntry(creationKey, ChangeRequestScriptDownloaded, actorUserId, changeRequestId, versionNumber, bundleHash, occurredAtUtc);
+    }
 
     /// <param name="run">The saved run: the entry names its id, its request version and its bundle hash.</param>
     public static AuditEntry PreviewQueued(Guid creationKey, PreviewRun run, DateTimeOffset occurredAtUtc)
