@@ -24,6 +24,7 @@ public sealed class ServiceRoleCheckTests
         [typeof(InventoryItemFilter)] = new InventoryItemFilter(),
         [typeof(PageRequest<InventoryItemSort>)] = new PageRequest<InventoryItemSort>(0, null, InventoryItemSort.Name, Descending: false),
         [typeof(int)] = 1,
+        [typeof(bool)] = true,
         [typeof(Guid)] = Guid.Parse("00000000-0000-0000-0000-0000000000b1"),
         [typeof(string)] = "ana",
         [typeof(CreateProjectCommand)] = new CreateProjectCommand(Guid.Parse("00000000-0000-0000-0000-0000000000c1"), "payments", "Payments"),

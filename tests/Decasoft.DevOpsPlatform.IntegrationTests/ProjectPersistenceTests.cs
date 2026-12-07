@@ -517,7 +517,7 @@ public sealed class ProjectPersistenceTests
 
         var visible = await ReadAsync(role, member, q => q.ListPageAsync(new InventoryItemFilter(), new PageRequest<InventoryItemSort>(0, 50, InventoryItemSort.Name, false), TestContext.CancellationToken));
         var count = await ReadAsync(role, member, q => q.CountAsync(new InventoryItemFilter(), TestContext.CancellationToken));
-        var types = await ReadAsync(role, member, q => q.ListTypesAsync(TestContext.CancellationToken));
+        var types = await ReadAsync(role, member, q => q.ListTypesAsync(includeHidden: false, TestContext.CancellationToken));
         var failed = await ReadAsync(role, member, q => q.ListLatestFailedScanPerGroupAsync(TestContext.CancellationToken));
         var latest = await ReadAsync(role, member, q => q.GetLatestScanAsync(TestContext.CancellationToken));
 
@@ -595,7 +595,7 @@ public sealed class ProjectPersistenceTests
         foreach (var role in new[] { AppRoles.Requester, AppRoles.Approver })
         {
             Assert.AreEqual(0, await ReadAsync(role, member, q => q.CountAsync(new InventoryItemFilter(), TestContext.CancellationToken)), role);
-            Assert.IsEmpty(await ReadAsync(role, member, q => q.ListTypesAsync(TestContext.CancellationToken)), role);
+            Assert.IsEmpty(await ReadAsync(role, member, q => q.ListTypesAsync(includeHidden: false, TestContext.CancellationToken)), role);
             Assert.IsEmpty(await ReadAsync(role, member, q => q.ListLatestFailedScanPerGroupAsync(TestContext.CancellationToken)), role);
             Assert.IsNull(await ReadAsync(role, member, q => q.GetLatestScanAsync(TestContext.CancellationToken)), role);
         }

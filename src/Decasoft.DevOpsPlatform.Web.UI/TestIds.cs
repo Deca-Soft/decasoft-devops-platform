@@ -16,6 +16,7 @@ public static class TestIds
     public const string InventoryFilters = "inventory-filters";
     public const string InventoryBreadcrumb = "inventory-breadcrumb";
     public const string InventoryTypeFilter = "inventory-type-filter";
+    public const string InventoryShowHidden = "inventory-show-hidden";
     public const string InventoryRemovalRefusal = "inventory-removal-refusal";
     public const string InventoryApproveRemoval = "inventory-approve-removal";
     public const string InventoryEmpty = "inventory-empty";

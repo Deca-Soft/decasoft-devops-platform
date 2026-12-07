@@ -130,7 +130,7 @@ public sealed class InventoryScopePageTests
         await using var factory = new WebHostFactory(localEntra: entra, configureServices: inventory.ReplaceRepositories);
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
 
-        var types = await circuit.Runner.RunAsync<InventoryQueries, IReadOnlyList<string>>((q, ct) => q.ListTypesAsync(ct), TestContext.CancellationToken);
+        var types = await circuit.Runner.RunAsync<InventoryQueries, IReadOnlyList<string>>((q, ct) => q.ListTypesAsync(includeHidden: false, ct), TestContext.CancellationToken);
 
         Assert.AreEqual("Microsoft.Web/sites", Assert.ContainsSingle(types));
     }
