@@ -75,7 +75,9 @@ internal sealed partial class CircuitHubOriginCheck(
         options.Value.AllowedOrigins.Select(origin => ParseOrigin(origin)!.GetLeftPart(UriPartial.Authority)),
         StringComparer.OrdinalIgnoreCase);
 
-    private long _quietUntilTicks;
+    private const long NeverWarned = long.MinValue;
+
+    private long _lastWarningTimestamp = NeverWarned;
     private int _refusedSinceLastWarning;
 
     public Task InvokeAsync(HttpContext context)
@@ -121,11 +123,13 @@ internal sealed partial class CircuitHubOriginCheck(
     }
 
     // A Warning, so a wrong CircuitHub:AllowedOrigins shows; at most one a minute, so anyone sending foreign origins can't flood the log.
+    // Timestamps, not the wall clock: a clock set back would otherwise silence the warning for as long as it was set back.
     private void LogRefusal()
     {
-        var now = time.GetUtcNow().UtcTicks;
-        var quietUntil = Interlocked.Read(ref _quietUntilTicks);
-        if (now < quietUntil || Interlocked.CompareExchange(ref _quietUntilTicks, now + TimeSpan.TicksPerMinute, quietUntil) != quietUntil)
+        var now = time.GetTimestamp();
+        var last = Interlocked.Read(ref _lastWarningTimestamp);
+        if ((last != NeverWarned && time.GetElapsedTime(last, now) < TimeSpan.FromMinutes(1))
+            || Interlocked.CompareExchange(ref _lastWarningTimestamp, now, last) != last)
         {
             Interlocked.Increment(ref _refusedSinceLastWarning);
             return;

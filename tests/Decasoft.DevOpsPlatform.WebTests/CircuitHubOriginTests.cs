@@ -215,7 +215,6 @@ public sealed class CircuitHubOriginTests
         Assert.AreEqual(HttpStatusCode.Forbidden, own.StatusCode);
     }
 
-    // At most one line a minute, carrying how many refusals it stood for since the one before.
     [TestMethod]
     public async Task RefusalsLeaveAtMostOneWarningAMinuteCountingTheOnesInBetween()
     {
@@ -240,6 +239,23 @@ public sealed class CircuitHubOriginTests
         Assert.Contains("RefusedSinceLastWarning=2", log.WarningsFromTheApp[1].Values);
     }
 
+    [TestMethod]
+    public async Task AWallClockSetBackDoesNotSilenceTheNextMinutesWarning()
+    {
+        var log = new LogRecorder();
+        var time = new WallClockSetBack(new FakeTimeProvider(DateTimeOffset.Parse("2026-12-07T10:00:00Z", CultureInfo.InvariantCulture)));
+        await using var factory = new WebHostFactory(
+            useTestAuthentication: true, timeProvider: time, configureServices: services => services.AddSingleton<ILoggerProvider>(log));
+        using var client = factory.CreateHttpsClient();
+        using var first = await NegotiateAsync(client, ForeignOrigin);
+
+        time.SetBackBy = TimeSpan.FromHours(1);
+        time.Fake.Advance(TimeSpan.FromMinutes(1));
+        using var later = await NegotiateAsync(client, ForeignOrigin);
+
+        Assert.HasCount(2, log.WarningsFromTheApp);
+    }
+
     private async Task<HttpResponseMessage> NegotiateAsync(HttpClient client, params string[] origins)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/_blazor/negotiate?negotiateVersion=1", UriKind.Relative));
@@ -260,5 +276,24 @@ public sealed class CircuitHubOriginTests
         var sockets = factory.Server.CreateWebSocketClient();
         sockets.ConfigureRequest = request => request.Headers.Origin = origin;
         return sockets.ConnectAsync(new Uri("wss://localhost/_blazor?id=" + Uri.EscapeDataString(connectionToken)), TestContext.CancellationToken);
+    }
+
+    // FakeTimeProvider refuses to move back; this moves only the wall clock back, as a clock correction does, while timestamps go on.
+    private sealed class WallClockSetBack(FakeTimeProvider fake) : TimeProvider
+    {
+        public FakeTimeProvider Fake { get; } = fake;
+
+        public TimeSpan SetBackBy { get; set; }
+
+        public override DateTimeOffset GetUtcNow() => Fake.GetUtcNow() - SetBackBy;
+
+        public override TimeZoneInfo LocalTimeZone => Fake.LocalTimeZone;
+
+        public override long TimestampFrequency => Fake.TimestampFrequency;
+
+        public override long GetTimestamp() => Fake.GetTimestamp();
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            Fake.CreateTimer(callback, state, dueTime, period);
     }
 }
