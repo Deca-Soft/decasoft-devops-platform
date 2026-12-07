@@ -59,8 +59,8 @@ public sealed partial class DeploymentScriptTests
         var bytes = Encoding.UTF8.GetBytes(generated.PowerShell.Content);
 
         CollectionAssert.AreEqual(new byte[] { 0xEF, 0xBB, 0xBF }, bytes[..3]);
-        Assert.StartsWith("﻿#Requires -Version 7.0\n", generated.PowerShell.Content);
-        Assert.DoesNotContain("﻿", generated.Bash.Content);
+        Assert.StartsWith("\uFEFF#Requires -Version 7.0\n", generated.PowerShell.Content);
+        Assert.DoesNotContain("\uFEFF", generated.Bash.Content);
     }
 
     [TestMethod]
