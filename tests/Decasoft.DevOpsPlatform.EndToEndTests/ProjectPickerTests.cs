@@ -48,7 +48,7 @@ public sealed class ProjectPickerTests : BrowserTest
         var dialog = ProjectsDialog(page);
         var projects = Inventory.Projects.Projects.Count;
         var name = FieldInput(dialog, ProjectField.Name);
-        // The dialog is in the page a few milliseconds before it opens; keys pressed then go to the New project button.
+        // The dialog is in the page before it opens, and until then keys go to New project; a space there opens a second dialog (DOP-118).
         await Expect(name).ToBeFocusedAsync();
 
         await name.PressSequentiallyAsync("Platform!");
