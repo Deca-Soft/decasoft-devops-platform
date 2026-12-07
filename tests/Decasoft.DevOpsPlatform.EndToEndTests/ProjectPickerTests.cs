@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Web.UI;
 using Decasoft.DevOpsPlatform.Web.UI.Projects;
 using Microsoft.Playwright;
@@ -48,7 +49,7 @@ public sealed class ProjectPickerTests : BrowserTest
         var dialog = ProjectsDialog(page);
         var projects = Inventory.Projects.Projects.Count;
         var name = FieldInput(dialog, ProjectField.Name);
-        // The dialog is in the page before it opens, and until then keys go to New project; a space there opens a second dialog (DOP-118).
+        // The dialog is in the page before it opens, and until then keys go to New project and are lost.
         await Expect(name).ToBeFocusedAsync();
 
         await name.PressSequentiallyAsync("Platform!");
@@ -128,6 +129,80 @@ public sealed class ProjectPickerTests : BrowserTest
         await Expect(dialog).ToHaveCountAsync(0);
         await Expect(billing.GetByTestId(TestIds.ProjectEnvironment).Filter(new() { HasText = "rg-sandbox · subscription" })).ToHaveCountAsync(1);
         Assert.IsEmpty(problems, string.Join(Environment.NewLine, problems));
+    }
+
+    [TestMethod]
+    [DataRow(DesktopWidth)]
+    [DataRow(PhoneWidth)]
+    public async Task TheKindAndTheProductionBoxAreSetByKeyboardAndSavedWithTheEnvironment(int width)
+    {
+        var page = await OpenScreenAsync(Screen.ProjectsDialog, width);
+        var billing = ProjectCard(page, "billing");
+        var dialog = ProjectsDialog(page);
+        var kind = dialog.GetByTestId(TestIds.EnvironmentKind);
+        var production = dialog.GetByTestId(TestIds.EnvironmentProduction);
+        await Expect(kind).ToHaveValueAsync(nameof(EnvironmentKind.Prod));
+        await Expect(production).ToHaveCountAsync(0);
+        await Expect(dialog.GetByTestId(TestIds.EnvironmentProductionLocked)).ToHaveTextAsync(EnvironmentKindChoice.ProductionLockedHint);
+        var noteId = await dialog.GetByTestId(TestIds.EnvironmentProductionLocked).GetAttributeAsync("id");
+        Assert.IsFalse(string.IsNullOrEmpty(noteId), "A screen reader on the Kind select reads the locked note through its id.");
+        await Expect(kind).ToHaveAttributeAsync("aria-describedby", noteId);
+        var locked = await ScreenChecks.AccessibilityProblemsAsync(page);
+        await FillAsync(dialog, ProjectField.Name, "shared-test");
+        await FillAsync(dialog, ProjectField.Subscription, ReadableScopes.Development.ToString("D"));
+        await FillAsync(dialog, ProjectField.ResourceGroup, "rg-sandbox");
+
+        await FieldInput(dialog, ProjectField.ResourceGroup).FocusAsync();
+        await page.Keyboard.PressAsync("Tab");
+        await Expect(kind).ToBeFocusedAsync();
+        await page.Keyboard.PressAsync("ArrowUp");
+        await Expect(kind).ToHaveValueAsync(nameof(EnvironmentKind.Test));
+        await Expect(production).ToHaveJSPropertyAsync("checked", false);
+        await Expect(dialog.GetByTestId(TestIds.EnvironmentProductionLocked)).ToHaveCountAsync(0);
+        await Expect(kind).Not.ToHaveAttributeAsync("aria-describedby", new Regex("."));
+        await Expect(dialog).ToContainTextAsync(EnvironmentKindChoice.ProductionHint);
+        await page.Keyboard.PressAsync("Tab");
+        await Expect(production).ToBeFocusedAsync();
+        await page.Keyboard.PressAsync("Space");
+        await Expect(production).ToHaveJSPropertyAsync("checked", true);
+        var open = await ScreenChecks.AccessibilityProblemsAsync(page);
+        await FooterButton(dialog, "Add environment").ClickAsync();
+
+        await Expect(dialog).ToHaveCountAsync(0);
+        var row = billing.GetByTestId(TestIds.ProjectEnvironment).Filter(new() { HasText = "Test, treated as production · rg-sandbox · subscription" });
+        await Expect(row).ToHaveCountAsync(1);
+        var saved = Assert.ContainsSingle(Inventory.Projects.Environments.Where(e => e.ResourceGroup == "rg-sandbox"));
+        Assert.AreEqual($"{EnvironmentKind.Test}|True", $"{saved.Kind}|{saved.IsProduction}");
+        Assert.IsEmpty([.. locked, .. open], string.Join(Environment.NewLine, [.. locked, .. open]));
+    }
+
+    [TestMethod]
+    public async Task EditingAnEnvironmentStartsFromItsKindAndEachKindResetsTheProductionBox()
+    {
+        var page = await OpenScreenAsync(Screen.Projects, DesktopWidth);
+        var row = ProjectCard(page, "billing").GetByTestId(TestIds.ProjectEnvironment).Filter(new() { HasText = "rg-billing · subscription" });
+        await row.Locator("fluent-button").Filter(new() { HasText = "Edit" }).ClickAsync();
+        var dialog = ProjectsDialog(page);
+        await WaitForScopeListsAsync(dialog);
+        var kind = dialog.GetByTestId(TestIds.EnvironmentKind);
+        var production = dialog.GetByTestId(TestIds.EnvironmentProduction);
+        var locked = dialog.GetByTestId(TestIds.EnvironmentProductionLocked);
+        await Expect(kind).ToHaveValueAsync(nameof(EnvironmentKind.Prod));
+        await Expect(locked).ToHaveCountAsync(1);
+
+        await kind.SelectOptionAsync(new SelectOptionValue { Label = "Development" });
+        await production.ClickAsync();
+        await Expect(production).ToHaveJSPropertyAsync("checked", true);
+        await kind.SelectOptionAsync(new SelectOptionValue { Label = "Production" });
+        await Expect(production).ToHaveCountAsync(0);
+        await kind.SelectOptionAsync(new SelectOptionValue { Label = "Development" });
+        await Expect(production).ToHaveJSPropertyAsync("checked", false);
+        await FooterButton(dialog, "Save environment").ClickAsync();
+
+        await Expect(dialog).ToHaveCountAsync(0);
+        await Expect(row).ToContainTextAsync("Development · rg-billing");
+        var saved = Assert.ContainsSingle(Inventory.Projects.Environments.Where(e => e.ResourceGroup == "rg-billing"));
+        Assert.AreEqual($"{EnvironmentKind.Dev}|False", $"{saved.Kind}|{saved.IsProduction}");
     }
 
     [TestMethod]

@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Projects;
+using Decasoft.DevOpsPlatform.Domain.Requests;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -36,7 +37,7 @@ internal sealed class InMemoryProjects : IProjectRepository, IProjectEnvironment
         Insert(project);
         foreach (var group in groups)
         {
-            Insert(project.AddEnvironment(project.Version, Guid.NewGuid(), group.ResourceGroup, group.SubscriptionId, group.ResourceGroup));
+            Insert(project.AddEnvironment(project.Version, Guid.NewGuid(), group.ResourceGroup, group.SubscriptionId, group.ResourceGroup, EnvironmentKind.Prod, true));
         }
 
         return project;
@@ -71,9 +72,11 @@ internal sealed class InMemoryProjects : IProjectRepository, IProjectEnvironment
         services.RemoveAll<IProjectRepository>();
         services.RemoveAll<IProjectEnvironmentRepository>();
         services.RemoveAll<IProjectMemberRepository>();
+        services.RemoveAll<IChangeRequestRepository>();
         services.AddSingleton<IProjectRepository>(this);
         services.AddSingleton<IProjectEnvironmentRepository>(this);
         services.AddSingleton<IProjectMemberRepository>(this);
+        services.AddSingleton<IChangeRequestRepository>(new NoChangeRequests(this));
     }
 
     public bool Sees(InventoryScope scope, Guid subscriptionId, string resourceGroup)
@@ -279,4 +282,28 @@ internal sealed class InMemoryProjects : IProjectRepository, IProjectEnvironment
         typeof(AuditableEntity).GetProperty(nameof(AuditableEntity.Id))!.SetValue(entity, _nextId++);
 
     private static DomainException Duplicate() => new(PersistenceErrorCodes.DuplicateKey, DomainErrorKind.Conflict, "The row already exists.");
+
+    // The pages these hosts serve create no change requests yet, so an environment never has any. Calls count as reads.
+    private sealed class NoChangeRequests(InMemoryProjects owner) : IChangeRequestRepository
+    {
+        public Task<bool> AnyInEnvironmentAsync(int environmentId, CancellationToken cancellationToken) => owner.Locked(() => Task.FromResult(false));
+
+        public Task<bool> AnyOpenInEnvironmentAsync(int environmentId, CancellationToken cancellationToken) => owner.Locked(() => Task.FromResult(false));
+
+        public void Add(ChangeRequest request) => Unsupported<bool>();
+
+        public Task<ChangeRequest?> GetForUpdateAsync(int changeRequestId, CancellationToken cancellationToken) => Unsupported<Task<ChangeRequest?>>();
+
+        public Task<ChangeRequest?> GetForUpdateWithVersionsAsync(int changeRequestId, CancellationToken cancellationToken) => Unsupported<Task<ChangeRequest?>>();
+
+        public Task<ChangeRequest?> GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) => Unsupported<Task<ChangeRequest?>>();
+
+        public Task<TResult?> GetAsync<TResult>(int changeRequestId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+            Unsupported<Task<TResult?>>();
+
+        public Task<IReadOnlyList<TResult>> ListByProjectAsync<TResult>(int projectId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+            Unsupported<Task<IReadOnlyList<TResult>>>();
+
+        private T Unsupported<T>() => owner.Locked<T>(() => throw new NotSupportedException());
+    }
 }

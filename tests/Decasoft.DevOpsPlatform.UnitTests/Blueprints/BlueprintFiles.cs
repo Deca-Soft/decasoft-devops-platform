@@ -20,7 +20,7 @@ internal static class BlueprintFiles
 
     public static TemplateGate Gate() => new(new SecretScanner(CanarySet.None, new FakeTimeProvider()));
 
-    private static string RepositoryRoot()
+    public static string RepositoryRoot()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Decasoft.DevOpsPlatform.slnx")))

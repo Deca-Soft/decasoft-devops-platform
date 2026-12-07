@@ -54,7 +54,7 @@ public sealed class PreparedDeploymentTests
 
         Assert.AreSame(BlueprintRegistry.StoragePrivate, prepared.Blueprint);
         Assert.AreEqual(BlueprintRegistry.StoragePrivate.ReadTemplateJson(), prepared.TemplateJson);
-        Assert.AreEqual("stack-billing-e7-storage-private-stbilling01", prepared.StackName.Value);
+        Assert.AreEqual("stack-billing.e7.storage-private.stbilling01", prepared.StackName.Value);
         Assert.AreEqual(DeploymentFixture.EnvironmentId, prepared.EnvironmentId);
     }
 
@@ -137,8 +137,8 @@ public sealed class PreparedDeploymentTests
         var first = DeploymentFixture.Prepare(environmentName: "Prod West", environmentId: 3);
         var second = DeploymentFixture.Prepare(environmentName: "prod-west", environmentId: 4);
 
-        Assert.AreEqual("stack-billing-e3-storage-private-stbilling01", first.StackName.Value);
-        Assert.AreEqual("stack-billing-e4-storage-private-stbilling01", second.StackName.Value);
+        Assert.AreEqual("stack-billing.e3.storage-private.stbilling01", first.StackName.Value);
+        Assert.AreEqual("stack-billing.e4.storage-private.stbilling01", second.StackName.Value);
     }
 
     // Environment names are free text for people; only the environment's key reaches the stack name.
@@ -172,7 +172,7 @@ public sealed class PreparedDeploymentTests
 
         var longest = DeploymentFixture.Prepare(values, projectKey: projectKey, environmentId: 999_999_999);
 
-        Assert.AreEqual($"stack-{projectKey}-e999999999-storage-private-{new string('s', 24)}", longest.StackName.Value);
+        Assert.AreEqual($"stack-{projectKey}.e999999999.storage-private.{new string('s', 24)}", longest.StackName.Value);
         Assert.HasCount(StackName.MaxLength, longest.StackName.Value);
         Assert.AreEqual(DeploymentErrorCodes.StackNameInvalid, Refused(DeploymentFixture.Inputs(values, projectKey: projectKey, environmentId: 1_000_000_000)));
     }

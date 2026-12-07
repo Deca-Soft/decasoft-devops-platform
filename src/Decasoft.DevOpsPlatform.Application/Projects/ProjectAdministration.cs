@@ -8,6 +8,7 @@ using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Projects;
+using Decasoft.DevOpsPlatform.Domain.Requests;
 
 namespace Decasoft.DevOpsPlatform.Application.Projects;
 
@@ -16,7 +17,16 @@ public sealed record ProjectDto(int ProjectId, int Version, string Key, string N
 /// <param name="Scanned">The sync has completed a scan of the group since it last joined the inventory.</param>
 /// <param name="Sharing">Set when other projects map the same group; names those other projects.</param>
 public sealed record ProjectEnvironmentDto(
-    int EnvironmentId, int Version, int ProjectId, string Name, Guid SubscriptionId, string ResourceGroup, bool Scanned = false, SharedGroupDto? Sharing = null);
+    int EnvironmentId,
+    int Version,
+    int ProjectId,
+    string Name,
+    Guid SubscriptionId,
+    string ResourceGroup,
+    EnvironmentKind Kind,
+    bool IsProduction,
+    bool Scanned = false,
+    SharedGroupDto? Sharing = null);
 
 public sealed record ProjectMemberDto(int ProjectMemberId, int Version, int ProjectId, Guid MemberObjectId, string? DisplayName, string? Email);
 
@@ -40,9 +50,9 @@ public sealed record RenameProjectCommand(Guid CommandKey, int ProjectId, int Ex
 
 public sealed record DeleteProjectCommand(Guid CommandKey, int ProjectId, int ExpectedVersion);
 
-public sealed record AddEnvironmentCommand(Guid CommandKey, int ProjectId, int ExpectedProjectVersion, string Name, Guid SubscriptionId, string ResourceGroup);
+public sealed record AddEnvironmentCommand(Guid CommandKey, int ProjectId, int ExpectedProjectVersion, string Name, Guid SubscriptionId, string ResourceGroup, EnvironmentKind Kind, bool IsProduction);
 
-public sealed record ChangeEnvironmentCommand(Guid CommandKey, int EnvironmentId, int ExpectedVersion, string Name, Guid SubscriptionId, string ResourceGroup);
+public sealed record ChangeEnvironmentCommand(Guid CommandKey, int EnvironmentId, int ExpectedVersion, string Name, Guid SubscriptionId, string ResourceGroup, EnvironmentKind Kind, bool IsProduction);
 
 public sealed record RemoveEnvironmentCommand(Guid CommandKey, int EnvironmentId, int ExpectedVersion);
 
@@ -60,6 +70,7 @@ public sealed class ProjectAdministration(
     IProjectRepository projects,
     IProjectEnvironmentRepository environments,
     IProjectMemberRepository members,
+    IChangeRequestRepository changeRequests,
     IAuditEntryRepository audit,
     IUnitOfWork unitOfWork,
     InventoryGroups inventoried,
@@ -189,7 +200,7 @@ public sealed class ProjectAdministration(
                 }
 
                 var project = await projects.GetForUpdateAsync(command.ProjectId, ct).ConfigureAwait(false) ?? throw ProjectNotFound();
-                var environment = project.AddEnvironment(command.ExpectedProjectVersion, command.CommandKey, command.Name, group.SubscriptionId, group.ResourceGroupName);
+                var environment = project.AddEnvironment(command.ExpectedProjectVersion, command.CommandKey, command.Name, group.SubscriptionId, group.ResourceGroupName, command.Kind, command.IsProduction);
                 environments.Add(environment);
                 await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
                 Audit(command.CommandKey, AuditEntry.EnvironmentAdded, actor, AuditSubject.Environment, environment.Id, before: null, after: Values(environment));
@@ -215,7 +226,8 @@ public sealed class ProjectAdministration(
 
                 var environment = await environments.GetForUpdateAsync(command.EnvironmentId, ct).ConfigureAwait(false) ?? throw EnvironmentNotFound();
                 var before = Values(environment);
-                environment.Change(command.ExpectedVersion, command.Name, group.SubscriptionId, group.ResourceGroupName);
+                var hasOpenChangeRequests = await changeRequests.AnyOpenInEnvironmentAsync(environment.Id, ct).ConfigureAwait(false);
+                environment.Change(command.ExpectedVersion, command.Name, group.SubscriptionId, group.ResourceGroupName, command.Kind, command.IsProduction, hasOpenChangeRequests);
                 Audit(command.CommandKey, AuditEntry.EnvironmentChanged, actor, AuditSubject.Environment, environment.Id, before, Values(environment));
             },
             cancellationToken).ConfigureAwait(false);
@@ -235,7 +247,8 @@ public sealed class ProjectAdministration(
                 }
 
                 var environment = await environments.GetForUpdateAsync(command.EnvironmentId, ct).ConfigureAwait(false) ?? throw EnvironmentNotFound();
-                environment.ConfirmVersion(command.ExpectedVersion);
+                var hasChangeRequests = await changeRequests.AnyInEnvironmentAsync(environment.Id, ct).ConfigureAwait(false);
+                environment.ConfirmRemove(command.ExpectedVersion, hasChangeRequests);
                 environments.Remove(environment);
                 Audit(command.CommandKey, AuditEntry.EnvironmentRemoved, actor, AuditSubject.Environment, environment.Id, Values(environment), after: null);
             },
@@ -369,7 +382,7 @@ public sealed class ProjectAdministration(
     private static object Values(Project project) => new { project.Key, project.Name };
 
     private static object Values(ProjectEnvironment environment) =>
-        new { environment.ProjectId, environment.Name, environment.SubscriptionId, environment.ResourceGroup };
+        new { environment.ProjectId, environment.Name, environment.SubscriptionId, environment.ResourceGroup, Kind = environment.Kind.ToString(), environment.IsProduction };
 
     // The ledger is append-only and kept for good: the person's object ID, name and email stay in the purgeable temporal history only.
     private static object Values(ProjectMember member) => new { member.ProjectId };
@@ -390,7 +403,7 @@ internal static class ProjectProjections
     public static readonly Expression<Func<Project, ProjectDto>> Project = p => new ProjectDto(p.Id, p.Version, p.Key, p.Name);
 
     public static readonly Expression<Func<ProjectEnvironment, ProjectEnvironmentDto>> Environment = e =>
-        new ProjectEnvironmentDto(e.Id, e.Version, e.ProjectId, e.Name, e.SubscriptionId, e.ResourceGroup, false, null);
+        new ProjectEnvironmentDto(e.Id, e.Version, e.ProjectId, e.Name, e.SubscriptionId, e.ResourceGroup, e.Kind, e.IsProduction, false, null);
 
     public static readonly Expression<Func<ProjectMember, ProjectMemberDto>> Member = m => new ProjectMemberDto(m.Id, m.Version, m.ProjectId, m.MemberObjectId, m.DisplayName, m.Email);
 }

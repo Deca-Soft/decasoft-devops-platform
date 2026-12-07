@@ -10,7 +10,67 @@ using Decasoft.DevOpsPlatform.Domain.Projects;
 namespace Decasoft.DevOpsPlatform.Web.UI.Projects;
 
 /// <param name="SharedTitle">Null unless other projects map the same group.</param>
-public sealed record EnvironmentViewModel(int EnvironmentId, int Version, string Name, string SubscriptionId, string ResourceGroup, bool Scanned, string? SharedTitle = null);
+public sealed record EnvironmentViewModel(
+    int EnvironmentId,
+    int Version,
+    string Name,
+    string SubscriptionId,
+    string ResourceGroup,
+    EnvironmentKind Kind,
+    bool IsProduction,
+    bool Scanned,
+    string? SharedTitle = null)
+{
+    public string KindLabel => IsProduction && Kind != EnvironmentKind.Prod ? $"{EnvironmentKindChoice.Label(Kind)}, treated as production" : EnvironmentKindChoice.Label(Kind);
+}
+
+/// <summary>
+/// The kind and production box of the Add and Edit environment dialogs. Choosing a kind resets the box to that kind's
+/// default; a Prod environment is always production, so it has no box to clear (docs/23 §5).
+/// </summary>
+public sealed class EnvironmentKindChoice(EnvironmentKind kind, bool isProduction)
+{
+    public const string ProductionLockedHint = "A production environment is always treated as production.";
+    public const string ProductionHint = "Select this if changes here should be treated as changes to production.";
+
+    public static IReadOnlyList<EnvironmentKind> Kinds { get; } = [EnvironmentKind.Dev, EnvironmentKind.Test, EnvironmentKind.Prod, EnvironmentKind.Other];
+
+    /// <summary>A new environment starts as production: one left as it is errs on the side of more approval, not less.</summary>
+    public static EnvironmentKindChoice ForNew() => new(EnvironmentKind.Prod, isProduction: true);
+
+    public EnvironmentKind Kind { get; private set; } = kind;
+
+    public bool IsProduction { get; private set; } = isProduction || ProjectEnvironment.IsProductionByDefault(kind);
+
+    public bool ProductionLocked => Kind == EnvironmentKind.Prod;
+
+    public static string Label(EnvironmentKind kind) => kind switch
+    {
+        EnvironmentKind.Dev => "Development",
+        EnvironmentKind.Test => "Test",
+        EnvironmentKind.Prod => "Production",
+        EnvironmentKind.Other => "Other",
+        _ => kind.ToString(),
+    };
+
+    public void Choose(EnvironmentKind kind)
+    {
+        Kind = kind;
+        IsProduction = ProjectEnvironment.IsProductionByDefault(kind);
+    }
+
+    /// <summary>A kind's name from the native select; anything else, a number included, leaves the choice as it was.</summary>
+    public void Choose(string? text)
+    {
+        var kind = Kinds.FirstOrDefault(listed => string.Equals(listed.ToString(), text, StringComparison.Ordinal));
+        if (kind != default)
+        {
+            Choose(kind);
+        }
+    }
+
+    public void MarkProduction(bool isProduction) => IsProduction = isProduction || ProductionLocked;
+}
 
 public sealed record MemberViewModel(int ProjectMemberId, int Version, string ObjectId, string? DisplayName = null, string? Email = null)
 {
@@ -118,6 +178,9 @@ public sealed class DialogForm
 
     /// <summary>That the lists are cut short; null when they hold everything.</summary>
     public string? ChoicesInfo { get; internal set; }
+
+    /// <summary>Set on the Add and Edit environment dialogs only.</summary>
+    public EnvironmentKindChoice? Environment { get; init; }
 
     /// <summary>Reads what the fields' lists offer, once, when the dialog opens; null for a dialog without lists.</summary>
     public Func<DialogForm, CancellationToken, Task>? LoadChoicesAsync { get; init; }
@@ -243,6 +306,7 @@ public static class ProjectsViewModelMapper
     public const string KeyInvalid = "Enter a key of 2 to 32 lower-case letters, digits or hyphens, starting and ending with a letter or digit.";
     public const string NameInvalid = "Enter a project name of 1 to 100 characters, with no control or formatting characters and letters of one script (not Latin mixed with Cyrillic, for example).";
     public const string EnvironmentNameInvalid = "Enter an environment name of 1 to 64 characters, with no control or formatting characters and letters of one script (not Latin mixed with Cyrillic, for example).";
+    public const string EnvironmentKindInvalid = "Choose the environment's kind. A production environment is always treated as production.";
     public const string SubscriptionInvalid = "Enter the subscription ID, a GUID such as 00000000-0000-0000-0000-000000000000.";
     public const string ResourceGroupInvalid = "Enter a resource group name of 1 to 90 letters, digits, underscores, hyphens, periods or parentheses, not ending in a period.";
     public const string MemberInvalid = "Enter the person's Microsoft Entra object ID, a GUID.";
@@ -274,7 +338,7 @@ public static class ProjectsViewModelMapper
                 p.Key,
                 p.Name,
                 [.. environments[p.ProjectId].Select(e => new EnvironmentViewModel(
-                    e.EnvironmentId, e.Version, e.Name, e.SubscriptionId.ToString("D"), e.ResourceGroup, e.Scanned,
+                    e.EnvironmentId, e.Version, e.Name, e.SubscriptionId.ToString("D"), e.ResourceGroup, e.Kind, e.IsProduction, e.Scanned,
                     e.Sharing is { } sharing ? SharedGroupText.ForEnvironment(sharing) : null))],
                 [.. members[p.ProjectId].Select(m => new MemberViewModel(m.ProjectMemberId, m.Version, m.MemberObjectId.ToString("D"), m.DisplayName, m.Email))],
                 environments[p.ProjectId].Select(e => e.Sharing).OfType<SharedGroupDto>().ToList() is { Count: > 0 } shared
@@ -301,12 +365,16 @@ public static class ProjectsViewModelMapper
                 "This changed after the page loaded it, so nothing was saved. The page now shows it as it is.",
             PersistenceErrorCodes.DuplicateKey => duplicate,
             ProjectErrorCodes.ProjectNotEmpty => "Remove the project's environments and members before you delete it.",
+            ProjectErrorCodes.EnvironmentHasChangeRequests => "This environment has change requests, which are kept for the record, so it can't be removed.",
+            ProjectErrorCodes.EnvironmentHasOpenChangeRequests =>
+                "This environment has open change requests, so until they are closed it can't stop being production or move to another subscription or resource group. Nothing was saved.",
             ProjectErrorCodes.ProjectNotFound or ProjectErrorCodes.EnvironmentNotFound or ProjectErrorCodes.MemberNotFound =>
                 "It was deleted after the page loaded it. The page now shows what is left.",
             ProjectErrorCodes.KeyInvalid => KeyInvalid,
             ProjectErrorCodes.NameInvalid => NameInvalid,
             ProjectErrorCodes.NameTaken => NameTaken,
             ProjectErrorCodes.EnvironmentNameInvalid => EnvironmentNameInvalid,
+            ProjectErrorCodes.EnvironmentKindInvalid => EnvironmentKindInvalid,
             ProjectErrorCodes.SubscriptionInvalid or "scope.subscription_required" => SubscriptionInvalid,
             ProjectErrorCodes.ResourceGroupInvalid or "scope.resource_group_invalid" => ResourceGroupInvalid,
             ProjectErrorCodes.MemberInvalid => MemberInvalid,

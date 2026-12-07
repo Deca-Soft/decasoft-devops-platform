@@ -86,6 +86,100 @@ public sealed class ProjectsDialogFormTests
         Assert.AreEqual(field, ProjectsViewModelMapper.FieldOf(code));
 
     [TestMethod]
+    public void AnEnvironmentKeptForItsChangeRequestsSaysWhy()
+    {
+        var refused = new DomainException(ProjectErrorCodes.EnvironmentHasChangeRequests, DomainErrorKind.Rule, "Refused.");
+
+        var message = ProjectsViewModelMapper.Describe(refused, duplicate: "Duplicate.");
+
+        Assert.AreEqual("This environment has change requests, which are kept for the record, so it can't be removed.", message);
+        Assert.IsNull(ProjectsViewModelMapper.FieldOf(refused.Code));
+    }
+
+    [TestMethod]
+    public void AnEnvironmentHeldByOpenChangeRequestsSaysWhatItKeeps()
+    {
+        var refused = new DomainException(ProjectErrorCodes.EnvironmentHasOpenChangeRequests, DomainErrorKind.Rule, "Refused.");
+
+        var message = ProjectsViewModelMapper.Describe(refused, duplicate: "Duplicate.");
+
+        Assert.AreEqual(
+            "This environment has open change requests, so until they are closed it can't stop being production or move to another subscription or resource group. Nothing was saved.",
+            message);
+        Assert.IsNull(ProjectsViewModelMapper.FieldOf(refused.Code), "The refusal is about the change as a whole, not one field.");
+    }
+
+    [TestMethod]
+    public void ANewEnvironmentStartsAsProductionWithTheBoxLocked()
+    {
+        var choice = EnvironmentKindChoice.ForNew();
+
+        Assert.AreEqual($"{EnvironmentKind.Prod}|True|True", $"{choice.Kind}|{choice.IsProduction}|{choice.ProductionLocked}");
+    }
+
+    [TestMethod]
+    public void ChoosingAKindResetsTheProductionBoxToThatKindsDefault()
+    {
+        var choice = new EnvironmentKindChoice(EnvironmentKind.Test, isProduction: true);
+
+        choice.Choose(nameof(EnvironmentKind.Dev));
+        var dev = $"{choice.Kind}|{choice.IsProduction}|{choice.ProductionLocked}";
+        choice.Choose(nameof(EnvironmentKind.Prod));
+        var prod = $"{choice.Kind}|{choice.IsProduction}|{choice.ProductionLocked}";
+
+        Assert.AreEqual($"{EnvironmentKind.Dev}|False|False", dev);
+        Assert.AreEqual($"{EnvironmentKind.Prod}|True|True", prod);
+    }
+
+    [TestMethod]
+    public void AnAdminMayMarkAnotherKindAsProductionButNeverClearAProdOne()
+    {
+        var test = new EnvironmentKindChoice(EnvironmentKind.Test, isProduction: false);
+        var prod = new EnvironmentKindChoice(EnvironmentKind.Prod, isProduction: true);
+
+        test.MarkProduction(true);
+        prod.MarkProduction(false);
+
+        Assert.AreEqual("True|True", $"{test.IsProduction}|{prod.IsProduction}");
+    }
+
+    [TestMethod]
+    public void AnEditStartsFromTheEnvironmentsKindAndBox()
+    {
+        var choice = new EnvironmentKindChoice(EnvironmentKind.Other, isProduction: true);
+
+        Assert.AreEqual($"{EnvironmentKind.Other}|True|False", $"{choice.Kind}|{choice.IsProduction}|{choice.ProductionLocked}");
+    }
+
+    [TestMethod]
+    [DataRow("")]
+    [DataRow("prod")]
+    [DataRow("0")]
+    [DataRow("3")]
+    [DataRow(null)]
+    public void TextThatIsNotOneOfTheKindsLeavesTheChoiceAsItWas(string? text)
+    {
+        var choice = new EnvironmentKindChoice(EnvironmentKind.Test, isProduction: true);
+
+        choice.Choose(text);
+
+        Assert.AreEqual($"{EnvironmentKind.Test}|True", $"{choice.Kind}|{choice.IsProduction}");
+    }
+
+    [TestMethod]
+    public void AKindRefusedByTheServiceSaysWhatToChooseAboveTheFields()
+    {
+        var refused = new DomainException(ProjectErrorCodes.EnvironmentKindInvalid, DomainErrorKind.Validation, "Refused.");
+
+        Assert.AreEqual(ProjectsViewModelMapper.EnvironmentKindInvalid, ProjectsViewModelMapper.Describe(refused, duplicate: "Duplicate."));
+        Assert.IsNull(ProjectsViewModelMapper.FieldOf(refused.Code));
+    }
+
+    [TestMethod]
+    public void EachKindIsShownByItsName() =>
+        Assert.AreEqual("Development, Test, Production, Other", string.Join(", ", EnvironmentKindChoice.Kinds.Select(EnvironmentKindChoice.Label)));
+
+    [TestMethod]
     [DataRow("billing", "billing", null)]
     [DataRow("billing", "Billing", null)]
     [DataRow("payments-eu", "Payments Europe", "Key: payments-eu")]

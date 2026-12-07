@@ -4,6 +4,7 @@ using Decasoft.DevOpsPlatform.Domain.Changes;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Jobs;
 using Decasoft.DevOpsPlatform.Domain.Projects;
+using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Domain.Users;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -36,6 +37,7 @@ public static class DependencyInjection
         services.AddScoped<IProjectRepository, Projects.ProjectRepository>();
         services.AddScoped<IProjectEnvironmentRepository, Projects.ProjectEnvironmentRepository>();
         services.AddScoped<IProjectMemberRepository, Projects.ProjectMemberRepository>();
+        services.AddScoped<IChangeRequestRepository, Requests.ChangeRequestRepository>();
         return services;
     }
 }
