@@ -1,0 +1,37 @@
+[
+  {
+    "id": "50950409-54b6-42b4-9f8f-bc608e6ff088",
+    "value": "Requester",
+    "displayName": "Requesters",
+    "description": "Asks for changes through the platform.",
+    "allowedMemberTypes": [ "User" ]
+  },
+  {
+    "id": "35470d90-76c5-42b4-b765-4fb4d22f5044",
+    "value": "Approver",
+    "displayName": "Approvers",
+    "description": "Approves or rejects other people's requests.",
+    "allowedMemberTypes": [ "User" ]
+  },
+  {
+    "id": "58ee4846-daeb-4656-aac5-a07350c342ec",
+    "value": "BackupApprover",
+    "displayName": "Backup approvers",
+    "description": "Approves when the primary approver is away.",
+    "allowedMemberTypes": [ "User" ]
+  },
+  {
+    "id": "7d2afccf-8f9c-48ee-bace-60e80230c8af",
+    "value": "Viewer",
+    "displayName": "Viewers",
+    "description": "Read-only access.",
+    "allowedMemberTypes": [ "User" ]
+  },
+  {
+    "id": "8b8590fa-3241-4545-a45f-aa617291d8db",
+    "value": "Admin",
+    "displayName": "Administrators",
+    "description": "Platform settings and operational actions such as scanning the inventory.",
+    "allowedMemberTypes": [ "User" ]
+  }
+]
