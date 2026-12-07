@@ -1,0 +1,176 @@
+using Decasoft.DevOpsPlatform.Application.Azure.Previews;
+using Decasoft.DevOpsPlatform.Application.Jobs;
+using Decasoft.DevOpsPlatform.Application.Operations;
+using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Previews;
+using Microsoft.Extensions.Logging;
+
+namespace Decasoft.DevOpsPlatform.Application.Previews;
+
+public enum PreviewPassEnd
+{
+    Ran = 0,
+    LeaseHeldElsewhere = 1,
+    LeaseLost = 2,
+}
+
+/// <param name="Previewed">Runs taken and finished, as succeeded or failed.</param>
+/// <param name="RetryAtUtc">For a pass that didn't run or stopped, when trying again can get the lease; null otherwise.</param>
+public sealed record PreviewPassResult(PreviewPassEnd End, int Previewed, DateTimeOffset? RetryAtUtc);
+
+/// <summary>
+/// One pass of the preview job: under the job lease, takes queued runs oldest first until none is left, previews each with
+/// the preview identity and records the result. Each step runs in its own scope; a run's Azure call starts only after the
+/// run and its audit entry were committed by <see cref="RequestPreviews.QueueAsync"/>.
+/// </summary>
+public sealed partial class PreviewWorker(IBackgroundOperationRunner runner, TimeProvider time, ILogger<PreviewWorker> logger)
+{
+    public const string LeaseName = "request-previews";
+
+    // Long enough for one UPDATE, short enough not to hold a host's shutdown.
+    private static readonly TimeSpan ReleaseTimeout = TimeSpan.FromSeconds(5);
+
+    public async Task<PreviewPassResult> RunAsync(JobLeaseTiming leaseTiming, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(leaseTiming);
+
+        var lease = new JobRunLease(runner, time, leaseTiming, LeaseName);
+        var attempt = await lease.TryAcquireAsync(cancellationToken).ConfigureAwait(false);
+        if (!attempt.Acquired)
+        {
+            LogLeaseHeldElsewhere(logger, attempt.HeldUntilUtc);
+            return new PreviewPassResult(PreviewPassEnd.LeaseHeldElsewhere, 0, attempt.HeldUntilUtc);
+        }
+
+        var previewed = 0;
+        try
+        {
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                await lease.EnsureHeldAsync(cancellationToken).ConfigureAwait(false);
+                var claimKey = Guid.NewGuid();
+                var claimed = await runner.RunAsync<PreviewRuns, ClaimedPreview?>((runs, ct) => runs.ClaimNextAsync(claimKey, ct), cancellationToken).ConfigureAwait(false);
+                if (claimed is null)
+                {
+                    return new PreviewPassResult(PreviewPassEnd.Ran, previewed, RetryAtUtc: null);
+                }
+
+                await PreviewOneAsync(claimed, lease, leaseTiming, cancellationToken).ConfigureAwait(false);
+                previewed++;
+            }
+        }
+        catch (DomainException error) when (error.Code == Domain.Jobs.JobLease.LostCode)
+        {
+            var cause = lease.LostCause ?? error.Code;
+            LogLeaseLost(logger, cause);
+            // Taken over: the new holder takes what is still queued. Unconfirmed: the lease is free once it expires.
+            var retryAt = cause == JobRunLease.TakenOver ? (DateTimeOffset?)null : time.GetUtcNow() + leaseTiming.Duration;
+            return new PreviewPassResult(PreviewPassEnd.LeaseLost, previewed, retryAt);
+        }
+        finally
+        {
+            // Not the pass's token: a stopping host still releases, so another process needn't wait for the lease to expire.
+            using var releaseTimeout = new CancellationTokenSource(ReleaseTimeout, time);
+            await ReleaseAsync(lease, releaseTimeout.Token).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// The call ends by the run's expiry and within half the lease, which the lease check before it leaves at least: a slow
+    /// what-if can't outlive the lease or turn a run that already reads as failed into a success.
+    /// </summary>
+    private async Task PreviewOneAsync(ClaimedPreview claimed, JobRunLease lease, JobLeaseTiming leaseTiming, CancellationToken cancellationToken)
+    {
+        var allowed = claimed.ExpiresAtUtc - time.GetUtcNow();
+        var callTime = TimeSpan.FromTicks(Math.Clamp(allowed.Ticks, 0, (leaseTiming.Duration / 2).Ticks));
+        using var deadline = new CancellationTokenSource(callTime, time);
+        using var call = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+
+        string failureCode;
+        string? azureErrorCode = null;
+        try
+        {
+            var result = await runner.RunAsync<PreviewExecution, PreviewResult>((execution, ct) => execution.RunAsync(claimed, ct), call.Token).ConfigureAwait(false);
+            await lease.EnsureHeldAsync(cancellationToken).ConfigureAwait(false);
+            await runner.RunAsync<PreviewRuns>((runs, ct) => runs.SucceedAsync(claimed.PreviewRunId, claimed.Version, result, ct), cancellationToken).ConfigureAwait(false);
+            LogPreviewed(logger, claimed.PreviewRunId, result.Changes.Count);
+            return;
+        }
+        catch (PreviewFailedException error) when (!cancellationToken.IsCancellationRequested)
+        {
+            failureCode = error.FailureCode;
+            azureErrorCode = error.AzureErrorCode;
+            LogPreviewFailed(logger, claimed.PreviewRunId, failureCode, azureErrorCode);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            failureCode = PreviewFailureCodes.TimedOut;
+            LogPreviewFailed(logger, claimed.PreviewRunId, failureCode, azureErrorCode: null);
+        }
+        catch (DomainException error) when (!cancellationToken.IsCancellationRequested && !JobRunLease.IsLost(error))
+        {
+            // A refusal of the gate, the parameters or the stored deployment: the platform's own code, never Azure text.
+            failureCode = error.Code;
+            LogPreviewRefused(logger, claimed.PreviewRunId, failureCode);
+        }
+        catch (Exception error) when (!cancellationToken.IsCancellationRequested && !JobRunLease.IsLost(error))
+        {
+            // Never the message: an unexpected Azure exception's message can carry what the template holds.
+            failureCode = PreviewFailureCodes.Error;
+            LogPreviewCrashed(logger, claimed.PreviewRunId, error.GetType().Name);
+        }
+
+        await lease.EnsureHeldAsync(cancellationToken).ConfigureAwait(false);
+        await MarkFailedAsync(claimed, failureCode, azureErrorCode, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task MarkFailedAsync(ClaimedPreview claimed, string failureCode, string? azureErrorCode, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await runner.RunAsync<PreviewRuns>(
+                (runs, ct) => runs.FailAsync(claimed.PreviewRunId, claimed.Version, failureCode, azureErrorCode, ct), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception error) when (!cancellationToken.IsCancellationRequested && !JobRunLease.IsLost(error))
+        {
+            LogNotMarkedFailed(logger, claimed.PreviewRunId, error.GetType().Name);
+        }
+    }
+
+    private async Task ReleaseAsync(JobRunLease lease, CancellationToken releaseToken)
+    {
+        try
+        {
+            await lease.ReleaseAsync(releaseToken).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is not OperationCanceledException || releaseToken.IsCancellationRequested)
+        {
+            LogLeaseNotReleased(logger, error.GetType().Name);
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Preview {PreviewRunId} succeeded with {ChangeCount} predicted changes.")]
+    private static partial void LogPreviewed(ILogger logger, int previewRunId, int changeCount);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Preview {PreviewRunId} failed with {FailureCode} (Azure error code {AzureErrorCode}).")]
+    private static partial void LogPreviewFailed(ILogger logger, int previewRunId, string failureCode, string? azureErrorCode);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Preview {PreviewRunId} was refused with {FailureCode} before any Azure call.")]
+    private static partial void LogPreviewRefused(ILogger logger, int previewRunId, string failureCode);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Preview {PreviewRunId} failed with {ErrorType}.")]
+    private static partial void LogPreviewCrashed(ILogger logger, int previewRunId, string errorType);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Preview {PreviewRunId} failed and could not be marked Failed: {ErrorType}; it reads as failed once it expires.")]
+    private static partial void LogNotMarkedFailed(ILogger logger, int previewRunId, string errorType);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Preview job skipped: another process holds the job lease until {HeldUntilUtc}.")]
+    private static partial void LogLeaseHeldElsewhere(ILogger logger, DateTimeOffset? heldUntilUtc);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Preview job stopped before its next write: the job lease is no longer this pass's ({Cause}).")]
+    private static partial void LogLeaseLost(ILogger logger, string cause);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Preview job could not release the job lease: {ErrorType}; another process can run once it expires.")]
+    private static partial void LogLeaseNotReleased(ILogger logger, string errorType);
+}

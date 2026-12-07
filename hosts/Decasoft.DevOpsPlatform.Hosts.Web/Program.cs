@@ -1,11 +1,13 @@
 using Decasoft.DevOpsPlatform.Application;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Operations;
+using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Hosts.Web;
 using Decasoft.DevOpsPlatform.Hosts.Web.Components;
 using Decasoft.DevOpsPlatform.Hosts.Web.Inventory;
+using Decasoft.DevOpsPlatform.Hosts.Web.Previews;
 using Decasoft.DevOpsPlatform.Infrastructure.Azure;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
 using Decasoft.DevOpsPlatform.Web.UI;
@@ -65,6 +67,16 @@ builder.Services.AddSingleton<InventoryRunNotifier>();
 builder.Services.AddSingleton<IInventoryRunPublisher>(sp => sp.GetRequiredService<InventoryRunNotifier>());
 // Singleton: the pages' side of that one notifier, a separate object with no publish method a page could cast to.
 builder.Services.AddSingleton(sp => sp.GetRequiredService<InventoryRunNotifier>().Events);
+
+builder.Services.AddOptions<PreviewJobOptions>()
+    .BindConfiguration(PreviewJobOptions.SectionName)
+    .ValidateOnStart();
+// Singleton: stateless, like the validators the options system registers itself.
+builder.Services.AddSingleton<IValidateOptions<PreviewJobOptions>, PreviewJobOptionsValidator>();
+// Singleton: the hosted job lives as long as the app, and a queued preview must wake that same instance.
+builder.Services.AddSingleton<PreviewJob>();
+builder.Services.AddSingleton<IPreviewQueueTrigger>(sp => sp.GetRequiredService<PreviewJob>());
+builder.Services.AddHostedService(sp => sp.GetRequiredService<PreviewJob>());
 
 builder.Services.AddOptions<EntraSignInOptions>()
     .BindConfiguration(EntraSignInOptions.SectionName)

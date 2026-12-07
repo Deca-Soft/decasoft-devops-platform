@@ -1,14 +1,21 @@
+using System.Linq.Expressions;
 using System.Reflection;
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
+using Decasoft.DevOpsPlatform.Application.Blueprints;
+using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Operations;
+using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Application.Projects;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
+using Decasoft.DevOpsPlatform.Domain.Blueprints;
 using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 using Microsoft.Extensions.DependencyInjection;
@@ -37,6 +44,17 @@ public sealed class ServiceRoleCheckTests
         [typeof(RemoveEnvironmentCommand)] = new RemoveEnvironmentCommand(Guid.Parse("00000000-0000-0000-0000-0000000000c6"), 1, 0),
         [typeof(AddMemberCommand)] = new AddMemberCommand(Guid.Parse("00000000-0000-0000-0000-0000000000c7"), 1, 0, Guid.Parse("00000000-0000-0000-0000-0000000000d1")),
         [typeof(RemoveMemberCommand)] = new RemoveMemberCommand(Guid.Parse("00000000-0000-0000-0000-0000000000c8"), 1, 0),
+        [typeof(QueuePreviewCommand)] = new QueuePreviewCommand(1, 1, Guid.Parse("00000000-0000-0000-0000-0000000000c9")),
+        [typeof(DeploymentInputs)] = new DeploymentInputs(
+            BlueprintRegistry.StoragePrivate.Key,
+            BlueprintRegistry.StoragePrivate.Version,
+            "payments",
+            1,
+            "Production",
+            ResourceGroupScope.Create(Guid.Parse("00000000-0000-0000-0000-0000000000a1"), "rg-test"),
+            1,
+            new Dictionary<string, string?> { ["accountName"] = "stpayments01", ["sku"] = "Standard_LRS" }),
+        [typeof(StackSettings)] = StackSettings.Default,
     };
 
     // "Touches nothing" holds only for ports this test replaces with a counting fake.
@@ -57,12 +75,15 @@ public sealed class ServiceRoleCheckTests
         typeof(IChangeRequestRepository),
         typeof(IEntraPeopleSearch),
         typeof(IAzureScopeDirectory),
+        typeof(IPreviewRunRepository),
+        typeof(IPreviewQueueTrigger),
     ];
 
     // Hold no data a role check protects: the signed-in user the authorizer itself reads, the scope the role table gives
-    // that same user, the clock, and the groups the host's configuration lists.
+    // that same user, the clock, the groups the host's configuration lists, and the template gate, which checks only the
+    // text it is handed.
     private static readonly HashSet<Type> AmbientConstructorParameters =
-        [typeof(ICurrentUser), typeof(IVisibleScopeResolver), typeof(TimeProvider), typeof(InventoryConfiguredGroups)];
+        [typeof(ICurrentUser), typeof(IVisibleScopeResolver), typeof(TimeProvider), typeof(InventoryConfiguredGroups), typeof(TemplateGate)];
 
     // Reach data only through what they take, which this test checks in turn.
     private static readonly HashSet<Type> CountedThroughTheirPorts = [typeof(InventoryGroups)];
@@ -107,6 +128,7 @@ public sealed class ServiceRoleCheckTests
         var people = new CountingPeopleSearch();
         var scopes = new CountingScopeDirectory();
         var unitOfWork = new TouchCountingUnitOfWork();
+        var previews = new CountingPreviewRuns();
         using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
         await using var factory = new WebHostFactory(localEntra: entra, configureServices: services =>
         {
@@ -118,6 +140,7 @@ public sealed class ServiceRoleCheckTests
             services.AddSingleton<IEntraPeopleSearch>(people);
             services.RemoveAll<IAzureScopeDirectory>();
             services.AddSingleton<IAzureScopeDirectory>(scopes);
+            previews.Replace(services);
             unitOfWork.Wrap(services);
         });
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken, withoutRoles: true);
@@ -134,6 +157,7 @@ public sealed class ServiceRoleCheckTests
         Assert.AreEqual(0, directory.Calls, "The guard checks the token's roles before asking Entra ID.");
         Assert.AreEqual(0, people.Calls, "Nobody is looked up in Entra ID before the role check.");
         Assert.AreEqual(0, scopes.Calls, "No subscription or group is read from Azure before the role check.");
+        Assert.AreEqual(0, previews.Calls, "No preview is read, queued or woken before the role check.");
         Assert.AreEqual(unitOfWorkTouchesBefore, unitOfWork.Touches, "Signing in saves the user; the refused call must save nothing.");
     }
 
@@ -280,6 +304,43 @@ public sealed class ServiceRoleCheckTests
         {
             Interlocked.Increment(ref _calls);
             return Task.FromResult(new AzureScopeList([], [], MoreThanListed: false));
+        }
+    }
+
+    // The preview table and the preview job's wake-up, counted together.
+    private sealed class CountingPreviewRuns : IPreviewRunRepository, IPreviewQueueTrigger
+    {
+        private int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public void Replace(IServiceCollection services)
+        {
+            services.RemoveAll<IPreviewRunRepository>();
+            services.AddSingleton<IPreviewRunRepository>(this);
+            services.RemoveAll<IPreviewQueueTrigger>();
+            services.AddSingleton<IPreviewQueueTrigger>(this);
+        }
+
+        public void RequestRun() => Interlocked.Increment(ref _calls);
+
+        public void Add(PreviewRun run) => Interlocked.Increment(ref _calls);
+
+        public Task<PreviewRun?> GetForUpdateAsync(int previewRunId, CancellationToken cancellationToken) => Counted<PreviewRun?>(null);
+
+        public Task<PreviewRun?> GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) => Counted<PreviewRun?>(null);
+
+        public Task<PreviewRun?> GetForUpdateByClaimKeyAsync(Guid claimKey, CancellationToken cancellationToken) => Counted<PreviewRun?>(null);
+
+        public Task<PreviewRun?> GetNextQueuedForUpdateAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) => Counted<PreviewRun?>(null);
+
+        public Task<TResult?> GetLatestForVersionAsync<TResult>(int changeRequestId, int versionNumber, Expression<Func<PreviewRun, TResult>> selector, CancellationToken cancellationToken) =>
+            Counted<TResult?>(default);
+
+        private Task<T> Counted<T>(T value)
+        {
+            Interlocked.Increment(ref _calls);
+            return Task.FromResult(value);
         }
     }
 

@@ -1,16 +1,18 @@
+using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Previews;
 using Decasoft.DevOpsPlatform.Application.Blueprints;
 using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Application.Secrets;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
+using Decasoft.DevOpsPlatform.Domain.Previews;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Decasoft.DevOpsPlatform.AzureTests;
 
 /// <summary>
-/// V5 (docs/16): what-if with <c>ProviderNoRbac</c>. Run once with the developer's session and once with the
-/// preview test identity (DEVOPSAPP_TEST_CLIENT_ID + DEVOPSAPP_TEST_CERT_THUMBPRINT) to prove the smallest role.
-/// Nothing is created: what-if only predicts.
+/// V5 (docs/16): what-if with <c>ProviderNoRbac</c> under the preview service principal alone (DOP-99): the inventory's
+/// credential is left unset, so a call that used it would fail. Needs DEVOPSAPP_PREVIEW_CLIENT_ID and
+/// DEVOPSAPP_PREVIEW_CERT_PATH besides the tenant, subscription and test group. Nothing is created: what-if only predicts.
 /// </summary>
 [TestClass]
 [TestCategory("LocalOnly")]
@@ -22,21 +24,13 @@ public sealed class PreviewLiveTests
     public TestContext TestContext { get; set; } = null!;
 
     [TestMethod]
-    public async Task PredictsACreateWithoutCreatingAnything()
+    public async Task ThePreviewIdentityPredictsACreateWithoutCreatingAnything()
     {
         LiveAzure.RequireEnabled();
-        await using var services = LiveAzure.BuildServices();
+        await using var services = PreviewServices();
         var preview = services.GetRequiredService<IPreviewService>();
-        var blueprint = BlueprintRegistry.StoragePrivate;
-        var deployment = PreparedDeployment.Prepare(
-            new TemplateGate(new SecretScanner(CanarySet.None, TimeProvider.System)),
-            new DeploymentInputs(blueprint.Key, blueprint.Version, "probe", 1, "dev", LiveAzure.Scope, 1, new Dictionary<string, string?>
-            {
-                ["accountName"] = AccountName,
-                ["sku"] = "Standard_LRS",
-            }));
 
-        var result = await preview.PreviewAsync(deployment, TestContext.CancellationToken);
+        var result = await preview.PreviewAsync(Prepare(LiveAzure.Scope), TestContext.CancellationToken);
 
         foreach (var change in result.Changes)
         {
@@ -45,5 +39,44 @@ public sealed class PreviewLiveTests
 
         Assert.IsTrue(result.Changes.Any(c => c.Kind == PredictedChangeKind.Create
             && c.ResourceId.EndsWith($"/storageAccounts/{AccountName}", StringComparison.OrdinalIgnoreCase)));
+    }
+
+    // The preview role is assigned on the test group only, so a group beside it is refused: Azure's code, never its message.
+    [TestMethod]
+    public async Task ARefusalOutsideThePreviewRolesScopeKeepsOnlyAzuresCode()
+    {
+        LiveAzure.RequireEnabled();
+        await using var services = PreviewServices();
+        var preview = services.GetRequiredService<IPreviewService>();
+        var outside = ResourceGroupScope.Create(LiveAzure.Scope.SubscriptionId, "rg-devopsapp-dop99-not-there");
+
+        var error = await Assert.ThrowsExactlyAsync<PreviewFailedException>(() => preview.PreviewAsync(Prepare(outside), TestContext.CancellationToken));
+
+        TestContext.WriteLine($"{error.FailureCode} {error.AzureErrorCode}");
+        Assert.AreEqual(PreviewFailureCodes.AzureError, error.FailureCode);
+        Assert.IsNotNull(error.AzureErrorCode, "Azure answered with a code.");
+        Assert.AreEqual(error.AzureErrorCode, PreviewRun.AzureErrorCodeOrNull(error.AzureErrorCode));
+        Assert.IsNull(error.InnerException);
+    }
+
+    private static ServiceProvider PreviewServices() => LiveAzure.BuildServicesFrom(new Dictionary<string, string?>
+    {
+        ["Azure:Credential"] = "None",
+        ["Azure:Preview:Credential"] = "CertificateFile",
+        ["Azure:Preview:TenantId"] = LiveAzure.Required("DEVOPSAPP_TEST_TENANT_ID"),
+        ["Azure:Preview:ClientId"] = LiveAzure.Required("DEVOPSAPP_PREVIEW_CLIENT_ID"),
+        ["Azure:Preview:CertificatePath"] = LiveAzure.Required("DEVOPSAPP_PREVIEW_CERT_PATH"),
+    });
+
+    private static PreparedDeployment Prepare(ResourceGroupScope scope)
+    {
+        var blueprint = BlueprintRegistry.StoragePrivate;
+        return PreparedDeployment.Prepare(
+            new TemplateGate(new SecretScanner(CanarySet.None, TimeProvider.System)),
+            new DeploymentInputs(blueprint.Key, blueprint.Version, "probe", 1, "dev", scope, 1, new Dictionary<string, string?>
+            {
+                ["accountName"] = AccountName,
+                ["sku"] = "Standard_LRS",
+            }));
     }
 }

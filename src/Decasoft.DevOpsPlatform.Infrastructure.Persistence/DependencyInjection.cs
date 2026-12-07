@@ -3,6 +3,7 @@ using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Changes;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Jobs;
+using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Domain.Users;
@@ -38,6 +39,7 @@ public static class DependencyInjection
         services.AddScoped<IProjectEnvironmentRepository, Projects.ProjectEnvironmentRepository>();
         services.AddScoped<IProjectMemberRepository, Projects.ProjectMemberRepository>();
         services.AddScoped<IChangeRequestRepository, Requests.ChangeRequestRepository>();
+        services.AddScoped<IPreviewRunRepository, Previews.PreviewRunRepository>();
         return services;
     }
 }

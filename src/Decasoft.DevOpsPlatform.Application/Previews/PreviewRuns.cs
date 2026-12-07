@@ -1,0 +1,78 @@
+using Decasoft.DevOpsPlatform.Application.Azure.Previews;
+using Decasoft.DevOpsPlatform.Domain.Abstractions;
+using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Previews;
+
+namespace Decasoft.DevOpsPlatform.Application.Previews;
+
+/// <summary>A run the job has taken; <see cref="Version"/> is what finishing it expects.</summary>
+public sealed record ClaimedPreview(int PreviewRunId, int Version, string BundleHash, string Deployment, DateTimeOffset ExpiresAtUtc);
+
+/// <summary>
+/// The preview job's writes, each in its own transaction and safe to repeat after a lost commit. Job-only: it takes no
+/// authorizer, and no page runs it.
+/// </summary>
+public sealed class PreviewRuns(IPreviewRunRepository runs, IUnitOfWork unitOfWork, TimeProvider time)
+{
+    /// <param name="claimKey">New for each claim, so a retried claim returns the run it took instead of taking another.</param>
+    /// <returns>The oldest queued run that hasn't expired, now running; null when there is none.</returns>
+    public async Task<ClaimedPreview?> ClaimNextAsync(Guid claimKey, CancellationToken cancellationToken)
+    {
+        PreviewRun? run = null;
+        await unitOfWork.ExecuteInTransactionAsync(
+            async ct =>
+            {
+                run = await runs.GetForUpdateByClaimKeyAsync(claimKey, ct).ConfigureAwait(false);
+                if (run is not null)
+                {
+                    return;
+                }
+
+                var now = time.GetUtcNow();
+                run = await runs.GetNextQueuedForUpdateAsync(now, ct).ConfigureAwait(false);
+                run?.Start(run.Version, claimKey, now);
+            },
+            cancellationToken).ConfigureAwait(false);
+
+        return run is null ? null : new ClaimedPreview(run.Id, run.Version, run.BundleHash, run.Deployment, run.ExpiresAtUtc);
+    }
+
+    /// <summary>Records the result; a run already finished, by a commit whose answer was lost, is left as it is.</summary>
+    public Task SucceedAsync(int previewRunId, int expectedVersion, PreviewResult result, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        IReadOnlyList<PreviewChange> changes = [.. result.Changes.Select(change => new PreviewChange(change.ResourceId, Map(change.Kind)))];
+        return FinishAsync(previewRunId, run => run.Succeed(expectedVersion, changes, time.GetUtcNow()), cancellationToken);
+    }
+
+    /// <param name="azureErrorCode">Kept only when it reads as an Azure error code.</param>
+    public Task FailAsync(int previewRunId, int expectedVersion, string failureCode, string? azureErrorCode, CancellationToken cancellationToken) =>
+        FinishAsync(previewRunId, run => run.Fail(expectedVersion, failureCode, azureErrorCode, time.GetUtcNow()), cancellationToken);
+
+    internal static PreviewChangeKind Map(PredictedChangeKind kind) => kind switch
+    {
+        PredictedChangeKind.Create => PreviewChangeKind.Create,
+        PredictedChangeKind.Delete => PreviewChangeKind.Delete,
+        PredictedChangeKind.Deploy => PreviewChangeKind.Deploy,
+        PredictedChangeKind.Ignore => PreviewChangeKind.Ignore,
+        PredictedChangeKind.Modify => PreviewChangeKind.Modify,
+        PredictedChangeKind.NoChange => PreviewChangeKind.NoChange,
+        PredictedChangeKind.Unsupported => PreviewChangeKind.Unsupported,
+        _ => PreviewChangeKind.Unknown,
+    };
+
+    private Task FinishAsync(int previewRunId, Action<PreviewRun> finish, CancellationToken cancellationToken) =>
+        unitOfWork.ExecuteInTransactionAsync(
+            async ct =>
+            {
+                var run = await runs.GetForUpdateAsync(previewRunId, ct).ConfigureAwait(false)
+                    ?? throw new DomainException(PreviewErrorCodes.RunNotFound, DomainErrorKind.NotFound, "The preview doesn't exist.");
+                if (run.Status is PreviewRunStatus.Succeeded or PreviewRunStatus.Failed)
+                {
+                    return;
+                }
+
+                finish(run);
+            },
+            cancellationToken);
+}

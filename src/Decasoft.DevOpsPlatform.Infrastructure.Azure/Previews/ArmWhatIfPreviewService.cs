@@ -1,10 +1,13 @@
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Previews;
 using Decasoft.DevOpsPlatform.Application.Deployments;
+using Decasoft.DevOpsPlatform.Domain.Previews;
 using global::Azure;
+using global::Azure.Identity;
 using global::Azure.ResourceManager;
 using global::Azure.ResourceManager.Resources.Deployments;
 using global::Azure.ResourceManager.Resources.Deployments.Models;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Decasoft.DevOpsPlatform.Infrastructure.Azure.Previews;
 
@@ -13,9 +16,9 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Azure.Previews;
 /// only checks read permission on each resource, so the preview identity needs no write access
 /// (https://learn.microsoft.com/cli/azure/deployment/group#az-deployment-group-what-if). Result format
 /// <c>ResourceIdOnly</c> for now: property values (which could include settings) are not returned until V5
-/// shows what the full payload exposes.
+/// shows what the full payload exposes. Runs with the preview identity's own ARM client, never the inventory's.
 /// </summary>
-internal sealed class ArmWhatIfPreviewService(ArmClient arm) : IPreviewService
+internal sealed class ArmWhatIfPreviewService([FromKeyedServices(PreviewIdentityOptions.ServiceKey)] ArmClient arm) : IPreviewService
 {
     public async Task<PreviewResult> PreviewAsync(PreparedDeployment deployment, CancellationToken cancellationToken)
     {
@@ -27,15 +30,26 @@ internal sealed class ArmWhatIfPreviewService(ArmClient arm) : IPreviewService
         var deploymentId = ArmDeploymentResource.CreateResourceIdentifier(
             $"/subscriptions/{scope.SubscriptionId}/resourceGroups/{scope.ResourceGroupName}", deploymentName);
 
-        var operation = await arm.GetArmDeploymentResource(deploymentId)
-            .WhatIfAsync(WaitUntil.Completed, new ArmDeploymentWhatIfContent(WhatIfProperties(deployment)), cancellationToken)
-            .ConfigureAwait(false);
-        var result = operation.Value;
+        WhatIfOperationResult result;
+        try
+        {
+            var operation = await arm.GetArmDeploymentResource(deploymentId)
+                .WhatIfAsync(WaitUntil.Completed, new ArmDeploymentWhatIfContent(WhatIfProperties(deployment)), cancellationToken)
+                .ConfigureAwait(false);
+            result = operation.Value;
+        }
+        catch (RequestFailedException error)
+        {
+            throw Refused(error.ErrorCode);
+        }
+        catch (AuthenticationFailedException)
+        {
+            throw new PreviewFailedException(PreviewFailureCodes.IdentityUnavailable, azureErrorCode: null);
+        }
 
         if (result.Error is not null)
         {
-            // Only the code: Azure's message text is untrusted and can echo template values.
-            throw new InvalidOperationException($"What-if failed with Azure error code '{result.Error.Code}'.");
+            throw Refused(result.Error.Code);
         }
 
         return new PreviewResult([.. result.Changes.Select(change => new PredictedChange(
@@ -63,4 +77,7 @@ internal sealed class ArmWhatIfPreviewService(ArmClient arm) : IPreviewService
         WhatIfChangeType.Unsupported => PredictedChangeKind.Unsupported,
         _ => PredictedChangeKind.Unknown,
     };
+
+    // Only the code, and not the Azure exception as inner: its message is untrusted and can echo template values.
+    private static PreviewFailedException Refused(string? azureErrorCode) => new(PreviewFailureCodes.AzureError, azureErrorCode);
 }
