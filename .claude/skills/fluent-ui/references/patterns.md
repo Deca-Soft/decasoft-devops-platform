@@ -127,8 +127,8 @@ service refuses them anyway (requester ≠ approver, invariant 12).
 - A column is sortable only when the server sorts by what the column shows. Type shows a friendly name
   while the server would order by the raw ARM type, so it is not sortable. The Type filter lists the types
   the inventory holds (a distinct, capped read through `InventoryQueries.ListTypesAsync`), each by its
-  friendly name from the Domain catalog or, for a type the catalog doesn't know, its last segment plus its
-  provider; grouped under category headings (`optgroup`); hidden types only while "Show hidden types" is
+  friendly name from the Domain catalog or, for a type the catalog doesn't know, its last segment followed
+  by its provider and parents ("Images (microsoft.compute/galleries)"); grouped under category headings (`optgroup`); hidden types only while "Show hidden types" is
   ticked. It sends the raw type, which the filter matches exactly.
 - Every row has the same height when virtualized (docs/17). A cell with `nowrap` in an auto-layout table
   grows to fit its text, so a long Azure name truncates only under a cap (`--appNameCellMaxWidth` on the

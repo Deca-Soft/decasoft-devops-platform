@@ -202,7 +202,7 @@ public sealed class InventoryPageTests
         Assert.Contains("The last scan of rg-a failed at <time datetime=\"2026-12-05T10:01:00Z\" title=\"2026-12-05 10:01:00 UTC\">Dec 5, 10:01 UTC</time>;", html);
         Assert.DoesNotContain("Read from Azure Resource Graph", html);
         Assert.Contains($"data-testid=\"{TestIds.InventoryRemovalLine}\"", html);
-        Assert.Contains(">Removed 3 resources of rg-b at <time datetime=\"2026-12-05T10:02:00Z\" title=\"2026-12-05 10:02:00 UTC\">Dec 5, 10:02 UTC</time> (no longer configured in Inventory:ResourceGroups). The count may include hidden types; tick Show hidden types to list them.</p>", html);
+        Assert.Contains(">Removed 3 resources of rg-b at <time datetime=\"2026-12-05T10:02:00Z\" title=\"2026-12-05 10:02:00 UTC\">Dec 5, 10:02 UTC</time> (no longer configured in Inventory:ResourceGroups). The count may include hidden types.</p>", html);
     }
 
     [TestMethod]
@@ -220,7 +220,7 @@ public sealed class InventoryPageTests
         await using var page = await RenderedPage.RenderAsync<Inventory>(circuit, "/inventory");
         var html = WebUtility.HtmlDecode(await page.HtmlAsync());
 
-        Assert.Contains(">Removed 12 resources of rg-b, rg-c at <time datetime=\"2026-12-05T10:02:00Z\" title=\"2026-12-05 10:02:00 UTC\">Dec 5, 10:02 UTC</time> (no longer configured in Inventory:ResourceGroups). The count may include hidden types; tick Show hidden types to list them.</p>", html);
+        Assert.Contains(">Removed 12 resources of rg-b, rg-c at <time datetime=\"2026-12-05T10:02:00Z\" title=\"2026-12-05 10:02:00 UTC\">Dec 5, 10:02 UTC</time> (no longer configured in Inventory:ResourceGroups). The count may include hidden types.</p>", html);
     }
 
     [TestMethod]

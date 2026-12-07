@@ -94,8 +94,8 @@ public static class ResourceTypes
         [.. Known.Where(entry => entry.Value.Hidden).Select(entry => entry.Key.ToLowerInvariant()).Order(StringComparer.Ordinal)];
 
     /// <summary>
-    /// A type the catalog doesn't know is named after its last segment and its provider, so two providers' "extensions" differ;
-    /// it goes in <see cref="ResourceTypeCategory.Other"/> and is never hidden.
+    /// A type the catalog doesn't know is named after its last segment, then its provider and parents in lower case, so two
+    /// different types never read alike; it goes in <see cref="ResourceTypeCategory.Other"/> and is never hidden.
     /// </summary>
     public static ResourceTypeInfo Of(string type)
     {
@@ -105,15 +105,14 @@ public static class ResourceTypes
 
     private static string NameOfUnknown(string type)
     {
-        var providerEnd = type.IndexOf('/', StringComparison.Ordinal);
-        var segment = type[(type.LastIndexOf('/') + 1)..];
-        if (providerEnd < 0 || segment.Length == 0)
+        var segmentStart = type.LastIndexOf('/') + 1;
+        if (segmentStart == 0 || segmentStart == type.Length)
         {
             return type;
         }
 
-        var name = Words(segment);
-        return providerEnd == 0 ? name : $"{name} ({type[..providerEnd]})";
+        var name = Words(type[segmentStart..]);
+        return segmentStart == 1 ? name : $"{name} ({type[..(segmentStart - 1)].ToLowerInvariant()})";
     }
 
     // "someThings" reads "Some things"; Resource Graph's lower-case "somethings" can only read "Somethings".

@@ -215,10 +215,9 @@ public static class InventoryViewModelMapper
             names += $" and {atLeast}{run.Count - RemovedGroupsNamedMax} more";
         }
 
-        return TimedText.Of($"Removed {atLeast}{run.Sum(s => s.ItemsRemoved)} resources of {names} at {LocalTimeFormatter.Format(at, timeZoneId)} (no longer configured in Inventory:ResourceGroups).{HiddenTypesHint(hidingTypes)}");
+        return TimedText.Of($"Removed {atLeast}{run.Sum(s => s.ItemsRemoved)} resources of {names} at {LocalTimeFormatter.Format(at, timeZoneId)} (no longer configured in Inventory:ResourceGroups).{(hidingTypes ? " The count may include hidden types." : string.Empty)}");
     }
 
-    /// <summary>For a count that took in rows of hidden types while the list leaves them out; empty otherwise.</summary>
     public static string HiddenTypesHint(bool hidingTypes) =>
         hidingTypes ? " The count may include hidden types; tick Show hidden types to list them." : string.Empty;
 

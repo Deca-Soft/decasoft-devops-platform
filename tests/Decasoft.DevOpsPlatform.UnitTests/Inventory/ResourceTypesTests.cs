@@ -82,13 +82,15 @@ public sealed class ResourceTypesTests
     }
 
     [TestMethod]
-    [DataRow("Contoso.Widgets/gadgets", "Gadgets (Contoso.Widgets)")]
+    [DataRow("Contoso.Widgets/gadgets", "Gadgets (contoso.widgets)")]
     [DataRow("microsoft.newservice/somethings", "Somethings (microsoft.newservice)")]
-    [DataRow("Microsoft.NewService/someThings", "Some things (Microsoft.NewService)")]
-    [DataRow("Microsoft.NewService/parents/childThings", "Child things (Microsoft.NewService)")]
-    [DataRow("microsoft.compute/virtualmachines/extensions", "Extensions (microsoft.compute)")]
-    [DataRow("microsoft.hybridcompute/machines/extensions", "Extensions (microsoft.hybridcompute)")]
-    public void AnUnknownTypeIsNamedAfterItsLastSegmentAndItsProviderInOtherAndVisible(string type, string friendlyName)
+    [DataRow("Microsoft.NewService/someThings", "Some things (microsoft.newservice)")]
+    [DataRow("Microsoft.NewService/parents/childThings", "Child things (microsoft.newservice/parents)")]
+    [DataRow("microsoft.compute/virtualmachines/extensions", "Extensions (microsoft.compute/virtualmachines)")]
+    [DataRow("microsoft.hybridcompute/machines/extensions", "Extensions (microsoft.hybridcompute/machines)")]
+    [DataRow("Microsoft.Compute/galleries/images", "Images (microsoft.compute/galleries)")]
+    [DataRow("Microsoft.Compute/images", "Images (microsoft.compute)")]
+    public void AnUnknownTypeIsNamedAfterItsLastSegmentAndWhatComesBeforeItInOtherAndVisible(string type, string friendlyName)
     {
         var info = ResourceTypes.Of(type);
 
