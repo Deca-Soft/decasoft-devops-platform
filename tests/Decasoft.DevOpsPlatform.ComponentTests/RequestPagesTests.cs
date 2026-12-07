@@ -447,8 +447,12 @@ public sealed class RequestPagesTests : ComponentTest
         RequestEvents.PublishRequestChanged(RequestId, RequestVersion);
         RequestEvents.PublishPreviewFinished(RequestId);
         WaitForTheDispatcher(page);
+        var ignored = Runner.CallsTo<ChangeRequestDrafts, ChangeRequestListDto>().Count;
+        RequestEvents.PublishRequestChanged(RequestId, RequestVersion + 1);
+        WaitForTheDispatcher(page);
 
-        Assert.HasCount(1, Runner.CallsTo<ChangeRequestDrafts, ChangeRequestListDto>());
+        Assert.AreEqual(1, ignored);
+        Assert.HasCount(2, Runner.CallsTo<ChangeRequestDrafts, ChangeRequestListDto>(), "A change to a listed request, sent the same way, is read: the events above were heard.");
     }
 
     [TestMethod]
@@ -503,8 +507,12 @@ public sealed class RequestPagesTests : ComponentTest
         RequestEvents.PublishRequestChanged(RequestId, RequestVersion);
         RequestEvents.PublishPreviewFinished(RequestId + 1);
         WaitForTheDispatcher(page);
+        var ignored = Runner.CallsTo<ChangeRequestApprovals, ChangeRequestListDto>().Count;
+        RequestEvents.PublishRequestChanged(RequestId + 1, 1);
+        WaitForTheDispatcher(page);
 
-        Assert.HasCount(1, Runner.CallsTo<ChangeRequestApprovals, ChangeRequestListDto>());
+        Assert.AreEqual(1, ignored);
+        Assert.HasCount(2, Runner.CallsTo<ChangeRequestApprovals, ChangeRequestListDto>(), "A request not listed yet, sent the same way, is read: the events above were heard.");
     }
 
     // Any request may have become one the approver decides, so the inbox can't tell events apart: it must not read once per event.
@@ -579,7 +587,7 @@ public sealed class RequestPagesTests : ComponentTest
         var page = context.Render<MyRequests>();
 
         RequestEvents.PublishRequestChanged(RequestId + 1, 1);
-        held.Answer(0, Listing());
+        held.Answer(0, Listing(listed: false));
         page.WaitForState(() => held.Count == 2);
         held.Answer(1, Listing());
 
@@ -591,6 +599,8 @@ public sealed class RequestPagesTests : ComponentTest
     [TestMethod]
     public void AChangeHeardWhileTheInboxFirstLoadsIsReadOnceThatLoadEnds()
     {
+        Decides(true);
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page());
         var held = new HeldListReads();
         Runner.AnswerWith<ChangeRequestApprovals, ChangeRequestListDto>(held.ReadAsync);
         Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
@@ -600,9 +610,9 @@ public sealed class RequestPagesTests : ComponentTest
         RequestEvents.PublishRequestChanged(RequestId + 1, 1);
         held.Answer(0, Listing(listed: false));
         page.WaitForState(() => held.Count == 2);
-        held.Answer(1, Listing(listed: false));
+        held.Answer(1, Listing());
 
-        page.WaitForAssertion(() => Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.ApprovalsEmpty}]")));
+        page.WaitForAssertion(() => Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.RequestListItem}]")));
         Assert.AreEqual(2, held.Count);
         Assert.AreEqual(1, held.MostAtOnce, "The read the change asked for waits for the first load.");
     }
@@ -639,10 +649,10 @@ public sealed class RequestPagesTests : ComponentTest
         var whileHeld = held.Count;
         held.Answer(1, Listing());
         page.WaitForState(() => held.Count == 3);
-        held.Answer(2, Listing());
+        held.Answer(2, Listing(listed: false));
 
         Assert.AreEqual(2, whileHeld, "The decision's read waits for the event's.");
-        page.WaitForAssertion(() => Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.RequestListItem}]")));
+        page.WaitForAssertion(() => Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.ApprovalsEmpty}]")));
         Assert.AreEqual(3, held.Count);
         Assert.AreEqual(1, held.MostAtOnce);
     }
@@ -665,6 +675,7 @@ public sealed class RequestPagesTests : ComponentTest
         page.WaitForAssertion(() => Assert.HasCount(1, page.FindAll(Dialogs)));
         Assert.AreEqual(2, held.Count, "Arranged: the list read the decision asked for is still held.");
         held.Answer(1, Listing());
+        WaitForTheDispatcher(page);
     }
 
     // Under a steady stream of events each read is shown as it lands, not only when the stream stops.
@@ -689,6 +700,7 @@ public sealed class RequestPagesTests : ComponentTest
 
         page.WaitForAssertion(() => Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.RequestListItem}]")));
         held.Answer(2, Listing());
+        WaitForTheDispatcher(page);
         Assert.AreEqual(1, held.MostAtOnce);
     }
 

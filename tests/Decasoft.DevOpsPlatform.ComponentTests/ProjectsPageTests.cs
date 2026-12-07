@@ -61,7 +61,6 @@ public sealed class ProjectsPageTests : ComponentTest
         Assert.IsNotNull(FooterButton(page, confirm));
 
         PressEnter(page);
-        WaitForTheDispatcher(page);
 
         Assert.IsEmpty(Runner.CommandsRunOn<ProjectAdministration>(), "Enter must not run the confirmation's command.");
         Assert.HasCount(1, page.FindAll(Dialogs));
@@ -76,7 +75,6 @@ public sealed class ProjectsPageTests : ComponentTest
         page.Find("[aria-label='Rename Billing']").Click();
 
         PressEnter(page);
-        WaitForTheDispatcher(page);
 
         var call = Assert.ContainsSingle(Runner.CommandsRunOn<ProjectAdministration>());
         var rename = Assert.ContainsSingle(call.Captured.OfType<RenameProjectCommand>());
@@ -135,9 +133,12 @@ public sealed class ProjectsPageTests : ComponentTest
             ? page.Find(selector)
             : page.FindAll($"{selector} button").Single(item => item.TextContent.Trim() == menuItem);
 
-    // The click that opens the dialog may still be waiting for the dispatcher.
+    // The click that opens the dialog may still be waiting for the dispatcher. A key press lost or failed there must fail the test,
+    // or "Enter confirmed nothing" would pass without Enter.
     private static void PressEnter(IRenderedComponent<ContainerFragment> page) =>
-        page.WaitForElement(Dialogs).KeyDown(new KeyboardEventArgs { Key = "Enter", Code = "Enter" });
+        Assert.IsTrue(
+            page.WaitForElement(Dialogs).KeyDownAsync(new KeyboardEventArgs { Key = "Enter", Code = "Enter" }).Wait(BunitContext.DefaultWaitTimeout),
+            "The page did not finish handling Enter.");
 
     // Fluent renders the footer outside the dialog's own content, so its buttons are looked for in the dialog element around it.
     // The click that opens the dialog may still be waiting for the dispatcher.

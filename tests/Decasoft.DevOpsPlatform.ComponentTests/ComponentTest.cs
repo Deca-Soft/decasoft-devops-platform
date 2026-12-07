@@ -27,7 +27,7 @@ public abstract class ComponentTest
     // inside it. This returns once everything sent so far has run; it can't wait for work that is itself waiting, such as a held read.
     private protected static void WaitForTheDispatcher<TComponent>(IRenderedComponent<TComponent> page)
         where TComponent : IComponent =>
-        page.InvokeAsync(() => { }).GetAwaiter().GetResult();
+        Assert.IsTrue(page.InvokeAsync(() => { }).Wait(BunitContext.DefaultWaitTimeout), "The page's dispatcher did not finish what the test sent it.");
 
     private protected BunitContext CreateContext()
     {
