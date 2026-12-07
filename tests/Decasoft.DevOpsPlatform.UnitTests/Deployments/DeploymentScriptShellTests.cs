@@ -41,9 +41,9 @@ public sealed class DeploymentScriptShellTests
         [ScriptShells.Bash, " deploy\n"], [ScriptShells.PowerShell, " deploy\n"],
         [ScriptShells.Bash, "deploy\t\n"], [ScriptShells.PowerShell, "deploy\t\n"],
         [ScriptShells.Bash, "deploy\r\n"], [ScriptShells.PowerShell, "deploy\r\n"],
-        [ScriptShells.Bash, "﻿deploy\n"], [ScriptShells.PowerShell, "﻿deploy\n"],
+        [ScriptShells.Bash, "\uFEFFdeploy\n"], [ScriptShells.PowerShell, "\uFEFFdeploy\n"],
         [ScriptShells.Bash, "deploy\0\n"], [ScriptShells.PowerShell, "deploy\0\n"],
-        [ScriptShells.Bash, "de­ploy\n"], [ScriptShells.PowerShell, "de­ploy\n"],
+        [ScriptShells.Bash, "de\u00ADploy\n"], [ScriptShells.PowerShell, "de\u00ADploy\n"],
         [ScriptShells.Bash, null], [ScriptShells.PowerShell, null],
     ];
 
@@ -119,8 +119,8 @@ public sealed class DeploymentScriptShellTests
 
     // Without it, a code page that turned U+FEFF into "?" on its way to pwsh would let the refusal rows pass untested.
     [TestMethod]
-    [DataRow("﻿deploy\n")]
-    [DataRow("de­ploy\n")]
+    [DataRow("\uFEFFdeploy\n")]
+    [DataRow("de\u00ADploy\n")]
     public async Task AnInvisibleCharacterReachesThePowerShellComparisonUnchanged(string answer)
     {
         using var folder = new TemporaryFolder();

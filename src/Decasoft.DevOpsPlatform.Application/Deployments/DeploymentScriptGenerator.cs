@@ -42,7 +42,10 @@ public sealed class GeneratedDeployment
 /// </summary>
 public sealed partial class DeploymentScriptGenerator(ISecretScanner secrets)
 {
-    /// <summary>Part of the bundle: a change to what the scripts do is a new version, so it needs a new approval.</summary>
+    /// <summary>
+    /// Part of the bundle. Stays 1 until the first approval is stored (DOP-100); from then on, every change to what the
+    /// scripts do raises it, so a stored approval never covers scripts it did not see.
+    /// </summary>
     public const int Version = 1;
 
     public const string BashFileName = "deploy.sh";
