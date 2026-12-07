@@ -15,7 +15,7 @@ public sealed class ApprovalBundleTests
 {
     // Confirmed with an independent RFC 8785 implementation (Node.js: keys sorted by UTF-16 code unit, JSON.stringify
     // for every value) over the same document. A change here means every approval given so far no longer matches.
-    private const string GoldenSha256 = "323efafd2121e2d7e4a37cccc7d42618678d5c5fd49f66267a4e6634128e857f";
+    private const string GoldenSha256 = "b324c28fcdc28c96434794260e4e3eb31d3215d599d27afedcd6abb59c7bc23f";
 
     [TestMethod]
     public void TheGoldenBundleHasItsRecordedHash()
@@ -51,7 +51,7 @@ public sealed class ApprovalBundleTests
         Assert.AreEqual(DeploymentFixture.Subscription.ToString("D"), (string)document["scope"]!["subscriptionId"]!);
         Assert.AreEqual("rg-billing-dev", (string)document["scope"]!["resourceGroup"]!);
         Assert.AreEqual(DeploymentFixture.EnvironmentId, (int)document["environmentId"]!);
-        Assert.AreEqual("stack-billing-e7-storage-private-stbilling01", (string)document["stackName"]!);
+        Assert.AreEqual("stack-billing.e7.storage-private.stbilling01", (string)document["stackName"]!);
         Assert.AreEqual("detachAll", (string)document["actionOnUnmanage"]!);
         Assert.AreEqual("none", (string)document["denySettings"]!["mode"]!);
         Assert.AreEqual(BlueprintRegistry.BicepVersion, (string)document["bicepVersion"]!);

@@ -120,9 +120,9 @@ public sealed class ProjectsPageTests
         var billing = inventory.Projects.Projects.Single(p => p.Key == "billing");
 
         var refused = await Assert.ThrowsExactlyAsync<DomainException>(() => RunAsync(circuit, (s, ct) => s.AddEnvironmentAsync(
-            new AddEnvironmentCommand(Guid.NewGuid(), payments.Id, payments.Version, "Again", InMemoryInventory.Subscription, "RG-TEST"), ct)));
+            new AddEnvironmentCommand(Guid.NewGuid(), payments.Id, payments.Version, "Again", InMemoryInventory.Subscription, "RG-TEST", EnvironmentKind.Prod, true), ct)));
         await RunAsync(circuit, (s, ct) => s.AddEnvironmentAsync(
-            new AddEnvironmentCommand(Guid.NewGuid(), billing.Id, billing.Version, "Shared", InMemoryInventory.Subscription, "RG-TEST"), ct));
+            new AddEnvironmentCommand(Guid.NewGuid(), billing.Id, billing.Version, "Shared", InMemoryInventory.Subscription, "RG-TEST", EnvironmentKind.Prod, true), ct));
 
         Assert.AreEqual(PersistenceErrorCodes.DuplicateKey, refused.Code);
         Assert.AreEqual("payments:rg-test;billing:RG-TEST", string.Join(';', inventory.Projects.Environments.Select(e => $"{inventory.Projects.Projects.Single(p => p.Id == e.ProjectId).Key}:{e.ResourceGroup}")));
@@ -178,7 +178,7 @@ public sealed class ProjectsPageTests
         var projectId = await RunAsync(circuit, (s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
         await RunAsync(circuit, (s, ct) => s.RenameProjectAsync(new RenameProjectCommand(Guid.NewGuid(), projectId, 0, "Payments team"), ct));
         var environmentId = await RunAsync(circuit, (s, ct) => s.AddEnvironmentAsync(
-            new AddEnvironmentCommand(Guid.NewGuid(), projectId, 1, "Production", InMemoryInventory.Subscription, " rg-test "), ct));
+            new AddEnvironmentCommand(Guid.NewGuid(), projectId, 1, "Production", InMemoryInventory.Subscription, " rg-test ", EnvironmentKind.Prod, true), ct));
         await RunAsync(circuit, (s, ct) => s.AddMemberAsync(new AddMemberCommand(Guid.NewGuid(), projectId, 2, Member), ct));
 
         Assert.AreEqual(
@@ -188,6 +188,30 @@ public sealed class ProjectsPageTests
         Assert.AreEqual(environmentId, inventory.Audit[2].SubjectId);
         Assert.AreEqual("""{"before":{"key":"payments","name":"Payments"},"after":{"key":"payments","name":"Payments team"}}""", inventory.Audit[1].ChangeJson);
         Assert.AreEqual("rg-test", inventory.Projects.Environments.Single().ResourceGroup, "The group is stored trimmed.");
+    }
+
+    [TestMethod]
+    public async Task EachEnvironmentShowsItsKindAndAnotherKindMarkedProductionSaysSo()
+    {
+        var inventory = new InMemoryInventory();
+        using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
+        await using var factory = Factory(entra, inventory);
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+        var projectId = await RunAsync(circuit, (s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
+        await RunAsync(circuit, (s, ct) => s.AddEnvironmentAsync(
+            new AddEnvironmentCommand(Guid.NewGuid(), projectId, 0, "Dev", InMemoryInventory.Subscription, "rg-dev", EnvironmentKind.Dev, false), ct));
+        await RunAsync(circuit, (s, ct) => s.AddEnvironmentAsync(
+            new AddEnvironmentCommand(Guid.NewGuid(), projectId, 1, "Shared test", InMemoryInventory.Subscription, "rg-test", EnvironmentKind.Test, true), ct));
+        var refused = await Assert.ThrowsExactlyAsync<DomainException>(() => RunAsync(circuit, (s, ct) => s.AddEnvironmentAsync(
+            new AddEnvironmentCommand(Guid.NewGuid(), projectId, 2, "Prod", InMemoryInventory.Subscription, "rg-prod", EnvironmentKind.Prod, false), ct)));
+
+        await using var page = await RenderedPage.RenderAsync<Projects>(circuit, "/projects");
+        var html = WebUtility.HtmlDecode(await page.HtmlAsync());
+
+        Assert.AreEqual(ProjectErrorCodes.EnvironmentKindInvalid, refused.Code);
+        Assert.Contains("Development · rg-dev · subscription", html);
+        Assert.Contains("Test, treated as production · rg-test · subscription", html);
+        Assert.HasCount(2, inventory.Projects.Environments, "The Prod environment that wasn't production was never stored.");
     }
 
     [TestMethod]
@@ -266,8 +290,8 @@ public sealed class ProjectsPageTests
             0 => (s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "other", "Other"), ct),
             1 => (s, ct) => s.RenameProjectAsync(new RenameProjectCommand(Guid.NewGuid(), project.Id, project.Version, "Renamed"), ct),
             2 => (s, ct) => s.DeleteProjectAsync(new DeleteProjectCommand(Guid.NewGuid(), project.Id, project.Version), ct),
-            3 => (s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), project.Id, project.Version, "Test", InMemoryInventory.Subscription, "rg-other"), ct),
-            4 => (s, ct) => s.ChangeEnvironmentAsync(new ChangeEnvironmentCommand(Guid.NewGuid(), environment.Id, environment.Version, "Renamed", InMemoryInventory.Subscription, "rg-test"), ct),
+            3 => (s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), project.Id, project.Version, "Test", InMemoryInventory.Subscription, "rg-other", EnvironmentKind.Prod, true), ct),
+            4 => (s, ct) => s.ChangeEnvironmentAsync(new ChangeEnvironmentCommand(Guid.NewGuid(), environment.Id, environment.Version, "Renamed", InMemoryInventory.Subscription, "rg-test", EnvironmentKind.Prod, true), ct),
             5 => (s, ct) => s.RemoveEnvironmentAsync(new RemoveEnvironmentCommand(Guid.NewGuid(), environment.Id, environment.Version), ct),
             6 => (s, ct) => s.AddMemberAsync(new AddMemberCommand(Guid.NewGuid(), project.Id, project.Version, Guid.NewGuid()), ct),
             _ => (s, ct) => s.RemoveMemberAsync(new RemoveMemberCommand(Guid.NewGuid(), member.Id, member.Version), ct),

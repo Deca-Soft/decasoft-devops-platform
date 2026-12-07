@@ -88,7 +88,7 @@ public sealed class EnvironmentScanTests
         _azure.Resources["rg-new"] = 2;
         var before = await RunAsync();
         var projectId = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "orders", "Orders"), ct));
-        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), projectId, 0, "Production", Subscription, "rg-new"), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), projectId, 0, "Production", Subscription, "rg-new", EnvironmentKind.Prod, true), ct));
 
         await AsAdminAsync<InventoryScanRequests>((s, ct) => s.RequestScanAsync(ct));
         var after = await RunAsync();
@@ -108,8 +108,8 @@ public sealed class EnvironmentScanTests
         _azure.Resources["RG-SHARED"] = 1;
         var payments = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
         var billing = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "billing", "Billing"), ct));
-        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), payments, 0, "Production", Subscription, "rg-shared"), ct));
-        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), billing, 0, "Production", Subscription, "RG-SHARED"), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), payments, 0, "Production", Subscription, "rg-shared", EnvironmentKind.Prod, true), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), billing, 0, "Production", Subscription, "RG-SHARED", EnvironmentKind.Prod, true), ct));
         var unscanned = await AdminAsync((s, ct) => s.ListAsync(ct));
 
         var result = await RunAsync();
@@ -249,7 +249,7 @@ public sealed class EnvironmentScanTests
         var environments = scope.ServiceProvider.GetRequiredService<IProjectEnvironmentRepository>();
         foreach (var group in resourceGroups)
         {
-            environments.Add(project.AddEnvironment(project.Version, Guid.NewGuid(), group, Subscription, group));
+            environments.Add(project.AddEnvironment(project.Version, Guid.NewGuid(), group, Subscription, group, EnvironmentKind.Prod, true));
         }
 
         await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().SaveAsync(TestContext.CancellationToken);
@@ -260,8 +260,8 @@ public sealed class EnvironmentScanTests
     {
         var keeper = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "keeper", "Keeper"), ct));
         var leaver = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "leaver", "Leaver"), ct));
-        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), keeper, 0, "Production", Subscription, kept), ct));
-        var environmentId = await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), leaver, 0, "Production", Subscription, removed), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), keeper, 0, "Production", Subscription, kept, EnvironmentKind.Prod, true), ct));
+        var environmentId = await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), leaver, 0, "Production", Subscription, removed, EnvironmentKind.Prod, true), ct));
         Assert.HasCount(2, (await RunAsync()).Outcomes, "Arranged: both groups scanned.");
         return environmentId;
     }

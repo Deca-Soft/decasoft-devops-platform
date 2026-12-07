@@ -6,9 +6,9 @@ namespace Decasoft.DevOpsPlatform.Domain.Deployments;
 
 /// <summary>
 /// One deployment stack per blueprint instance, at resource group scope:
-/// <c>stack-&lt;project&gt;-e&lt;environment ID&gt;-&lt;blueprint&gt;-&lt;instance&gt;</c> (docs/06). Azure allows
+/// <c>stack-&lt;project&gt;.e&lt;environment ID&gt;.&lt;blueprint&gt;.&lt;instance&gt;</c> (docs/06). Azure allows
 /// <c>^[-\w\._\(\)]+$</c>; the project key, blueprint key and instance are held to letters, digits and inner hyphens, so the
-/// name goes into a deployment script as it is.
+/// name goes into a deployment script as it is, and no segment holds the dot that separates them.
 /// </summary>
 public sealed partial record StackName
 {
@@ -31,7 +31,7 @@ public sealed partial record StackName
             throw Invalid("A stack name's project key, blueprint key and instance are letters, digits and inner hyphens, and its environment ID is 1 or more.");
         }
 
-        var value = string.Create(CultureInfo.InvariantCulture, $"{Prefix}{projectKey}-e{environmentId}-{blueprintKey}-{instanceName}");
+        var value = string.Create(CultureInfo.InvariantCulture, $"{Prefix}{projectKey}.e{environmentId}.{blueprintKey}.{instanceName}");
         return value.Length <= MaxLength ? new StackName(value) : throw Invalid($"A stack name is at most {MaxLength} characters.");
     }
 

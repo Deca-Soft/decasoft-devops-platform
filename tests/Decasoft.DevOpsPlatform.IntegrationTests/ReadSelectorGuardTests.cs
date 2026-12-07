@@ -14,6 +14,7 @@ using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Projects;
+using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Domain.Users;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -287,7 +288,7 @@ public sealed class ReadSelectorGuardTests
         var environments = GuardingRepository.Create<IProjectEnvironmentRepository>(Model);
         var members = GuardingRepository.Create<IProjectMemberRepository>(Model);
         var administration = new ProjectAdministration(
-            projects, environments, members, GuardingRepository.Create<IAuditEntryRepository>(Model), new ImmediateUnitOfWork(),
+            projects, environments, members, GuardingRepository.Create<IChangeRequestRepository>(Model), GuardingRepository.Create<IAuditEntryRepository>(Model), new ImmediateUnitOfWork(),
             new InventoryGroups(new InventoryConfiguredGroups([]), environments), GuardingRepository.Create<IInventoryScanRepository>(Model),
             new AllowEverything(), new ReadsOnlyGuard(), new NoUser(), new FakeTimeProvider(Now));
 

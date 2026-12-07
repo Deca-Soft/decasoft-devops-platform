@@ -31,6 +31,10 @@ internal sealed class PlatformDbContext(
         modelBuilder.ApplyConfiguration(new Projects.ProjectConfiguration());
         modelBuilder.ApplyConfiguration(new Projects.ProjectEnvironmentConfiguration());
         modelBuilder.ApplyConfiguration(new Projects.ProjectMemberConfiguration());
+        modelBuilder.ApplyConfiguration(new Requests.ChangeRequestConfiguration());
+        modelBuilder.ApplyConfiguration(new Requests.ChangeRequestVersionConfiguration());
+        modelBuilder.ApplyConfiguration(new Requests.ChangeRequestParameterConfiguration());
+        modelBuilder.ApplyConfiguration(new Requests.ChangeRequestDecisionConfiguration());
         base.OnModelCreating(modelBuilder);
     }
 

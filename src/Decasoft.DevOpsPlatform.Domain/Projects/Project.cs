@@ -13,6 +13,7 @@ public static class ProjectErrorCodes
     public const string KeyInvalid = "projects.key_invalid";
     public const string NameInvalid = "projects.name_invalid";
     public const string EnvironmentNameInvalid = "projects.environment_name_invalid";
+    public const string EnvironmentKindInvalid = "projects.environment_kind_invalid";
     public const string SubscriptionInvalid = "projects.subscription_invalid";
     public const string ResourceGroupInvalid = "projects.resource_group_invalid";
     public const string MemberInvalid = "projects.member_invalid";
@@ -20,6 +21,8 @@ public static class ProjectErrorCodes
     public const string ProjectNotEmpty = "projects.project_not_empty";
     public const string ProjectNotFound = "projects.project_not_found";
     public const string EnvironmentNotFound = "projects.environment_not_found";
+    public const string EnvironmentHasChangeRequests = "projects.environment_has_change_requests";
+    public const string EnvironmentHasOpenChangeRequests = "projects.environment_has_open_change_requests";
     public const string MemberNotFound = "projects.member_not_found";
     public const string NameTaken = "projects.name_taken";
 
@@ -108,10 +111,11 @@ public sealed partial class Project : AuditableEntity
         Touch();
     }
 
-    public ProjectEnvironment AddEnvironment(int expectedVersion, Guid creationKey, string name, Guid subscriptionId, string resourceGroup)
+    public ProjectEnvironment AddEnvironment(
+        int expectedVersion, Guid creationKey, string name, Guid subscriptionId, string resourceGroup, EnvironmentKind kind, bool isProduction)
     {
         RequireVersion(expectedVersion);
-        var environment = ProjectEnvironment.Create(Id, creationKey, name, subscriptionId, resourceGroup);
+        var environment = ProjectEnvironment.Create(Id, creationKey, name, subscriptionId, resourceGroup, kind, isProduction);
         Touch();
         return environment;
     }
@@ -180,18 +184,39 @@ public sealed class ProjectEnvironment : AuditableEntity
     /// <summary><see cref="ResourceGroupNames.KeyOf"/> of <see cref="ResourceGroup"/>: unique per project and subscription, and what visibility matches.</summary>
     public string ResourceGroupKey { get; private set; } = string.Empty;
 
-    internal static ProjectEnvironment Create(int projectId, Guid creationKey, string name, Guid subscriptionId, string resourceGroup)
+    public EnvironmentKind Kind { get; private set; }
+
+    /// <summary>
+    /// Whether a change here is a change to production. A Prod environment always is; an Admin may mark one of another kind
+    /// as production too, never the reverse (docs/23 §5).
+    /// </summary>
+    public bool IsProduction { get; private set; }
+
+    public static bool IsProductionByDefault(EnvironmentKind kind) => kind == EnvironmentKind.Prod;
+
+    internal static ProjectEnvironment Create(
+        int projectId, Guid creationKey, string name, Guid subscriptionId, string resourceGroup, EnvironmentKind kind, bool isProduction)
     {
         ProjectErrorCodes.RequireKey(creationKey);
         var environment = new ProjectEnvironment { ProjectId = projectId, CreationKey = creationKey };
-        environment.Set(name, subscriptionId, resourceGroup);
+        environment.Set(name, subscriptionId, resourceGroup, kind, isProduction);
         return environment;
     }
 
-    public void Change(int expectedVersion, string name, Guid subscriptionId, string resourceGroup)
+    public void Change(int expectedVersion, string name, Guid subscriptionId, string resourceGroup, EnvironmentKind kind, bool isProduction, bool hasOpenChangeRequests)
     {
         ConfirmVersion(expectedVersion);
-        Set(name, subscriptionId, resourceGroup);
+
+        // An open request keeps the group it was made for and, if it was made for production, its second approval (DOP-100).
+        if (hasOpenChangeRequests && ((IsProduction && !isProduction) || subscriptionId != SubscriptionId || !ResourceGroupNames.Same(resourceGroup, ResourceGroup)))
+        {
+            throw new DomainException(
+                ProjectErrorCodes.EnvironmentHasOpenChangeRequests,
+                DomainErrorKind.Rule,
+                "An environment with open change requests can't stop being production or move to another subscription or resource group.");
+        }
+
+        Set(name, subscriptionId, resourceGroup, kind, isProduction);
         Touch();
     }
 
@@ -203,8 +228,26 @@ public sealed class ProjectEnvironment : AuditableEntity
         }
     }
 
-    private void Set(string name, Guid subscriptionId, string resourceGroup)
+    /// <summary>Change request rows are never deleted and their foreign key to the environment restricts, so an environment that has any is kept.</summary>
+    public void ConfirmRemove(int expectedVersion, bool hasChangeRequests)
     {
+        ConfirmVersion(expectedVersion);
+        if (hasChangeRequests)
+        {
+            throw RemovalRefusedForChangeRequests();
+        }
+    }
+
+    public static DomainException RemovalRefusedForChangeRequests() =>
+        new(ProjectErrorCodes.EnvironmentHasChangeRequests, DomainErrorKind.Rule, "An environment that has change requests can't be removed.");
+
+    private void Set(string name, Guid subscriptionId, string resourceGroup, EnvironmentKind kind, bool isProduction)
+    {
+        if (!Enum.IsDefined(kind) || (kind == EnvironmentKind.Prod && !isProduction))
+        {
+            throw new DomainException(ProjectErrorCodes.EnvironmentKindInvalid, DomainErrorKind.Validation, "An environment is Dev, Test, Prod or Other, and a Prod environment is always production.");
+        }
+
         var validName = ProjectErrorCodes.RequireText(name, NameMaxLength, ProjectErrorCodes.EnvironmentNameInvalid, "An environment name is 1 to 64 characters, with no control or formatting characters and letters of one script.");
         if (subscriptionId == Guid.Empty)
         {
@@ -220,6 +263,8 @@ public sealed class ProjectEnvironment : AuditableEntity
         SubscriptionId = subscriptionId;
         ResourceGroup = resourceGroup;
         ResourceGroupKey = ResourceGroupNames.KeyOf(resourceGroup);
+        Kind = kind;
+        IsProduction = isProduction;
     }
 }
 

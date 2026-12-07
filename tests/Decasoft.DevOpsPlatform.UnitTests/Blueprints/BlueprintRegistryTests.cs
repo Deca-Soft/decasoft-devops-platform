@@ -248,24 +248,9 @@ public sealed partial class BlueprintRegistryTests
         Assert.AreEqual(BlueprintRegistry.BicepVersion, BlueprintFiles.PinnedBicepVersion);
     }
 
-    // docs/06: the key sits between the environment segment and the instance in a stack name. A key that is another key plus a
-    // hyphenated tail, or that holds an environment-shaped part, could give two stacks one name.
-    [TestMethod]
-    public void NoBlueprintKeyCanGiveTwoStacksOneName()
-    {
-        var keys = BlueprintRegistry.All.Select(blueprint => blueprint.Key).Distinct().ToList();
-
-        var unsafeKeys = keys.Where(key => EnvironmentShapedPart().IsMatch(key) || keys.Any(other => key.StartsWith(other + "-", StringComparison.Ordinal))).ToList();
-
-        Assert.IsEmpty(unsafeKeys, string.Join(", ", unsafeKeys));
-    }
-
     private static Blueprint Find(string key, int version) =>
         BlueprintRegistry.Find(key, version) ?? throw new InvalidOperationException($"{key} v{version} is not registered.");
 
     [GeneratedRegex("^[a-z0-9]+(-[a-z0-9]+)*$", RegexOptions.CultureInvariant)]
     private static partial Regex KeyPattern();
-
-    [GeneratedRegex(@"(?:\A|-)e[0-9]+(?:-|\z)", RegexOptions.CultureInvariant)]
-    private static partial Regex EnvironmentShapedPart();
 }
