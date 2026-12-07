@@ -195,6 +195,8 @@ public sealed class NoiseCorpusTests
         ["r8 prose past a line of dots in a name and value table", "Name                           Value\n----                           -----\nPATH                           C:\\Windows\n...\nThe database password is in the team vault\n"],
         ["r9 prose whose word starts at the value column", "Name                           Value\n----                           -----\nPATH                           C:\\Windows\nRotate the SQL admin passwords every quarter with the runbook\n"],
         ["r9 prose with dots at the value column", "Name                           Value\n----                           -----\nPATH                           C:\\Windows\nThe SQL admin password is old... check the runbook\n"],
+        ["r10 prose past a closing fence whose last word starts at the value column", "```\nName                           Value\n----                           -----\nPATH                           C:\\Windows\n```\nDo not share the root password anywhere\n"],
+        ["r10 prose past a line of dots with two spaces before a word at the value column", "Name                           Value\n----                           -----\nPATH                           C:\\Windows\n...\nWe keep the admin password in  KeyVault\n"],
     ];
 
     // Ordinary lines of the kinds the chat carries, every one of which must stay clean (round 3 false-positive sample).

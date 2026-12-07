@@ -1097,7 +1097,8 @@ public sealed partial class SecretScanner
 
             var ruleStart = lines[index + 1].Start;
             var columns = shape == TableShape.Fixed ? Cells(rule, shape, ruleStart) : Cells(header, shape, lines[index].Start);
-            var headerCells = shape == TableShape.Fixed ? FixedSpans(header, columns, ruleStart, lines[index].Start) : columns;
+            var fixedColumns = shape == TableShape.Fixed ? columns.ConvertAll(column => copy.ColumnOf(column.Start, ruleStart)) : null;
+            var headerCells = fixedColumns is not null ? FixedSpans(copy, index, fixedColumns) : columns;
             var names = headerCells.Select(cell => CellText(copy.Text, cell).Trim('*', '`', '"', '?', ':').Trim()).ToList();
             if (names.Count < 2 || !names.All(name => name.Length == 0 || name == "#" || ColumnName().IsMatch(name))
                 || (shape == TableShape.Commas && names.Any(name => name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length > MostColumnNameWords)))
@@ -1121,6 +1122,7 @@ public sealed partial class SecretScanner
 
             var separator = rowSeparator;
             var row = firstRow;
+            var pastBareLine = false;
             for (; row < lines.Count && row < index + MostTableRows; row++)
             {
                 var line = copy.Line(row);
@@ -1134,13 +1136,14 @@ public sealed partial class SecretScanner
                 {
                     if (shape == TableShape.Fixed)
                     {
+                        pastBareLine = true;
                         continue;
                     }
 
                     break;
                 }
 
-                var cells = shape == TableShape.Fixed ? FixedSpans(line, columns, ruleStart, lines[row].Start) : Cells(line, shape, lines[row].Start);
+                var cells = fixedColumns is not null ? FixedSpans(copy, row, fixedColumns) : Cells(line, shape, lines[row].Start);
                 if (shape == TableShape.Commas && cells.Count != headerCells.Count)
                 {
                     break;
@@ -1149,9 +1152,10 @@ public sealed partial class SecretScanner
                 var name = namedRows && nameColumn < cells.Count ? CellText(copy.Text, cells[nameColumn]) : null;
 
                 // A line of prose in a Name/Value table is passed over, not taken as its end: rows can follow it. A name of many
-                // words is a row's when the next column's text starts right where its dashes do, as a padded or cut name leaves it.
+                // words is a row's when the next column holding text starts right where its dashes do, as a padded or cut name
+                // leaves it; but not past a line with no blank, where the table may have ended and prose lines up as a row does.
                 if (shape == TableShape.Fixed && name is not null && name.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries).Length > MostColumnNameWords
-                    && !StartsAtItsColumn(copy.Text, cells[nameColumn + 1]))
+                    && (pastBareLine || !StartsAtItsColumn(copy.Text, cells, nameColumn + 1)))
                 {
                     continue;
                 }
@@ -1226,25 +1230,36 @@ public sealed partial class SecretScanner
     }
 
     // A fixed-width cell runs from its column's dashes to the next column's; the last one to the end of the line.
-    private static List<(int Start, int Length)> FixedSpans(string line, List<(int Start, int Length)> columns, int ruleStart, int lineStart)
+    private static List<(int Start, int Length)> FixedSpans(CopyText copy, int line, List<int> columns)
     {
-        var body = line.TrimEnd('\r');
-        var cells = new List<(int Start, int Length)>();
+        var (lineStart, length) = copy.Lines[line];
+        var lineEnd = lineStart + copy.Text.AsSpan(lineStart, length).TrimEnd('\r').Length;
+        var starts = new int[columns.Count];
+        var at = lineStart;
         for (var column = 0; column < columns.Count; column++)
         {
-            var start = Math.Min(body.Length, columns[column].Start - ruleStart);
-            var end = column + 1 < columns.Count ? Math.Min(body.Length, columns[column + 1].Start - ruleStart) : body.Length;
-            cells.Add((lineStart + start, Math.Max(0, end - start)));
+            starts[column] = at = copy.AtColumn(lineStart, lineEnd, columns[column], at);
+        }
+
+        var cells = new List<(int Start, int Length)>(columns.Count);
+        for (var column = 0; column < columns.Count; column++)
+        {
+            var end = column + 1 < columns.Count ? starts[column + 1] : lineEnd;
+            cells.Add((starts[column], Math.Max(0, end - starts[column])));
         }
 
         return cells;
     }
 
-    private static bool StartsAtItsColumn(string text, (int Start, int Length) cell) =>
-        (cell.Length > 0 && cell.Start > 0 && text[cell.Start - 1] is ' ' or '\t' && !char.IsWhiteSpace(text[cell.Start]))
-        || IsCutAtColumn(text, cell);
+    private static bool StartsAtItsColumn(string text, List<(int Start, int Length)> cells, int first)
+    {
+        var cell = cells.Skip(first).FirstOrDefault(candidate => !text.AsSpan(candidate.Start, candidate.Length).IsWhiteSpace());
+        return cell.Length > 0
+            && ((cell.Start > 0 && text[cell.Start - 1] is ' ' or '\t' && !char.IsWhiteSpace(text[cell.Start])) || IsCutAtColumn(text, cell));
+    }
 
-    // The readable copy's NFKC turns the "…" ending a name cut to its column into "...", two characters wider.
+    // A copy without the scanned text's columns (an unpacked value, a rewritten keyword line) reads the "…" ending a name cut
+    // to its column as "...", two characters wider.
     private static bool IsCutAtColumn(string text, (int Start, int Length) cell) =>
         cell.Length > 2 && cell.Start >= 2 && text.AsSpan(cell.Start - 2, 3).SequenceEqual("...")
         && text[cell.Start + 1] is ' ' or '\t' && !char.IsWhiteSpace(text[cell.Start + 2]);
@@ -2117,8 +2132,10 @@ public sealed partial class SecretScanner
                 : Inherited?.Accepts(value) == true);
     }
 
-    /// <summary>A copy's text, with the lines a rule asks for worked out once.</summary>
-    private sealed class CopyText(string text)
+    /// <summary>
+    /// A copy's text, with the lines a rule asks for worked out once, and, for a copy made readable, the scanned text's columns.
+    /// </summary>
+    private sealed class CopyText(string text, ReadableText? readable = null)
     {
         private readonly Dictionary<Regex, Dictionary<int, int>> _commands = [];
         private int[]? _lineStarts;
@@ -2132,6 +2149,43 @@ public sealed partial class SecretScanner
         private int[] LineStarts => _lineStarts ??= FindLineStarts(Text);
 
         public string Line(int index) => Text.Substring(Lines[index].Start, Lines[index].Length);
+
+        // Format-Table pads by the characters as written, which the readable copy folds (a trademark sign to "TM") or drops (a
+        // zero-width space, a combining mark), and not by the escape sequences that colour it: columns are the scanned text's.
+        public int ColumnOf(int at, int lineStart) =>
+            readable is null ? at - lineStart : ScannedColumn(readable, ScannedLineStart(readable, lineStart), at);
+
+        /// <summary>The first place from <paramref name="from"/> on the line that stands at or past <paramref name="column"/>.</summary>
+        public int AtColumn(int lineStart, int lineEnd, int column, int from)
+        {
+            if (readable is null)
+            {
+                return Math.Min(lineEnd, lineStart + column);
+            }
+
+            var scannedLineStart = ScannedLineStart(readable, lineStart);
+            var at = from;
+            while (at < lineEnd && ScannedColumn(readable, scannedLineStart, at) < column)
+            {
+                at++;
+            }
+
+            return at;
+        }
+
+        private static int ScannedColumn(ReadableText readable, int scannedLineStart, int at) =>
+            readable.Width(scannedLineStart, readable.Original(at, 1).Start);
+
+        private static int ScannedLineStart(ReadableText readable, int lineStart)
+        {
+            if (lineStart == 0)
+            {
+                return 0;
+            }
+
+            var (start, length) = readable.Original(lineStart - 1, 1);
+            return start + length;
+        }
 
         private static int[] FindLineStarts(string text)
         {

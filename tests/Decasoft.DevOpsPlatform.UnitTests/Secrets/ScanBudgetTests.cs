@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Decasoft.DevOpsPlatform.Application.Secrets;
 using Microsoft.Extensions.Time.Testing;
 using static Decasoft.DevOpsPlatform.UnitTests.Secrets.FakeSecrets;
@@ -11,15 +12,23 @@ namespace Decasoft.DevOpsPlatform.UnitTests.Secrets;
 [DoNotParallelize]
 public sealed class ScanBudgetTests
 {
-    // Measured at most about 1.3 (a quarter megabyte), 5 (a repeated shape) and 0.4 (the canaries); a pass that turns
-    // quadratic costs far more.
+    // Measured at most about 1.3 (a quarter megabyte), 7.5 (a repeated shape; 15 built for Release) and 0.4 (the canaries).
+    // A slowdown that prose pays too leaves these ratios where they were: ProseRatio bounds prose itself.
     private const int QuarterMegabyteRatio = 6;
     private const int RepeatedShapeRatio = 20;
     private const int CanaryRatio = 2;
+
+    // Measured 12 to 23, with the scanner cold on a loaded machine. A pass over the text before each line, which leaves the
+    // ratios above where they were, measured 200 to 240 built for Release and about 1,000 in Debug.
+    private const int ProseRatio = 60;
     private const string Prose = "The password for the build agent is rotated every 90 days by the platform team.\n";
 
     private static readonly TimeSpan SampleLength = TimeSpan.FromMilliseconds(50);
     private static readonly SecretScanner ProseScanner = new(CanarySet.None, new FakeTimeProvider());
+
+    // Compiled rather than generated: a dynamic method is optimized at once, while generated code would still be tiering up
+    // during the samples.
+    private static readonly Regex Words = new(@"\w+", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     // The third budget is margin for the stretch between two clock readings, which a busy processor core lengthens. The nested
     // escapes make the one line decode into about ten readings, each read whole, so the text costs several budgets.
@@ -104,30 +113,52 @@ public sealed class ScanBudgetTests
         Assert.IsLessThanOrEqualTo(proseCost * CanaryRatio, cost, $"{cost.TotalMilliseconds} ms, prose {proseCost.TotalMilliseconds} ms");
     }
 
+    // A fixed workload over the same text is the yardstick, as a slower machine slows it as much as the scan.
+    [TestMethod]
+    public void AQuarterMegabyteOfProseCostsAtMostSixtyTimesAsMuchAsCountingItsWords()
+    {
+        var prose = ProseOf(250 * 1024);
+
+        // A background collection of earlier scans' garbage counts as this process's time: it would inflate the count.
+        GC.Collect();
+        var wordsCost = CostPerRun(() => Words.Count(prose));
+        GC.Collect();
+        var (scan, cost) = CostPerScan(() => ProseScanner.Scan(prose));
+
+        Assert.IsEmpty(scan.Hits, "a scan that ran out of time or past 256 KB did not run the detectors");
+        Assert.IsLessThanOrEqualTo(wordsCost * ProseRatio, cost, $"{cost.TotalMilliseconds} ms, words {wordsCost.TotalMilliseconds} ms");
+    }
+
     private static string ProseOf(int length) => string.Concat(Enumerable.Repeat(Prose, (length / Prose.Length) + 1));
 
-    // Windows reads a process's processor time in steps of 15.6 ms: each sample repeats the scan until it has cost 50 ms, and
-    // the cheapest of three leaves out the first scan's compiling and other threads' bursts.
     private static (SecretScan Scan, TimeSpan Cost) CostPerScan(Func<SecretScan> scan)
     {
-        var cheapest = (Scan: SecretScan.Clean, Cost: TimeSpan.MaxValue);
+        var result = SecretScan.Clean;
+        var cost = CostPerRun(() => result = scan());
+        return (result, cost);
+    }
+
+    // Windows reads a process's processor time in steps of 15.6 ms: each sample repeats the run until it has cost 50 ms, and
+    // the cheapest of three leaves out the first run's compiling and other threads' bursts.
+    private static TimeSpan CostPerRun(Action run)
+    {
+        var cheapest = TimeSpan.MaxValue;
         for (var sample = 0; sample < 3; sample++)
         {
             var started = Environment.CpuUsage.TotalTime;
-            var scans = 0;
-            SecretScan result;
+            var runs = 0;
             TimeSpan spent;
             do
             {
-                result = scan();
-                scans++;
+                run();
+                runs++;
                 spent = Environment.CpuUsage.TotalTime - started;
             }
             while (spent < SampleLength);
 
-            if (spent / scans < cheapest.Cost)
+            if (spent / runs < cheapest)
             {
-                cheapest = (result, spent / scans);
+                cheapest = spent / runs;
             }
         }
 

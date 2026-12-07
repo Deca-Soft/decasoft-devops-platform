@@ -697,6 +697,15 @@ public sealed class EvasionCorpusTests
         ["r9 env table row whose name is cut, after a row", EnvTable + "PATH                           C:\\Windows\nAzure SQL Admin Password for \u2026 ", Plain, ""],
         ["r9 env table row whose name is cut, a word, after a row", EnvTable + "PATH                           C:\\Windows\nAzure SQL Admin Password for \u2026 ", "sunshine", ""],
         ["r9 base64 inside a terminal title", "data \u001B]0;", Base64Of("password: " + Pw), "\u0007 end"],
+
+        // DOP-108: Format-Table pads a name by its characters as written, before the readable copy folds or drops some.
+        ["r10 env table row whose name holds a trademark sign", EnvTable + "Contoso\u2122 SQL Admin Password    ", "sunshine", ""],
+        ["r10 env table row whose name holds a ligature", EnvTable + "Con\uFB01g SQL Admin Password       ", "sunshine", ""],
+        ["r10 env table row whose name holds a zero-width space", EnvTable + "Azure SQL\u200B Admin Password      ", "sunshine", ""],
+        ["r10 env table row whose name holds a soft hyphen", EnvTable + "Azure SQL Ad\u00ADmin Password      ", "sunshine", ""],
+        ["r10 env table row whose name holds a decomposed letter", EnvTable + "Espan\u0303ol SQL Admin Password    ", "sunshine", ""],
+        ["r10 env table under a coloured header", "\u001B[32;1mName                           Value\u001B[0m\n\u001B[32;1m----                           -----\u001B[0m\nAzure SQL Admin Password       ", "sunshine", ""],
+        ["r10 name, type and value table with an empty type", "Name                           Type   Value\n----                           ----   -----\nAzure SQL Admin Password              ", "sunshine", ""],
     ];
 
     // Technical lines the scanner does not catch yet, listed in docs/23 §9 "Known gaps". A row moves to Rows when its gap is
@@ -733,7 +742,7 @@ public sealed class EvasionCorpusTests
     [TestMethod]
     public void TheCorpusHasEveryRow()
     {
-        Assert.IsGreaterThanOrEqualTo(582, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
+        Assert.IsGreaterThanOrEqualTo(589, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
     }
 
     [TestMethod]
