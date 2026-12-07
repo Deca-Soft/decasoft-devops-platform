@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Linq.Expressions;
 using System.Reflection;
+using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
@@ -8,6 +9,7 @@ using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
+using Decasoft.DevOpsPlatform.Domain.Users;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Requests;
 
@@ -49,6 +51,9 @@ internal sealed class FakeRequestStore :
     public void Add(AuditEntry entry) => _pendingAudit.Add(entry);
 
     public Task<bool> ExistsAsync(Guid creationKey, CancellationToken cancellationToken) => Task.FromResult(Audit.Any(a => a.CreationKey == creationKey));
+
+    public Task<TResult?> GetByCreationKeyAsync<TResult>(Guid creationKey, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult(Audit.Where(a => a.CreationKey == creationKey).AsQueryable().Select(selector).FirstOrDefault());
 
     public Task<ChangeRequest?> GetForUpdateAsync(int changeRequestId, CancellationToken cancellationToken) =>
         Task.FromResult(Requests.FirstOrDefault(r => r.Id == changeRequestId));
@@ -316,4 +321,22 @@ internal sealed class RequestUser(int userId, params string[] roles) : ICurrentU
     public static Guid ObjectIdOf(int userId) => new(userId, 0, 0, [0, 0, 0, 0, 0, 0, 0, 2]);
 
     public IReadOnlyList<string> Roles => roles;
+}
+
+internal sealed class ListedRoles(params string[] roles) : IEntraDirectory
+{
+    public Task<EntraAccount?> FindAccountAsync(Guid objectId, EntraApplication application, CancellationToken cancellationToken) =>
+        Task.FromResult<EntraAccount?>(new EntraAccount(AccountEnabled: true, roles));
+}
+
+/// <summary>The guard never revokes here: Entra ID still allows every action these tests demand.</summary>
+internal sealed class NoUsers : IUserRepository
+{
+    public Task<TResult?> FindByObjectIdAsync<TResult>(Guid objectId, Expression<Func<User, TResult>> selector, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<TResult?> FindByIdAsync<TResult>(int userId, Expression<Func<User, TResult>> selector, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<User?> GetForUpdateAsync(int userId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public void Add(User user) => throw new NotSupportedException();
 }

@@ -4,7 +4,6 @@ using Decasoft.DevOpsPlatform.Domain.Requests;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Requests;
 
-// Production's two approvals (docs/08-review X2, Sebs on DOP-100) and the exits from Run.
 [TestClass]
 public sealed class ChangeRequestApprovalRuleTests
 {

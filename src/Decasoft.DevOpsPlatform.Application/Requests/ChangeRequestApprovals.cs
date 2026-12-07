@@ -15,11 +15,7 @@ namespace Decasoft.DevOpsPlatform.Application.Requests;
 /// <param name="BundleHash">The bundle hash the approver was shown.</param>
 public sealed record DecideRequestCommand(Guid CreationKey, int ChangeRequestId, int ExpectedVersion, string BundleHash);
 
-/// <summary>
-/// The approver's side: the requests waiting for a decision, and the decision itself. A decision is demanded through the
-/// Entra check, is bound to the version and the bundle hash the approver saw, is never the requester's, and writes its one
-/// audit entry in its own transaction. Production takes two approvals from two approvers (docs/08-review X2).
-/// </summary>
+/// <summary>Production takes two approvals from two approvers (docs/08-review X2).</summary>
 public sealed class ChangeRequestApprovals(
     IChangeRequestRepository requests,
     IProjectEnvironmentRepository environments,
@@ -34,22 +30,26 @@ public sealed class ChangeRequestApprovals(
     TimeProvider time)
 {
     /// <summary>
-    /// Approves the latest version. When its environment is production now, the first approval leaves the request submitted
-    /// and a second approver's approves it.
+    /// Approves the latest version. When its environment is production, the first approval leaves the request submitted and a
+    /// second approver's approves it.
     /// </summary>
     /// <exception cref="DomainException">
     /// <see cref="ChangeRequestErrorCodes.NotFound"/>; <see cref="ChangeRequestErrorCodes.ApproverIsRequester"/> and
     /// <see cref="ChangeRequestErrorCodes.ApproverAlreadyDecided"/> (Forbidden); <see cref="ChangeRequestErrorCodes.VersionConflict"/>
     /// and <see cref="ChangeRequestErrorCodes.BundleChanged"/> (Conflict) when the request changed after it was read;
     /// <see cref="ChangeRequestErrorCodes.PreviewRequired"/>; <see cref="ChangeRequestErrorCodes.ScriptsChanged"/> (Conflict)
-    /// when the bundle rebuilt with today's script generator no longer has the approved hash.
+    /// when the bundle rebuilt with today's script generator no longer has the approved hash; a refusal of
+    /// <see cref="DeploymentScriptGenerator.DemandDeployable"/>; <see cref="ChangeRequestErrorCodes.CreationKeyInUse"/> for a key
+    /// another command used.
     /// </exception>
     public async Task ApproveAsync(DecideRequestCommand command, CancellationToken cancellationToken)
     {
-        await guard.DemandAsync(AppAction.ApproveRequest, cancellationToken).ConfigureAwait(false);
+        var roles = await guard.DemandAsync(AppAction.ApproveRequest, cancellationToken).ConfigureAwait(false);
         ArgumentNullException.ThrowIfNull(command);
         await DecideAsync(
             command,
+            AuditEntry.ChangeRequestApproved,
+            visibility.ResolveRequests(roles),
             async (request, isProduction, ct) =>
             {
                 var decision = request.Approve(command.ExpectedVersion, command.CreationKey, user.UserId, command.BundleHash, isProduction, time.GetUtcNow());
@@ -62,10 +62,12 @@ public sealed class ChangeRequestApprovals(
     /// <exception cref="DomainException">As <see cref="ApproveAsync"/>, without the preview and script checks.</exception>
     public async Task RejectAsync(DecideRequestCommand command, CancellationToken cancellationToken)
     {
-        await guard.DemandAsync(AppAction.ApproveRequest, cancellationToken).ConfigureAwait(false);
+        var roles = await guard.DemandAsync(AppAction.ApproveRequest, cancellationToken).ConfigureAwait(false);
         ArgumentNullException.ThrowIfNull(command);
         await DecideAsync(
             command,
+            AuditEntry.ChangeRequestRejected,
+            visibility.ResolveRequests(roles),
             (request, isProduction, _) =>
             {
                 var decision = request.Reject(command.ExpectedVersion, command.CreationKey, user.UserId, command.BundleHash, isProduction, time.GetUtcNow());
@@ -91,15 +93,16 @@ public sealed class ChangeRequestApprovals(
         return new ChangeRequestListDto([.. listed.Take(ChangeRequest.ListMaxCount)], listed.Count > ChangeRequest.ListMaxCount);
     }
 
-    private async Task DecideAsync(DecideRequestCommand command, Func<ChangeRequest, bool, CancellationToken, Task<AuditEntry>> decide, CancellationToken cancellationToken)
+    private async Task DecideAsync(
+        DecideRequestCommand command, string action, RequestScope scope, Func<ChangeRequest, bool, CancellationToken, Task<AuditEntry>> decide, CancellationToken cancellationToken)
     {
-        var scope = visibility.ResolveRequests();
+        var actor = user.UserId;
         try
         {
             await unitOfWork.ExecuteInTransactionAsync(
                 async ct =>
                 {
-                    if (await audit.ExistsAsync(command.CreationKey, ct).ConfigureAwait(false))
+                    if (await CommandKeys.RanBeforeAsync(audit, command.CreationKey, action, command.ChangeRequestId, actor, ct).ConfigureAwait(false))
                     {
                         return;
                     }
@@ -109,6 +112,8 @@ public sealed class ChangeRequestApprovals(
                         throw ChangeRequest.NotFoundError();
                     }
 
+                    // The environment's production flag can't change while this request is open (ProjectEnvironment.Change), so the
+                    // rule read here is still the environment's when the decision commits.
                     var request = await requests.GetForUpdateAsync(command.ChangeRequestId, ct).ConfigureAwait(false) ?? throw ChangeRequest.NotFoundError();
                     var environment = await environments.GetForUpdateAsync(request.EnvironmentId, ct).ConfigureAwait(false) ?? throw ChangeRequest.EnvironmentNotFoundError();
                     audit.Add(await decide(request, environment.IsProduction, ct).ConfigureAwait(false));
@@ -118,7 +123,7 @@ public sealed class ChangeRequestApprovals(
         catch (DomainException error) when (error.Code is PersistenceErrorCodes.DuplicateKey or PersistenceErrorCodes.ConcurrencyConflict)
         {
             // Only a decision with this command's key is done: one taken by another approver meanwhile is a conflict.
-            if (!await audit.ExistsAsync(command.CreationKey, cancellationToken).ConfigureAwait(false))
+            if (!await CommandKeys.RanBeforeAsync(audit, command.CreationKey, action, command.ChangeRequestId, actor, cancellationToken).ConfigureAwait(false))
             {
                 throw;
             }
@@ -138,7 +143,9 @@ public sealed class ChangeRequestApprovals(
         }
 
         var (inputs, settings) = PreviewDeployment.Read(preview.Deployment);
-        var today = ApprovalBundle.Create(PreparedDeployment.Prepare(gate, inputs), settings, DeploymentScriptGenerator.Version).Sha256;
+        var prepared = PreparedDeployment.Prepare(gate, inputs);
+        DeploymentScriptGenerator.DemandDeployable(prepared, settings);
+        var today = ApprovalBundle.Create(prepared, settings, DeploymentScriptGenerator.Version).Sha256;
         if (!string.Equals(today, bundleHash, StringComparison.Ordinal))
         {
             throw new DomainException(

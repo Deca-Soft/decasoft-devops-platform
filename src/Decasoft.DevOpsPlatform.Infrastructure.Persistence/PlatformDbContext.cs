@@ -67,7 +67,9 @@ internal sealed class PlatformDbContext(
             {
                 AuditStamper.MarkCreated(entry.Entity, userId, now);
             }
-            else
+            // A row whose only change is its Version is held against a concurrent edit (a request opening on an environment, a
+            // child added to a project), not edited: its last editor stays who they were.
+            else if (entry.Properties.Any(property => property.IsModified && property.Metadata.Name != nameof(AuditableEntity.Version)))
             {
                 AuditStamper.MarkModified(entry.Entity, userId, now);
             }

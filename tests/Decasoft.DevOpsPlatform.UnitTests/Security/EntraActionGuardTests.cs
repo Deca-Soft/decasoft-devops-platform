@@ -20,6 +20,32 @@ public sealed class EntraActionGuardTests
     private readonly SingleUserStore _store = new();
     private readonly RecordingLogger<EntraActionGuard> _logger = new();
 
+    // A request scope resolved from the token would outlive a role Entra ID removed.
+    [TestMethod]
+    public async Task AWriteActsOnlyOnTheTokensRolesThatEntraStillAssigns()
+    {
+        var user = new FakeCurrentUser(AppRoles.Admin, AppRoles.Approver, AppRoles.Requester);
+        var directory = new ScriptedDirectory(new EntraAccount(AccountEnabled: true, [AppRoles.Requester, AppRoles.Approver, AppRoles.Viewer]));
+
+        var roles = await Guard(directory, user).DemandAsync(AppAction.DraftRequest, CancellationToken.None);
+
+        CollectionAssert.AreEqual(new[] { AppRoles.Approver, AppRoles.Requester }, roles.ToArray());
+    }
+
+    [TestMethod]
+    public async Task AReadAndAWriteWithTheCheckOffActOnTheTokensRoles()
+    {
+        var user = new FakeCurrentUser(AppRoles.Admin, AppRoles.Requester);
+        var directory = new ScriptedDirectory(new EntraAccount(AccountEnabled: true, [AppRoles.Requester]));
+
+        var read = await Guard(directory, user).DemandAsync(AppAction.ReadRequests, CancellationToken.None);
+        var checkOff = await Guard(directory, user, new EntraCheckSettings(Application: null)).DemandAsync(AppAction.DraftRequest, CancellationToken.None);
+
+        CollectionAssert.AreEqual(new[] { AppRoles.Admin, AppRoles.Requester }, read.ToArray());
+        CollectionAssert.AreEqual(new[] { AppRoles.Admin, AppRoles.Requester }, checkOff.ToArray());
+        Assert.IsEmpty(directory.Calls);
+    }
+
     [TestMethod]
     public async Task ADisabledAccountIsRefusedAndEverySessionOfItEnds()
     {

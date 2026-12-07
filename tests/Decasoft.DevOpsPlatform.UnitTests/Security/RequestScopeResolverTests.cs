@@ -52,6 +52,16 @@ public sealed class RequestScopeResolverTests
     }
 
     [TestMethod]
+    public void ACommandsScopeComesFromTheRolesItWasGivenNotFromTheToken()
+    {
+        var user = new FakeCurrentUser(AppRoles.Admin);
+
+        var scope = new VisibleScopeResolver(user).ResolveRequests([AppRoles.Requester]);
+
+        Assert.AreEqual(RequestScope.Member(user.ObjectId), scope);
+    }
+
+    [TestMethod]
     public void EveryAppRoleButTheViewerHasARequestRow() =>
         CollectionAssert.AreEquivalent(AppRoles.All.Where(role => role != AppRoles.Viewer).ToArray(), VisibilityTable.RequestRows.Keys.ToArray());
 

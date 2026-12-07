@@ -471,7 +471,7 @@ public sealed class ReadSelectorGuardTests
 
     private sealed class ReadsOnlyGuard : IActionGuard
     {
-        public Task DemandAsync(AppAction action, CancellationToken cancellationToken) => throw new NotSupportedException("These tests only read.");
+        public Task<IReadOnlyList<string>> DemandAsync(AppAction action, CancellationToken cancellationToken) => throw new NotSupportedException("These tests only read.");
     }
 
     private sealed class AllowEverything : IAuthorizer
@@ -488,6 +488,8 @@ public sealed class ReadSelectorGuardTests
         public InventoryScope Resolve() => scope;
 
         public RequestScope ResolveRequests() => throw new NotSupportedException("These tests read the inventory only.");
+
+        public RequestScope ResolveRequests(IEnumerable<string> verifiedRoles) => throw new NotSupportedException("These tests read the inventory only.");
     }
 
     private sealed class NoUser : ICurrentUser

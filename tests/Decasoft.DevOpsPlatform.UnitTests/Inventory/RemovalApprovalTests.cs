@@ -433,17 +433,17 @@ public sealed class RemovalApprovalTests
     private InventoryRemovalApprovals Approvals(string role, IActionGuard? guard = null)
     {
         var user = new FakeCurrentUser(role);
-        return new InventoryRemovalApprovals(_store, _store, _store, _store, new RoleAuthorizer(user), guard ?? new TokenRoleGuard(new RoleAuthorizer(user)), user, _time);
+        return new InventoryRemovalApprovals(_store, _store, _store, _store, new RoleAuthorizer(user), guard ?? new TokenRoleGuard(user), user, _time);
     }
 
 private sealed class RefusingGuard : IActionGuard
     {
         public AppAction? Demanded { get; private set; }
 
-        public Task DemandAsync(AppAction action, CancellationToken cancellationToken)
+        public Task<IReadOnlyList<string>> DemandAsync(AppAction action, CancellationToken cancellationToken)
         {
             Demanded = action;
-            return Task.FromException(new DomainException(AuthErrorCodes.AccountRevoked, DomainErrorKind.Forbidden, "Entra ID no longer allows it."));
+            return Task.FromException<IReadOnlyList<string>>(new DomainException(AuthErrorCodes.AccountRevoked, DomainErrorKind.Forbidden, "Entra ID no longer allows it."));
         }
     }
 
@@ -587,7 +587,7 @@ public sealed class RemovalApprovalBindingTests
     private InventoryRemovalApprovals Approvals()
     {
         var user = new FakeCurrentUser(AppRoles.Admin);
-        return new InventoryRemovalApprovals(_store, _store, _store, _store, new RoleAuthorizer(user), new TokenRoleGuard(new RoleAuthorizer(user)), user, _time);
+        return new InventoryRemovalApprovals(_store, _store, _store, _store, new RoleAuthorizer(user), new TokenRoleGuard(user), user, _time);
     }
 
     private sealed class PickedSitesReader(int[] sites) : IInventoryReader

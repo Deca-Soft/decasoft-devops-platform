@@ -13,6 +13,7 @@ using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Deployments;
+using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
@@ -24,7 +25,6 @@ using Microsoft.Extensions.Time.Testing;
 
 namespace Decasoft.DevOpsPlatform.IntegrationTests;
 
-// The request services against real SQL: transactions, the ledgers, the unique indexes and the races with environment edits.
 [TestClass]
 [TestCategory("LocalOnly")]
 [CIOptInCondition(TestSqlServer.EnabledVariable)]
@@ -290,6 +290,136 @@ public sealed class ChangeRequestServicePersistenceTests
         Assert.AreEqual(ChangeRequestStatus.Draft, (await DetailAsync(next)).Summary.Status);
     }
 
+    [TestMethod]
+    public async Task AnEnvironmentWhoseRequestWasApprovedOnceCanNotBeMadeProductionWhileTheRequestIsOpen()
+    {
+        var requestId = await SubmittedAsync();
+        await DecideAsync(_approverId, requestId, Guid.NewGuid(), approve: true);
+
+        var refusal = await OutcomeAsync(MakeProductionAsync);
+
+        var detail = await DetailAsync(requestId);
+        Assert.AreEqual(ProjectErrorCodes.EnvironmentHasOpenChangeRequests, refusal);
+        Assert.AreEqual("Approved|1|False", $"{detail.Summary.Status}|{detail.Decisions.Count}|{await IsProductionAsync()}");
+    }
+
+    // The interleaving that let one approval stand in production: the decision reads the environment, the Admin marks it
+    // production and commits, then the decision commits.
+    [TestMethod]
+    public async Task AnApprovalAndAnAdminMarkingTheEnvironmentProductionAtTheSameMomentLeaveNoProductionRequestApprovedOnce()
+    {
+        var requestId = await SubmittedAsync();
+        var detail = await DetailAsync(requestId);
+        var admin = string.Empty;
+
+        await AsUserAsync(_approverId, [AppRoles.Approver], async services =>
+        {
+            var racing = new HookedEnvironments(services.GetRequiredService<IProjectEnvironmentRepository>()) { AfterLoad = async () => admin = await OutcomeAsync(MakeProductionAsync) };
+            var approvals = ActivatorUtilities.CreateInstance<ChangeRequestApprovals>(services, (IProjectEnvironmentRepository)racing);
+            await approvals.ApproveAsync(new(Guid.NewGuid(), requestId, detail.Summary.Version, detail.Versions[^1].BundleHash), TestContext.CancellationToken);
+        });
+
+        var after = await DetailAsync(requestId);
+        Assert.AreEqual(ProjectErrorCodes.EnvironmentHasOpenChangeRequests, admin);
+        Assert.AreEqual("Approved|False|False", $"{after.Summary.Status}|{after.Decisions.Single().ProductionRuleApplied}|{await IsProductionAsync()}");
+    }
+
+    [TestMethod]
+    public async Task TwoRequestsCreatedAtTheSameMomentOnDifferentStacksOfOneEnvironmentAreBothMade()
+    {
+        var versionBefore = await EnvironmentVersionAsync();
+        var other = 0;
+        var mine = 0;
+
+        await AsUserAsync(_requesterId, [AppRoles.Requester], async services =>
+        {
+            var racing = new HookedEnvironments(services.GetRequiredService<IProjectEnvironmentRepository>()) { AfterLoad = async () => other = await CreateAsync(Guid.NewGuid(), "stbilling02") };
+            var drafts = ActivatorUtilities.CreateInstance<ChangeRequestDrafts>(services, (IProjectEnvironmentRepository)racing);
+            mine = await drafts.CreateAsync(new(Guid.NewGuid(), _environmentId, BlueprintRegistry.StoragePrivate.Key, "stbilling01"), TestContext.CancellationToken);
+        });
+
+        Assert.AreEqual("Draft|Draft", $"{(await DetailAsync(mine)).Summary.Status}|{(await DetailAsync(other)).Summary.Status}");
+        Assert.AreEqual($"{versionBefore + 2}||", await InScopeAsync<PlatformDbContext, string>(db => db.Set<ProjectEnvironment>()
+            .Where(e => e.Id == _environmentId).Select(e => $"{e.Version}|{e.ModifiedByUserId}|{e.ModifiedAtUtc}").SingleAsync(TestContext.CancellationToken)),
+            "Holding the environment for a request is not an edit of it: no requester is stamped as its last editor.");
+    }
+
+    [TestMethod]
+    public async Task ARequestForAnEnvironmentRemovedAfterTheCreateReadItIsRefusedAsEnvironmentNotFound()
+    {
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => AsUserAsync(_requesterId, [AppRoles.Requester], async services =>
+        {
+            var racing = new HookedEnvironments(services.GetRequiredService<IProjectEnvironmentRepository>()) { AfterLoad = RemoveEnvironmentAsync };
+            var drafts = ActivatorUtilities.CreateInstance<ChangeRequestDrafts>(services, (IProjectEnvironmentRepository)racing);
+            await drafts.CreateAsync(new(Guid.NewGuid(), _environmentId, BlueprintRegistry.StoragePrivate.Key, "stbilling01"), TestContext.CancellationToken);
+        }));
+
+        Assert.AreEqual($"{ChangeRequestErrorCodes.EnvironmentNotFound}|{DomainErrorKind.NotFound}", $"{error.Code}|{error.Kind}");
+        Assert.AreEqual("0|0", await InScopeAsync<PlatformDbContext, string>(async db =>
+            $"{await db.Set<ChangeRequest>().CountAsync(TestContext.CancellationToken)}|{await db.Set<ProjectEnvironment>().CountAsync(TestContext.CancellationToken)}"));
+    }
+
+    [TestMethod]
+    public async Task ACommandKeyReusedByAnotherCommandOrForAnotherStackIsRefused()
+    {
+        var createKey = Guid.NewGuid();
+        var requestId = await CreateAsync(createKey);
+        await AddVersionAsync(requestId, Guid.NewGuid());
+        await SucceededPreviewAsync(requestId);
+        var submitKey = Guid.NewGuid();
+        await DraftsAsync(_requesterId, async s => await s.SubmitAsync(new(submitKey, requestId, await VersionOfAsync(requestId)), TestContext.CancellationToken));
+        var auditBefore = await AuditCountAsync();
+
+        var cancel = await OutcomeAsync(() => DraftsAsync(_requesterId, async s => await s.CancelAsync(new(submitKey, requestId, await VersionOfAsync(requestId)), TestContext.CancellationToken)));
+        var reject = await OutcomeAsync(() => DecideAsync(_approverId, requestId, submitKey, approve: false));
+        var create = await OutcomeAsync(() => CreateAsync(createKey, "stbilling02"));
+
+        Assert.AreEqual(string.Join('|', Enumerable.Repeat(ChangeRequestErrorCodes.CreationKeyInUse, 3)), $"{cancel}|{reject}|{create}");
+        Assert.AreEqual($"{ChangeRequestStatus.Submitted}|{auditBefore}", $"{(await DetailAsync(requestId)).Summary.Status}|{await AuditCountAsync()}");
+    }
+
+    [TestMethod]
+    public async Task AnAdminCancelsTheApprovedRequestOfARemovedMemberAndTheLedgerNamesTheAdmin()
+    {
+        var requestId = await SubmittedAsync();
+        await DecideAsync(_approverId, requestId, Guid.NewGuid(), approve: true);
+        await SqlAsync($"DELETE FROM [ProjectMembers] WHERE [MemberObjectId] = '{_objectIds[_requesterId]}'");
+        var key = Guid.NewGuid();
+
+        await DraftsAsync(_adminId, async s => await s.CancelAsync(new(key, requestId, await VersionOfAsync(requestId)), TestContext.CancellationToken), [AppRoles.Admin]);
+        var next = await DraftsAsync(_outsiderId, s => s.CreateAsync(new(Guid.NewGuid(), _environmentId, BlueprintRegistry.StoragePrivate.Key, "stbilling01"), TestContext.CancellationToken), [AppRoles.Admin]);
+
+        var entry = (await LedgerAsync()).Single(e => e.CreationKey == key);
+        Assert.AreEqual($"{AuditEntry.ChangeRequestCancelled}|{_adminId}|{requestId}", $"{entry.Action}|{entry.ActorUserId}|{entry.ChangeRequestId}");
+        Assert.AreEqual($"{ChangeRequestStatus.Cancelled}|{ChangeRequestStatus.Draft}", $"{(await DetailAsync(requestId)).Summary.Status}|{(await DetailAsync(next)).Summary.Status}");
+    }
+
+    private async Task RemoveEnvironmentAsync()
+    {
+        var version = await EnvironmentVersionAsync();
+        await AsAsync<ProjectAdministration, bool>(_adminId, [AppRoles.Admin], async s =>
+        {
+            await s.RemoveEnvironmentAsync(new(Guid.NewGuid(), _environmentId, version), TestContext.CancellationToken);
+            return true;
+        });
+    }
+
+    private Task<bool> IsProductionAsync() =>
+        InScopeAsync<PlatformDbContext, bool>(db => db.Set<ProjectEnvironment>().Where(e => e.Id == _environmentId).Select(e => e.IsProduction).SingleAsync(TestContext.CancellationToken));
+
+    private static async Task<string> OutcomeAsync(Func<Task> action)
+    {
+        try
+        {
+            await action();
+            return "done";
+        }
+        catch (DomainException error)
+        {
+            return error.Code;
+        }
+    }
+
     private async Task<int> RegisterAsync()
     {
         var objectId = Guid.NewGuid();
@@ -478,6 +608,47 @@ public sealed class ChangeRequestServicePersistenceTests
         }
 
         public Task<bool> AnyOpenOnStackAsync(int environmentId, string stackKey, CancellationToken cancellationToken) => inner.AnyOpenOnStackAsync(environmentId, stackKey, cancellationToken);
+    }
+
+    // Another session's commit right after the command read the environment, once.
+    private sealed class HookedEnvironments(IProjectEnvironmentRepository inner) : IProjectEnvironmentRepository
+    {
+        private Func<Task>? _afterLoad;
+
+        public Func<Task>? AfterLoad { init => _afterLoad = value; }
+
+        public async Task<ProjectEnvironment?> GetForUpdateAsync(int environmentId, CancellationToken cancellationToken)
+        {
+            var environment = await inner.GetForUpdateAsync(environmentId, cancellationToken);
+            if (Interlocked.Exchange(ref _afterLoad, null) is { } other)
+            {
+                await other();
+            }
+
+            return environment;
+        }
+
+        public void Add(ProjectEnvironment environment) => inner.Add(environment);
+
+        public void Remove(ProjectEnvironment environment) => inner.Remove(environment);
+
+        public Task<ProjectEnvironment?> GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) => inner.GetForUpdateByCreationKeyAsync(creationKey, cancellationToken);
+
+        public Task<int> CountInProjectAsync(int projectId, CancellationToken cancellationToken) => inner.CountInProjectAsync(projectId, cancellationToken);
+
+        public Task<IReadOnlyList<TResult>> ListAsync<TResult>(Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken) => inner.ListAsync(selector, cancellationToken);
+
+        public Task<IReadOnlyList<InventoryGroupKey>> ListVisibleAmongAsync(InventoryScope scope, IReadOnlyCollection<InventoryGroupKey> groups, CancellationToken cancellationToken) =>
+            inner.ListVisibleAmongAsync(scope, groups, cancellationToken);
+
+        public Task<IReadOnlyList<SharedGroup>> ListSharedAmongAsync(IReadOnlyCollection<InventoryGroupKey> groups, CancellationToken cancellationToken) => inner.ListSharedAmongAsync(groups, cancellationToken);
+
+        public Task<IReadOnlyList<InventoryGroupKey>> ListGroupsAsync(CancellationToken cancellationToken) => inner.ListGroupsAsync(cancellationToken);
+
+        public Task<bool> AnyVisibleAsync(InventoryScope scope, CancellationToken cancellationToken) => inner.AnyVisibleAsync(scope, cancellationToken);
+
+        public Task<TResult?> GetVisibleAsync<TResult>(int environmentId, InventoryScope scope, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken) =>
+            inner.GetVisibleAsync(environmentId, scope, selector, cancellationToken);
     }
 
     private sealed class NoScans : IInventorySyncTrigger

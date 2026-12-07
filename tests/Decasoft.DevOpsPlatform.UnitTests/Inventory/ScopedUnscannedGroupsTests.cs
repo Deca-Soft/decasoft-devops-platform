@@ -103,6 +103,6 @@ public sealed class ScopedUnscannedGroupsTests
 
     private sealed class ReadsOnlyGuard : IActionGuard
     {
-        public Task DemandAsync(AppAction action, CancellationToken cancellationToken) => throw new NotSupportedException("These tests only read.");
+        public Task<IReadOnlyList<string>> DemandAsync(AppAction action, CancellationToken cancellationToken) => throw new NotSupportedException("These tests only read.");
     }
 }

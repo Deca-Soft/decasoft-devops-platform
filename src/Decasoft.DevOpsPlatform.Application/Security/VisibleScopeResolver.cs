@@ -12,9 +12,14 @@ public interface IVisibleScopeResolver
     /// <returns><see cref="InventoryScope.None"/> when no role gives a scope: nothing is visible.</returns>
     InventoryScope Resolve();
 
-    /// <summary>The change requests; a request outside it reads as not found, to its readers and to every command alike.</summary>
+    /// <summary>The change requests a read sees, from the token's roles; a request outside it reads as not found.</summary>
     /// <returns><see cref="RequestScope.None"/> when no role gives a scope: nothing is visible.</returns>
     RequestScope ResolveRequests();
+
+    /// <summary>The change requests a command acts on; a request outside it reads as not found.</summary>
+    /// <param name="verifiedRoles">What <see cref="IActionGuard.DemandAsync"/> returned for the command.</param>
+    /// <returns><see cref="RequestScope.None"/> when no role gives a scope: nothing is visible.</returns>
+    RequestScope ResolveRequests(IEnumerable<string> verifiedRoles);
 }
 
 public static class VisibilityTable
@@ -61,10 +66,13 @@ public sealed class VisibleScopeResolver(ICurrentUser user) : IVisibleScopeResol
         return scope;
     }
 
-    public RequestScope ResolveRequests()
+    public RequestScope ResolveRequests() => ResolveRequests(user.Roles);
+
+    public RequestScope ResolveRequests(IEnumerable<string> verifiedRoles)
     {
+        ArgumentNullException.ThrowIfNull(verifiedRoles);
         var scope = RequestScope.None;
-        foreach (var role in user.Roles)
+        foreach (var role in verifiedRoles)
         {
             scope = scope.Union(VisibilityTable.RequestRows.GetValueOrDefault(role) switch
             {

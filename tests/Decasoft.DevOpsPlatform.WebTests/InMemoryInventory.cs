@@ -222,6 +222,9 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
     public Task<bool> ExistsAsync(Guid creationKey, CancellationToken cancellationToken) =>
         Task.FromResult(_audit.Any(a => a.CreationKey == creationKey));
 
+    public Task<TResult?> GetByCreationKeyAsync<TResult>(Guid creationKey, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult(_audit.Where(a => a.CreationKey == creationKey).AsQueryable().Select(selector).FirstOrDefault());
+
     /// <summary>
     /// For the approval's transaction: runs the operation with no database, as the sign-in's save already does with nothing
     /// tracked. Changes made to these lists are kept, as a commit would.

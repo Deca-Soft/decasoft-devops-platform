@@ -43,10 +43,14 @@ public interface IAuthorizer
 public interface IActionGuard
 {
     /// <summary>Call it first, before anything the method reads or writes: a refusal saves the user's revocation.</summary>
+    /// <returns>
+    /// The roles the command may act on: the token's roles that Entra ID still assigns; the token's alone for a read, or when
+    /// the check is off in Development. A scope resolved from them doesn't outlive a role Entra ID removed.
+    /// </returns>
     /// <exception cref="Domain.Common.DomainException">
     /// <see cref="AuthErrorCodes.Forbidden"/> when the token's roles don't allow it; <see cref="AuthErrorCodes.AccountRevoked"/>
     /// (Forbidden, every session of the user being ended) when Entra ID no longer does; <see cref="AuthErrorCodes.AccountUnverified"/>
     /// (Conflict) when Entra ID couldn't be asked or its answer can't be trusted.
     /// </exception>
-    Task DemandAsync(AppAction action, CancellationToken cancellationToken);
+    Task<IReadOnlyList<string>> DemandAsync(AppAction action, CancellationToken cancellationToken);
 }

@@ -104,7 +104,7 @@ public sealed class ProjectsDialogFormTests
         var message = ProjectsViewModelMapper.Describe(refused, duplicate: "Duplicate.");
 
         Assert.AreEqual(
-            "This environment has open change requests, so until they are closed it can't stop being production or move to another subscription or resource group. Nothing was saved.",
+            "This environment has open change requests, so until they are closed it can't start or stop being production, or move to another subscription or resource group. Nothing was saved.",
             message);
         Assert.IsNull(ProjectsViewModelMapper.FieldOf(refused.Code), "The refusal is about the change as a whole, not one field.");
     }

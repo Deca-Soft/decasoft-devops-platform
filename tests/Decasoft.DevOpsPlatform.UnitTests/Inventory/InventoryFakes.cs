@@ -55,6 +55,9 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
 
     public Task<bool> ExistsAsync(Guid creationKey, CancellationToken cancellationToken) => Task.FromResult(Audit.Any(a => a.CreationKey == creationKey));
 
+    public Task<TResult?> GetByCreationKeyAsync<TResult>(Guid creationKey, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult(Audit.Where(a => a.CreationKey == creationKey).AsQueryable().Select(selector).FirstOrDefault());
+
     public Task<int> GetLatestIdAsync(CancellationToken cancellationToken) => Task.FromResult(Runs.Count == 0 ? 0 : Runs.Max(r => r.Id));
 
     public Task<bool> AnyBetweenAsync(int afterInventoryRunId, int beforeInventoryRunId, CancellationToken cancellationToken) =>

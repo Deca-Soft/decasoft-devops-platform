@@ -3,6 +3,7 @@ using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Application.Requests;
 using Decasoft.DevOpsPlatform.Application.Security;
+using Decasoft.DevOpsPlatform.Application.Users;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
 using Decasoft.DevOpsPlatform.Domain.Common;
@@ -13,6 +14,7 @@ using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.UnitTests.Blueprints;
 using Decasoft.DevOpsPlatform.UnitTests.Deployments;
 using Decasoft.DevOpsPlatform.UnitTests.Inventory;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Requests;
@@ -29,6 +31,7 @@ public sealed class ChangeRequestServiceTests
     private const int ProjectId = 3;
 
     private static readonly DateTimeOffset At = new(2026, 12, 7, 9, 0, 0, TimeSpan.Zero);
+    private static readonly EntraApplication EntraApp = new(Guid.Parse("5a1f0c3e-7b2d-4e8f-9a6c-1d2e3f4a5b6c"), Guid.Parse("66666666-7777-8888-9999-aaaaaaaaaaaa"));
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -201,17 +204,21 @@ public sealed class ChangeRequestServiceTests
         Assert.AreEqual(2, setup.Store.Audit.Count(a => a.Action == AuditEntry.ChangeRequestApproved));
     }
 
+    // Otherwise a request approved once outside production would stay approved, on that one approval, in production.
     [TestMethod]
-    public async Task AnEnvironmentMadeProductionAfterTheRequestWasMadeNeedsTwoApprovalsAtTheDecision()
+    public async Task AnEnvironmentWhoseRequestWasApprovedOnceOutsideProductionCanNotBeMadeProduction()
     {
         var setup = new Setup();
         var requestId = await setup.SubmittedAsync();
-        var environment = setup.Environment;
-        environment.Change(environment.Version, environment.Name, environment.SubscriptionId, environment.ResourceGroup, environment.Kind, isProduction: true, hasOpenChangeRequests: true);
-
         await setup.ApproveAsync(requestId, new RequestUser(Approver, AppRoles.Approver));
+        var environment = setup.Environment;
+        var open = await setup.Store.AnyOpenInEnvironmentAsync(environment.Id, CancellationToken.None);
 
-        Assert.AreEqual($"Submitted|{Approver}", $"{setup.Request(requestId).Status}|{setup.Request(requestId).FirstApproverUserId}");
+        var error = Assert.ThrowsExactly<DomainException>(() =>
+            environment.Change(environment.Version, environment.Name, environment.SubscriptionId, environment.ResourceGroup, environment.Kind, isProduction: true, open));
+
+        Assert.AreEqual($"{ProjectErrorCodes.EnvironmentHasOpenChangeRequests}|{DomainErrorKind.Rule}", $"{error.Code}|{error.Kind}");
+        Assert.AreEqual("Approved|False|1", $"{setup.Request(requestId).Status}|{environment.IsProduction}|{setup.Request(requestId).Decisions.Count}");
     }
 
     [TestMethod]
@@ -447,16 +454,177 @@ public sealed class ChangeRequestServiceTests
         Assert.AreEqual(commits, setup.Store.Commits);
     }
 
+    [TestMethod]
+    [DataRow(ActionOnUnmanage.DeleteResources)]
+    [DataRow(ActionOnUnmanage.DeleteAll)]
+    public async Task AVersionInAnUnmanageModeThatDeletesIsRefusedBeforeItIsStored(ActionOnUnmanage mode)
+    {
+        var setup = new Setup();
+        var requestId = await setup.CreatedAsync();
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => setup.Drafts(new RequestUser(Requester, AppRoles.Requester))
+            .AddVersionAsync(new(Guid.NewGuid(), requestId, setup.Request(requestId).Version), Setup.Inputs(requestId), new StackSettings(mode, DenySettingsMode.None), CancellationToken.None));
+
+        Assert.AreEqual($"{DeploymentErrorCodes.UnmanageModeNotPreviewable}|{DomainErrorKind.Rule}", $"{error.Code}|{error.Kind}");
+        Assert.AreEqual("0|0", $"{setup.Request(requestId).VersionCount}|{setup.Store.Audit.Count(a => a.Action == AuditEntry.ChangeRequestVersionAdded)}");
+    }
+
+    [TestMethod]
+    [DataRow("rg-billing(dev)")]
+    [DataRow("-rg-billing")]
+    public async Task AVersionForAGroupNoScriptCanNameWholeIsRefusedBeforeItIsStored(string resourceGroup)
+    {
+        var setup = new Setup(resourceGroup: resourceGroup);
+        var requestId = await setup.CreatedAsync();
+        var inputs = DeploymentFixture.Inputs(DeploymentFixture.Values(), requestId: requestId, scope: ResourceGroupScope.Create(DeploymentFixture.Subscription, resourceGroup));
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => setup.Drafts(new RequestUser(Requester, AppRoles.Requester))
+            .AddVersionAsync(new(Guid.NewGuid(), requestId, setup.Request(requestId).Version), inputs, StackSettings.Default, CancellationToken.None));
+
+        Assert.AreEqual($"{DeploymentErrorCodes.ResourceGroupNotScriptSafe}|{DomainErrorKind.Rule}", $"{error.Code}|{error.Kind}");
+        Assert.AreEqual(0, setup.Request(requestId).VersionCount);
+    }
+
+    // A version stored before the check existed: the approval rebuilds its bundle and refuses what no script would deploy.
+    [TestMethod]
+    public async Task AnApprovalOfAVersionInAnUnmanageModeThatDeletesIsRefused()
+    {
+        var setup = new Setup();
+        var requestId = await setup.CreatedAsync();
+        var request = setup.Request(requestId);
+        var deleteAll = new StackSettings(ActionOnUnmanage.DeleteAll, DenySettingsMode.None);
+        var hash = ApprovalBundle.Create(PreparedDeployment.Prepare(BlueprintFiles.Gate(), Setup.Inputs(requestId)), deleteAll, DeploymentScriptGenerator.Version).Sha256;
+        request.AddVersion(request.Version, Guid.NewGuid(), Requester, hash, [new("accountName", ParameterProvenance.Person), new("sku", ParameterProvenance.Person)], At);
+        setup.SucceededPreview(requestId, settings: deleteAll);
+        await setup.Drafts(new RequestUser(Requester, AppRoles.Requester)).SubmitAsync(new(Guid.NewGuid(), requestId, request.Version), CancellationToken.None);
+
+        var error = await CodeAsync(() => setup.ApproveAsync(requestId, new RequestUser(Approver, AppRoles.Approver)));
+
+        Assert.AreEqual(DeploymentErrorCodes.UnmanageModeNotPreviewable, error);
+        Assert.AreEqual("Submitted|0", $"{request.Status}|{request.Decisions.Count}");
+    }
+
+    [TestMethod]
+    public async Task AStepKeyReusedForAnotherStepRequestOrPersonIsRefused()
+    {
+        var setup = new Setup();
+        var requestId = await setup.SubmittedAsync();
+        var otherId = await setup.DraftWithVersionAsync(new RequestUser(OtherMember, AppRoles.Requester), instanceName: "stbilling02");
+        var submitKey = setup.Store.Audit.Last(a => a.Action == AuditEntry.ChangeRequestSubmitted && a.ChangeRequestId == requestId).CreationKey;
+        var other = setup.Drafts(new RequestUser(OtherMember, AppRoles.Requester));
+        var decisionKey = Guid.NewGuid();
+        await setup.Approvals(new RequestUser(Approver, AppRoles.Approver))
+            .RejectAsync(new(decisionKey, requestId, setup.Request(requestId).Version, setup.Request(requestId).LatestBundleHash!), CancellationToken.None);
+        var auditBefore = setup.Store.Audit.Count;
+
+        var codes = new[]
+        {
+            await CodeAsync(() => setup.Drafts(new RequestUser(Requester, AppRoles.Requester)).CancelAsync(new(submitKey, requestId, setup.Request(requestId).Version), CancellationToken.None)),
+            await CodeAsync(() => other.CancelAsync(new(submitKey, otherId, setup.Request(otherId).Version), CancellationToken.None)),
+            await CodeAsync(() => other.SubmitAsync(new(submitKey, otherId, setup.Request(otherId).Version), CancellationToken.None)),
+            await CodeAsync(() => setup.Approvals(new RequestUser(Approver, AppRoles.Approver))
+                .ApproveAsync(new(decisionKey, requestId, setup.Request(requestId).Version, setup.Request(requestId).LatestBundleHash!), CancellationToken.None)),
+            await CodeAsync(() => setup.Approvals(new RequestUser(SecondApprover, AppRoles.Approver))
+                .RejectAsync(new(decisionKey, requestId, setup.Request(requestId).Version, setup.Request(requestId).LatestBundleHash!), CancellationToken.None)),
+        };
+
+        Assert.IsTrue(codes.All(code => code == ChangeRequestErrorCodes.CreationKeyInUse), string.Join(", ", codes));
+        Assert.AreEqual($"Rejected|Draft|{auditBefore}", $"{setup.Request(requestId).Status}|{setup.Request(otherId).Status}|{setup.Store.Audit.Count}");
+    }
+
+    [TestMethod]
+    [DataRow("stack", DisplayName = "Another stack")]
+    [DataRow("environment", DisplayName = "Another environment")]
+    public async Task ACreationKeyTheSamePersonUsedForAnotherStackOrEnvironmentIsRefused(string other)
+    {
+        var setup = new Setup();
+        var key = Guid.NewGuid();
+        var drafts = setup.Drafts(new RequestUser(Requester, AppRoles.Requester));
+        await drafts.CreateAsync(new(key, DeploymentFixture.EnvironmentId, BlueprintRegistry.StoragePrivate.Key, DeploymentFixture.AccountName), CancellationToken.None);
+
+        var error = await CodeAsync(() => drafts.CreateAsync(
+            other == "stack"
+                ? new(key, DeploymentFixture.EnvironmentId, BlueprintRegistry.StoragePrivate.Key, "stother01")
+                : new(key, DeploymentFixture.EnvironmentId + 1, BlueprintRegistry.StoragePrivate.Key, DeploymentFixture.AccountName),
+            CancellationToken.None));
+
+        Assert.AreEqual(ChangeRequestErrorCodes.CreationKeyInUse, error);
+        Assert.HasCount(1, setup.Store.Requests);
+    }
+
+    [TestMethod]
+    public async Task AnAdminCancelsTheOpenRequestsOfAPersonWhoLostAccessAndTheirStacksAreFree()
+    {
+        var setup = new Setup();
+        var draft = await setup.DraftWithVersionAsync();
+        var approved = await setup.SubmittedAsync(instanceName: "stbilling02");
+        await setup.ApproveAsync(approved, new RequestUser(Approver, AppRoles.Approver));
+        setup.Store.Members.RemoveAll(m => m.MemberObjectId == RequestUser.ObjectIdOf(Requester));
+        var admin = setup.Drafts(new RequestUser(Outsider, AppRoles.Admin));
+        Guid[] keys = [Guid.NewGuid(), Guid.NewGuid()];
+
+        await admin.CancelAsync(new(keys[0], draft, setup.Request(draft).Version), CancellationToken.None);
+        await admin.CancelAsync(new(keys[1], approved, setup.Request(approved).Version), CancellationToken.None);
+        var next = await setup.CreatedAsync(new RequestUser(OtherMember, AppRoles.Requester));
+
+        Assert.AreEqual("Cancelled|Cancelled", $"{setup.Request(draft).Status}|{setup.Request(approved).Status}");
+        Assert.AreEqual(
+            $"{AuditEntry.ChangeRequestCancelled}|{Outsider}|{draft};{AuditEntry.ChangeRequestCancelled}|{Outsider}|{approved}",
+            string.Join(';', setup.Store.Audit.Where(a => keys.Contains(a.CreationKey)).Select(a => $"{a.Action}|{a.ActorUserId}|{a.ChangeRequestId}")));
+        Assert.AreEqual(ChangeRequestStatus.Draft, setup.Request(next).Status);
+    }
+
+    [TestMethod]
+    public async Task AnApproverWhoIsNotAnAdminStillCanNotCancelSomeoneElsesRequest()
+    {
+        var setup = new Setup();
+        var requestId = await setup.SubmittedAsync();
+
+        var error = await CodeAsync(() => setup.Drafts(new RequestUser(Approver, AppRoles.Approver, AppRoles.BackupApprover))
+            .CancelAsync(new(Guid.NewGuid(), requestId, setup.Request(requestId).Version), CancellationToken.None));
+
+        Assert.AreEqual(ChangeRequestErrorCodes.NotRequester, error);
+        Assert.AreEqual(ChangeRequestStatus.Submitted, setup.Request(requestId).Status);
+    }
+
+    // A token keeps its roles until the session ends; the scope of a command comes from the roles Entra ID still assigns.
+    [TestMethod]
+    [DataRow(new[] { AppRoles.Approver })]
+    [DataRow(new[] { AppRoles.Requester, AppRoles.Approver })]
+    public async Task ATokenApproverWhomEntraListsOnlyAsRequesterCanNotCreateOutsideTheirProjects(string[] tokenRoles)
+    {
+        var setup = new Setup();
+
+        var error = await CodeAsync(() => setup.DraftsCheckedInEntra(new RequestUser(Outsider, tokenRoles), AppRoles.Requester)
+            .CreateAsync(new(Guid.NewGuid(), DeploymentFixture.EnvironmentId, BlueprintRegistry.StoragePrivate.Key, "stother01"), CancellationToken.None));
+
+        Assert.AreEqual(ChangeRequestErrorCodes.EnvironmentNotFound, error);
+        Assert.IsEmpty(setup.Store.Requests);
+    }
+
+    [TestMethod]
+    public async Task ATokenAdminWhomEntraListsOnlyAsRequesterCanNotCancelSomeoneElsesRequest()
+    {
+        var setup = new Setup();
+        var requestId = await setup.DraftWithVersionAsync();
+
+        var error = await CodeAsync(() => setup.DraftsCheckedInEntra(new RequestUser(OtherMember, AppRoles.Requester, AppRoles.Admin), AppRoles.Requester)
+            .CancelAsync(new(Guid.NewGuid(), requestId, setup.Request(requestId).Version), CancellationToken.None));
+
+        Assert.AreEqual(ChangeRequestErrorCodes.NotRequester, error);
+        Assert.AreEqual(ChangeRequestStatus.Draft, setup.Request(requestId).Status);
+    }
+
     private static async Task<string> CodeAsync(Func<Task> action) => (await Assert.ThrowsExactlyAsync<DomainException>(action)).Code;
 
     private sealed class Setup
     {
-        public Setup(bool isProduction = false)
+        public Setup(bool isProduction = false, string? resourceGroup = null)
         {
             var project = Project.Create(Guid.NewGuid(), DeploymentFixture.ProjectKey, "Billing");
             FakeRequestStore.SetId(project, ProjectId);
             Environment = project.AddEnvironment(
-                project.Version, Guid.NewGuid(), DeploymentFixture.EnvironmentName, DeploymentFixture.Subscription, DeploymentFixture.Scope.ResourceGroupName, EnvironmentKind.Dev, isProduction);
+                project.Version, Guid.NewGuid(), DeploymentFixture.EnvironmentName, DeploymentFixture.Subscription, resourceGroup ?? DeploymentFixture.Scope.ResourceGroupName, EnvironmentKind.Dev, isProduction);
             FakeRequestStore.SetId(Environment, DeploymentFixture.EnvironmentId);
             Store.Projects.Add(project);
             Store.Environments.Add(Environment);
@@ -481,14 +649,23 @@ public sealed class ChangeRequestServiceTests
         {
             var authorizer = new RoleAuthorizer(user);
             return new ChangeRequestDrafts(
-                Store, Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, new TokenRoleGuard(authorizer), new VisibleScopeResolver(user), user, Time);
+                Store, Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, new TokenRoleGuard(user), new VisibleScopeResolver(user), user, Time);
+        }
+
+        /// <param name="entraRoles">The app roles Entra ID assigns the account now, whatever its token still holds.</param>
+        public ChangeRequestDrafts DraftsCheckedInEntra(RequestUser user, params string[] entraRoles)
+        {
+            var authorizer = new RoleAuthorizer(user);
+            var guard = new EntraActionGuard(
+                authorizer, user, new ListedRoles(entraRoles), new UserSessions(new NoUsers(), Store, Time), new EntraCheckSettings(EntraApp), NullLogger<EntraActionGuard>.Instance);
+            return new ChangeRequestDrafts(Store, Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, guard, new VisibleScopeResolver(user), user, Time);
         }
 
         public ChangeRequestApprovals Approvals(RequestUser user)
         {
             var authorizer = new RoleAuthorizer(user);
             return new ChangeRequestApprovals(
-                Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, new TokenRoleGuard(authorizer), new VisibleScopeResolver(user), user, Time);
+                Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, new TokenRoleGuard(user), new VisibleScopeResolver(user), user, Time);
         }
 
         public Task<int> CreatedAsync(RequestUser? user = null, string instanceName = DeploymentFixture.AccountName) =>
@@ -515,9 +692,9 @@ public sealed class ChangeRequestServiceTests
         public Task ApproveAsync(int requestId, RequestUser approver) =>
             Approvals(approver).ApproveAsync(new(Guid.NewGuid(), requestId, Request(requestId).Version, Request(requestId).LatestBundleHash!), CancellationToken.None);
 
-        public void SucceededPreview(int requestId, string? bundleHash = null, string instanceName = DeploymentFixture.AccountName)
+        public void SucceededPreview(int requestId, string? bundleHash = null, string instanceName = DeploymentFixture.AccountName, StackSettings? settings = null)
         {
-            var run = QueuedPreview(requestId, bundleHash, instanceName);
+            var run = QueuedPreview(requestId, bundleHash, instanceName, settings);
             run.Start(run.Version, Guid.NewGuid(), At);
             run.Succeed(run.Version, [], At);
         }
@@ -529,12 +706,12 @@ public sealed class ChangeRequestServiceTests
             run.Fail(run.Version, PreviewFailureCodes.AzureError, azureErrorCode: null, At);
         }
 
-        public PreviewRun QueuedPreview(int requestId, string? bundleHash = null, string instanceName = DeploymentFixture.AccountName)
+        public PreviewRun QueuedPreview(int requestId, string? bundleHash = null, string instanceName = DeploymentFixture.AccountName, StackSettings? settings = null)
         {
             var request = Request(requestId);
             var run = PreviewRun.Queue(
                 Guid.NewGuid(), requestId, request.VersionCount, bundleHash ?? request.LatestBundleHash!, request.RequesterUserId,
-                PreviewDeployment.Write(Inputs(requestId, instanceName), StackSettings.Default), At);
+                PreviewDeployment.Write(Inputs(requestId, instanceName), settings ?? StackSettings.Default), At);
             Store.AddRun(run);
             return run;
         }

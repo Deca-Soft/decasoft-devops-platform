@@ -188,7 +188,7 @@ public sealed class ProjectEnvironment : AuditableEntity
 
     /// <summary>
     /// Whether a change here is a change to production. A Prod environment always is; an Admin may mark one of another kind
-    /// as production too, never the reverse (docs/23 §5).
+    /// as production too, never the reverse (docs/23 §5). It doesn't change while the environment has an open change request.
     /// </summary>
     public bool IsProduction { get; private set; }
 
@@ -207,13 +207,14 @@ public sealed class ProjectEnvironment : AuditableEntity
     {
         ConfirmVersion(expectedVersion);
 
-        // An open request keeps the group it was made for and, if it was made for production, its second approval (DOP-100).
-        if (hasOpenChangeRequests && ((IsProduction && !isProduction) || subscriptionId != SubscriptionId || !ResourceGroupNames.Same(resourceGroup, ResourceGroup)))
+        // An open request keeps the group it was made for and the approval rule it was decided under: a request approved once
+        // outside production must not end up approved in production (DOP-100).
+        if (hasOpenChangeRequests && (IsProduction != isProduction || subscriptionId != SubscriptionId || !ResourceGroupNames.Same(resourceGroup, ResourceGroup)))
         {
             throw new DomainException(
                 ProjectErrorCodes.EnvironmentHasOpenChangeRequests,
                 DomainErrorKind.Rule,
-                "An environment with open change requests can't stop being production or move to another subscription or resource group.");
+                "An environment with open change requests can't start or stop being production, or move to another subscription or resource group.");
         }
 
         Set(name, subscriptionId, resourceGroup, kind, isProduction);

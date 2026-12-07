@@ -637,8 +637,8 @@ public sealed class ProjectPersistenceTests
             "Both checks compare the kind by code point, whatever the database's collation.");
     }
 
-    // Production changes will take two approvals (DOP-100): an edit must not take an open request's environment out of
-    // production or move its stack to another group.
+    // Production changes take two approvals (DOP-100): an edit must not change whether an open request's environment is
+    // production, or move its stack to another group.
     [TestMethod]
     public async Task AnEnvironmentWithAnOpenRequestKeepsItsProductionFlagSubscriptionAndGroup()
     {
@@ -666,18 +666,24 @@ public sealed class ProjectPersistenceTests
     }
 
     [TestMethod]
-    public async Task AnEnvironmentWithAnOpenRequestMayBeRenamedRaisedToProductionOrMovedBetweenProductionKinds()
+    public async Task AnEnvironmentWithAnOpenRequestMayBeRenamedOrMovedBetweenProductionKindsButNotMadeProduction()
     {
         var projectId = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
-        var environmentId = await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), projectId, 0, "Testing", Subscription, "rg-pay", EnvironmentKind.Test, false), ct));
-        await CreateRequestAsync(projectId, environmentId);
+        var testingId = await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), projectId, 0, "Testing", Subscription, "rg-pay", EnvironmentKind.Test, true), ct));
+        var devId = await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), projectId, 1, "Dev", Subscription, "rg-pay-dev", EnvironmentKind.Dev, false), ct));
+        await CreateRequestAsync(projectId, testingId);
+        await CreateRequestAsync(projectId, devId);
 
-        await AdminAsync((s, ct) => s.ChangeEnvironmentAsync(new ChangeEnvironmentCommand(Guid.NewGuid(), environmentId, 0, "Testing", Subscription, "rg-pay", EnvironmentKind.Test, true), ct));
-        await AdminAsync((s, ct) => s.ChangeEnvironmentAsync(new ChangeEnvironmentCommand(Guid.NewGuid(), environmentId, 1, "Payments", Subscription, "rg-pay", EnvironmentKind.Prod, true), ct));
-        await AdminAsync((s, ct) => s.ChangeEnvironmentAsync(new ChangeEnvironmentCommand(Guid.NewGuid(), environmentId, 2, "Payments", Subscription, "RG-PAY", EnvironmentKind.Other, true), ct));
+        await AdminAsync((s, ct) => s.ChangeEnvironmentAsync(new ChangeEnvironmentCommand(Guid.NewGuid(), testingId, 0, "Payments", Subscription, "rg-pay", EnvironmentKind.Prod, true), ct));
+        await AdminAsync((s, ct) => s.ChangeEnvironmentAsync(new ChangeEnvironmentCommand(Guid.NewGuid(), testingId, 1, "Payments", Subscription, "RG-PAY", EnvironmentKind.Other, true), ct));
+        var raised = await Assert.ThrowsExactlyAsync<DomainException>(() =>
+            AdminAsync((s, ct) => s.ChangeEnvironmentAsync(new ChangeEnvironmentCommand(Guid.NewGuid(), devId, 0, "Dev", Subscription, "rg-pay-dev", EnvironmentKind.Dev, true), ct)));
 
-        var environment = Assert.ContainsSingle((await AdminAsync((s, ct) => s.ListAsync(ct))).Environments);
-        Assert.AreEqual("Payments|Other|True|RG-PAY|3", $"{environment.Name}|{environment.Kind}|{environment.IsProduction}|{environment.ResourceGroup}|{environment.Version}");
+        var environments = (await AdminAsync((s, ct) => s.ListAsync(ct))).Environments;
+        var testing = environments.Single(e => e.EnvironmentId == testingId);
+        var dev = environments.Single(e => e.EnvironmentId == devId);
+        Assert.AreEqual("Payments|Other|True|RG-PAY|2", $"{testing.Name}|{testing.Kind}|{testing.IsProduction}|{testing.ResourceGroup}|{testing.Version}");
+        Assert.AreEqual($"{ProjectErrorCodes.EnvironmentHasOpenChangeRequests}|False|0", $"{raised.Code}|{dev.IsProduction}|{dev.Version}");
     }
 
     [TestMethod]

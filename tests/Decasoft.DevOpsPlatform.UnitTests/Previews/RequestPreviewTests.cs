@@ -355,6 +355,40 @@ public sealed class RequestPreviewTests
         Assert.IsEmpty(setup.Store.Runs);
     }
 
+    // Each version below hashes exactly the inputs and settings it is queued with: only the deploy rule refuses them.
+    [TestMethod]
+    [DataRow(ActionOnUnmanage.DeleteResources)]
+    [DataRow(ActionOnUnmanage.DeleteAll)]
+    public async Task AVersionInAnUnmanageModeThatDeletesIsNotPreviewed(ActionOnUnmanage mode)
+    {
+        var setup = new Setup();
+        var settings = new StackSettings(mode, DenySettingsMode.None);
+        var inputs = DeploymentFixture.Inputs(requestId: 50);
+        setup.AddRequest(50, inputs, settings: settings);
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => setup.QueueAsync(inputs: inputs, changeRequestId: 50, settings: settings));
+
+        Assert.AreEqual($"{DeploymentErrorCodes.UnmanageModeNotPreviewable}|{DomainErrorKind.Rule}", $"{error.Code}|{error.Kind}");
+        Assert.AreEqual("0|0|0", $"{setup.Store.Runs.Count}|{setup.Store.Audit.Count}|{setup.Trigger.Requests}");
+    }
+
+    [TestMethod]
+    [DataRow("rg-billing(dev)")]
+    [DataRow("-rg-billing")]
+    public async Task AVersionForAGroupNoScriptCanNameWholeIsNotPreviewed(string resourceGroup)
+    {
+        var setup = new Setup();
+        setup.Environment.Change(
+            setup.Environment.Version, DeploymentFixture.EnvironmentName, DeploymentFixture.Subscription, resourceGroup, EnvironmentKind.Dev, isProduction: false, hasOpenChangeRequests: false);
+        var inputs = DeploymentFixture.Inputs(requestId: 50, scope: Application.Azure.ResourceGroupScope.Create(DeploymentFixture.Subscription, resourceGroup));
+        setup.AddRequest(50, inputs);
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => setup.QueueAsync(inputs: inputs, changeRequestId: 50));
+
+        Assert.AreEqual($"{DeploymentErrorCodes.ResourceGroupNotScriptSafe}|{DomainErrorKind.Rule}", $"{error.Code}|{error.Kind}");
+        Assert.AreEqual("0|0", $"{setup.Store.Runs.Count}|{setup.Store.Audit.Count}");
+    }
+
     // Incremental what-if names every other resource of the group as Ignore; a requester would read the whole group.
     [TestMethod]
     public async Task IgnoredResourcesAreCountedButTheirIdsAreNeverStored()
@@ -596,19 +630,19 @@ public sealed class RequestPreviewTests
         public RecordingLogger<PreviewWorker> Log { get; } = new();
 
         /// <param name="versionInputs">What the request's one version was built from; the request itself is always for environment 7.</param>
-        public ChangeRequest AddRequest(int requestId, DeploymentInputs versionInputs, string instanceName = DeploymentFixture.AccountName)
+        public ChangeRequest AddRequest(int requestId, DeploymentInputs versionInputs, string instanceName = DeploymentFixture.AccountName, StackSettings? settings = null)
         {
             var request = ChangeRequest.Create(Guid.NewGuid(), Project, DeploymentFixture.EnvironmentId, BlueprintRegistry.StoragePrivate.Key, instanceName, Requester);
             SetId(request, requestId);
-            var bundleHash = DeploymentFixture.Generator().Generate(PreparedDeployment.Prepare(BlueprintFiles.Gate(), versionInputs), StackSettings.Default).Bundle.Sha256;
+            var bundleHash = ApprovalBundle.Create(PreparedDeployment.Prepare(BlueprintFiles.Gate(), versionInputs), settings ?? StackSettings.Default, DeploymentScriptGenerator.Version).Sha256;
             request.AddVersion(request.Version, Guid.NewGuid(), Requester, bundleHash, [new("accountName", ParameterProvenance.Person), new("sku", ParameterProvenance.Person)], At);
             Store.Requests.Add(request);
             return request;
         }
 
-        public Task<int> QueueAsync(Guid? key = null, PreviewUser? user = null, DeploymentInputs? inputs = null, int changeRequestId = DeploymentFixture.RequestId) =>
+        public Task<int> QueueAsync(Guid? key = null, PreviewUser? user = null, DeploymentInputs? inputs = null, int changeRequestId = DeploymentFixture.RequestId, StackSettings? settings = null) =>
             Service(user ?? new PreviewUser(Requester, AppRoles.Requester)).QueueAsync(
-                new QueuePreviewCommand(changeRequestId, 1, key ?? Guid.NewGuid()), inputs ?? DeploymentFixture.Inputs(), StackSettings.Default, CancellationToken.None);
+                new QueuePreviewCommand(changeRequestId, 1, key ?? Guid.NewGuid()), inputs ?? DeploymentFixture.Inputs(), settings ?? StackSettings.Default, CancellationToken.None);
 
         public Task<PreviewRunDto?> ReadAsync(int userId, string role = AppRoles.Requester, int changeRequestId = DeploymentFixture.RequestId) =>
             Service(new PreviewUser(userId, role)).GetLatestAsync(changeRequestId, 1, CancellationToken.None);
@@ -621,7 +655,7 @@ public sealed class RequestPreviewTests
         private RequestPreviews Service(PreviewUser user)
         {
             var authorizer = new RoleAuthorizer(user);
-            return new RequestPreviews(Store, Store, Store, Store, Store, BlueprintFiles.Gate(), Trigger, authorizer, new TokenRoleGuard(authorizer), new VisibleScopeResolver(user), user, Time);
+            return new RequestPreviews(Store, Store, Store, Store, Store, BlueprintFiles.Gate(), Trigger, authorizer, new TokenRoleGuard(user), new VisibleScopeResolver(user), user, Time);
         }
 
         private static void SetId(object entity, int id) => typeof(AuditableEntity).GetProperty(nameof(AuditableEntity.Id))!.SetValue(entity, id);

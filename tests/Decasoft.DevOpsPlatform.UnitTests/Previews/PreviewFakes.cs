@@ -52,6 +52,9 @@ internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRe
 
     public Task<bool> ExistsAsync(Guid creationKey, CancellationToken cancellationToken) => Task.FromResult(Audit.Any(a => a.CreationKey == creationKey));
 
+    public Task<TResult?> GetByCreationKeyAsync<TResult>(Guid creationKey, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult(Audit.Where(a => a.CreationKey == creationKey).AsQueryable().Select(selector).FirstOrDefault());
+
     public Task<PreviewRun?> GetForUpdateAsync(int previewRunId, CancellationToken cancellationToken) =>
         Task.FromResult(Runs.FirstOrDefault(r => r.Id == previewRunId));
 
@@ -76,13 +79,16 @@ internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRe
     public Task<int> CountOpenRequestedByAsync(int requestedByUserId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
         Task.FromResult(Runs.Count(r => r.Status is PreviewRunStatus.Queued or PreviewRunStatus.Running && r.RequestedByUserId == requestedByUserId && r.ExpiresAtUtc > nowUtc));
 
-    // The scope as the SQL repository applies it to environments: Mapped and All see every one.
     public Task<TResult?> GetVisibleAsync<TResult>(int environmentId, InventoryScope scope, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken) =>
-        Task.FromResult(Environments
-            .Where(e => e.Id == environmentId && scope.Kind switch
+        throw new NotSupportedException("Requests are seen through their own scope, never the inventory's.");
+
+    // The scope as the SQL repository applies it to requests: a member sees the requests of their projects.
+    public Task<TResult?> GetVisibleAsync<TResult>(int changeRequestId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult(Requests
+            .Where(r => r.Id == changeRequestId && scope.Kind switch
             {
-                InventoryScopeKind.All or InventoryScopeKind.Mapped => true,
-                InventoryScopeKind.Member => Members.Any(m => m.ProjectId == e.ProjectId && m.MemberObjectId == scope.MemberObjectId),
+                RequestScopeKind.All => true,
+                RequestScopeKind.Member => Members.Contains((r.ProjectId, scope.MemberObjectId!.Value)),
                 _ => false,
             })
             .AsQueryable().Select(selector).FirstOrDefault());
@@ -195,9 +201,6 @@ internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRe
 
     Task<ChangeRequest?> IChangeRequestRepository.GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) => throw new NotSupportedException();
 
-    public Task<TResult?> GetVisibleAsync<TResult>(int changeRequestId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
-        throw new NotSupportedException();
-
     public Task<IReadOnlyList<TResult>> ListRequestedByAsync<TResult>(int requesterUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
@@ -217,7 +220,8 @@ internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRe
 
     public void Remove(ProjectEnvironment environment) => throw new NotSupportedException();
 
-    Task<ProjectEnvironment?> IProjectEnvironmentRepository.GetForUpdateAsync(int environmentId, CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<ProjectEnvironment?> IProjectEnvironmentRepository.GetForUpdateAsync(int environmentId, CancellationToken cancellationToken) =>
+        Task.FromResult(Environments.FirstOrDefault(e => e.Id == environmentId));
 
     Task<ProjectEnvironment?> IProjectEnvironmentRepository.GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) => throw new NotSupportedException();
 

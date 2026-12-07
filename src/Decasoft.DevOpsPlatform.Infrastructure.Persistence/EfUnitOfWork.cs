@@ -75,7 +75,7 @@ internal sealed class EfUnitOfWork(PlatformDbContext context) : IUnitOfWork
         }
         catch (DbUpdateException error) when (IsChangeRequestForAMissingEnvironment(error))
         {
-            // The environment was removed after the request's command read it.
+            // The environment was removed after the request's command read it, or is an environment of another project.
             context.ChangeTracker.Clear();
             throw ChangeRequest.EnvironmentNotFoundError();
         }
