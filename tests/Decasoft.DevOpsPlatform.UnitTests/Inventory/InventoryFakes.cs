@@ -214,14 +214,17 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
 
     /// <summary>
     /// Plays the transaction: if the operation or the save throws, the rows deleted inside it come back, and so do the
-    /// refusals and ledger rows as they were before it, even those an inner save already wrote.
+    /// scans, runs, refusals and ledger rows as they were before it, even those an inner save already wrote; nothing it
+    /// added waits for a later save.
     /// </summary>
     public async Task ExecuteInTransactionAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken)
     {
         var before = Items.ToList();
+        var scansBefore = Scans.Select(s => (Live: s, Saved: Snapshot(s))).ToList();
+        var runsBefore = Runs.Select(r => (Live: r, Saved: Snapshot(r))).ToList();
         var refusalsBefore = Refusals.Select(r => (Live: r, Saved: Snapshot(r))).ToList();
         var auditBefore = Audit.ToList();
-        var (nextRefusalId, nextAuditId) = (_nextRefusalId, _nextAuditId);
+        var (nextScanId, nextRunId, nextRefusalId, nextAuditId) = (_nextScanId, _nextRunId, _nextRefusalId, _nextAuditId);
         try
         {
             await operation(cancellationToken);
@@ -231,20 +234,30 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
         {
             Items.Clear();
             Items.AddRange(before);
-            _pendingItems.Clear();
-            Refusals.Clear();
-            foreach (var (live, saved) in refusalsBefore)
-            {
-                CopyFields(saved, live);
-                Refusals.Add(live);
-            }
-
+            Restore(Scans, scansBefore);
+            Restore(Runs, runsBefore);
+            Restore(Refusals, refusalsBefore);
             Audit.Clear();
             Audit.AddRange(auditBefore);
+            _pendingItems.Clear();
+            _pendingScans.Clear();
+            _pendingRuns.Clear();
             _pendingRefusals.Clear();
             _pendingAudit.Clear();
-            (_nextRefusalId, _nextAuditId) = (nextRefusalId, nextAuditId);
+            _loaded.Clear();
+            (_nextScanId, _nextRunId, _nextRefusalId, _nextAuditId) = (nextScanId, nextRunId, nextRefusalId, nextAuditId);
             throw;
+        }
+
+        static void Restore<T>(List<T> rows, List<(T Live, object Saved)> snapshot)
+            where T : class
+        {
+            rows.Clear();
+            foreach (var (live, saved) in snapshot)
+            {
+                CopyFields(saved, live);
+                rows.Add(live);
+            }
         }
     }
 
@@ -324,6 +337,10 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
         var runAt = Scans.Where(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0).MaxBy(s => s.Id)?.StartedAtUtc;
         return LatestPerGroup(s => s.Kind == InventoryScanKind.Removal && s.ItemsRemoved > 0 && s.StartedAtUtc == runAt, selector);
     }
+
+    public Task<IReadOnlyList<TResult>> ListRemovalsInRunAsync<TResult>(int inventoryRunId, Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>([.. Scans.Where(s => s.InventoryRunId == inventoryRunId && s.Kind == InventoryScanKind.Removal)
+            .OrderBy(s => s.Id).Take(InventoryItem.GroupsMaxCount).AsQueryable().Select(selector)]);
 
     public List<InventoryRun> Runs { get; } = [];
 

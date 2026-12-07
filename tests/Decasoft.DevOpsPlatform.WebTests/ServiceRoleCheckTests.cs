@@ -405,6 +405,9 @@ public sealed class ServiceRoleCheckTests
 
         public Task<int> DeleteExpiredAsync(DateTimeOffset readBeforeUtc, DateTimeOffset createdBeforeUtc, int maxCount, CancellationToken cancellationToken) => Counted(0);
 
+        public Task<IReadOnlyList<int>> ListRecipientsOfSourceAsync(NotificationSource sourceKind, int sourceId, CancellationToken cancellationToken) =>
+            Counted<IReadOnlyList<int>>([]);
+
         private Task<T> Counted<T>(T value)
         {
             Interlocked.Increment(ref _calls);

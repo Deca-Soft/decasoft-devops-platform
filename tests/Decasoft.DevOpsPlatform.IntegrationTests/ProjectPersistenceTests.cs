@@ -23,7 +23,7 @@ namespace Decasoft.DevOpsPlatform.IntegrationTests;
 [TestClass]
 [TestCategory("LocalOnly")]
 [CIOptInCondition(TestSqlServer.EnabledVariable)]
-public sealed class ProjectPersistenceTests
+public sealed partial class ProjectPersistenceTests
 {
     private static readonly Guid Subscription = Guid.Parse("55555555-5555-5555-5555-555555555555");
     private static readonly Guid OtherSubscription = Guid.Parse("55555555-5555-5555-5555-000000000002");
@@ -32,6 +32,7 @@ public sealed class ProjectPersistenceTests
     private static readonly Guid AuditMember = Guid.Parse("11111111-0000-0000-0000-000000000003");
     private static readonly string[] SharingNames = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf"];
 
+    private readonly LostCommitAnswer _commits = new();
     private ServiceProvider? _services;
     private int _adminId;
 
@@ -49,6 +50,7 @@ public sealed class ProjectPersistenceTests
         services.AddLogging();
         services.AddApplication();
         services.AddPersistence($"{TestSqlServer.ConnectionString};Database=DevopsAppTest_{Guid.NewGuid():N}");
+        services.ConfigureDbContext<PlatformDbContext>(options => options.AddInterceptors(_commits));
         services.AddScoped<ScopeUser>();
         services.AddScoped<ICurrentUser>(sp => sp.GetRequiredService<ScopeUser>());
         // The Entra check is off, as in Development: these tests are about the SQL, the check has its own tests.
@@ -279,16 +281,38 @@ public sealed class ProjectPersistenceTests
     [TestMethod]
     public async Task ACreateWhoseAuditRowFailsLeavesNoProject()
     {
+        // Test database only. SQL Server refuses EF's INSERT ... OUTPUT on a table with an enabled trigger (error 334)
+        // before the trigger runs, so the audit insert, the transaction's second, fails after the project's either way.
+        await SqlAsync("CREATE TRIGGER [TR_Test_FailAuditInsert] ON [AuditEntries] INSTEAD OF INSERT AS THROW 50001, N'The audit insert failed.', 1;");
+        DbUpdateException error;
+        try
+        {
+            error = await Assert.ThrowsExactlyAsync<DbUpdateException>(() =>
+                AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "billing", "Billing"), ct)));
+        }
+        finally
+        {
+            await SqlAsync("DROP TRIGGER [TR_Test_FailAuditInsert];");
+        }
+
+        Assert.IsInstanceOfType<SqlException>(error.InnerException, "The unit of work has no translation for this failure, so it reaches the caller as it is.");
+        Assert.AreEqual(nameof(AuditEntry), Assert.ContainsSingle(error.Entries).Metadata.ClrType.Name, "The audit insert is the one refused.");
+        Assert.AreEqual(0, await CountAsync<Project>(), "The billing project's insert was rolled back with the audit row.");
+        Assert.IsEmpty(await LedgerAsync());
+    }
+
+    [TestMethod]
+    public async Task ARenamesKeyReusedToCreateAProjectIsRefusedBeforeAnyInsert()
+    {
         var projectId = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
         var usedKey = Guid.NewGuid();
         await AdminAsync((s, ct) => s.RenameProjectAsync(new RenameProjectCommand(usedKey, projectId, 0, "Payments team"), ct));
 
-        // The ledger already has a row with this key, so the second insert of the transaction fails after the project's.
         var error = await Assert.ThrowsExactlyAsync<DomainException>(() =>
             AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(usedKey, "billing", "Billing"), ct)));
 
-        Assert.AreEqual(PersistenceErrorCodes.DuplicateKey, error.Code);
-        Assert.AreEqual(1, await CountAsync<Project>(), "The billing project's insert was rolled back with the audit row.");
+        Assert.AreEqual(ProjectErrorCodes.CreationKeyInUse, error.Code);
+        Assert.AreEqual(1, await CountAsync<Project>());
         Assert.HasCount(2, await LedgerAsync());
     }
 

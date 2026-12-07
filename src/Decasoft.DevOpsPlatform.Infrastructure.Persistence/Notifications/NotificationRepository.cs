@@ -46,15 +46,32 @@ internal sealed class NotificationRepository(PlatformDbContext db) : INotificati
             .CountAsync(cancellationToken);
     }
 
-    public Task<int> MarkReadAsync(int notificationId, int recipientUserId, DateTimeOffset readAtUtc, CancellationToken cancellationToken) =>
-        db.Set<Notification>()
-            .Where(n => n.Id == notificationId && n.RecipientUserId == recipientUserId && n.ReadAtUtc == null)
-            .ExecuteUpdateAsync(set => set.SetProperty(n => n.ReadAtUtc, readAtUtc.ToUniversalTime()), cancellationToken);
+    public Task<int> MarkReadAsync(int notificationId, int recipientUserId, DateTimeOffset readAtUtc, CancellationToken cancellationToken)
+    {
+        var readAt = readAtUtc.ToUniversalTime();
+        return db.Set<Notification>()
+            .Where(n => n.Id == notificationId && n.RecipientUserId == recipientUserId && (n.ReadAtUtc == null || n.ReadAtUtc == readAt))
+            .ExecuteUpdateAsync(set => set.SetProperty(n => n.ReadAtUtc, readAt), cancellationToken);
+    }
 
-    public Task<int> MarkAllReadAsync(int recipientUserId, int upToNotificationId, DateTimeOffset readAtUtc, CancellationToken cancellationToken) =>
-        db.Set<Notification>()
-            .Where(n => n.RecipientUserId == recipientUserId && n.Id <= upToNotificationId && n.ReadAtUtc == null)
-            .ExecuteUpdateAsync(set => set.SetProperty(n => n.ReadAtUtc, readAtUtc.ToUniversalTime()), cancellationToken);
+    public Task<int> MarkAllReadAsync(int recipientUserId, int upToNotificationId, DateTimeOffset readAtUtc, CancellationToken cancellationToken)
+    {
+        var readAt = readAtUtc.ToUniversalTime();
+        return db.Set<Notification>()
+            .Where(n => n.RecipientUserId == recipientUserId && n.Id <= upToNotificationId && (n.ReadAtUtc == null || n.ReadAtUtc == readAt))
+            .ExecuteUpdateAsync(set => set.SetProperty(n => n.ReadAtUtc, readAt), cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<int>> ListRecipientsOfSourceAsync(NotificationSource sourceKind, int sourceId, CancellationToken cancellationToken) =>
+        await db.Set<Notification>()
+            .AsNoTracking()
+            .Where(n => n.SourceKind == sourceKind && n.SourceId == sourceId)
+            .Select(n => n.RecipientUserId)
+            .Distinct()
+            .OrderBy(recipientUserId => recipientUserId)
+            .Take(Notification.MaxRecipientsPerSource)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
 
     public async Task<int> DeleteExpiredAsync(DateTimeOffset readBeforeUtc, DateTimeOffset createdBeforeUtc, int maxCount, CancellationToken cancellationToken)
     {

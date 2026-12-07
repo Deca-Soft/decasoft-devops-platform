@@ -64,7 +64,8 @@ public sealed class UserRegistration(IUserRepository users, IUnitOfWork unitOfWo
             }
             catch (DomainException error) when (error.Code == PersistenceErrorCodes.ConcurrencyConflict && attempt < RoleWriteAttempts)
             {
-                // A sign-out or another sign-in of this user saved the row meanwhile; the unit of work dropped it, so it is read again.
+                // A sign-out or another sign-in saved the row meanwhile, or this save ran again after its commit's answer was lost:
+                // the unit of work dropped the row, so it is read again, and roles already stored end the loop.
             }
         }
     }

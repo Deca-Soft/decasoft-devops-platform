@@ -97,17 +97,26 @@ internal sealed class InMemoryNotifications(InMemoryRequests requests) : INotifi
         }
     }
 
+    public Task<IReadOnlyList<int>> ListRecipientsOfSourceAsync(NotificationSource sourceKind, int sourceId, CancellationToken cancellationToken)
+    {
+        lock (_lock)
+        {
+            return Task.FromResult<IReadOnlyList<int>>([.. _rows.Where(n => n.SourceKind == sourceKind && n.SourceId == sourceId)
+                .Select(n => n.RecipientUserId).Distinct().Order().Take(Notification.MaxRecipientsPerSource)]);
+        }
+    }
+
     private int MarkRead(Func<Notification, bool> rows, DateTimeOffset readAtUtc)
     {
         lock (_lock)
         {
-            var unread = _rows.Where(n => n.ReadAtUtc is null && rows(n)).ToList();
-            foreach (var notification in unread)
+            var marked = _rows.Where(n => (n.ReadAtUtc is null || n.ReadAtUtc == readAtUtc) && rows(n)).ToList();
+            foreach (var notification in marked)
             {
                 typeof(Notification).GetProperty(nameof(Notification.ReadAtUtc))!.SetValue(notification, readAtUtc);
             }
 
-            return unread.Count;
+            return marked.Count;
         }
     }
 }

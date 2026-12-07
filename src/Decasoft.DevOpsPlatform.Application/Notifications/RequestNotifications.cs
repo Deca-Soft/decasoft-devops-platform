@@ -40,6 +40,10 @@ public sealed class RequestNotifications(INotificationRepository notifications, 
         return [request.RequesterUserId];
     }
 
+    /// <summary>Whom a committed command's notifications name, for a re-run that found the command done to publish again.</summary>
+    public Task<IReadOnlyList<int>> NotifiedByAsync(int auditEntryId, CancellationToken cancellationToken) =>
+        notifications.ListRecipientsOfSourceAsync(NotificationSource.AuditEntry, auditEntryId, cancellationToken);
+
     /// <summary>To whoever queued the run, which only the requester does.</summary>
     /// <param name="run">A saved run that has just succeeded or failed.</param>
     public IReadOnlyList<int> AddPreviewFinished(PreviewRun run)

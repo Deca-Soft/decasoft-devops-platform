@@ -19,13 +19,14 @@ namespace Decasoft.DevOpsPlatform.IntegrationTests;
 [TestClass]
 [TestCategory("LocalOnly")]
 [CIOptInCondition(TestSqlServer.EnabledVariable)]
-public sealed class RemovalApprovalPersistenceTests
+public sealed partial class RemovalApprovalPersistenceTests
 {
     private static readonly Guid Subscription = Guid.Parse("44444444-4444-4444-4444-444444444444");
     private static readonly ResourceGroupScope GroupA = ResourceGroupScope.Create(Subscription, "rg-a");
     private static readonly ResourceGroupScope GroupB = ResourceGroupScope.Create(Subscription, "rg-b");
     private static readonly DateTimeOffset RefusedAt = new(2026, 12, 6, 8, 0, 0, TimeSpan.Zero);
 
+    private readonly LostCommitAnswer _commits = new();
     private ServiceProvider? _services;
 
     public TestContext TestContext { get; set; } = null!;
@@ -42,6 +43,7 @@ public sealed class RemovalApprovalPersistenceTests
         services.AddLogging();
         services.AddApplication();
         services.AddPersistence($"{TestSqlServer.ConnectionString};Database=DevopsAppTest_{Guid.NewGuid():N}");
+        services.ConfigureDbContext<PlatformDbContext>(options => options.AddInterceptors(_commits));
         services.AddScoped<ScopeUser>();
         services.AddScoped<ICurrentUser>(sp => sp.GetRequiredService<ScopeUser>());
         // The Entra check is off, as in Development: these tests are about the approval's SQL, the check has its own tests.

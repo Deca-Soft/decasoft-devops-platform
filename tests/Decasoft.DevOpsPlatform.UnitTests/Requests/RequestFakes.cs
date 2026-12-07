@@ -52,6 +52,9 @@ internal sealed class FakeRequestStore :
     /// <summary>Plays another session that took a unique key first: the next transaction fails on its last save and rolls back.</summary>
     public bool DuplicateOnNextCommit { get; set; }
 
+    /// <summary>Plays a commit whose answer was lost: the next transaction commits, and its operation runs again as the execution strategy would.</summary>
+    public bool LoseNextCommitAnswer { get; set; }
+
     public void Add(ChangeRequest request) => _pendingRequests.Add(request);
 
     public void Add(AuditEntry entry) => _pendingAudit.Add(entry);
@@ -211,6 +214,11 @@ internal sealed class FakeRequestStore :
         }
 
         Commit();
+        if (LoseNextCommitAnswer)
+        {
+            LoseNextCommitAnswer = false;
+            await ExecuteInTransactionAsync(operation, cancellationToken);
+        }
     }
 
     public static void SetId(AuditableEntity entity, int id) => typeof(AuditableEntity).GetProperty(nameof(AuditableEntity.Id))!.SetValue(entity, id);
@@ -300,15 +308,19 @@ internal sealed class FakeRequestStore :
     public Task<int> DeleteExpiredAsync(DateTimeOffset readBeforeUtc, DateTimeOffset createdBeforeUtc, int maxCount, CancellationToken cancellationToken) =>
         throw new NotSupportedException("The cleanup has its own tests.");
 
+    public Task<IReadOnlyList<int>> ListRecipientsOfSourceAsync(NotificationSource sourceKind, int sourceId, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<int>>([.. Notifications.Where(n => n.SourceKind == sourceKind && n.SourceId == sourceId)
+            .Select(n => n.RecipientUserId).Distinct().Order().Take(Notification.MaxRecipientsPerSource)]);
+
     private static int MarkRead(IEnumerable<Notification> rows, DateTimeOffset readAtUtc)
     {
-        var unread = rows.Where(n => n.ReadAtUtc is null).ToList();
-        foreach (var notification in unread)
+        var marked = rows.Where(n => n.ReadAtUtc is null || n.ReadAtUtc == readAtUtc).ToList();
+        foreach (var notification in marked)
         {
             typeof(Notification).GetProperty(nameof(Notification.ReadAtUtc))!.SetValue(notification, readAtUtc);
         }
 
-        return unread.Count;
+        return marked.Count;
     }
 
     public Task<IReadOnlyList<TResult>> ListLatestForChangeRequestAsync<TResult>(int changeRequestId, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken) =>

@@ -10,8 +10,8 @@ namespace Decasoft.DevOpsPlatform.Application.Inventory;
 
 /// <summary>
 /// <see cref="ApplyBatchAsync"/> and <see cref="CompleteAsync"/> are safe to repeat: rows are upserted by resource ID
-/// hash, and deletions happen only when a scan completes or a group leaves what the sync scans. <see cref="StartAsync"/> is
-/// not: each call inserts a scan.
+/// hash, and deletions happen only when a scan completes or a group leaves what the sync scans. Starting a group again in
+/// the same run returns the scan still running; a start outside a run (a test seam) inserts a scan each time.
 /// </summary>
 public sealed class InventorySync(
     IInventoryItemRepository items,
@@ -22,10 +22,30 @@ public sealed class InventorySync(
     IUnitOfWork unitOfWork,
     TimeProvider time)
 {
-    public Task<int> StartAsync(ResourceGroupScope scope, int inventoryRunId, CancellationToken cancellationToken)
+    public async Task<int> StartAsync(ResourceGroupScope scope, int inventoryRunId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(scope);
-        return AddAsync(InventoryScan.Start(scope.SubscriptionId, scope.ResourceGroupName, time.GetUtcNow(), inventoryRunId), cancellationToken);
+
+        var startedId = 0;
+        InventoryScan? added = null;
+        await unitOfWork.ExecuteInTransactionAsync(
+            async ct =>
+            {
+                added = null;
+                // A retry after a commit whose answer was lost finds the scan the first attempt started: a run scans a group once.
+                var latest = await scans.ListLatestInGroupsAsync(
+                    [new InventoryGroupKey(scope.SubscriptionId, scope.ResourceGroupName)], s => new { s.Id, s.Kind, s.Status, s.InventoryRunId }, ct).ConfigureAwait(false);
+                if (latest is [{ Kind: InventoryScanKind.Scan, Status: InventoryScanStatus.Running } started] && started.InventoryRunId == inventoryRunId)
+                {
+                    startedId = started.Id;
+                    return;
+                }
+
+                added = InventoryScan.Start(scope.SubscriptionId, scope.ResourceGroupName, time.GetUtcNow(), inventoryRunId);
+                scans.Add(added);
+            },
+            cancellationToken).ConfigureAwait(false);
+        return added?.Id ?? startedId;
     }
 
     /// <summary>A scan outside a run: a test seam, never called by the job.</summary>
@@ -78,40 +98,44 @@ public sealed class InventorySync(
             byHash[Convert.ToHexString(hash)] = (hash, resource);
         }
 
-        var existing = await items.GetForUpdateByHashesAsync([.. byHash.Values.Select(v => v.Hash)], cancellationToken).ConfigureAwait(false);
-        var existingByHash = existing.ToDictionary(i => Convert.ToHexString(i.ResourceIdHash), StringComparer.Ordinal);
-
         var now = time.GetUtcNow();
         int added = 0, updated = 0, skipped = 0;
-        foreach (var (key, (_, resource)) in byHash)
-        {
-            var tags = TagsToJson(resource.Tags);
-            existingByHash.TryGetValue(key, out var item);
-            try
+        await unitOfWork.ExecuteInTransactionAsync(
+            async ct =>
             {
-                if (item is not null)
+                // A retry after a commit whose answer was lost finds the rows the first attempt added, and refreshes them.
+                (added, updated, skipped) = (0, 0, 0);
+                var existing = await items.GetForUpdateByHashesAsync([.. byHash.Values.Select(v => v.Hash)], ct).ConfigureAwait(false);
+                var existingByHash = existing.ToDictionary(i => Convert.ToHexString(i.ResourceIdHash), StringComparer.Ordinal);
+                foreach (var (key, (_, resource)) in byHash)
                 {
-                    item.Refresh(resource.Name, resource.Type, resource.Location, tags, inventoryScanId, now);
-                    updated++;
+                    var tags = TagsToJson(resource.Tags);
+                    existingByHash.TryGetValue(key, out var item);
+                    try
+                    {
+                        if (item is not null)
+                        {
+                            item.Refresh(resource.Name, resource.Type, resource.Location, tags, inventoryScanId, now);
+                            updated++;
+                        }
+                        else
+                        {
+                            items.Add(InventoryItem.Create(
+                                resource.ResourceId, scope.SubscriptionId, scope.ResourceGroupName,
+                                resource.Name, resource.Type, resource.Location, tags, inventoryScanId, now));
+                            added++;
+                        }
+                    }
+                    catch (DomainException error) when (error.Kind == DomainErrorKind.Validation)
+                    {
+                        // One resource the table can't hold must not fail the whole scan (and block its deletions forever).
+                        // A known row keeps its last good values and counts as seen, so it isn't deleted.
+                        item?.MarkSeen(inventoryScanId, now);
+                        skipped++;
+                    }
                 }
-                else
-                {
-                    items.Add(InventoryItem.Create(
-                        resource.ResourceId, scope.SubscriptionId, scope.ResourceGroupName,
-                        resource.Name, resource.Type, resource.Location, tags, inventoryScanId, now));
-                    added++;
-                }
-            }
-            catch (DomainException error) when (error.Kind == DomainErrorKind.Validation)
-            {
-                // One resource the table can't hold must not fail the whole scan (and block its deletions forever).
-                // A known row keeps its last good values and counts as seen, so it isn't deleted.
-                item?.MarkSeen(inventoryScanId, now);
-                skipped++;
-            }
-        }
-
-        await unitOfWork.SaveAsync(cancellationToken).ConfigureAwait(false);
+            },
+            cancellationToken).ConfigureAwait(false);
         return new InventoryBatchResult(added, updated, skipped);
     }
 
@@ -204,7 +228,7 @@ public sealed class InventorySync(
             if (refusal.CanUse(hash, runId, anotherRun, now))
             {
                 refusal.Use(hash, runId, anotherRun, now);
-                audit.Add(AuditEntry.RemovalApprovalUsed(Guid.NewGuid(), refusal, runId, now));
+                audit.Add(AuditEntry.RemovalApprovalUsed(refusal, runId, now));
                 // The ledger row is written before the delete it records (docs/17 "Security patterns in code").
                 await unitOfWork.SaveAsync(cancellationToken).ConfigureAwait(false);
                 return (true, refusal);
@@ -244,7 +268,7 @@ public sealed class InventorySync(
 
     /// <summary>
     /// Each removed group gets a removal record, so its last failed scan no longer shows, and its refusal closes.
-    /// Repeating it finds nothing left to do.
+    /// Repeating it in the same run removes nothing more and returns what the run removed.
     /// </summary>
     public Task<IReadOnlyList<UnconfiguredGroupRemoval>> RemoveUnconfiguredGroupsAsync(IReadOnlyList<ResourceGroupScope> configured, int inventoryRunId, CancellationToken cancellationToken) =>
         RemoveUnconfiguredGroupsCoreAsync(configured, inventoryRunId, cancellationToken);
@@ -316,6 +340,13 @@ public sealed class InventorySync(
                     var refusal = await refusals.GetForUpdateByTargetAsync(InventoryRemovalGuard.GroupScan, removal.SubscriptionId, removal.ResourceGroup, ct).ConfigureAwait(false);
                     refusal?.Close(now);
                 }
+
+                // A retry after a commit whose answer was lost finds nothing left to remove: what the run removed is in its records.
+                if (removals.Count == 0 && inventoryRunId is { } runId)
+                {
+                    removals.AddRange(await scans.ListRemovalsInRunAsync(
+                        runId, s => new UnconfiguredGroupRemoval(s.SubscriptionId, s.ResourceGroup, s.ItemsRemoved), ct).ConfigureAwait(false));
+                }
             },
             cancellationToken).ConfigureAwait(false);
 
@@ -365,23 +396,28 @@ public sealed class InventorySync(
     private static bool SameGroup(Guid subscriptionA, string groupA, Guid subscriptionB, string groupB) =>
         subscriptionA == subscriptionB && ResourceGroupNames.Same(groupA, groupB);
 
-    public async Task FailAsync(int inventoryScanId, int itemsSeen, string failureCode, CancellationToken cancellationToken)
+    public Task FailAsync(int inventoryScanId, int itemsSeen, string failureCode, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(failureCode);
 
-        var scan = await LoadAsync(inventoryScanId, cancellationToken).ConfigureAwait(false);
-        if (scan.Status != InventoryScanStatus.Running)
-        {
-            // Already finished (for example the completion committed and the error came after): keep that result.
-            return;
-        }
+        return unitOfWork.ExecuteInTransactionAsync(
+            async ct =>
+            {
+                var scan = await LoadAsync(inventoryScanId, ct).ConfigureAwait(false);
+                if (scan.Status != InventoryScanStatus.Running)
+                {
+                    // Already finished (for example the completion committed and the error came after, or this failure's
+                    // own commit whose answer was lost): keep that result.
+                    return;
+                }
 
-        var now = time.GetUtcNow();
-        scan.Fail(itemsSeen, failureCode, now);
-        // This run was the one an approval of the group's removal was for, so the approval goes with it.
-        var refusal = await refusals.GetForUpdateByTargetAsync(InventoryRemovalGuard.GroupScan, scan.SubscriptionId, scan.ResourceGroup, cancellationToken).ConfigureAwait(false);
-        refusal?.Expire(now);
-        await unitOfWork.SaveAsync(cancellationToken).ConfigureAwait(false);
+                var now = time.GetUtcNow();
+                scan.Fail(itemsSeen, failureCode, now);
+                // This run was the one an approval of the group's removal was for, so the approval goes with it.
+                var refusal = await refusals.GetForUpdateByTargetAsync(InventoryRemovalGuard.GroupScan, scan.SubscriptionId, scan.ResourceGroup, ct).ConfigureAwait(false);
+                refusal?.Expire(now);
+            },
+            cancellationToken);
     }
 
     // Keys in a stable order, so an unchanged resource writes the same text.

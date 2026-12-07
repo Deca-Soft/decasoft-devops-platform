@@ -38,6 +38,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
 
     private readonly FakeTimeProvider _time = new(At);
     private readonly Dictionary<int, Guid> _objectIds = [];
+    private readonly LostCommitAnswer _commits = new();
     private ServiceProvider? _services;
     private int _requesterId;
     private int _approverId;
@@ -61,7 +62,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
         services.AddLogging();
         services.AddApplication();
         services.AddPersistence($"{TestSqlServer.ConnectionString};Database=DevopsAppTest_{Guid.NewGuid():N}");
-        services.ConfigureDbContext<PlatformDbContext>(options => options.AddInterceptors(_failingInsert));
+        services.ConfigureDbContext<PlatformDbContext>(options => options.AddInterceptors(_failingInsert, _commits));
         services.AddSingleton<TimeProvider>(_time);
         services.AddScoped<ScopeUser>();
         services.AddScoped<ICurrentUser>(sp => sp.GetRequiredService<ScopeUser>());

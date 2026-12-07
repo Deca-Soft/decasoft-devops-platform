@@ -253,6 +253,9 @@ internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRe
     public Task<int> DeleteExpiredAsync(DateTimeOffset readBeforeUtc, DateTimeOffset createdBeforeUtc, int maxCount, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
+    public Task<IReadOnlyList<int>> ListRecipientsOfSourceAsync(NotificationSource sourceKind, int sourceId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
     Task<ChangeRequest?> IChangeRequestRepository.GetForUpdateAsync(int changeRequestId, CancellationToken cancellationToken) => throw new NotSupportedException();
 
     public Task<ChangeRequest?> GetForUpdateWithVersionsAsync(int changeRequestId, CancellationToken cancellationToken) => throw new NotSupportedException();

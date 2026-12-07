@@ -382,6 +382,24 @@ public sealed class RemovalApprovalTests
     }
 
     [TestMethod]
+    public void AnApprovalsUseInARunHasOneLedgerKeySoTheUniqueIndexRefusesASecondRow()
+    {
+        var approvalKey = Guid.NewGuid();
+        var refusal = InventoryRemovalRefusal.ForGroupScan(Guid.NewGuid(), Subscription, "rg-a", 10, 6, HashA, inventoryRunId: 1, Start);
+        refusal.Approve(0, approvedByUserId: 7, approvalKey, latestRunId: 1, Start);
+        refusal.Use(HashA, inventoryRunId: 2, anotherRunSinceApproval: false, Start);
+
+        var first = AuditEntry.RemovalApprovalUsed(refusal, inventoryRunId: 2, Start).CreationKey;
+        var again = AuditEntry.RemovalApprovalUsed(refusal, inventoryRunId: 2, Start).CreationKey;
+        var inAnotherRun = AuditEntry.RemovalApprovalUsed(refusal, inventoryRunId: 3, Start).CreationKey;
+
+        Assert.AreEqual(first, again, "A re-run of the same use writes the same key.");
+        Assert.AreNotEqual(first, inAnotherRun);
+        Assert.AreNotEqual(approvalKey, first, "The approval's own ledger row has the approval key.");
+        Assert.AreNotEqual(Guid.Empty, first);
+    }
+
+    [TestMethod]
     public void ALapsedApprovalCanBeGivenAgainButAUsedOneCannot()
     {
         var refusal = InventoryRemovalRefusal.ForGroupScan(Guid.NewGuid(), Subscription, "rg-a", 10, 6, HashA, inventoryRunId: 1, Start);

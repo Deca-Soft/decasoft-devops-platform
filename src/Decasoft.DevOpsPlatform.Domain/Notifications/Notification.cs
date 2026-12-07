@@ -45,6 +45,9 @@ public sealed class Notification
     /// <summary>Approvers named by one "approval needed": far above the team that decides on requests.</summary>
     public const int MaxApproversNotified = 500;
 
+    /// <summary>People one source names: the approvers of one "approval needed" and the requester's item of the same command.</summary>
+    public const int MaxRecipientsPerSource = MaxApproversNotified + 1;
+
     public static readonly TimeSpan KeepAfterRead = TimeSpan.FromDays(30);
 
     public static readonly TimeSpan KeepUnread = TimeSpan.FromDays(90);

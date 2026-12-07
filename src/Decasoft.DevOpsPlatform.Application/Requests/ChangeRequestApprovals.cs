@@ -119,16 +119,23 @@ public sealed class ChangeRequestApprovals(
         DecideRequestCommand command, string action, RequestScope scope, Func<ChangeRequest, bool, CancellationToken, Task<AuditEntry>> decide, CancellationToken cancellationToken)
     {
         var actor = user.UserId;
+        var attempts = 0;
         int? changedVersion = null;
+        int? replayedEntryId = null;
         IReadOnlyList<int> notified = [];
         try
         {
             await unitOfWork.ExecuteInTransactionAsync(
                 async ct =>
                 {
+                    attempts++;
+                    changedVersion = null;
+                    replayedEntryId = null;
                     notified = [];
-                    if (await CommandKeys.RanBeforeAsync(audit, command.CreationKey, action, command.ChangeRequestId, actor, ct).ConfigureAwait(false))
+                    if (await CommandKeys.EntryOfAsync(audit, command.CreationKey, action, command.ChangeRequestId, actor, ct).ConfigureAwait(false) is { } entryId)
                     {
+                        // Only a re-run within this call: a separate repeat of the decision was published by its own first call.
+                        replayedEntryId = attempts > 1 ? entryId : null;
                         return;
                     }
 
@@ -159,6 +166,12 @@ public sealed class ChangeRequestApprovals(
             }
 
             notified = [];
+        }
+
+        if (replayedEntryId is { } replayed)
+        {
+            await CommandKeys.PublishReplayAsync(requests, notifications, events, command.ChangeRequestId, scope, replayed, cancellationToken).ConfigureAwait(false);
+            return;
         }
 
         if (changedVersion is { } version)

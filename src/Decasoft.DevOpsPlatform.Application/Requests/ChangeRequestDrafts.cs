@@ -285,16 +285,23 @@ public sealed class ChangeRequestDrafts(
         CancellationToken cancellationToken)
     {
         var actor = user.UserId;
+        var attempts = 0;
         int? changedVersion = null;
+        int? replayedEntryId = null;
         IReadOnlyList<int> notified = NoOne;
         try
         {
             await unitOfWork.ExecuteInTransactionAsync(
                 async ct =>
                 {
+                    attempts++;
+                    changedVersion = null;
+                    replayedEntryId = null;
                     notified = NoOne;
-                    if (await CommandKeys.RanBeforeAsync(audit, command.CommandKey, action, command.ChangeRequestId, actor, ct).ConfigureAwait(false))
+                    if (await CommandKeys.EntryOfAsync(audit, command.CommandKey, action, command.ChangeRequestId, actor, ct).ConfigureAwait(false) is { } entryId)
                     {
+                        // Only a re-run within this call: a separate repeat of the command was published by its own first call.
+                        replayedEntryId = attempts > 1 ? entryId : null;
                         return;
                     }
 
@@ -323,6 +330,12 @@ public sealed class ChangeRequestDrafts(
             }
 
             notified = NoOne;
+        }
+
+        if (replayedEntryId is { } replayed)
+        {
+            await CommandKeys.PublishReplayAsync(requests, notifications, events, command.ChangeRequestId, scope, replayed, cancellationToken).ConfigureAwait(false);
+            return;
         }
 
         PublishChanged(command.ChangeRequestId, changedVersion);

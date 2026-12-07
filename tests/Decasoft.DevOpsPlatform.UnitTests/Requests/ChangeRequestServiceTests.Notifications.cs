@@ -1,3 +1,4 @@
+using Decasoft.DevOpsPlatform.Application.Requests;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
@@ -92,6 +93,43 @@ public sealed partial class ChangeRequestServiceTests
 
         Assert.AreEqual($"{Requester}", Recipients(setup, NotificationType.Approved));
         Assert.ContainsSingle(heard);
+    }
+
+    [TestMethod]
+    public async Task ASubmissionRunAgainAfterItsCommitAnswerWasLostPublishesTheRequestAndItsApproversOnce()
+    {
+        var setup = new Setup();
+        SignedIn(setup);
+        var requestId = await setup.DraftWithVersionAsync();
+        setup.SucceededPreview(requestId);
+        var changes = new List<RequestEvent>();
+        var heard = new List<IReadOnlyList<int>>();
+        setup.Events.Events.Subscribe(changes.Add);
+        setup.Events.Events.SubscribeToNotifications(heard.Add);
+        setup.Store.LoseNextCommitAnswer = true;
+
+        await setup.Drafts(new RequestUser(Requester, AppRoles.Requester)).SubmitAsync(new(Guid.NewGuid(), requestId, setup.Request(requestId).Version), CancellationToken.None);
+
+        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, setup.Request(requestId).Version), Assert.ContainsSingle(changes));
+        CollectionAssert.AreEqual(new[] { Approver, SecondApprover, Admin }, Assert.ContainsSingle(heard).ToArray());
+    }
+
+    [TestMethod]
+    public async Task ADecisionRunAgainAfterItsCommitAnswerWasLostPublishesTheRequestAndItsRequesterOnce()
+    {
+        var setup = new Setup();
+        SignedIn(setup);
+        var requestId = await setup.SubmittedAsync();
+        var changes = new List<RequestEvent>();
+        var heard = new List<IReadOnlyList<int>>();
+        setup.Events.Events.Subscribe(changes.Add);
+        setup.Events.Events.SubscribeToNotifications(heard.Add);
+        setup.Store.LoseNextCommitAnswer = true;
+
+        await setup.ApproveAsync(requestId, new RequestUser(Approver, AppRoles.Approver));
+
+        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, setup.Request(requestId).Version), Assert.ContainsSingle(changes));
+        CollectionAssert.AreEqual(new[] { Requester }, Assert.ContainsSingle(heard).ToArray());
     }
 
     [TestMethod]
