@@ -14,6 +14,7 @@ namespace Decasoft.DevOpsPlatform.UnitTests.Secrets;
 [TestClass]
 public sealed class EvasionCorpusTests
 {
+    private const string EnvTable = "Name                           Value\n----                           -----\n";
     private static readonly string Pw = Password("corpus");
     private static readonly string Token = Chars(Alphanumeric, 40, "corpus-token");
     private static readonly string Github = "ghp_" + Chars(Alphanumeric, 36, "corpus-github");
@@ -658,8 +659,27 @@ public sealed class EvasionCorpusTests
         ["r6 postfix sasl_passwd under its file name", "/etc/postfix/sasl_passwd:\n[smtp.fake.invalid]:587 user@fake.invalid:", Plain, ""],
 
         // DOP-89.
-        ["r7 base64 of a look-alike keyword", "data ", Base64Of("pаssword: " + Pw), " end"],
+        ["r7 base64 of a look-alike keyword", "data ", Base64Of("p\u0430ssword: " + Pw), " end"],
         ["r7 nested credentials as text", "{\"credentials\":{\"prod\":{\"value\":\"", Pw, "\"}}}"],
+        ["r7 powershell 7 env table past a cut name", EnvTable + "APPSETTING_WEBSITE_CONTENTSHAR\u2026 share-01\nSA_PASSWORD                    ", Plain, ""],
+        ["r7 powershell 7 env table, second row past a cut name", EnvTable + "APPSETTING_WEBSITE_CONTENTSHAR\u2026 share-01\nSA_PASSWORD                    " + ShortPw + "\nSQL_PASSWORD                   ", Plain, ""],
+        ["r7 env table past a line of prose", EnvTable + "PATH                           C:\\Windows\nThe next one is the database password, rotated monthly\nDB_PASSWORD                    ", Plain, ""],
+        ["r7 env table past a name longer than its column", EnvTable + "APPSETTING_WEBSITE_CONTENTSHARE_NAME share-01\nDB_PASSWORD                    ", Plain, ""],
+        ["r7 env table past a name of four words", EnvTable + "My App Service Name            app-billing\nDB_PASSWORD                    ", Plain, ""],
+        ["r7 user running into the password column", "User     Password\n----     --------\nadministrator ", Plain, ""],
+        ["r7 host running into the password column", "Host      Password\n----      --------\ndb01.fake.invalid ", Plain, ""],
+        ["r7 psk quoted at once", "psk\"", Plain, "\""],
+        ["r7 psk zero-width space", "psk\u200B", Plain, ""],
+        ["r7 psk soft hyphen", "psk\u00AD", Plain, ""],
+        ["r7 psk word joiner", "psk\u2060", Plain, ""],
+        ["r7 psk vertical tab", "psk\v", Plain, ""],
+        ["r7 psk form feed", "psk\f", Plain, ""],
+        ["r7 psk ansi reset", "psk\u001B[0m", Plain, ""],
+        ["r7 wpa_passphrase quoted at once", "wpa_passphrase\"", Plain, "\""],
+        ["r7 pre-shared-key zero-width space", "pre-shared-key\u200B", Plain, ""],
+        ["r7 base64 of a password in a terminal title", "data ", Base64Of("\u001B]0;password: " + Pw + "\u0007"), " end"],
+        ["r7 base64 of a token in a terminal title", "data ", Base64Of("\u001B]0;token " + Github + "\u0007"), " end"],
+        ["r7 base64 of a password after a bare CSI", "data ", Base64Of("\u001B[password: " + Pw), " end"],
     ];
 
     // Technical lines the scanner does not catch yet, listed in docs/23 §9 "Known gaps". A row moves to Rows when its gap is
@@ -668,6 +688,7 @@ public sealed class EvasionCorpusTests
     [
         ["r5 pgpass", "db.fake.invalid:5432:app:admin:", Plain, ""],
         ["r5 postfix sasl", "[smtp.fake.invalid]:587 user@fake.invalid:", Plain, ""],
+        ["r7 a single word in an array named passwords, as text", "{\"passwords\":[\"", "sunshine", "\"]}"],
     ];
 
     [TestMethod]
@@ -695,7 +716,13 @@ public sealed class EvasionCorpusTests
     [TestMethod]
     public void TheCorpusHasEveryRow()
     {
-        Assert.IsGreaterThanOrEqualTo(544, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
+        Assert.IsGreaterThanOrEqualTo(565, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
+    }
+
+    [TestMethod]
+    public void TheKnownGapsAreTheOnesDocs23Lists()
+    {
+        Assert.HasCount(3, KnownGaps);
     }
 
     private static SecretScanner Scanner() => new(CanarySet.None, new FakeTimeProvider());

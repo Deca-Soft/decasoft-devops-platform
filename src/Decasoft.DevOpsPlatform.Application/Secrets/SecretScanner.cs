@@ -47,10 +47,8 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             return new SecretScan(hits);
         }
 
-        // The budget covers the whole scan: building the copies, the canary search and the detectors. Wall-clock time also
-        // counts a pause the scan did not cause (a GC, a busy machine), so the scan is retried once, on a fresh budget, before
-        // failing closed: the copies when they ran out, otherwise the detectors. A retry with only what is left of the first
-        // budget would fail closed on every such pause.
+        // The wall clock also counts pauses the scan did not cause (a GC, a busy machine): the retry gets a fresh budget, as one
+        // with only what was left would fail closed on every such pause.
         var started = timeProvider.GetTimestamp();
         var clock = new CopyClock(() => OutOfTime(started));
         var copies = Copies(text, clock);
@@ -92,12 +90,12 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         hits.AddRange(Scan(json.GetRawText()).Hits.Select(hit => new JsonSecretHit(JsonSecretHit.RawText, false, hit.Kind, hit.Start, hit.Length)));
 
         var index = 0;
-        Walk(json, inherited: null);
+        Walk(json, inherited: null, direct: false);
         return new JsonSecretScan([.. hits.Distinct()]);
 
         // A string with no name of its own ("value", "default", an array item) takes the keyword of the nearest parent that
         // names a secret: {"passwords": ["X"]}, {"credentials": {"prod": {"value": "X"}}}, {"functionKeys": {"default": "X"}}.
-        void Walk(JsonElement element, Keyword? inherited)
+        void Walk(JsonElement element, Keyword? inherited, bool direct)
         {
             switch (element.ValueKind)
             {
@@ -107,23 +105,22 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
                     {
                         Add(property.Name, inPropertyName: true, keyword: null);
                         var unnamed = IsUnnamedValue(property.Name);
-                        var keyword = Keyword.OfName(property.Name)
-                            ?? (siblingName is not null && unnamed ? siblingName : null)
-                            ?? (unnamed ? inherited : null);
+                        var own = Keyword.OfName(property.Name) ?? (siblingName is not null && unnamed ? siblingName : null);
+                        var keyword = own ?? (!unnamed ? null : direct ? inherited : inherited?.Nested);
                         var passedDown = EndsWithKeyword(property.Name) ? keyword : null;
 
                         if (property.Value.ValueKind == JsonValueKind.Object && keyword is not null
                             && property.Value.TryGetProperty("value", out var wrapped) && wrapped.ValueKind == JsonValueKind.String)
                         {
-                            WalkWrapped(property.Value, keyword);
+                            WalkWrapped(property.Value, keyword, fromParent: own is null && !direct);
                         }
                         else if (property.Value.ValueKind == JsonValueKind.String)
                         {
-                            Add(property.Value.GetString()!, inPropertyName: false, keyword);
+                            Add(property.Value.GetString()!, inPropertyName: false, keyword, fromParent: own is null && !direct);
                         }
                         else
                         {
-                            Walk(property.Value, passedDown ?? inherited);
+                            Walk(property.Value, passedDown ?? inherited, direct: passedDown is not null);
                         }
                     }
 
@@ -136,7 +133,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
                         if (item.ValueKind == JsonValueKind.String)
                         {
                             var value = item.GetString()!;
-                            Add(value, inPropertyName: false, flag ?? (inherited is { TakesPasswords: false } ? Keyword.Strong : inherited));
+                            Add(value, inPropertyName: false, flag ?? inherited?.Nested, fromParent: flag is null && !direct);
                             flag = Keyword.OfFlag(value) ?? (command is null ? null : ArgumentFlag(command, value));
                             command ??= CommandName(value);
                         }
@@ -144,7 +141,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
                         {
                             flag = null;
                             command ??= string.Empty;
-                            Walk(item, inherited);
+                            Walk(item, inherited, direct);
                         }
                     }
 
@@ -158,26 +155,27 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         }
 
         // {"adminPassword": {"value": "\u2026"}}: ARM and Bicep parameter files wrap the value one level down.
-        void WalkWrapped(JsonElement wrapper, Keyword keyword)
+        void WalkWrapped(JsonElement wrapper, Keyword keyword, bool fromParent)
         {
             foreach (var property in wrapper.EnumerateObject())
             {
                 Add(property.Name, inPropertyName: true, keyword: null);
                 if (property.Value.ValueKind == JsonValueKind.String)
                 {
-                    Add(property.Value.GetString()!, inPropertyName: false, property.NameEquals("value") ? keyword : null);
+                    Add(property.Value.GetString()!, inPropertyName: false, property.NameEquals("value") ? keyword : null, fromParent);
                 }
                 else
                 {
-                    Walk(property.Value, keyword);
+                    Walk(property.Value, keyword, direct: false);
                 }
             }
         }
 
-        void Add(string text, bool inPropertyName, Keyword? keyword)
+        // A single word counts after a password name or right under it ({"passwords": ["sunshine"]}), never past another name.
+        void Add(string text, bool inPropertyName, Keyword? keyword, bool fromParent = false)
         {
             hits.AddRange(Scan(text).Hits.Select(hit => new JsonSecretHit(index, inPropertyName, hit.Kind, hit.Start, hit.Length)));
-            if (keyword is not null && (keyword.Accepts(text) || keyword.AcceptsWord(text)))
+            if (keyword is not null && (keyword.Accepts(text) || (!fromParent && keyword.AcceptsWord(text))))
             {
                 hits.Add(new JsonSecretHit(index, inPropertyName, SecretKind.KeywordToken, 0, text.Length));
             }
@@ -438,8 +436,8 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         return readings;
     }
 
-    // Base64 runs (the first 400 characters of a longer one), short base64 values under a name, and lists of character codes,
-    // decoded and made readable; what they decode to is unpacked once more (.dockerconfigjson holds "auth" fields).
+    // Base64 runs (the first 400 of a longer one), short base64 values under a name and lists of character codes, decoded and
+    // read as the text is (readable, control-stripped); what they decode to is unpacked once more (.dockerconfigjson's "auth").
     private static void Unpack(string text, Func<int, int, (int Start, int Length)> toOriginal, Segments into, int depth, CopyClock clock)
     {
         var found = new List<(string Text, (int Start, int Length) Original)>();
@@ -496,6 +494,11 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
 
             var readable = ReadableText.From(decoded).Text;
             into.Add(readable, original);
+            if (decoded.AsSpan().IndexOfAny(ControlCharacters) >= 0)
+            {
+                into.Add(ReadableText.From(decoded, parseEscapes: false).Text, original);
+            }
+
             if (depth + 1 < UnpackDepth)
             {
                 Unpack(readable, (_, _) => original, into, depth + 1, clock);

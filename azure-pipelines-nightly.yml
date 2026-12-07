@@ -22,7 +22,7 @@ variables:
 
 jobs:
   - job: nightly
-    displayName: SQL integration and end-to-end tests
+    displayName: SQL integration, secret scanner timing and end-to-end tests
     timeoutInMinutes: 40
     steps:
       - task: UseDotNet@2

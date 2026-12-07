@@ -9,9 +9,10 @@ namespace Decasoft.DevOpsPlatform.UnitTests.Secrets;
 [DoNotParallelize]
 public sealed class ScanBudgetTests
 {
-    // Every part of the scan reads the clock and the scan is retried once at most, so it stops within two budgets of its own
-    // work: here a line whose rewritten keyword copy no detector gets through in time. The third budget is margin for the
-    // stretches between two readings, which a busy processor core lengthens.
+    // Other processes do not move this process's processor time, but a hosted agent's core is slower than a developer's.
+    private const int ProcessorMargin = 2;
+
+    // The third budget is margin for the stretch between two clock readings, which a busy processor core lengthens.
     [TestMethod]
     public void AScanStopsWithinTwoBudgetsOfItsOwnWork()
     {
@@ -19,9 +20,10 @@ public sealed class ScanBudgetTests
         var scanner = new SecretScanner(CanarySet.None, new ProcessorTimeProvider());
         var started = Environment.CpuUsage.TotalTime;
 
-        scanner.Scan(text);
+        var scan = scanner.Scan(text);
 
         var spent = Environment.CpuUsage.TotalTime - started;
+        Assert.Contains(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList(), "the scan finished, so its stop was not tested");
         Assert.IsLessThan(SecretScanner.TimeBudget * 3, spent, $"took {spent.TotalMilliseconds} ms");
     }
 
@@ -45,6 +47,60 @@ public sealed class ScanBudgetTests
 
         Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
         Assert.Contains(new SecretHit(SecretKind.GitHubToken, 4, token.Length), scan.Hits);
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(ScanCostTests.QuarterMegabyteTexts), typeof(ScanCostTests))]
+    public void AQuarterMegabyteFinishesWithinTheBudgetOnTheProcessorClock(string label, string text, bool withCanary)
+    {
+        var scanner = new SecretScanner(withCanary ? CanarySet.FromValues([Canary("quarter")]) : CanarySet.None, new ProcessorTimeProvider());
+
+        var scan = scanner.Scan(text);
+
+        Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList(), label);
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(ScanCostTests.Repetitions), typeof(ScanCostTests))]
+    public void SixtyFourKilobytesOfOneRepeatedShapeStayWithinTheirProcessorTime(string label, string piece, int milliseconds)
+    {
+        var text = ScanCostTests.Repeated(piece);
+        var scanner = new SecretScanner(CanarySet.FromValues([Canary("cost")]), new ProcessorTimeProvider());
+
+        var (scan, spent) = Cheapest(() => scanner.Scan(text));
+
+        Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList(), label);
+        Assert.IsLessThan(TimeSpan.FromMilliseconds(milliseconds * ProcessorMargin), spent, $"{label} took {spent.TotalMilliseconds} ms");
+    }
+
+    [TestMethod]
+    public void SixteenCanaryLengthsOverSixtyFourKilobytesOfJsonStayWellUnderTheBudget()
+    {
+        var scanner = new SecretScanner(ScanCostTests.SixteenCanaryLengths(), new ProcessorTimeProvider());
+        var json = ScanCostTests.ResourceJson();
+
+        var (scan, spent) = Cheapest(() => scanner.Scan(json));
+
+        Assert.IsEmpty(scan.Hits);
+        Assert.IsLessThan(SecretScanner.TimeBudget / 2, spent, $"took {spent.TotalMilliseconds} ms");
+    }
+
+    private static (SecretScan Scan, TimeSpan Spent) Cheapest(Func<SecretScan> scan)
+    {
+        scan();
+        var cheapest = (Scan: SecretScan.Clean, Spent: TimeSpan.MaxValue);
+        for (var run = 0; run < 5; run++)
+        {
+            var started = Environment.CpuUsage.TotalTime;
+            var result = scan();
+            var spent = Environment.CpuUsage.TotalTime - started;
+            if (spent < cheapest.Spent)
+            {
+                cheapest = (result, spent);
+            }
+        }
+
+        return cheapest;
     }
 
     private sealed class ProcessorTimeProvider : TimeProvider
