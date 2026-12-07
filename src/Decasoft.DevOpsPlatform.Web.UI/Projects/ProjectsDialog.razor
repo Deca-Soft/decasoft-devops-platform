@@ -1,4 +1,5 @@
 @inherits FluentDialogInstance
+@implements IDisposable
 
 <FluentDialogBody>
     @* The title is rendered here as text: the header's Title option goes through a markup sanitizer, and project names are typed by users. *@
@@ -17,21 +18,156 @@
             {
                 <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" role="alert">@Form.Error</FluentMessageBar>
             }
+            @if (Form.ChoicesWarning is not null)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" data-testid="@TestIds.ScopesUnavailable">@Form.ChoicesWarning</FluentMessageBar>
+            }
+            @if (Form.ChoicesInfo is not null)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false" data-testid="@TestIds.ScopesCapped">@Form.ChoicesInfo</FluentMessageBar>
+            }
             @foreach (var field in Form.Fields)
             {
-                <FluentTextInput Label="@field.Label" @bind-Value="field.Value" MaxLength="@field.MaxLength" Placeholder="@field.Placeholder"
-                                 Message="@field.Error" MessageState="@(field.Error is null ? null : MessageState.Error)"
-                                 Autofocus="@(ReferenceEquals(field, Form.Fields[0]))" data-field="@field.Name" />
+                if (field.Choices is { } choices)
+                {
+                    @Choice(field, choices)
+                }
+                else
+                {
+                    <FluentTextInput Label="@field.Label" Value="@field.Value" ValueChanged="@((string? value) => Form.Change(field, value))"
+                                     Immediate="@Form.IsFollowed(field)" MaxLength="@field.MaxLength" Placeholder="@field.Placeholder"
+                                     Message="@field.Message" MessageState="@(field.Error is null ? null : MessageState.Error)"
+                                     Autofocus="@(ReferenceEquals(field, Form.Fields[0]))" data-field="@field.Name" />
+                }
             }
         </div>
     </ChildContent>
 </FluentDialogBody>
 
 @code {
+    private readonly string id = $"field-{Guid.NewGuid():N}";
+    private readonly CancellationTokenSource closing = new();
     private bool saving;
 
     [Parameter, EditorRequired]
     public required DialogForm Form { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await base.OnInitializedAsync();
+        if (Form.LoadChoicesAsync is not { } load)
+        {
+            return;
+        }
+
+        try
+        {
+            await load(Form, closing.Token);
+        }
+        catch (OperationCanceledException) when (closing.IsCancellationRequested)
+        {
+            // The dialog closed while the lists were read.
+        }
+    }
+
+    // A native input in the WAI-ARIA combobox pattern, as Add member's search: in 5.1 FluentCombobox and FluentSelect pair
+    // aria-haspopup with aria-controls, which axe always reports as undecided. With no list it is a plain text box.
+    private RenderFragment Choice(DialogField field, FieldChoices choices)
+    {
+        var listing = choices.State != ChoicesState.Unavailable;
+        return @<div class="field">
+            <label for="@InputId(field)">@field.Label</label>
+            <input id="@InputId(field)" class="text" type="text" autocomplete="off" spellcheck="false"
+                   role="@(listing ? "combobox" : null)" aria-autocomplete="@(listing ? "list" : null)"
+                   aria-expanded="@(listing ? (Listed(choices) ? "true" : "false") : null)"
+                   aria-controls="@(Listed(choices) ? ListId(field) : null)" aria-activedescendant="@ActiveOptionId(field, choices)"
+                   aria-describedby="@DescribedBy(field)" aria-invalid="@(field.Error is null ? null : "true")"
+                   maxlength="@field.MaxLength" placeholder="@field.Placeholder" value="@field.Value"
+                   @oninput="change => Form.Type(field, change.Value as string)" @onkeydown="key => Key(field, choices, key)"
+                   @onkeyup="key => KeyUp(choices, key)" @onclick="() => Form.OpenChoices(field)" @onblur="choices.Close"
+                   data-field="@field.Name" />
+            @if (Listed(choices))
+            {
+                <ul id="@ListId(field)" class="options" role="listbox" aria-label="@field.Label" data-testid="@TestIds.FieldOptions">
+                    @for (var i = 0; i < choices.Shown.Count; i++)
+                    {
+                        var index = i;
+                        var option = choices.Shown[index];
+                        <li @key="option" id="@OptionId(field, index)" class="option" role="option" aria-selected="@(index == choices.Active ? "true" : "false")"
+                            @onclick="() => Form.Pick(field, option)" @onmousedown:preventDefault>
+                            <span class="option-name">@option.Name</span>
+                            @if (option.Detail is { } detail)
+                            {
+                                <span class="option-detail">@detail</span>
+                            }
+                        </li>
+                    }
+                </ul>
+            }
+            <span class="status" role="status">@StatusText(choices)</span>
+            @if (field.Error is not null)
+            {
+                <span id="@MessageId(field)" class="error">@field.Error</span>
+            }
+            else if (field.Note is not null)
+            {
+                <span id="@MessageId(field)" class="note" data-testid="@TestIds.FieldNote">@field.Note</span>
+            }
+        </div>;
+    }
+
+    private string InputId(DialogField field) => $"{id}-{field.Name}";
+
+    private string ListId(DialogField field) => $"{id}-{field.Name}-options";
+
+    private string MessageId(DialogField field) => $"{id}-{field.Name}-message";
+
+    private string OptionId(DialogField field, int index) => $"{id}-{field.Name}-option-{index}";
+
+    private static bool Listed(FieldChoices choices) => choices.IsOpen && choices.Shown.Count > 0;
+
+    private string? ActiveOptionId(DialogField field, FieldChoices choices) =>
+        Listed(choices) && choices.ActiveOption is not null ? OptionId(field, choices.Active) : null;
+
+    private string? DescribedBy(DialogField field) => field.Error is not null || field.Note is not null ? MessageId(field) : null;
+
+    private static string StatusText(FieldChoices choices) => choices switch
+    {
+        { State: ChoicesState.Loading } => "Loading the list…",
+        { IsOpen: false } => string.Empty,
+        { Shown.Count: 0 } => "Nothing in the list matches. You can keep what you typed.",
+        { IsCapped: true } => $"Showing the first {choices.Shown.Count}. Type more to narrow the list.",
+        { Shown.Count: 1 } => "1 in the list.",
+        _ => $"{choices.Shown.Count} in the list.",
+    };
+
+    private void Key(DialogField field, FieldChoices choices, KeyboardEventArgs key)
+    {
+        switch (key.Key)
+        {
+            case "ArrowDown" when !choices.IsOpen:
+                Form.OpenChoices(field);
+                break;
+            case "ArrowDown":
+                choices.MoveNext();
+                break;
+            case "ArrowUp":
+                choices.MovePrevious();
+                break;
+            case "Enter":
+                Form.PickActive(field);
+                break;
+        }
+    }
+
+    // App.razor keeps Escape's keydown from an open list, so the dialog stays; its keyup still arrives and closes the list.
+    private static void KeyUp(FieldChoices choices, KeyboardEventArgs key)
+    {
+        if (key.Key == "Escape")
+        {
+            choices.Close();
+        }
+    }
 
     protected override async Task OnActionClickedAsync(bool primary)
     {
@@ -60,5 +196,11 @@
             saving = false;
             DialogInstance.Options.Footer.PrimaryAction.Disabled = false;
         }
+    }
+
+    public void Dispose()
+    {
+        closing.Cancel();
+        closing.Dispose();
     }
 }

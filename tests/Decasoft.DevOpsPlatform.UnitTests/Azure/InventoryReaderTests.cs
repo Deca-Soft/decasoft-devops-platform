@@ -69,9 +69,9 @@ public sealed class InventoryReaderTests
     {
         public string? LastSkipToken { get; private set; }
 
-        public Guid LastSubscription { get; private set; }
+        public Guid? LastSubscription { get; private set; }
 
-        public Task<ResourceGraphResponse> QueryAsync(string query, Guid subscriptionId, string? skipToken, CancellationToken cancellationToken)
+        public Task<ResourceGraphResponse> QueryAsync(string query, Guid? subscriptionId, string? skipToken, CancellationToken cancellationToken)
         {
             LastSkipToken = skipToken;
             LastSubscription = subscriptionId;

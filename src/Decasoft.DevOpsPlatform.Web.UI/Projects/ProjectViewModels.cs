@@ -1,3 +1,5 @@
+using System.Globalization;
+using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Projects;
 using Decasoft.DevOpsPlatform.Application.Security;
@@ -66,6 +68,24 @@ public sealed class DialogField(string name, string label, int maxLength, string
     public string? Value { get; set; }
 
     public string? Error { get; set; }
+
+    /// <summary>Shown under the field while it has no error.</summary>
+    public string? Hint { get; init; }
+
+    public string? Message => Error ?? Hint;
+
+    /// <summary>The field this one's value follows, through <see cref="Suggest"/>, until the user edits this one.</summary>
+    public string? Follows { get; init; }
+
+    public Func<string?, string>? Suggest { get; init; }
+
+    public bool Edited { get; internal set; }
+
+    /// <summary>Null for a field that is only typed.</summary>
+    public FieldChoices? Choices { get; init; }
+
+    /// <summary>Said of the value the dialog opened with, until it changes.</summary>
+    public string? Note { get; internal set; }
 }
 
 /// <param name="Close">The dialog closes: saved, or the page now shows why not.</param>
@@ -93,7 +113,72 @@ public sealed class DialogForm
 
     public string? Error { get; private set; }
 
-    public string Value(string name) => Fields.Single(field => field.Name == name).Value?.Trim() ?? string.Empty;
+    /// <summary>Why the fields with a list fell back to typing; null while they have one.</summary>
+    public string? ChoicesWarning { get; internal set; }
+
+    /// <summary>That the lists are cut short; null when they hold everything.</summary>
+    public string? ChoicesInfo { get; internal set; }
+
+    /// <summary>Reads what the fields' lists offer, once, when the dialog opens; null for a dialog without lists.</summary>
+    public Func<DialogForm, CancellationToken, Task>? LoadChoicesAsync { get; init; }
+
+    public string Value(string name) => Field(name).Value?.Trim() ?? string.Empty;
+
+    public DialogField Field(string name) => Fields.Single(field => field.Name == name);
+
+    /// <summary>Whether another field follows this one, so it must report each keystroke rather than wait for blur.</summary>
+    public bool IsFollowed(DialogField field) => Fields.Any(other => other.Follows == field?.Name);
+
+    /// <summary>A value the user typed: it counts as edited, and the fields that follow it and weren't edited follow it.</summary>
+    public void Change(DialogField field, string? value)
+    {
+        ArgumentNullException.ThrowIfNull(field);
+        field.Value = value;
+        field.Edited = true;
+        field.Note = null;
+        foreach (var follower in Fields.Where(f => f.Follows == field.Name && !f.Edited && f.Suggest is not null))
+        {
+            follower.Value = follower.Suggest!(value);
+        }
+    }
+
+    public void Type(DialogField field, string? text)
+    {
+        Change(field, text);
+        field.Choices?.Open(text, NarrowingValue(field));
+    }
+
+    public void OpenChoices(DialogField field)
+    {
+        ArgumentNullException.ThrowIfNull(field);
+        field.Choices?.Open(term: null, NarrowingValue(field));
+    }
+
+    /// <summary>A group picked under no subscription brings its subscription with it, so the pair saved is one Azure has.</summary>
+    public void Pick(DialogField field, FieldOption option)
+    {
+        ArgumentNullException.ThrowIfNull(field);
+        ArgumentNullException.ThrowIfNull(option);
+        Change(field, option.Value);
+        field.Choices?.Close();
+        if (option.Parent is { } parent && field.Choices?.NarrowedBy is { } narrowing
+            && !string.Equals(Value(narrowing), parent, StringComparison.OrdinalIgnoreCase))
+        {
+            Change(Field(narrowing), parent);
+        }
+    }
+
+    public void PickActive(DialogField field)
+    {
+        ArgumentNullException.ThrowIfNull(field);
+        if (field.Choices?.ActiveOption is { } option)
+        {
+            Pick(field, option);
+        }
+    }
+
+    private string? NarrowingValue(DialogField field) =>
+        field.Choices?.NarrowedBy is { } narrowing ? Value(narrowing) : null;
 
     /// <summary>Marks every blank or malformed field at once; the service checks the rest.</summary>
     public bool Validate()
@@ -143,6 +228,14 @@ public static class ProjectsViewModelMapper
     public const string MemberSnapshotInvalid = "This person's name or email has characters the platform doesn't show. Paste their object ID instead.";
     public const string SearchUnavailable = "Directory search is unavailable. Paste the person's object ID instead.";
     public const string NameTaken = "Another project has this name. Choose a name that differs by more than upper and lower case.";
+    public const string NotListed = "Not in the list the platform can read";
+    public const string ScopesUnavailable = "The subscriptions and resource groups couldn't be read. Type the subscription ID and the group's name.";
+    public const string ScopesEmpty = "The platform can't read any subscription. Type the subscription ID and the group's name.";
+    public const string GroupsEmpty = "The platform can't read any resource group. Type the group's name.";
+
+    public static string ScopesCapped { get; } = string.Create(
+        CultureInfo.InvariantCulture,
+        $"The lists hold the first {IAzureScopeDirectory.MaxSubscriptions:N0} subscriptions and {IAzureScopeDirectory.MaxResourceGroups:N0} resource groups the platform can read. You can type any other one.");
 
     public static ProjectsViewModel ToViewModel(this ProjectsOverviewDto dto)
     {
@@ -213,4 +306,78 @@ public static class ProjectsViewModelMapper
     };
 
     public static Guid ParseGuid(string? text) => Guid.TryParse(text?.Trim(), out var value) ? value : Guid.Empty;
+
+    public static DialogField[] NewProjectFields() =>
+    [
+        new(ProjectField.Name, "Name", Project.NameMaxLength, NameInvalid) { Placeholder = "Payments" },
+        new(ProjectField.Key, "Key", Project.KeyMaxLength, KeyInvalid)
+        {
+            Placeholder = "payments",
+            Hint = ProjectKeys.Hint,
+            Follows = ProjectField.Name,
+            Suggest = ProjectKeys.FromName,
+        },
+    ];
+
+    public static DialogField[] EnvironmentFields(string? name, string? subscriptionId, string? resourceGroup) =>
+    [
+        new(ProjectField.Name, "Environment name", ProjectEnvironment.NameMaxLength, EnvironmentNameInvalid) { Placeholder = "dev", Value = name },
+        new(ProjectField.Subscription, "Subscription ID", 36, SubscriptionInvalid)
+        {
+            Placeholder = "00000000-0000-0000-0000-000000000000",
+            IsGuid = true,
+            Value = subscriptionId,
+            Choices = new(),
+        },
+        new(ProjectField.ResourceGroup, "Resource group", ProjectEnvironment.ResourceGroupMaxLength, ResourceGroupInvalid)
+        {
+            Placeholder = "rg-app-dev",
+            Value = resourceGroup,
+            Choices = new() { NarrowedBy = ProjectField.Subscription },
+        },
+    ];
+
+    /// <summary>
+    /// Fills the subscription and group lists, or, with no lists (null when they couldn't be read), leaves both to be typed
+    /// and says why. A current value missing from its list stays as it is, with <see cref="NotListed"/>.
+    /// </summary>
+    public static void OfferScopes(this DialogForm form, AzureScopesDto? scopes)
+    {
+        ArgumentNullException.ThrowIfNull(form);
+        var subscription = form.Field(ProjectField.Subscription);
+        var group = form.Field(ProjectField.ResourceGroup);
+        if (scopes is null || scopes.Subscriptions.Count == 0)
+        {
+            subscription.Choices?.Withdraw();
+            group.Choices?.Withdraw();
+            form.ChoicesWarning = scopes is null ? ScopesUnavailable : ScopesEmpty;
+            return;
+        }
+
+        var names = scopes.Subscriptions.DistinctBy(s => s.SubscriptionId).ToDictionary(s => s.SubscriptionId, s => s.Name);
+        subscription.Choices?.Offer([.. scopes.Subscriptions.Select(s => new FieldOption(s.SubscriptionId.ToString("D"), s.Name, Detail: s.SubscriptionId.ToString("D")))]);
+        if (scopes.ResourceGroups.Count == 0)
+        {
+            group.Choices?.Withdraw();
+            form.ChoicesWarning = GroupsEmpty;
+        }
+        else
+        {
+            group.Choices?.Offer([.. scopes.ResourceGroups.Select(g => new FieldOption(
+                g.Name, g.Name, Detail: names.GetValueOrDefault(g.SubscriptionId) ?? g.SubscriptionId.ToString("D"), Parent: g.SubscriptionId.ToString("D")))]);
+        }
+
+        form.ChoicesInfo = scopes.MoreThanListed ? ScopesCapped : null;
+        MarkUnlisted(form, subscription);
+        MarkUnlisted(form, group);
+    }
+
+    private static void MarkUnlisted(DialogForm form, DialogField field)
+    {
+        if (field.Choices is { State: ChoicesState.Ready } choices && !field.Edited && !string.IsNullOrWhiteSpace(field.Value)
+            && !choices.Lists(field.Value, choices.NarrowedBy is { } narrowing ? form.Value(narrowing) : null))
+        {
+            field.Note = NotListed;
+        }
+    }
 }

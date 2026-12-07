@@ -6,6 +6,7 @@ using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.UnitTests.Inventory;
 using Decasoft.DevOpsPlatform.Web.UI;
+using Decasoft.DevOpsPlatform.Web.UI.Projects;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
@@ -39,9 +40,9 @@ public sealed class EnvironmentScanTests : BrowserTest
         var platform = ProjectCard(page, "platform");
         await ChooseProjectActionAsync(page, platform, "Add environment");
         var dialog = ProjectsDialog(page);
-        await FillAsync(dialog, 0, "Orders");
-        await FillAsync(dialog, 1, WebTests.InMemoryInventory.Subscription.ToString("D"));
-        await FillAsync(dialog, 2, "rg-orders");
+        await FillAsync(dialog, ProjectField.Name, "Orders");
+        await FillAsync(dialog, ProjectField.Subscription, WebTests.InMemoryInventory.Subscription.ToString("D"));
+        await FillAsync(dialog, ProjectField.ResourceGroup, "rg-orders");
         await FooterButton(dialog, "Add environment").ClickAsync();
         await Expect(dialog).ToHaveCountAsync(0);
         await Expect(EnvironmentRow(platform, "rg-orders").GetByTestId(TestIds.ProjectNotScanned)).ToHaveTextAsync("Not scanned yet");
@@ -101,14 +102,6 @@ public sealed class EnvironmentScanTests : BrowserTest
 
     private static ILocator EnvironmentRow(ILocator card, string resourceGroup) =>
         card.GetByTestId(TestIds.ProjectEnvironment).Filter(new() { HasText = $"{resourceGroup} · subscription" });
-
-    // The Fluent text input keeps its native input in its open shadow root; the value reaches the circuit on change, at blur.
-    private static async Task FillAsync(ILocator form, int field, string value)
-    {
-        var input = form.Locator("fluent-text-input").Nth(field).Locator("input");
-        await input.FillAsync(value);
-        await input.BlurAsync();
-    }
 
     private static ILocator FooterButton(ILocator dialog, string text) =>
         dialog.Locator("fluent-button").Filter(new() { HasTextRegex = new Regex($@"^\s*{Regex.Escape(text)}\s*$") });

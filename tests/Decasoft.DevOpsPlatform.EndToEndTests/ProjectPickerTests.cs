@@ -1,0 +1,170 @@
+using System.Text.RegularExpressions;
+using Decasoft.DevOpsPlatform.Web.UI;
+using Decasoft.DevOpsPlatform.Web.UI.Projects;
+using Microsoft.Playwright;
+using static Microsoft.Playwright.Assertions;
+
+namespace Decasoft.DevOpsPlatform.EndToEndTests;
+
+[TestClass]
+[TestCategory("LocalOnly")]
+[CIOptInCondition(EndToEnd.EnabledVariable)]
+public sealed class ProjectPickerTests : BrowserTest
+{
+    [TestMethod]
+    [DataRow(DesktopWidth)]
+    [DataRow(PhoneWidth)]
+    public async Task TheKeyFollowsTheNameAsItIsTypedUntilTheAdminEditsIt(int width)
+    {
+        var page = await OpenScreenAsync(Screen.Projects, width);
+        await page.GetByTestId(TestIds.ProjectsNew).ClickAsync();
+        var dialog = ProjectsDialog(page);
+        var name = FieldInput(dialog, ProjectField.Name);
+        var key = FieldInput(dialog, ProjectField.Key);
+        await Expect(dialog).ToContainTextAsync(ProjectKeys.Hint);
+        var problems = await ScreenChecks.AccessibilityProblemsAsync(page);
+
+        await name.PressSequentiallyAsync("Ñandú Pagos");
+        await Expect(key).ToHaveValueAsync("nandu-pagos");
+        await key.FillAsync("nandu");
+        await key.BlurAsync();
+        await name.FillAsync("Ñandú Pagos Europa");
+        await name.BlurAsync();
+        await Expect(key).ToHaveValueAsync("nandu");
+        await FooterButton(dialog, "Create project").ClickAsync();
+
+        await Expect(dialog).ToHaveCountAsync(0);
+        var created = Assert.ContainsSingle(Inventory.Projects.Projects.Where(p => p.Key == "nandu"));
+        Assert.AreEqual("Ñandú Pagos Europa", created.Name);
+        Assert.IsEmpty(problems, string.Join(Environment.NewLine, problems));
+    }
+
+    [TestMethod]
+    public async Task AKeyTakenByAnotherProjectIsRefusedUnderTheKeyInPlaceOfItsHint()
+    {
+        var page = await OpenScreenAsync(Screen.Projects, DesktopWidth);
+        await page.GetByTestId(TestIds.ProjectsNew).ClickAsync();
+        var dialog = ProjectsDialog(page);
+        var projects = Inventory.Projects.Projects.Count;
+
+        await FieldInput(dialog, ProjectField.Name).PressSequentiallyAsync("Platform!");
+        await Expect(FieldInput(dialog, ProjectField.Key)).ToHaveValueAsync("platform");
+        await FooterButton(dialog, "Create project").ClickAsync();
+
+        await Expect(dialog).ToContainTextAsync("A project with this key already exists.");
+        await Expect(dialog).Not.ToContainTextAsync(ProjectKeys.Hint);
+        Assert.HasCount(projects, Inventory.Projects.Projects);
+    }
+
+    [TestMethod]
+    [DataRow(DesktopWidth)]
+    [DataRow(PhoneWidth)]
+    public async Task PickingASubscriptionNarrowsTheGroupsAndThePairPickedIsSaved(int width)
+    {
+        var page = await OpenScreenAsync(Screen.ProjectsDialog, width);
+        var billing = ProjectCard(page, "billing");
+        var dialog = ProjectsDialog(page);
+        var subscription = FieldInput(dialog, ProjectField.Subscription);
+        var group = FieldInput(dialog, ProjectField.ResourceGroup);
+        var options = dialog.GetByTestId(TestIds.FieldOptions).GetByRole(AriaRole.Option);
+        await FillAsync(dialog, ProjectField.Name, "prod");
+
+        await subscription.ClickAsync();
+        await Expect(options).ToHaveCountAsync(2);
+        await Expect(options.Nth(1)).ToContainTextAsync(ReadableScopes.ProductionName);
+        await Expect(options.Nth(1)).ToContainTextAsync(ReadableScopes.Production.ToString("D"));
+        if (IsPhone(page))
+        {
+            await options.Nth(1).ClickAsync();
+        }
+        else
+        {
+            await subscription.PressAsync("ArrowDown");
+            await subscription.PressAsync("ArrowDown");
+            await Expect(subscription).ToHaveAttributeAsync("aria-activedescendant", (await options.Nth(1).GetAttributeAsync("id"))!);
+            await subscription.PressAsync("Enter");
+        }
+
+        await Expect(subscription).ToHaveValueAsync(ReadableScopes.Production.ToString("D"));
+        await Expect(subscription).ToHaveAttributeAsync("aria-expanded", "false");
+        await group.ClickAsync();
+        await Expect(options).ToHaveCountAsync(2);
+        await Expect(options.First).ToContainTextAsync("rg-app-prod");
+        await Expect(options.Nth(1)).ToContainTextAsync("rg-sandbox");
+        await options.First.ClickAsync();
+        await Expect(group).ToHaveValueAsync("rg-app-prod");
+        await FooterButton(dialog, "Add environment").ClickAsync();
+
+        await Expect(dialog).ToHaveCountAsync(0);
+        await Expect(billing.GetByTestId(TestIds.ProjectEnvironment).Filter(new() { HasText = $"rg-app-prod · subscription {ReadableScopes.Production:D}" })).ToHaveCountAsync(1);
+        Assert.AreEqual(1, Host.Scopes.Reads, "The lists are read once, when the dialog opens.");
+    }
+
+    [TestMethod]
+    [DataRow(DesktopWidth)]
+    [DataRow(PhoneWidth)]
+    public async Task WhenTheListsCannotBeReadTheDialogSaysWhyAndTypedValuesStillSave(int width)
+    {
+        var page = await OpenScreenAsync(Screen.Projects, width);
+        Host.Scopes.Unavailable = true;
+        var billing = ProjectCard(page, "billing");
+        await ChooseProjectActionAsync(page, billing, "Add environment");
+        var dialog = ProjectsDialog(page);
+        await WaitForScopeListsAsync(dialog);
+
+        await Expect(dialog.GetByTestId(TestIds.ScopesUnavailable)).ToContainTextAsync(ProjectsViewModelMapper.ScopesUnavailable);
+        await Expect(FieldInput(dialog, ProjectField.Subscription)).Not.ToHaveAttributeAsync("role", "combobox");
+        await Expect(FieldInput(dialog, ProjectField.ResourceGroup)).Not.ToHaveAttributeAsync("role", "combobox");
+        // axe-core 4.14 doesn't model the top layer: the bar's text partly overlapping a card row behind the modal leaves its
+        // contrast undecided, so the cards are hidden for the check (the screen's own axe run covers them).
+        var covered = await page.AddStyleTagAsync(new() { Content = $"[data-testid=\"{TestIds.ProjectCard}\"] {{ visibility: hidden; }}" });
+        var problems = await ScreenChecks.AccessibilityProblemsAsync(page);
+        await covered.EvaluateAsync("style => style.remove()");
+        await FillAsync(dialog, ProjectField.Name, "sandbox");
+        await FillAsync(dialog, ProjectField.Subscription, WebTests.InMemoryInventory.Subscription.ToString("D"));
+        await FillAsync(dialog, ProjectField.ResourceGroup, "rg-sandbox");
+        await FooterButton(dialog, "Add environment").ClickAsync();
+
+        await Expect(dialog).ToHaveCountAsync(0);
+        await Expect(billing.GetByTestId(TestIds.ProjectEnvironment).Filter(new() { HasText = "rg-sandbox · subscription" })).ToHaveCountAsync(1);
+        Assert.IsEmpty(problems, string.Join(Environment.NewLine, problems));
+    }
+
+    [TestMethod]
+    public async Task EditingAnEnvironmentWhoseGroupThePlatformCannotReadKeepsItAsTypedWithANote()
+    {
+        var page = await OpenScreenAsync(Screen.Projects, DesktopWidth);
+        var row = ProjectCard(page, "billing").GetByTestId(TestIds.ProjectEnvironment).Filter(new() { HasText = "rg-billing · subscription" });
+
+        await row.Locator("fluent-button").Filter(new() { HasText = "Edit" }).ClickAsync();
+        var dialog = ProjectsDialog(page);
+        await WaitForScopeListsAsync(dialog);
+
+        var group = FieldInput(dialog, ProjectField.ResourceGroup);
+        var note = dialog.GetByTestId(TestIds.FieldNote);
+        await Expect(group).ToHaveValueAsync("rg-billing");
+        await Expect(note).ToHaveCountAsync(1);
+        await Expect(note).ToHaveTextAsync(ProjectsViewModelMapper.NotListed);
+        await Expect(group).ToHaveAttributeAsync("aria-describedby", (await note.GetAttributeAsync("id"))!);
+        await Expect(FieldInput(dialog, ProjectField.Subscription)).Not.ToHaveAttributeAsync("aria-describedby", new Regex("."));
+    }
+
+    [TestMethod]
+    public async Task EscapeClosesTheListFirstAndTheDialogSecond()
+    {
+        var page = await OpenScreenAsync(Screen.ProjectsScopePicker, DesktopWidth);
+        var dialog = ProjectsDialog(page);
+        var group = FieldInput(dialog, ProjectField.ResourceGroup);
+
+        await group.PressAsync("Escape");
+
+        await Expect(group).ToHaveAttributeAsync("aria-expanded", "false");
+        await Expect(dialog.GetByTestId(TestIds.FieldOptions)).ToHaveCountAsync(0);
+        await Expect(group).ToBeVisibleAsync();
+        await group.PressAsync("Escape");
+        await Expect(dialog).ToHaveCountAsync(0);
+    }
+
+    private static ILocator FooterButton(ILocator dialog, string text) =>
+        dialog.Locator("fluent-button").Filter(new() { HasTextRegex = new Regex($@"^\s*{Regex.Escape(text)}\s*$") });
+}

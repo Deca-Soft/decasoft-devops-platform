@@ -54,6 +54,7 @@ public sealed class ServiceRoleCheckTests
         typeof(IProjectEnvironmentRepository),
         typeof(IProjectMemberRepository),
         typeof(IEntraPeopleSearch),
+        typeof(IAzureScopeDirectory),
     ];
 
     // Hold no data a role check protects: the signed-in user the authorizer itself reads, the scope the role table gives
@@ -78,6 +79,7 @@ public sealed class ServiceRoleCheckTests
         Assert.Contains(typeof(InventoryScanRequests), services);
         Assert.Contains(typeof(ProjectAdministration), services);
         Assert.Contains(typeof(ProjectMemberSearch), services);
+        Assert.Contains(typeof(EnvironmentScopeChoices), services);
     }
 
     [TestMethod]
@@ -101,6 +103,7 @@ public sealed class ServiceRoleCheckTests
         var trigger = new TouchCountingSyncTrigger();
         var directory = new CountingEntraDirectory();
         var people = new CountingPeopleSearch();
+        var scopes = new CountingScopeDirectory();
         var unitOfWork = new TouchCountingUnitOfWork();
         using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
         await using var factory = new WebHostFactory(localEntra: entra, configureServices: services =>
@@ -111,6 +114,8 @@ public sealed class ServiceRoleCheckTests
             services.AddSingleton<IEntraDirectory>(directory);
             services.RemoveAll<IEntraPeopleSearch>();
             services.AddSingleton<IEntraPeopleSearch>(people);
+            services.RemoveAll<IAzureScopeDirectory>();
+            services.AddSingleton<IAzureScopeDirectory>(scopes);
             unitOfWork.Wrap(services);
         });
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken, withoutRoles: true);
@@ -126,6 +131,7 @@ public sealed class ServiceRoleCheckTests
         Assert.AreEqual(0, trigger.Touches);
         Assert.AreEqual(0, directory.Calls, "The guard checks the token's roles before asking Entra ID.");
         Assert.AreEqual(0, people.Calls, "Nobody is looked up in Entra ID before the role check.");
+        Assert.AreEqual(0, scopes.Calls, "No subscription or group is read from Azure before the role check.");
         Assert.AreEqual(unitOfWorkTouchesBefore, unitOfWork.Touches, "Signing in saves the user; the refused call must save nothing.");
     }
 
@@ -259,6 +265,19 @@ public sealed class ServiceRoleCheckTests
         {
             Interlocked.Increment(ref _calls);
             return Task.FromResult<IReadOnlyList<EntraPerson>>([]);
+        }
+    }
+
+    private sealed class CountingScopeDirectory : IAzureScopeDirectory
+    {
+        private int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public Task<AzureScopeList> ListAsync(CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _calls);
+            return Task.FromResult(new AzureScopeList([], [], MoreThanListed: false));
         }
     }
 
