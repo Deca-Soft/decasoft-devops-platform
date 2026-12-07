@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Changes;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Azure.Previews;
@@ -60,6 +61,8 @@ internal sealed class PlatformHost : WebApplicationFactory<Program>
     public RefusedAzure Azure { get; } = new();
 
     public DirectoryPeople People { get; } = new();
+
+    public ReadableScopes Scopes { get; } = new();
 
     /// <summary>Empty when the host stayed on this machine: no call outside the provider and none to an Azure port.</summary>
     public string Leaks() =>
@@ -129,6 +132,8 @@ internal sealed class PlatformHost : WebApplicationFactory<Program>
             services.AddSingleton<IPreviewService>(Azure);
             services.RemoveAll<IEntraPeopleSearch>();
             services.AddSingleton<IEntraPeopleSearch>(People);
+            services.RemoveAll<IAzureScopeDirectory>();
+            services.AddSingleton<IAzureScopeDirectory>(Scopes);
 
             services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, options =>
                 options.BackchannelHttpHandler = CreateProviderHandler());

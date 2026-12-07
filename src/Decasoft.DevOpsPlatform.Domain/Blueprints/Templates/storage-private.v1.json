@@ -1,0 +1,72 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.47.16.16243",
+      "templateHash": "5720773647172935860"
+    }
+  },
+  "parameters": {
+    "accountName": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 24
+    },
+    "sku": {
+      "type": "string",
+      "allowedValues": [
+        "Standard_LRS",
+        "Standard_ZRS"
+      ]
+    },
+    "projectKey": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 32
+    },
+    "environmentName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "requestId": {
+      "type": "int",
+      "minValue": 1
+    }
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Storage/storageAccounts",
+      "apiVersion": "2025-06-01",
+      "name": "[parameters('accountName')]",
+      "location": "[resourceGroup().location]",
+      "kind": "StorageV2",
+      "sku": {
+        "name": "[parameters('sku')]"
+      },
+      "tags": {
+        "project": "[parameters('projectKey')]",
+        "environment": "[parameters('environmentName')]",
+        "createdBy": "devopsapp",
+        "requestId": "[string(parameters('requestId'))]"
+      },
+      "properties": {
+        "publicNetworkAccess": "Disabled",
+        "allowBlobPublicAccess": false,
+        "allowSharedKeyAccess": false,
+        "defaultToOAuthAuthentication": true,
+        "minimumTlsVersion": "TLS1_2",
+        "supportsHttpsTrafficOnly": true,
+        "allowCrossTenantReplication": false,
+        "networkAcls": {
+          "defaultAction": "Deny",
+          "bypass": "None",
+          "ipRules": [],
+          "virtualNetworkRules": []
+        }
+      }
+    }
+  ]
+}

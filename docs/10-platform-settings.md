@@ -8,7 +8,7 @@ Date: 2026-12-04 · Status: Sebs asked to turn the policy-like open decisions of
 | --- | --- | --- | --- |
 | Production approver pool | List of people; production needs two who are not the requester | At least 3 people (names to set) | 1 |
 | Block approving your own version (triggered, edited or authored) | On / off | Off for DevOps approvers and Admin: they may approve their own edit, which is recorded and reported to the requester ([09](09-agent-review-rules.md) §7; Sebs, 2026-12-04) | 2 |
-| Template guard allow-list | Resource types and role definitions per blueprint | Only what the golden path needs; `deploymentScripts` denied | 3 |
+| Template guard allow-list | Resource types and API versions, role definitions, and the `list*` and `reference` functions a resource may call, per blueprint | Not an Admin setting (DOP-96, 2026-12-07): each blueprint's allow-list is code in its registry entry, reviewed in the same PR as its template (a changed template is a new blueprint version). The two only make sense as a pair, and as a setting one Admin could loosen the gate alone (see "Rules for settings") without the review the template gets. `deploymentScripts`, modules and policy exemptions are refused whatever the allow-list says | 3 |
 | Stack deny settings, per environment | `none` / `denyDelete` / `denyWriteAndDelete` | `none` | 8 |
 | Emergency (break-glass) elevation in the platform | On / off. Off does not remove the tenant's emergency accounts | On | Sebs, 2026-12-04 |
 | Break-glass role and eligible people | Role, people, maximum duration | Contributor, never Owner | 9 |

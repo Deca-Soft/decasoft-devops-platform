@@ -45,6 +45,10 @@ public static class TestIds
     public const string MemberSearchUnavailable = "member-search-unavailable";
     public const string MemberPicked = "member-picked";
     public const string MemberPaste = "member-paste";
+    public const string FieldOptions = "field-options";
+    public const string FieldNote = "field-note";
+    public const string ScopesUnavailable = "scopes-unavailable";
+    public const string ScopesCapped = "scopes-capped";
     public const string AccessMessage = "access-message";
     public const string LayoutUserName = "layout-user-name";
     public const string LayoutEnvironment = "layout-environment";

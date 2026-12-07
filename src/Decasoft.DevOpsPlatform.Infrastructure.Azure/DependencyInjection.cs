@@ -1,3 +1,4 @@
+using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Changes;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Azure.Previews;
@@ -6,6 +7,7 @@ using Decasoft.DevOpsPlatform.Infrastructure.Azure.Changes;
 using Decasoft.DevOpsPlatform.Infrastructure.Azure.Entra;
 using Decasoft.DevOpsPlatform.Infrastructure.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Infrastructure.Azure.Previews;
+using Decasoft.DevOpsPlatform.Infrastructure.Azure.Scopes;
 using global::Azure.Core;
 using global::Azure.ResourceManager;
 using Microsoft.Extensions.DependencyInjection;
@@ -14,7 +16,8 @@ using Microsoft.Extensions.Options;
 namespace Decasoft.DevOpsPlatform.Infrastructure.Azure;
 
 /// <summary>
-/// Registration of the Azure adapters (inventory, previews, change feed, Entra ID account check and people search).
+/// Registration of the Azure adapters (inventory, subscription and group lists, previews, change feed, Entra ID account check
+/// and people search).
 /// Azure SDK clients are Singletons and never go through IHttpClientFactory (docs/17, "HTTP clients").
 /// </summary>
 public static class DependencyInjection
@@ -34,9 +37,14 @@ public static class DependencyInjection
         // Singleton: ArmClient is thread-safe and reuses its HTTP pipeline (Azure SDK client lifetime guidance).
         services.AddSingleton(sp => new ArmClient(sp.GetRequiredService<TokenCredential>()));
 
+        // Singleton: the same ArmClient, built on the first query; the Projects page builds the scope directory without
+        // Azure:Credential. PublicationOnly: a failed build is retried, not cached.
+        services.AddSingleton(sp => new Lazy<ArmClient>(sp.GetRequiredService<ArmClient>, LazyThreadSafetyMode.PublicationOnly));
+
         // Singleton: stateless apart from the cached tenant; wraps the Singleton ArmClient.
         services.AddSingleton<IResourceGraphClient, ArmResourceGraphClient>();
         services.AddScoped<IInventoryReader, ResourceGraphInventoryReader>();
+        services.AddScoped<IAzureScopeDirectory, ResourceGraphScopeDirectory>();
 
         // Singleton: holds thread-safe queue clients, created on first use.
         services.AddSingleton<IChangeFeed, StorageQueueChangeFeed>();

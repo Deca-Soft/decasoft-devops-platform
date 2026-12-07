@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Decasoft.DevOpsPlatform.Web.UI;
+using Decasoft.DevOpsPlatform.Web.UI.Projects;
 using Decasoft.DevOpsPlatform.WebTests;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
@@ -39,6 +40,9 @@ public enum Screen
 
     /// <summary>An Admin when no project has an environment and nothing is configured: the rows an earlier scan left stay, unmapped.</summary>
     InventoryNotConfigured,
+
+    /// <summary>The Add environment dialog on the billing project with the resource group list open.</summary>
+    ProjectsScopePicker,
 }
 
 /// <summary>
@@ -332,6 +336,25 @@ public abstract partial class BrowserTest : IAsyncDisposable
     internal static ILocator ProjectsDialog(IPage page) =>
         page.Locator("fluent-dialog").Filter(new() { Has = page.GetByTestId(TestIds.ProjectsDialog) });
 
+    /// <summary>The text box of a Projects dialog field: inside a Fluent text input's open shadow root, or a native input for a field with a list.</summary>
+    internal static ILocator FieldInput(ILocator dialog, string field) =>
+        dialog.Locator($"input[data-field='{field}'], [data-field='{field}'] input");
+
+    /// <summary>A Fluent text input reports its value at blur.</summary>
+    internal static async Task FillAsync(ILocator dialog, string field, string value)
+    {
+        var input = FieldInput(dialog, field);
+        await input.FillAsync(value);
+        await input.BlurAsync();
+    }
+
+    /// <summary>The dialog shows, and its subscription and group lists have been read (or have failed).</summary>
+    internal static async Task WaitForScopeListsAsync(ILocator dialog)
+    {
+        await Assertions.Expect(dialog.GetByTestId(TestIds.ProjectsDialog)).ToBeVisibleAsync();
+        await Assertions.Expect(dialog.GetByText("Loading the list…")).ToHaveCountAsync(0);
+    }
+
     /// <summary>A card's own action: beside its title from 640 px up, in its overflow menu below.</summary>
     internal static async Task ChooseProjectActionAsync(IPage page, ILocator card, string action)
     {
@@ -419,7 +442,20 @@ public abstract partial class BrowserTest : IAsyncDisposable
                 await WaitForInventoryRowsAsync(page, SeededResources.Length + 2);
                 await page.GotoAsync(new Uri(Host.Root, "projects").AbsoluteUri);
                 await ChooseProjectActionAsync(page, ProjectCard(page, "billing"), "Add environment");
-                await Assertions.Expect(ProjectsDialog(page).GetByTestId(TestIds.ProjectsDialog)).ToBeVisibleAsync();
+                await WaitForScopeListsAsync(ProjectsDialog(page));
+                break;
+            case Screen.ProjectsScopePicker:
+                // No shared badges behind the dialog, as for ProjectsMemberSearch.
+                SeedScope(shared: false);
+                await SignInAsync(page, "admin");
+                await WaitForInventoryRowsAsync(page, SeededResources.Length + 2);
+                await page.GotoAsync(new Uri(Host.Root, "projects").AbsoluteUri);
+                await ChooseProjectActionAsync(page, ProjectCard(page, "billing"), "Add environment");
+                await WaitForScopeListsAsync(ProjectsDialog(page));
+                await FieldInput(ProjectsDialog(page), ProjectField.ResourceGroup).ClickAsync();
+                await Assertions.Expect(ProjectsDialog(page).GetByTestId(TestIds.FieldOptions).GetByRole(AriaRole.Option)).ToHaveCountAsync(4);
+                // The open list re-centres the dialog, leaving the pointer over an option; its hover would enter the image.
+                await page.Mouse.MoveAsync(0, 0);
                 break;
             case Screen.ProjectsMemberSearch:
                 // No shared badges behind the dialog: axe-core 4.14 doesn't model the top layer, and its overlap check looks through the modal.

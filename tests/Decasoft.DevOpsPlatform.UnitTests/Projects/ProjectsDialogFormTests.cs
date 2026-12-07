@@ -1,3 +1,5 @@
+using Decasoft.DevOpsPlatform.Application.Azure;
+using Decasoft.DevOpsPlatform.Application.Projects;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Web.UI.Projects;
@@ -7,6 +9,20 @@ namespace Decasoft.DevOpsPlatform.UnitTests.Projects;
 [TestClass]
 public sealed class ProjectsDialogFormTests
 {
+    private static readonly Guid Development = Guid.Parse("00000000-0000-0000-0000-0000000000a1");
+    private static readonly Guid Production = Guid.Parse("00000000-0000-0000-0000-0000000000a2");
+
+    private static readonly AzureScopesDto Scopes = new(
+        [new SubscriptionDto(Development, "Decasoft Development"), new SubscriptionDto(Production, "Decasoft Production")],
+        [
+            new ResourceGroupDto(Production, "rg-app-prod"),
+            new ResourceGroupDto(Development, "rg-billing"),
+            new ResourceGroupDto(Development, "rg-sandbox"),
+            new ResourceGroupDto(Production, "rg-sandbox"),
+            new ResourceGroupDto(Development, "rg-test"),
+        ],
+        MoreThanListed: false);
+
     [TestMethod]
     public void EveryBlankOrMalformedFieldIsMarkedAtOnce()
     {
@@ -75,6 +91,445 @@ public sealed class ProjectsDialogFormTests
     [DataRow("payments-eu", "Payments Europe", "Key: payments-eu")]
     public void TheKeyIsShownOnlyWhenItSaysMoreThanTheName(string key, string name, string? caption) =>
         Assert.AreEqual(caption, new ProjectViewModel(1, 0, key, name, [], []).KeyCaption);
+
+    [TestMethod]
+    public void TheKeyFollowsTheNameAsItIsTyped()
+    {
+        var form = NewProject();
+
+        form.Change(form.Field(ProjectField.Name), "Ñandú Pagos");
+        var first = form.Value(ProjectField.Key);
+        form.Change(form.Field(ProjectField.Name), "Ñandú Pagos Europa");
+
+        Assert.AreEqual("nandu-pagos", first);
+        Assert.AreEqual("nandu-pagos-europa", form.Value(ProjectField.Key));
+    }
+
+    [TestMethod]
+    public void OnceTheAdminEditsTheKeyTheNameNoLongerChangesIt()
+    {
+        var form = NewProject();
+        form.Change(form.Field(ProjectField.Name), "Payments");
+
+        form.Change(form.Field(ProjectField.Key), "pay");
+        form.Change(form.Field(ProjectField.Name), "Payments Europe");
+
+        Assert.AreEqual("pay", form.Value(ProjectField.Key));
+    }
+
+    [TestMethod]
+    public void ANameWithNoLatinLettersEmptiesTheKeyItHadFilledIn()
+    {
+        var form = NewProject();
+        form.Change(form.Field(ProjectField.Name), "Payments");
+
+        form.Change(form.Field(ProjectField.Name), "Платежи");
+
+        Assert.AreEqual(string.Empty, form.Value(ProjectField.Key));
+    }
+
+    [TestMethod]
+    public void TheKeyShowsItsHintUntilAnErrorTakesItsPlaceAndAgainOnceFixed()
+    {
+        var form = NewProject();
+        var key = form.Field(ProjectField.Key);
+        var hint = key.Message;
+
+        form.Change(form.Field(ProjectField.Name), "Платежи");
+        form.Validate();
+        var error = key.Message;
+        form.Change(key, "payments");
+        form.Validate();
+
+        Assert.AreEqual("A short id used in URLs and scripts. It can't be changed later.", hint);
+        Assert.AreEqual(ProjectsViewModelMapper.KeyInvalid, error);
+        Assert.AreEqual(hint, key.Message);
+    }
+
+    [TestMethod]
+    public void ADuplicateKeyRefusedAtSaveReplacesTheHintUnderTheKey()
+    {
+        var form = NewProject();
+        form.Change(form.Field(ProjectField.Name), "Payments");
+
+        form.Apply(DialogOutcome.Refused(ProjectField.Key, "A project with this key already exists."));
+
+        Assert.AreEqual("A project with this key already exists.", form.Field(ProjectField.Key).Message);
+    }
+
+    [TestMethod]
+    public void PickingASubscriptionNarrowsTheGroupsToThatSubscription()
+    {
+        var form = ScopedEnvironment();
+        var subscription = form.Field(ProjectField.Subscription);
+        var group = form.Field(ProjectField.ResourceGroup);
+
+        form.OpenChoices(subscription);
+        form.Pick(subscription, subscription.Choices!.Shown.Single(o => o.Name == "Decasoft Production"));
+        form.OpenChoices(group);
+
+        Assert.AreEqual(Production.ToString("D"), form.Value(ProjectField.Subscription));
+        Assert.AreEqual("rg-app-prod|rg-sandbox", string.Join('|', group.Choices!.Shown.Select(o => o.Name)));
+        Assert.IsTrue(group.Choices.Shown.All(o => o.Parent == Production.ToString("D")));
+    }
+
+    [TestMethod]
+    public void EachSubscriptionIsOfferedByNameWithItsId()
+    {
+        var form = ScopedEnvironment();
+        var subscription = form.Field(ProjectField.Subscription);
+
+        form.OpenChoices(subscription);
+
+        Assert.AreEqual(
+            $"Decasoft Development|{Development:D}|{Development:D};Decasoft Production|{Production:D}|{Production:D}",
+            string.Join(';', subscription.Choices!.Shown.Select(o => $"{o.Name}|{o.Detail}|{o.Value}")));
+    }
+
+    [TestMethod]
+    public void ASubscriptionTypedInAnyCaseNarrowsTheGroupsToo()
+    {
+        var form = ScopedEnvironment();
+        var group = form.Field(ProjectField.ResourceGroup);
+
+        form.Type(form.Field(ProjectField.Subscription), Development.ToString("D").ToUpperInvariant());
+        form.OpenChoices(group);
+
+        Assert.AreEqual("rg-billing|rg-sandbox|rg-test", string.Join('|', group.Choices!.Shown.Select(o => o.Name)));
+    }
+
+    [TestMethod]
+    public void WithNoSubscriptionEveryGroupIsOfferedAndPickingOneFillsInItsSubscription()
+    {
+        var form = ScopedEnvironment();
+        var group = form.Field(ProjectField.ResourceGroup);
+
+        form.OpenChoices(group);
+        var shown = group.Choices!.Shown.Select(o => $"{o.Name} ({o.Detail})").ToList();
+        form.Pick(group, group.Choices.Shown.Single(o => o.Name == "rg-app-prod"));
+
+        Assert.AreEqual(
+            "rg-app-prod (Decasoft Production)|rg-billing (Decasoft Development)|rg-sandbox (Decasoft Development)|rg-sandbox (Decasoft Production)|rg-test (Decasoft Development)",
+            string.Join('|', shown));
+        Assert.AreEqual("rg-app-prod", form.Value(ProjectField.ResourceGroup));
+        Assert.AreEqual(Production.ToString("D"), form.Value(ProjectField.Subscription));
+        Assert.IsFalse(group.Choices.IsOpen);
+    }
+
+    [TestMethod]
+    public void TypingNarrowsTheListAndAValueNotListedIsKeptAsTyped()
+    {
+        var form = ScopedEnvironment();
+        var group = form.Field(ProjectField.ResourceGroup);
+
+        form.Type(group, "SAND");
+        var narrowed = group.Choices!.Shown.Count;
+        form.Type(group, "rg-somewhere-else");
+
+        Assert.AreEqual(2, narrowed);
+        Assert.IsTrue(group.Choices.IsOpen);
+        Assert.IsEmpty(group.Choices.Shown);
+        Assert.AreEqual("rg-somewhere-else", form.Value(ProjectField.ResourceGroup));
+    }
+
+    [TestMethod]
+    public void TheArrowKeysMoveThroughTheListAndEnterPicksTheOptionMovedTo()
+    {
+        var form = ScopedEnvironment();
+        var subscription = form.Field(ProjectField.Subscription);
+
+        form.OpenChoices(subscription);
+        subscription.Choices!.MoveNext();
+        subscription.Choices.MoveNext();
+        subscription.Choices.MoveNext();
+        form.PickActive(subscription);
+
+        Assert.AreEqual(Development.ToString("D"), form.Value(ProjectField.Subscription), "Down past the last option wraps to the first.");
+    }
+
+    [TestMethod]
+    public void AListLongerThanTheDialogShowsIsCutAndSaysSo()
+    {
+        var groups = Enumerable.Range(0, FieldChoices.MaxShown + 5).Select(i => new ResourceGroupDto(Development, $"rg-{i:D3}")).ToList();
+        var form = ScopedEnvironment(new AzureScopesDto([new SubscriptionDto(Development, "Decasoft Development")], groups, MoreThanListed: false));
+        var group = form.Field(ProjectField.ResourceGroup);
+
+        form.OpenChoices(group);
+
+        Assert.HasCount(FieldChoices.MaxShown, group.Choices!.Shown);
+        Assert.IsTrue(group.Choices.IsCapped);
+    }
+
+    [TestMethod]
+    public void WhenTheListsCannotBeReadEachFieldFallsBackToTypingAndTheDialogSaysWhy()
+    {
+        var form = EnvironmentForm(name: null, subscriptionId: null, resourceGroup: null);
+
+        form.OfferScopes(scopes: null);
+        form.OpenChoices(form.Field(ProjectField.Subscription));
+
+        Assert.AreEqual(ChoicesState.Unavailable, form.Field(ProjectField.Subscription).Choices!.State);
+        Assert.AreEqual(ChoicesState.Unavailable, form.Field(ProjectField.ResourceGroup).Choices!.State);
+        Assert.AreEqual(ProjectsViewModelMapper.ScopesUnavailable, form.ChoicesWarning);
+        Assert.IsFalse(form.Field(ProjectField.Subscription).Choices!.IsOpen, "There is no list to open.");
+    }
+
+    [TestMethod]
+    public void WhenTheIdentityCanReadNoSubscriptionEachFieldFallsBackToTypingAndTheDialogSaysWhy()
+    {
+        var form = ScopedEnvironment(new AzureScopesDto([], [], MoreThanListed: false));
+
+        Assert.AreEqual(ChoicesState.Unavailable, form.Field(ProjectField.Subscription).Choices!.State);
+        Assert.AreEqual(ChoicesState.Unavailable, form.Field(ProjectField.ResourceGroup).Choices!.State);
+        Assert.AreEqual(ProjectsViewModelMapper.ScopesEmpty, form.ChoicesWarning);
+    }
+
+    [TestMethod]
+    public void WhenTheIdentityCanReadNoGroupOnlyTheGroupFallsBackToTyping()
+    {
+        var form = ScopedEnvironment(new AzureScopesDto([new SubscriptionDto(Development, "Decasoft Development")], [], MoreThanListed: false));
+
+        Assert.AreEqual(ChoicesState.Ready, form.Field(ProjectField.Subscription).Choices!.State);
+        Assert.AreEqual(ChoicesState.Unavailable, form.Field(ProjectField.ResourceGroup).Choices!.State);
+        Assert.AreEqual(ProjectsViewModelMapper.GroupsEmpty, form.ChoicesWarning);
+    }
+
+    [TestMethod]
+    public void ListsAzureCutShortSayThatMoreExistAndThatTypingStillWorks()
+    {
+        var form = ScopedEnvironment(Scopes with { MoreThanListed = true });
+
+        Assert.AreEqual(ProjectsViewModelMapper.ScopesCapped, form.ChoicesInfo);
+        Assert.IsNull(form.ChoicesWarning);
+    }
+
+    [TestMethod]
+    public void AnEnvironmentsCurrentGroupThatIsNotListedStaysAsTypedWithANote()
+    {
+        var form = EnvironmentForm("Production", Development.ToString("D"), "rg-gone");
+
+        form.OfferScopes(Scopes);
+
+        Assert.AreEqual("rg-gone", form.Value(ProjectField.ResourceGroup));
+        Assert.AreEqual("Not in the list the platform can read", form.Field(ProjectField.ResourceGroup).Note);
+        Assert.IsNull(form.Field(ProjectField.Subscription).Note, "The subscription is listed.");
+    }
+
+    [TestMethod]
+    public void AnEnvironmentsCurrentSubscriptionThatIsNotListedGetsTheNoteAndSoDoesItsGroup()
+    {
+        var unlisted = Guid.Parse("00000000-0000-0000-0000-0000000000f9");
+        var form = EnvironmentForm("Production", unlisted.ToString("D"), "rg-test");
+
+        form.OfferScopes(Scopes);
+
+        Assert.AreEqual(ProjectsViewModelMapper.NotListed, form.Field(ProjectField.Subscription).Note);
+        Assert.AreEqual(ProjectsViewModelMapper.NotListed, form.Field(ProjectField.ResourceGroup).Note, "rg-test is listed, but under another subscription.");
+    }
+
+    [TestMethod]
+    public void AListedCurrentValueHasNoNoteAndTheNoteGoesOnceTheValueChanges()
+    {
+        var listed = EnvironmentForm("Production", Development.ToString("D"), "RG-TEST");
+        var unlisted = EnvironmentForm("Production", Development.ToString("D"), "rg-gone");
+        listed.OfferScopes(Scopes);
+        unlisted.OfferScopes(Scopes);
+
+        unlisted.Type(unlisted.Field(ProjectField.ResourceGroup), "rg-gone2");
+
+        Assert.IsNull(listed.Field(ProjectField.ResourceGroup).Note, "Azure compares group names without case.");
+        Assert.IsNull(unlisted.Field(ProjectField.ResourceGroup).Note, "The note is about the value the environment had.");
+    }
+
+    [TestMethod]
+    public void TheEnvironmentPlaceholdersAreDevExamples()
+    {
+        var form = EnvironmentForm(name: null, subscriptionId: null, resourceGroup: null);
+
+        Assert.AreEqual("dev|rg-app-dev", $"{form.Field(ProjectField.Name).Placeholder}|{form.Field(ProjectField.ResourceGroup).Placeholder}");
+    }
+
+    [TestMethod]
+    public void WhenTheNameRewritesTheKeyTheOldKeysErrorGoes()
+    {
+        var form = NewProject();
+        var key = form.Field(ProjectField.Key);
+        form.Change(form.Field(ProjectField.Name), "Payments");
+        form.Apply(DialogOutcome.Refused(ProjectField.Key, "A project with this key already exists."));
+
+        form.Change(form.Field(ProjectField.Name), "Payments Europe");
+
+        Assert.AreEqual("payments-europe", form.Value(ProjectField.Key));
+        Assert.IsNull(key.Error);
+        Assert.AreEqual(ProjectKeys.Hint, key.Message);
+    }
+
+    [TestMethod]
+    public void ANameEditThatLeavesTheSuggestedKeyAsItWasKeepsTheKeysError()
+    {
+        var form = NewProject();
+        form.Change(form.Field(ProjectField.Name), "Payments");
+        form.Apply(DialogOutcome.Refused(ProjectField.Key, "A project with this key already exists."));
+
+        form.Change(form.Field(ProjectField.Name), "Payments!");
+
+        Assert.AreEqual("A project with this key already exists.", form.Field(ProjectField.Key).Error, "The key is still the one refused.");
+    }
+
+    [TestMethod]
+    public void GroupsUnderSubscriptionsThatShareANameShowTheSubscriptionIdBesideIt()
+    {
+        var twin = Guid.Parse("00000000-0000-0000-0000-0000000000a3");
+        var form = ScopedEnvironment(new AzureScopesDto(
+            [new SubscriptionDto(Development, "Azure subscription 1"), new SubscriptionDto(twin, "Azure subscription 1"), new SubscriptionDto(Production, "Decasoft Production")],
+            [new ResourceGroupDto(Development, "rg-app"), new ResourceGroupDto(twin, "rg-app"), new ResourceGroupDto(Production, "rg-app-prod")],
+            MoreThanListed: false));
+        var group = form.Field(ProjectField.ResourceGroup);
+
+        form.OpenChoices(group);
+
+        Assert.AreEqual(
+            $"rg-app (Azure subscription 1 · {Development:D})|rg-app (Azure subscription 1 · {twin:D})|rg-app-prod (Decasoft Production)",
+            string.Join('|', group.Choices!.Shown.Select(o => $"{o.Name} ({o.Detail})")));
+    }
+
+    [TestMethod]
+    public void GroupsReadWithoutTheirSubscriptionsAreOfferedUnderTheSubscriptionIds()
+    {
+        var form = ScopedEnvironment(new AzureScopesDto(
+            [],
+            [new ResourceGroupDto(Development, "rg-app-dev"), new ResourceGroupDto(Production, "rg-app-prod")],
+            MoreThanListed: false));
+        var subscription = form.Field(ProjectField.Subscription);
+        var group = form.Field(ProjectField.ResourceGroup);
+
+        form.OpenChoices(subscription);
+        var subscriptions = string.Join('|', subscription.Choices!.Shown.Select(o => o.Name));
+        form.OpenChoices(group);
+        var groups = string.Join('|', group.Choices!.Shown.Select(o => $"{o.Name} ({o.Detail})"));
+        form.Pick(group, group.Choices.Shown[1]);
+
+        Assert.IsNull(form.ChoicesWarning, "Reader on the groups alone is enough to pick them.");
+        Assert.AreEqual($"{Development:D}|{Production:D}", subscriptions);
+        Assert.AreEqual($"rg-app-dev ({Development:D})|rg-app-prod ({Production:D})", groups);
+        Assert.AreEqual(Production.ToString("D"), form.Value(ProjectField.Subscription));
+    }
+
+    [TestMethod]
+    public void WhenTheCutLeavesNoGroupTheDialogSaysTheListsAreCutNotThatNoneCanBeRead()
+    {
+        var form = ScopedEnvironment(new AzureScopesDto([new SubscriptionDto(Development, "Decasoft Development")], [], MoreThanListed: true));
+
+        Assert.AreEqual(ProjectsViewModelMapper.ScopesCapped, form.ChoicesInfo);
+        Assert.IsNull(form.ChoicesWarning, "Groups may exist past the cut.");
+        Assert.AreEqual(ChoicesState.Unavailable, form.Field(ProjectField.ResourceGroup).Choices!.State, "No group to pick; it is typed.");
+    }
+
+    [TestMethod]
+    public void ACurrentValueMissingFromListsCutShortMayBePastTheCut()
+    {
+        var form = EnvironmentForm("Production", Development.ToString("D"), "rg-gone");
+
+        form.OfferScopes(Scopes with { MoreThanListed = true });
+
+        Assert.AreEqual(ProjectsViewModelMapper.NotListedCapped, form.Field(ProjectField.ResourceGroup).Note);
+    }
+
+    [TestMethod]
+    public void AGroupNameThatDiffersOnlyInTheCaseOfANonAsciiLetterIsAnotherGroup()
+    {
+        var form = EnvironmentForm("Production", Development.ToString("D"), "rg-Ärzte");
+
+        form.OfferScopes(Scopes with { ResourceGroups = [new ResourceGroupDto(Development, "rg-ärzte")] });
+
+        Assert.AreEqual(ProjectsViewModelMapper.NotListed, form.Field(ProjectField.ResourceGroup).Note, "ResourceGroupNames folds ASCII letters only.");
+    }
+
+    [TestMethod]
+    public void OpeningTheListAgainKeepsItNarrowedToWhatWasTyped()
+    {
+        var form = ScopedEnvironment();
+        var group = form.Field(ProjectField.ResourceGroup);
+        form.Type(group, "sand");
+        group.Choices!.Close();
+
+        form.OpenChoices(group);
+
+        Assert.AreEqual("rg-sandbox|rg-sandbox", string.Join('|', group.Choices.Shown.Select(o => o.Name)));
+    }
+
+    [TestMethod]
+    public async Task ClosingTheDialogWhileTheListsAreReadEndsTheReadAndLeavesTheFormAsItWas()
+    {
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var form = LoadingEnvironment(async (f, ct) =>
+        {
+            reading.SetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            f.OfferScopes(Scopes);
+        });
+        using var closing = new CancellationTokenSource();
+        var load = form.ReadChoicesAsync(closing.Token);
+        await reading.Task;
+
+        await closing.CancelAsync();
+        await load;
+
+        Assert.AreEqual(ChoicesState.Loading, form.Field(ProjectField.Subscription).Choices!.State);
+        Assert.IsNull(form.ChoicesWarning);
+    }
+
+    [TestMethod]
+    public async Task ACancellationTheDialogDidNotAskForIsNotHidden()
+    {
+        using var other = new CancellationTokenSource();
+        await other.CancelAsync();
+        var form = LoadingEnvironment((_, _) => Task.FromCanceled(other.Token));
+        using var closing = new CancellationTokenSource();
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => form.ReadChoicesAsync(closing.Token));
+    }
+
+    [TestMethod]
+    [DataRow(AzureScopeFailure.ErrorStatus, 403, "ErrorStatus 403")]
+    [DataRow(AzureScopeFailure.NoAnswer, null, "NoAnswer")]
+    [DataRow(AzureScopeFailure.Truncated, null, "Truncated")]
+    [DataRow(AzureScopeFailure.UnreadableAnswer, null, "UnreadableAnswer")]
+    public void AFailedReadOfTheListsIsLoggedWithItsKindAndStatus(AzureScopeFailure failure, int? status, string logged) =>
+        Assert.AreEqual(logged, ProjectsViewModelMapper.ScopesFailureOf(new AzureScopeDirectoryException(failure, status)));
+
+    [TestMethod]
+    public void AFailureOutsideTheDirectoryIsLoggedAsNoKind() =>
+        Assert.AreEqual("none", ProjectsViewModelMapper.ScopesFailureOf(new InvalidOperationException("Azure credential is not configured.")));
+
+    private static DialogForm ScopedEnvironment(AzureScopesDto? scopes = null)
+    {
+        var form = EnvironmentForm(name: null, subscriptionId: null, resourceGroup: null);
+        form.OfferScopes(scopes ?? Scopes);
+        return form;
+    }
+
+    private static DialogForm EnvironmentForm(string? name, string? subscriptionId, string? resourceGroup) => new()
+    {
+        Title = "Add an environment to billing",
+        Fields = ProjectsViewModelMapper.EnvironmentFields(name, subscriptionId, resourceGroup),
+        SaveAsync = _ => Task.FromResult(DialogOutcome.Closed),
+    };
+
+    private static DialogForm LoadingEnvironment(Func<DialogForm, CancellationToken, Task> load) => new()
+    {
+        Title = "Add an environment to billing",
+        Fields = ProjectsViewModelMapper.EnvironmentFields(name: null, subscriptionId: null, resourceGroup: null),
+        LoadChoicesAsync = load,
+        SaveAsync = _ => Task.FromResult(DialogOutcome.Closed),
+    };
+
+    private static DialogForm NewProject() => new()
+    {
+        Title = "New project",
+        Fields = ProjectsViewModelMapper.NewProjectFields(),
+        SaveAsync = _ => Task.FromResult(DialogOutcome.Closed),
+    };
 
     private static DialogForm Environment(string? name, string? subscription, string? group) => new()
     {
