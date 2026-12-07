@@ -5,8 +5,9 @@ Creates or updates one of DevopsApp's Entra app registrations: its app roles, it
 principal. Run it once per environment: one registration for local development, one for each App Service.
 
 .DESCRIPTION
-Reads the registration with Azure CLI, compares it with the roles in app-roles.json and the redirect URIs built from
--RedirectBaseUrl, and changes only what differs, through Microsoft Graph (az rest). A second run reports "No changes."
+Reads the registration with Azure CLI, compares it with the roles in app-roles.json, the Microsoft Graph delegated
+permissions openid and profile that sign-in asks for, and the redirect URIs built from -RedirectBaseUrl, and changes
+only what differs, through Microsoft Graph (az rest). A second run reports "No changes."
 
 It asks before each change; -Confirm:$false runs without asking. With -WhatIf it only reads and lists what it would
 change.
@@ -30,7 +31,8 @@ registration has no DevopsApp tag yet. The script adds the tag.
 .PARAMETER RedirectBaseUrl
 Where this environment runs, as https://host[:port]. Each gets <url>/signin-oidc and <url>/signout-callback-oidc.
 https://localhost covers every local port: Entra ignores the port of a localhost redirect URI. Localhost and hosted
-URLs never share a registration.
+URLs never share a registration: the script refuses a mix within -RedirectBaseUrl, and a URL of the other kind than
+the registration's existing redirect URIs.
 
 .PARAMETER LogoutUrl
 The front-channel logout URL, set only when the registration has none. Defaults to <first -RedirectBaseUrl>/signout-oidc.
@@ -69,7 +71,11 @@ $ErrorActionPreference = 'Stop'
 
 $graph = 'https://graph.microsoft.com/v1.0'
 $tag = 'DevopsApp'
-$appFields = '{id:id, appId:appId, displayName:displayName, signInAudience:signInAudience, tags:tags, appRoles:appRoles, web:web}'
+$appFields = '{id:id, appId:appId, displayName:displayName, signInAudience:signInAudience, tags:tags, appRoles:appRoles, requiredResourceAccess:requiredResourceAccess, web:web}'
+# Microsoft Graph's app ID and its delegated openid and profile permissions, the same in every tenant:
+# https://learn.microsoft.com/graph/permissions-reference
+$graphAppId = '00000003-0000-0000-c000-000000000000'
+$signInScopes = [ordered]@{ openid = '37f7f235-527c-4136-accd-4a02d197296e'; profile = '14dad69e-099b-42c9-810b-d002981feec1' }
 
 function Invoke-AzJson {
     param([Parameter(Mandatory)] [string[]] $Arguments)
@@ -211,6 +217,43 @@ function Compare-Web($Existing, [string[]] $RedirectUris, [string] $Logout) {
     return [pscustomobject]@{ Web = $web; Changes = $changes.ToArray(); Notes = $notes.ToArray() }
 }
 
+function Compare-ResourceAccess($Existing) {
+    $changes = [System.Collections.Generic.List[string]]::new()
+    $notes = [System.Collections.Generic.List[string]]::new()
+    $resources = [System.Collections.Generic.List[object]]::new()
+    $graphAccess = $null
+
+    foreach ($resource in $Existing) {
+        $access = @(Get-List $resource.resourceAccess | ForEach-Object { [ordered]@{ id = [string] $_.id; type = $_.type } })
+        if ($null -eq $graphAccess -and [guid] $resource.resourceAppId -eq [guid] $graphAppId) {
+            $graphAccess = [System.Collections.Generic.List[object]]::new()
+            $access | ForEach-Object { $graphAccess.Add($_) }
+            $resources.Add([ordered]@{ resourceAppId = $graphAppId; resourceAccess = $graphAccess })
+            foreach ($other in $access | Where-Object { [guid] $_.id -notin @($signInScopes.Values | ForEach-Object { [guid] $_ }) }) {
+                $notes.Add("Microsoft Graph permission $($other.id) ($($other.type)) is not one DevopsApp asks for; left as it is.")
+            }
+        }
+        else {
+            $resources.Add([ordered]@{ resourceAppId = [string] $resource.resourceAppId; resourceAccess = $access })
+            $notes.Add("API permissions on $($resource.resourceAppId) are not DevopsApp's; left as they are.")
+        }
+    }
+
+    if ($null -eq $graphAccess) {
+        $graphAccess = [System.Collections.Generic.List[object]]::new()
+        $resources.Add([ordered]@{ resourceAppId = $graphAppId; resourceAccess = $graphAccess })
+    }
+
+    foreach ($name in $signInScopes.Keys) {
+        if (-not ($graphAccess | Where-Object { [guid] $_.id -eq [guid] $signInScopes[$name] -and $_.type -ceq 'Scope' })) {
+            $graphAccess.Add([ordered]@{ id = $signInScopes[$name]; type = 'Scope' })
+            $changes.Add("Declare the Microsoft Graph delegated permission $name.")
+        }
+    }
+
+    return [pscustomobject]@{ Resources = $resources.ToArray(); Changes = $changes.ToArray(); Notes = $notes.ToArray() }
+}
+
 function Write-Section([string] $Name, [string[]] $Changes) {
     $summary = if ($Changes.Count -eq 0) { 'no changes' } else { "$($Changes.Count) change(s)" }
     Write-Host ('{0,-20}{1}' -f $Name, $summary)
@@ -271,7 +314,7 @@ Write-Host "Tenant              $TenantId"
 
 if (-not $app) {
     Write-Host "App registration    '$DisplayName' does not exist"
-    Write-Section 'App registration' @("Create '$DisplayName' (this organization only, tagged $tag) with $($desiredRoles.Count) app roles and $($redirectUris.Count) redirect URIs.")
+    Write-Section 'App registration' @("Create '$DisplayName' (this organization only, tagged $tag) with $($desiredRoles.Count) app roles, $($redirectUris.Count) redirect URIs and the Microsoft Graph delegated permissions openid and profile.")
     if (-not $PSCmdlet.ShouldProcess("app registration '$DisplayName'", 'Create')) {
         Write-Section 'Service principal' @('Create it, with assignment required: only people with an app role can sign in.')
         Write-Host ''
@@ -284,8 +327,9 @@ if (-not $app) {
             displayName    = $DisplayName
             signInAudience = 'AzureADMyOrg'
             tags           = @($tag)
-            appRoles       = (Compare-AppRoles @() $desiredRoles $true).Roles
-            web            = $web
+            appRoles               = (Compare-AppRoles @() $desiredRoles $true).Roles
+            requiredResourceAccess = (Compare-ResourceAccess @()).Resources
+            web                    = $web
         })
     Write-Host "Created app registration '$DisplayName'."
     $changed = $true
@@ -296,9 +340,19 @@ else {
         $notes.Add("The registration accepts accounts from outside this tenant ($($app.signInAudience)); docs/22 explains what that allows. Left as it is.")
     }
 
+    $otherKind = @(Get-List $app.web.redirectUris | Where-Object {
+            $existing = $null
+            [uri]::TryCreate($_, [UriKind]::Absolute, [ref] $existing) -and $existing.IsLoopback -ne ($localBases.Count -gt 0)
+        })
+    if ($otherKind.Count -gt 0) {
+        $asked = if ($localBases.Count -gt 0) { 'localhost' } else { 'a hosted URL' }
+        throw "'$($app.displayName)' already has redirect URIs of another environment ($($otherKind -join ', ')), and -RedirectBaseUrl asks for $asked. Development and hosted redirect URIs never share a registration: give this registration's own URL in -RedirectBaseUrl, or use another -DisplayName."
+    }
+
     $roleDiff = Compare-AppRoles @(Get-List $app.appRoles) $desiredRoles $ApplyRoleChanges.IsPresent
+    $accessDiff = Compare-ResourceAccess @(Get-List $app.requiredResourceAccess)
     $webDiff = Compare-Web $app.web $redirectUris $logout
-    $roleDiff.Notes + $webDiff.Notes | ForEach-Object { $notes.Add($_) }
+    $roleDiff.Notes + $accessDiff.Notes + $webDiff.Notes | ForEach-Object { $notes.Add($_) }
 
     if ($roleDiff.Conflicts.Count -gt 0) {
         $roleDiff.Conflicts | ForEach-Object { Write-Host "Conflict: $_" }
@@ -309,6 +363,7 @@ else {
     $tagChanges = @(if ($tags -cnotcontains $tag) { "Add the tag $tag." })
     Write-Section 'App registration' $tagChanges
     Write-Section 'App roles' $roleDiff.Changes
+    Write-Section 'API permissions' $accessDiff.Changes
     Write-Section 'Redirect URIs' $webDiff.Changes
     $changed = $false
 
@@ -322,12 +377,17 @@ else {
         $changed = $true
     }
 
+    if ($accessDiff.Changes.Count -gt 0 -and $PSCmdlet.ShouldProcess("app registration '$($app.displayName)'", 'Declare the sign-in permissions')) {
+        Invoke-Graph -Method PATCH -Path "applications/$($app.id)" -Body ([ordered]@{ requiredResourceAccess = $accessDiff.Resources }) | Out-Null
+        $changed = $true
+    }
+
     if ($webDiff.Changes.Count -gt 0 -and $PSCmdlet.ShouldProcess("app registration '$($app.displayName)'", 'Update redirect URIs')) {
         Invoke-Graph -Method PATCH -Path "applications/$($app.id)" -Body ([ordered]@{ web = $webDiff.Web }) | Out-Null
         $changed = $true
     }
 
-    $wouldChange = $tagChanges.Count -gt 0 -or $roleDiff.Changes.Count -gt 0 -or $webDiff.Changes.Count -gt 0
+    $wouldChange = $tagChanges.Count -gt 0 -or $roleDiff.Changes.Count -gt 0 -or $accessDiff.Changes.Count -gt 0 -or $webDiff.Changes.Count -gt 0
 }
 
 $principals = @(Get-List (Invoke-AzJson -Arguments @('ad', 'sp', 'list', '--filter', "appId eq '$($app.appId)'", '--query', '[].{id:id, tags:tags, appRoleAssignmentRequired:appRoleAssignmentRequired}')))

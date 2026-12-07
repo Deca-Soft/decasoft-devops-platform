@@ -16,6 +16,11 @@ public sealed class SetupScriptBodyTests
     private const string PrincipalId = "88888888-9999-0000-1111-222222222222";
     private const string Tag = "DevopsApp";
     private const string LogoutUrl = "https://localhost/signout-oidc";
+    private const string GraphAppId = "00000003-0000-0000-c000-000000000000";
+    private const string OpenIdScopeId = "37f7f235-527c-4136-accd-4a02d197296e";
+    private const string ProfileScopeId = "14dad69e-099b-42c9-810b-d002981feec1";
+    private const string UserReadScopeId = "e1fe6dd8-ba31-4d61-89e7-88639da4683d";
+    private static readonly string[] HostedRedirectUris = ["https://app.example.com/signin-oidc", "https://app.example.com/signout-callback-oidc"];
     private static readonly TimeSpan RunTimeout = TimeSpan.FromMinutes(2);
     private static readonly string[] UserOnly = ["User"];
     private static readonly string[] LocalRedirectUris = ["https://localhost/signin-oidc", "https://localhost/signout-callback-oidc"];
@@ -195,6 +200,68 @@ public sealed class SetupScriptBodyTests
     }
 
     [TestMethod]
+    public async Task AHostedUrlOnARegistrationThatHasLocalhostRedirectsIsRefused()
+    {
+        var run = await RunAsync(apps: App(AllRoles(), LocalRedirectUris), principals: Principals(assignmentRequired: false), arguments: "-RedirectBaseUrl https://app.example.com");
+
+        Assert.AreNotEqual(0, run.ExitCode, run.Output);
+        Assert.IsEmpty(run.Rest, "A rerun added a hosted URL to a registration that holds development redirect URIs.");
+    }
+
+    [TestMethod]
+    public async Task TheLocalhostDefaultOnARegistrationThatHasHostedRedirectsIsRefused()
+    {
+        var run = await RunAsync(apps: App(AllRoles(), HostedRedirectUris), principals: Principals(assignmentRequired: false));
+
+        Assert.AreNotEqual(0, run.ExitCode, run.Output);
+        Assert.IsEmpty(run.Rest, "A rerun without -RedirectBaseUrl added localhost to a hosted environment's registration.");
+    }
+
+    [TestMethod]
+    public async Task AHostedRegistrationRerunWithItsOwnUrlReportsNoChanges()
+    {
+        var run = await RunAsync(apps: App(AllRoles(), HostedRedirectUris, logoutUrl: "https://app.example.com/signout-oidc"), principals: Principals(), arguments: "-RedirectBaseUrl https://app.example.com");
+
+        Assert.AreEqual(0, run.ExitCode, run.Output);
+        Assert.IsEmpty(run.Rest, run.Output);
+    }
+
+    [TestMethod]
+    public async Task ANewRegistrationDeclaresExactlyOpenIdAndProfileOnGraph()
+    {
+        var run = await RunAsync(apps: "[]", principals: "[]");
+
+        Assert.AreEqual(0, run.ExitCode, run.Output);
+        AssertSignInScopesOnly(run.Single("POST", "/applications").GetProperty("requiredResourceAccess"));
+    }
+
+    [TestMethod]
+    public async Task ARegistrationWithoutThePermissionsGetsExactlyOpenIdAndProfileOnGraph()
+    {
+        var run = await RunAsync(apps: App(AllRoles(), LocalRedirectUris, requiredResourceAccess: []), principals: Principals());
+
+        Assert.AreEqual(0, run.ExitCode, run.Output);
+        AssertSignInScopesOnly(run.Single("PATCH", $"/applications/{ObjectId}").GetProperty("requiredResourceAccess"));
+    }
+
+    [TestMethod]
+    public async Task APermissionAddedByHandIsKeptAndNoted()
+    {
+        object[] access =
+        [
+            new { resourceAppId = GraphAppId, resourceAccess = new object[] { new { id = UserReadScopeId, type = "Scope" } } },
+        ];
+        var run = await RunAsync(apps: App(AllRoles(), LocalRedirectUris, requiredResourceAccess: access), principals: Principals());
+
+        Assert.AreEqual(0, run.ExitCode, run.Output);
+        var graph = run.Single("PATCH", $"/applications/{ObjectId}").GetProperty("requiredResourceAccess").EnumerateArray().Single();
+        CollectionAssert.AreEquivalent(
+            new[] { UserReadScopeId, OpenIdScopeId, ProfileScopeId },
+            graph.GetProperty("resourceAccess").EnumerateArray().Select(item => item.GetProperty("id").GetString()).ToArray());
+        Assert.Contains(UserReadScopeId, run.Output);
+    }
+
+    [TestMethod]
     public async Task AHostedRegistrationGetsItsOwnRedirectAndLogoutUrls()
     {
         var run = await RunAsync(apps: "[]", principals: "[]", arguments: "-DisplayName 'DevopsApp-hosted' -RedirectBaseUrl https://app.example.com");
@@ -214,6 +281,17 @@ public sealed class SetupScriptBodyTests
         CollectionAssert.AreEquivalent(expected, sent.Select(role => $"{role.GetProperty("value").GetString()}={role.GetProperty("id").GetString()}").ToArray());
         Assert.IsTrue(sent.All(role => role.GetProperty("isEnabled").GetBoolean()), roles.GetRawText());
         Assert.IsTrue(sent.All(role => role.GetProperty("allowedMemberTypes").ValueKind == JsonValueKind.Array && role.GetProperty("allowedMemberTypes").EnumerateArray().Select(type => type.GetString()).SequenceEqual(UserOnly)), roles.GetRawText());
+    }
+
+    private static void AssertSignInScopesOnly(JsonElement access)
+    {
+        Assert.AreEqual(JsonValueKind.Array, access.ValueKind, access.GetRawText());
+        var resource = access.EnumerateArray().Single();
+        Assert.AreEqual(GraphAppId, resource.GetProperty("resourceAppId").GetString(), access.GetRawText());
+        CollectionAssert.AreEquivalent(
+            new[] { $"{OpenIdScopeId}=Scope", $"{ProfileScopeId}=Scope" },
+            resource.GetProperty("resourceAccess").EnumerateArray().Select(item => $"{item.GetProperty("id").GetString()}={item.GetProperty("type").GetString()}").ToArray(),
+            "Sign-in asks for openid and profile only; Program.cs removes offline_access.");
     }
 
     private static void AssertStrings(string[] expected, JsonElement array)
@@ -242,7 +320,16 @@ public sealed class SetupScriptBodyTests
         origin = "Application",
     };
 
-    private static string App(object[] roles, string[] redirectUris, string[]? tags = null, string? logoutUrl = LogoutUrl) => JsonSerializer.Serialize(new[]
+    private static object[] SignInScopes() =>
+    [
+        new
+        {
+            resourceAppId = GraphAppId,
+            resourceAccess = new object[] { new { id = OpenIdScopeId, type = "Scope" }, new { id = ProfileScopeId, type = "Scope" } },
+        },
+    ];
+
+    private static string App(object[] roles, string[] redirectUris, string[]? tags = null, string? logoutUrl = LogoutUrl, object[]? requiredResourceAccess = null) => JsonSerializer.Serialize(new[]
     {
         new
         {
@@ -252,6 +339,7 @@ public sealed class SetupScriptBodyTests
             signInAudience = "AzureADMyOrg",
             tags = tags ?? [Tag],
             appRoles = roles,
+            requiredResourceAccess = requiredResourceAccess ?? SignInScopes(),
             web = new
             {
                 homePageUrl = (string?)null,

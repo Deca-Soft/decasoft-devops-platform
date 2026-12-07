@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Decasoft.DevOpsPlatform.Application.Secrets;
@@ -20,6 +21,17 @@ public sealed partial class SetupFilesTests
         [AppRoles.BackupApprover] = Guid.Parse("58ee4846-daeb-4656-aac5-a07350c342ec"),
         [AppRoles.Viewer] = Guid.Parse("7d2afccf-8f9c-48ee-bace-60e80230c8af"),
         [AppRoles.Admin] = Guid.Parse("8b8590fa-3241-4545-a45f-aa617291d8db"),
+    };
+
+    // Documentation placeholders, and Microsoft's own service hosts the guide links to.
+    private static readonly string[] AllowedDomains = ["contoso.com", "example.com", "microsoft.com", "microsoftonline.com"];
+
+    // The same in every tenant: https://learn.microsoft.com/graph/permissions-reference
+    private static readonly Dictionary<string, Guid> MicrosoftGraphIds = new(StringComparer.Ordinal)
+    {
+        ["Microsoft Graph application ID"] = Guid.Parse("00000003-0000-0000-c000-000000000000"),
+        ["Microsoft Graph delegated permission openid"] = Guid.Parse("37f7f235-527c-4136-accd-4a02d197296e"),
+        ["Microsoft Graph delegated permission profile"] = Guid.Parse("14dad69e-099b-42c9-810b-d002981feec1"),
     };
 
     [TestMethod]
@@ -77,7 +89,7 @@ public sealed partial class SetupFilesTests
             .SelectMany(file => RealHosts(File.ReadAllText(file)).Select(host => $"{Path.GetRelativePath(UiSources.RepositoryRoot(), file)}: {host}"))
             .ToArray();
 
-        Assert.IsEmpty(offenders, $"Use <tenant>.onmicrosoft.com or <app-name>.azurewebsites.net: {string.Join(", ", offenders)}.");
+        Assert.IsEmpty(offenders, $"Use <tenant>.onmicrosoft.com, <app-name>.azurewebsites.net, contoso.com or example.com: {string.Join(", ", offenders)}.");
     }
 
     [TestMethod]
@@ -85,12 +97,28 @@ public sealed partial class SetupFilesTests
     [DataRow("user@Contoso.OnMicrosoft.com")]
     [DataRow("https://devopsapp-prod.azurewebsites.net/signin-oidc")]
     [DataRow("devopsapp-prod.scm.azurewebsites.net")]
+    [DataRow("ask admin@decasoft.com")]
+    [DataRow("it.ops@acme-industries.com.ar")]
+    [DataRow("sign in as Sebastian.Rojo@Fabrikam-Corp.io first")]
+    [DataRow("https://devops.decasoft.com/signin-oidc")]
+    [DataRow("open portal.decasoft.es and sign in")]
     public void TheCheckFindsARealHost(string text) => Assert.HasCount(1, RealHosts(text));
 
     [TestMethod]
     public void TheCheckAcceptsTheHostPlaceholders()
     {
-        const string text = "<tenant>.onmicrosoft.com https://<app-name>.azurewebsites.net/signin-oidc <app-name>.scm.azurewebsites.net *.azurewebsites.net";
+        const string text = "<tenant>.onmicrosoft.com https://<app-name>.azurewebsites.net/signin-oidc <app-name>.scm.azurewebsites.net *.azurewebsites.net "
+            + "admin@contoso.com user@example.com admin@<company>.com https://app.contoso.com/signin-oidc https://app.example.com "
+            + "https://localhost:5001 https://127.0.0.1 https://host[:port] api://AzureADTokenExchange --body '@first-admin.json' "
+            + "ASP.NET Core appsettings.Development.json";
+
+        Assert.IsEmpty(RealHosts(text));
+    }
+
+    [TestMethod]
+    public void TheCheckAcceptsMicrosoftServiceHosts()
+    {
+        const string text = "https://learn.microsoft.com/entra https://entra.microsoft.com https://graph.microsoft.com/v1.0 https://login.microsoftonline.com/<tenant-id>/v2.0";
 
         Assert.IsEmpty(RealHosts(text));
     }
@@ -123,7 +151,7 @@ public sealed partial class SetupFilesTests
     [TestMethod]
     public void TheCheckAcceptsTheFixedRoleIdsAndPlaceholders()
     {
-        var text = string.Join("\n", FixedRoleIds.Values.Select(id => id.ToString().ToUpperInvariant())) + "\n--AzureAd:TenantId=<tenant-id> sha256 3f2b8c1e4d5a4b6c9e7f0a1b2c3d4e5f6a7b8c9d";
+        var text = string.Join("\n", FixedRoleIds.Values.Concat(MicrosoftGraphIds.Values).Select(id => id.ToString().ToUpperInvariant())) + "\n--AzureAd:TenantId=<tenant-id> sha256 3f2b8c1e4d5a4b6c9e7f0a1b2c3d4e5f6a7b8c9d";
 
         Assert.IsEmpty(ForeignGuids(text));
     }
@@ -146,11 +174,21 @@ public sealed partial class SetupFilesTests
     private static List<string> ForeignGuids(string text) =>
         [.. GuidPattern().Matches(text)
             .Select(match => match.Value)
-            .Where(value => !FixedRoleIds.ContainsValue(Guid.Parse(value.Replace('_', '-'))))];
+            .Where(value => !FixedRoleIds.ContainsValue(Guid.Parse(value.Replace('_', '-'))) && !MicrosoftGraphIds.ContainsValue(Guid.Parse(value.Replace('_', '-'))))];
 
     private static Guid[] GuidsIn(string text) => [.. GuidPattern().Matches(text).Select(match => Guid.Parse(match.Value.Replace('_', '-')))];
 
-    private static List<string> RealHosts(string text) => [.. HostPattern().Matches(text).Select(match => match.Value)];
+    private static List<string> RealHosts(string text) =>
+        [.. HostPattern().Matches(text)
+            .Select(match => match.Groups["host"].Value)
+            .Where(host => !IsPlaceholderOrAllowed(host))
+            .Distinct(StringComparer.OrdinalIgnoreCase)];
+
+    private static bool IsPlaceholderOrAllowed(string host) =>
+        host.Contains('<', StringComparison.Ordinal)
+        || !host.Contains('.', StringComparison.Ordinal)
+        || IPAddress.TryParse(host, out _)
+        || AllowedDomains.Any(domain => host.Equals(domain, StringComparison.OrdinalIgnoreCase) || host.EndsWith($".{domain}", StringComparison.OrdinalIgnoreCase));
 
     private static List<string> SetupFiles()
     {
@@ -181,8 +219,9 @@ public sealed partial class SetupFilesTests
     [GeneratedRegex(@"[0-9A-Fa-f]{8}[-_][0-9A-Fa-f]{4}[-_][0-9A-Fa-f]{4}[-_][0-9A-Fa-f]{4}[-_][0-9A-Fa-f]{12}|(?<![0-9A-Fa-f])[0-9A-Fa-f]{32}(?![0-9A-Fa-f])", RegexOptions.CultureInvariant)]
     private static partial Regex GuidPattern();
 
-    // A placeholder label such as <app-name> ends in '>', so only a literal host name matches.
-    [GeneratedRegex(@"(?<![A-Za-z0-9.-])[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.(?:onmicrosoft\.com|azurewebsites\.net)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    // An email's domain, a URL's host, or a bare host name ending in a common top-level domain. The bare form takes the
+    // top-level domain in lower case only, so ASP.NET is not a host.
+    [GeneratedRegex(@"[A-Za-z0-9._%+-]+@(?<host>[A-Za-z0-9<>._-]+\.[A-Za-z]{2,})|[A-Za-z][A-Za-z0-9+.-]*://(?<host>[^/\s:'""`)\]\[?#]+)|(?<![\w.@/<>*-])(?<host>(?:[A-Za-z0-9-]+\.)+(?:com|net|org|io|dev|app|cloud|es|ar|cl|mx|co|uk|de|eu))(?![\w-])", RegexOptions.CultureInvariant)]
     private static partial Regex HostPattern();
 
     private sealed record ScriptRole(Guid Id, string Value, string DisplayName, string Description, string[] MemberTypes);

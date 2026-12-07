@@ -33,6 +33,7 @@ The script `tools/setup/Set-AppRegistration.ps1` creates or updates one registra
 
 - the registration, single-tenant, tagged `DevopsApp`;
 - the five app roles, from `tools/setup/app-roles.json`, with fixed ids;
+- the Microsoft Graph delegated permissions `openid` and `profile`, the only ones sign-in asks for, so an admin can consent to them (below);
 - the web redirect URIs and the front-channel logout URL (step 3);
 - the service principal (the "enterprise application"), which holds the role assignments, with assignment required (below).
 
@@ -92,13 +93,13 @@ The roles are these. The app compares the **value** of each, case-sensitively, w
 - Nobody can consent to the app for themselves, even where the tenant lets users consent. Until an admin grants consent for the registration (below), every sign-in stops at "Need admin approval".
 - Entra refuses an account without a role at sign-in, with AADSTS50105, before the app sees it. That includes you, until step 5. Only a Global Administrator gets past without a role, and then sees the app's "Access denied".
 
-**Grant consent for sign-in.** Once per registration, a Cloud Application Administrator opens this URL, signs in and accepts:
+On a service principal that already exists, turning on "Assignment required" needs its owner or a Cloud Application Administrator ([restrict an app to a set of users](https://learn.microsoft.com/entra/identity-platform/howto-restrict-your-app-to-a-set-of-users)). The script's change fails for anyone else.
 
-```text
-https://login.microsoftonline.com/<tenant-id>/v2.0/adminconsent?client_id=<client-id>&scope=openid%20profile%20offline_access&redirect_uri=<base URL>/signin-oidc
+**Grant consent for sign-in.** Once per registration, after the script, a Cloud Application Administrator grants consent for everyone in the tenant to the two permissions the script declared, sign-in and the basic profile. Either in the Entra admin center: App registrations, the registration, API permissions, **Grant admin consent for** your tenant ([grant admin consent](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-admin-consent)). Or from PowerShell, signed in with `az login --tenant <tenant-id>` ([az ad app permission](https://learn.microsoft.com/cli/azure/ad/app/permission)):
+
+```powershell
+az ad app permission admin-consent --id <client-id>
 ```
-
-It grants, for everyone in the tenant, the scopes the app asks for at sign-in: sign-in, the basic profile and staying signed in ([admin consent endpoint](https://learn.microsoft.com/entra/identity-platform/v2-admin-consent)). The registration lists no API permission, so Grant admin consent on its API permissions page has nothing to grant. Entra then sends the browser to the app's sign-in address, which may show an error because no sign-in started there; the consent is recorded once you accept.
 
 Options:
 
@@ -111,7 +112,7 @@ Options:
 | `-ApplyRoleChanges` | A DevopsApp role was changed by hand and should be set back |
 | `-Confirm:$false` | The run cannot ask, as in a pipeline: it then changes without asking. Without it, a run that cannot ask stops before the first change |
 
-**Check.** Run the `-WhatIf` command again: each section reads `no changes`, and the line `No changes.` comes just before the configuration values. In the [Entra admin center](https://entra.microsoft.com), App registrations, the registration, App roles lists the five roles; Enterprise applications (clear the filters, step 5), the registration, Properties shows "Assignment required?" set to Yes, and Permissions lists the three consented scopes.
+**Check.** Run the `-WhatIf` command again: each section reads `no changes`, and the line `No changes.` comes just before the configuration values. In the [Entra admin center](https://entra.microsoft.com), App registrations, the registration, App roles lists the five roles; Enterprise applications (clear the filters, step 5), the registration, Properties shows "Assignment required?" set to Yes. App registrations, the registration, API permissions lists `openid` and `profile` under Microsoft Graph, each with the status "Granted for" your tenant.
 
 ## 3. Redirect URIs
 
@@ -124,7 +125,7 @@ Entra sends people back to the app only at a registered redirect URI. For each b
 
 It sets the front-channel logout URL to `<first base URL>/signout-oidc` when the registration has none, and turns off the implicit grant: the app signs in with the authorization code flow.
 
-Each registration holds one environment's URLs: `https://localhost` in `DevopsApp-local`, and `https://<app-name>.azurewebsites.net` in that App Service's registration. The script refuses `localhost` and a hosted URL in one run. Give several base URLs only for one environment reached at several addresses, such as a custom domain beside `<app-name>.azurewebsites.net`.
+Each registration holds one environment's URLs: `https://localhost` in `DevopsApp-local`, and `https://<app-name>.azurewebsites.net` in that App Service's registration. The script refuses `localhost` and a hosted URL in one run, and a URL of the other kind than the registration's existing redirect URIs, such as a rerun on an App Service's registration without `-RedirectBaseUrl`. Give several base URLs only for one environment reached at several addresses, such as a custom domain beside `<app-name>.azurewebsites.net`.
 
 `https://localhost` covers every local port: Entra ignores the port of a `localhost` redirect URI ([redirect URI restrictions](https://learn.microsoft.com/entra/identity-platform/reply-url#localhost-exceptions)). For App Service, [docs/22](22-platform-deploy-checklist.md) lists the sign-in settings the host must carry there.
 
@@ -132,7 +133,7 @@ Each registration holds one environment's URLs: `https://localhost` in `DevopsAp
 
 ## 4. Microsoft Graph permissions
 
-The app calls Microsoft Graph before every write action, to check that the person's account still exists, is enabled and holds the role (the Entra ID account check). It also calls Graph to search people in Add member on Projects. It calls Graph **as its Azure identity** (`Azure:Credential`, step 8), never as the app registration, so the permissions belong to that identity. The app registrations need no API permission: sign-in asks only for the scopes step 2's consent grants.
+The app calls Microsoft Graph before every write action, to check that the person's account still exists, is enabled and holds the role (the Entra ID account check). It also calls Graph to search people in Add member on Projects. It calls Graph **as its Azure identity** (`Azure:Credential`, step 8), never as the app registration, so the permissions belong to that identity. The app registrations need no permission beyond the `openid` and `profile` that step 2 declares for sign-in.
 
 | `Azure:Credential` | Who calls Graph | What to grant |
 | --- | --- | --- |
@@ -181,7 +182,7 @@ The row shows type `User` and the Admin role id.
 
 ## 6. Sign-in certificate
 
-The app redeems the sign-in code with a client credential. Only `DevopsApp-local` holds developer certificates. An App Service registration gets none: there the credential is the app's user-assigned managed identity ([docs/22](22-platform-deploy-checklist.md)), added to that registration as a federated identity credential ([configure an application to trust a managed identity](https://learn.microsoft.com/entra/workload-id/workload-identity-federation-config-app-trust-managed-identity)).
+The app redeems the sign-in code with a client credential. Only `DevopsApp-local` holds developer certificates. An App Service registration gets none: there the credential is the Web host's user-assigned managed identity, named in the setting `AzureAd:ClientCredentials` and added to that registration as a federated identity credential. [docs/22](22-platform-deploy-checklist.md), "Sign-in (Entra ID)", gives the setting's shape and the credential's issuer, subject and audience ([configure an application to trust a managed identity](https://learn.microsoft.com/entra/workload-id/workload-identity-federation-config-app-trust-managed-identity)).
 
 Locally the credential is a certificate whose private key stays in your Windows certificate store; `appsettings.Development.json` already names it by subject, `CN=DevopsApp-local-dev`, in `CurrentUser/My`. You create it once per machine and upload only its public part:
 
@@ -300,7 +301,9 @@ Open `https://localhost:7082` and sign in with the account you made Admin in ste
 
 ## Troubleshooting
 
-**People see "Need admin approval" at their first sign-in (AADSTS90094).** Nobody has granted consent for this registration yet. Assignment is required, so people cannot consent for themselves ([consent errors](https://learn.microsoft.com/entra/identity/enterprise-apps/application-sign-in-unexpected-user-consent-error)). A Cloud Application Administrator opens the URL in step 2, "Grant consent for sign-in", once.
+**People see "Need admin approval" at their first sign-in (AADSTS90094).** Nobody has granted consent for this registration yet. Assignment is required, so people cannot consent for themselves ([consent errors](https://learn.microsoft.com/entra/identity/enterprise-apps/application-sign-in-unexpected-user-consent-error)). A Cloud Application Administrator grants it once: step 2, "Grant consent for sign-in". If API permissions shows no `openid` or `profile`, run the script first: it declares them.
+
+**The script stops with "already has redirect URIs of another environment".** The registration holds `localhost` redirect URIs and the run asked for a hosted URL, or the other way round, often because `-RedirectBaseUrl` was left out on an App Service's registration. Give that registration's own URL, or use the registration of the other environment (step 2).
 
 **The script stops with "No app registration has client ID".** `-ClientId` names no registration in the tenant of `-TenantId`. It takes the Application (client) ID from App registrations, Overview, not the Object ID there nor the service principal's. Leave `-ClientId` out to find the registration by its name, or create it.
 
