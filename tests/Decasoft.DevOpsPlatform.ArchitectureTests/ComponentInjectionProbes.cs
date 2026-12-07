@@ -66,6 +66,21 @@ public sealed class AllowedInjectionProbe : ComponentBase
 
     [Inject]
     public Web.UI.Time.IUserTimeZone TimeZone { get; set; } = default!;
+
+    [Inject]
+    public IInventoryRunEvents RunEvents { get; set; } = default!;
+
+    [Inject]
+    public TimeProvider Time { get; set; } = default!;
+}
+
+public sealed class RunNotifierProbe : ComponentBase
+{
+    [Inject]
+    public InventoryRunNotifier Notifier { get; set; } = default!;
+
+    [Inject]
+    public IInventoryRunPublisher Publisher { get; set; } = default!;
 }
 
 public sealed class FluentServicesProbe : ComponentBase

@@ -268,11 +268,160 @@ public sealed class InventorySyncJobLoopTests
         Assert.AreEqual(1, job.Runner.Runs);
     }
 
+    [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
+    public async Task ARunThatScannedTellsTheOpenPagesOnce()
+    {
+        var ct = TestContext.CancellationToken;
+        await using var job = new JobUnderTest(scanOnStart: true);
+        var pages = job.ListenForRunEnds();
+        await job.StartAsync(ct);
+
+        await pages.WaitForAsync(1, ct);
+        await job.StopAsync(ct);
+
+        CollectionAssert.AreEqual(new[] { Finished }, pages.LastLineAtEachRunEnd.ToArray());
+        CollectionAssert.AreEqual(new[] { InventoryRunEndKind.Ran }, pages.KindAtEachRunEnd.ToArray());
+    }
+
+    [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
+    public async Task ARunWithNothingToScanTellsTheOpenPages()
+    {
+        var ct = TestContext.CancellationToken;
+        await using var job = new JobUnderTest(scanOnStart: false, configured: false);
+        var pages = job.ListenForRunEnds();
+        await job.StartAsync(ct);
+
+        job.Trigger.RequestScan();
+        await pages.WaitForAsync(1, ct);
+        await job.StopAsync(ct);
+
+        CollectionAssert.AreEqual(new[] { NothingToScan }, pages.LastLineAtEachRunEnd.ToArray());
+        CollectionAssert.AreEqual(new[] { InventoryRunEndKind.Ran }, pages.KindAtEachRunEnd.ToArray());
+    }
+
+    [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
+    public async Task ARunThatCrashesTellsTheOpenPages()
+    {
+        var ct = TestContext.CancellationToken;
+        await using var job = new JobUnderTest(scanOnStart: true);
+        job.Runner.Fail(1, new InvalidOperationException("Resource Graph throttled the request."));
+        job.Log.FailNextCoordinatorLine(new IOException("The log sink is unreachable."));
+        var pages = job.ListenForRunEnds();
+        await job.StartAsync(ct);
+
+        await pages.WaitForAsync(1, ct);
+        await job.StopAsync(ct);
+
+        var lastLine = Assert.ContainsSingle(pages.LastLineAtEachRunEnd);
+        Assert.StartsWith("Inventory sync stopped with ", lastLine);
+        Assert.AreEqual(InventoryRunEndKind.Ran, Assert.ContainsSingle(pages.KindAtEachRunEnd), "A crash ran; the page's own check says whether its scan finished.");
+    }
+
+    // A page told while the retry is still to come would stop waiting for the scan it asked for.
+    [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
+    public async Task ARequestThatRetriesTellsTheOpenPagesOnlyWhenItGivesUp()
+    {
+        var ct = TestContext.CancellationToken;
+        await using var job = new JobUnderTest(scanOnStart: false);
+        var otherProcess = Guid.NewGuid();
+        job.Leases.Hold(InventorySyncCoordinator.LeaseName, otherProcess, JobUnderTest.Start + LeaseExpiry);
+        var pages = job.ListenForRunEnds();
+        await job.StartAsync(ct);
+        job.Trigger.RequestScan();
+        await job.Log.WaitForLinesAsync(1, ct);
+
+        job.Leases.Hold(InventorySyncCoordinator.LeaseName, otherProcess, JobUnderTest.Start + (2 * LeaseExpiry));
+        job.Time.Advance(LeaseExpiry);
+        await pages.WaitForAsync(1, ct);
+        await job.StopAsync(ct);
+
+        var lastLine = Assert.ContainsSingle(pages.LastLineAtEachRunEnd);
+        Assert.StartsWith("Inventory sync did not run (LeaseHeldElsewhere) on its retry; the next tick runs it.", lastLine);
+        Assert.AreEqual(InventoryRunEndKind.CouldNotRun, Assert.ContainsSingle(pages.KindAtEachRunEnd), "The page that asked must hear its scan was given up.");
+    }
+
+    // The tick takes the place of the request's retry: when it finds the lease held, the request is given up there.
+    [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
+    public async Task ATickThatReplacesARequestsRetryAndFindsTheLeaseHeldTellsThePagesTheScanCouldNotRun()
+    {
+        var ct = TestContext.CancellationToken;
+        await using var job = new JobUnderTest(scanOnStart: false);
+        var otherProcess = Guid.NewGuid();
+        job.Leases.Hold(InventorySyncCoordinator.LeaseName, otherProcess, JobUnderTest.Start + Interval + LeaseExpiry);
+        var pages = job.ListenForRunEnds();
+        await job.StartAsync(ct);
+        job.Trigger.RequestScan();
+        await job.Log.WaitForLinesAsync(1, ct);
+
+        job.Time.Advance(Interval);
+        await pages.WaitForAsync(1, ct);
+        await job.StopAsync(ct);
+
+        Assert.StartsWith(HeldAndRetrying, job.Log.Lines[0]);
+        Assert.AreEqual(InventoryRunEndKind.CouldNotRun, Assert.ContainsSingle(pages.KindAtEachRunEnd));
+        Assert.AreEqual(0, job.Runner.Runs);
+    }
+
+    // A request made while an attempt finds the lease held is still to run: telling the pages it couldn't would be false.
+    [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
+    public async Task ARequestMadeWhileATickFindsTheLeaseHeldIsReportedOnlyWhenItsOwnRetryGivesUp()
+    {
+        var ct = TestContext.CancellationToken;
+        await using var job = new JobUnderTest(scanOnStart: true);
+        var otherProcess = Guid.NewGuid();
+        var pages = job.ListenForRunEnds();
+        await job.StartAsync(ct);
+        await pages.WaitForAsync(1, ct);
+        job.Leases.Hold(InventorySyncCoordinator.LeaseName, otherProcess, JobUnderTest.Start + Interval + LeaseExpiry);
+        job.Runner.BeforeNextGroupList(job.Trigger.RequestScan);
+
+        job.Time.Advance(Interval);
+        await job.Log.WaitForLinesAsync(2, ct);
+        job.Leases.Hold(InventorySyncCoordinator.LeaseName, otherProcess, JobUnderTest.Start + (3 * Interval));
+        job.Time.Advance(LeaseExpiry);
+        await job.Log.WaitForLinesAsync(3, ct);
+        await pages.WaitForAsync(2, ct);
+        await job.StopAsync(ct);
+
+        Assert.AreEqual(Finished, job.Log.Lines[0], "Arranged: the scan on start ran.");
+        Assert.StartsWith(HeldAndRetrying, job.Log.Lines[1]);
+        Assert.StartsWith("Inventory sync did not run (LeaseHeldElsewhere) on its retry; the next tick runs it.", job.Log.Lines[2]);
+        CollectionAssert.AreEqual(new[] { InventoryRunEndKind.Ran, InventoryRunEndKind.CouldNotRun }, pages.KindAtEachRunEnd.ToArray());
+        Assert.StartsWith("Inventory sync did not run (LeaseHeldElsewhere) on its retry", pages.LastLineAtEachRunEnd[1]);
+    }
+
+    [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
+    public async Task APageHandlerThatThrowsNeitherFailsTheRunNorStopsTheJob()
+    {
+        var ct = TestContext.CancellationToken;
+        await using var job = new JobUnderTest(scanOnStart: true);
+        using var failing = job.RunEvents.Subscribe(_ => throw new ObjectDisposedException("circuit"));
+        var pages = job.ListenForRunEnds();
+        await job.StartAsync(ct);
+        await pages.WaitForAsync(1, ct);
+
+        job.Time.Advance(Interval);
+        await pages.WaitForAsync(2, ct);
+        await job.StopAsync(ct);
+
+        Assert.IsFalse(job.Loop.IsFaulted, $"The loop ended as {job.Loop.Status}.");
+        CollectionAssert.AreEqual(new[] { Finished, Finished }, pages.LastLineAtEachRunEnd.ToArray());
+        Assert.AreEqual(2, job.Runner.Runs);
+    }
+
     private sealed class JobUnderTest : IAsyncDisposable
     {
         public static readonly Guid Subscription = Guid.Parse("00000000-0000-0000-0000-0000000000a1");
 
         private readonly WebHostFactory _factory;
+        private readonly List<IDisposable> _subscriptions = [];
 
         /// <param name="configured">Whether Inventory:ResourceGroups lists rg-a; without it, only the store's environments are scanned.</param>
         public JobUnderTest(bool scanOnStart, bool configured = true)
@@ -335,6 +484,16 @@ public sealed class InventorySyncJobLoopTests
 
         public IInventorySyncTrigger Trigger => _factory.Services.GetRequiredService<IInventorySyncTrigger>();
 
+        public IInventoryRunEvents RunEvents => _factory.Services.GetRequiredService<IInventoryRunEvents>();
+
+        /// <summary>Subscribes as an open page would, and keeps the job's last log line at each run end it hears.</summary>
+        public RunEndListener ListenForRunEnds()
+        {
+            var listener = new RunEndListener(Log);
+            _subscriptions.Add(RunEvents.Subscribe(listener.Heard));
+            return listener;
+        }
+
         public Task Loop => ((BackgroundService)Trigger).ExecuteTask ?? throw new InvalidOperationException("The job has not started.");
 
         public Task StartAsync(CancellationToken cancellationToken) => ((IHostedService)Trigger).StartAsync(cancellationToken);
@@ -352,6 +511,11 @@ public sealed class InventorySyncJobLoopTests
         {
             using var patience = new CancellationTokenSource(Patience);
             await ((IHostedService)Trigger).StopAsync(patience.Token);
+            foreach (var subscription in _subscriptions)
+            {
+                subscription.Dispose();
+            }
+
             await _factory.DisposeAsync();
         }
     }
@@ -363,6 +527,7 @@ public sealed class InventorySyncJobLoopTests
         private readonly ConcurrentDictionary<int, TaskCompletionSource> _holds = new();
         private readonly ConcurrentDictionary<int, Exception> _failures = new();
         private IBackgroundOperationRunner? _inner;
+        private Action? _beforeGroupList;
         private int _runs;
 
         public int Runs => Volatile.Read(ref _runs);
@@ -381,9 +546,17 @@ public sealed class InventorySyncJobLoopTests
 
         public void Fail(int run, Exception failure) => _failures[run] = failure;
 
+        /// <summary>Runs <paramref name="action"/> inside the next attempt, as it lists the groups: before it tries for the lease.</summary>
+        public void BeforeNextGroupList(Action action) => Volatile.Write(ref _beforeGroupList, action);
+
         public async Task<TResult> RunAsync<TService, TResult>(Func<TService, CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken)
             where TService : notnull
         {
+            if (typeof(TService) == typeof(InventoryGroups) && Interlocked.Exchange(ref _beforeGroupList, null) is { } beforeGroupList)
+            {
+                beforeGroupList();
+            }
+
             if (typeof(TService) == typeof(InventoryScanner))
             {
                 var run = Interlocked.Increment(ref _runs);
@@ -409,6 +582,65 @@ public sealed class InventorySyncJobLoopTests
 
         private static TaskCompletionSource Signal(ConcurrentDictionary<int, TaskCompletionSource> signals, int run) =>
             signals.GetOrAdd(run, _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+    }
+
+    private sealed class RunEndListener(JobLog log)
+    {
+        private readonly Lock _lock = new();
+        private readonly List<string?> _lastLines = [];
+        private readonly List<InventoryRunEndKind> _kinds = [];
+        private readonly List<(int Count, TaskCompletionSource Reached)> _waits = [];
+
+        public IReadOnlyList<string?> LastLineAtEachRunEnd
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return [.. _lastLines];
+                }
+            }
+        }
+
+        public IReadOnlyList<InventoryRunEndKind> KindAtEachRunEnd
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return [.. _kinds];
+                }
+            }
+        }
+
+        public void Heard(InventoryRunEnded runEnd)
+        {
+            lock (_lock)
+            {
+                var lines = log.Lines;
+                _lastLines.Add(lines.Count == 0 ? null : lines[^1]);
+                _kinds.Add(runEnd.Kind);
+                foreach (var wait in _waits.Where(w => w.Count <= _lastLines.Count))
+                {
+                    wait.Reached.TrySetResult();
+                }
+            }
+        }
+
+        public Task WaitForAsync(int count, CancellationToken cancellationToken)
+        {
+            lock (_lock)
+            {
+                if (_lastLines.Count >= count)
+                {
+                    return Task.CompletedTask;
+                }
+
+                var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _waits.Add((count, reached));
+                return reached.Task.WaitAsync(Patience, cancellationToken);
+            }
+        }
     }
 
     private sealed class JobLog : ILoggerProvider

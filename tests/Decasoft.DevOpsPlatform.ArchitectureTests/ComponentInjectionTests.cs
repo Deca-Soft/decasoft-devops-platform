@@ -1,4 +1,5 @@
 using System.Reflection;
+using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.ArchitectureTests.Probes;
 using Decasoft.DevOpsPlatform.Web.UI.Time;
@@ -12,7 +13,8 @@ namespace Decasoft.DevOpsPlatform.ArchitectureTests;
 /// <summary>
 /// A service injected straight into a component runs outside the runner's per-operation scope, and
 /// OperationAuthorizationTests never sees it; components reach services only through IOperationRunner.
-/// The UI-only Fluent services and the viewer's time zone are the exceptions docs/17 "UI component library" allows.
+/// The UI-only Fluent services, the viewer's time zone, the inventory's run-end events and the clock are the exceptions
+/// docs/17 "UI component library" allows.
 /// </summary>
 [TestClass]
 public sealed class ComponentInjectionTests
@@ -31,6 +33,8 @@ public sealed class ComponentInjectionTests
         typeof(INotificationService),
         typeof(IThemeService),
         typeof(IUserTimeZone),
+        typeof(IInventoryRunEvents),
+        typeof(TimeProvider),
     ];
 
     [TestMethod]
@@ -43,7 +47,7 @@ public sealed class ComponentInjectionTests
         Assert.IsTrue(components.Any(component => InjectedProperties(component).Any(property => property.PropertyType == typeof(IOperationRunner))),
             "No component injects IOperationRunner: the check no longer sees the components.");
         Assert.IsEmpty(offenders,
-            $"Components may take no constructor arguments and may inject only IOperationRunner, NavigationManager, ILogger<T>, IUserTimeZone, IDialogService, INotificationService and IThemeService; found: {string.Join(", ", offenders)}.");
+            $"Components may take no constructor arguments and may inject only IOperationRunner, NavigationManager, ILogger<T>, IUserTimeZone, IInventoryRunEvents, TimeProvider, IDialogService, INotificationService and IThemeService; found: {string.Join(", ", offenders)}.");
     }
 
     [TestMethod]
@@ -58,9 +62,12 @@ public sealed class ComponentInjectionTests
             typeof(AliasProbe),
             typeof(LookalikeRunnerProbe),
             typeof(AllowedInjectionProbe),
+            typeof(RunNotifierProbe),
         ];
         string[] expected =
         [
+            "RunNotifierProbe.Notifier: InventoryRunNotifier",
+            "RunNotifierProbe.Publisher: IInventoryRunPublisher",
             "ConstructorInjectionProbe: constructor(InventoryQueries)",
             "AttributeListProbe.Queries: InventoryQueries",
             "AttributeListProbe.Sessions: UserSessions",
