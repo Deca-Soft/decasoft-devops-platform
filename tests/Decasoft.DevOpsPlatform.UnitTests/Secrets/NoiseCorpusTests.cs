@@ -193,6 +193,8 @@ public sealed class NoiseCorpusTests
         ["r8 base64 hash holding +psk", "integrity sha512-" + Chars(Base64, 40, "plus-psk") + "+psk" + Chars(Base64, 42, "plus-psk-tail") + "=="],
         ["r8 two spaces after a sentence in a name and value table", "Name                           Value\n----                           -----\nPATH                           C:\\Windows\nThe password rotates monthly.  Ask the owner of kv-billing.\n"],
         ["r8 prose past a line of dots in a name and value table", "Name                           Value\n----                           -----\nPATH                           C:\\Windows\n...\nThe database password is in the team vault\n"],
+        ["r9 prose whose word starts at the value column", "Name                           Value\n----                           -----\nPATH                           C:\\Windows\nRotate the SQL admin passwords every quarter with the runbook\n"],
+        ["r9 prose with dots at the value column", "Name                           Value\n----                           -----\nPATH                           C:\\Windows\nThe SQL admin password is old... check the runbook\n"],
     ];
 
     // Ordinary lines of the kinds the chat carries, every one of which must stay clean (round 3 false-positive sample).

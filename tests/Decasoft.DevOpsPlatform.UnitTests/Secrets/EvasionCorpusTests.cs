@@ -685,9 +685,18 @@ public sealed class EvasionCorpusTests
         ["r8 psk after a slash, then a space", "set wireless/psk ", Plain, ""],
         ["r8 psk after a plus", "a+psk=", Plain, ""],
         ["r8 env table row named by four words", EnvTable + "Azure SQL Admin Password       ", "sunshine", ""],
-        ["r8 env table row under a cut name", EnvTable + "SQL_ADMIN_PASSWORD_FOR_PRODUC… ", Plain, ""],
+        ["r8 env table row under a cut name", EnvTable + "SQL_ADMIN_PASSWORD_FOR_PRODUC\u2026 ", Plain, ""],
         ["r8 env table past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\nDB_PASSWORD                    ", Plain, ""],
         ["r8 env table past a truncation mark", EnvTable + "PATH                           C:\\Windows\n[truncated]\nDB_PASSWORD                    ", Plain, ""],
+        ["r9 env table row whose name fills its column", EnvTable + "SQL Admin Password for Prod DB ", Plain, ""],
+        ["r9 env table row whose name fills its column, a word", EnvTable + "SQL Admin Password for Prod DB ", "sunshine", ""],
+        ["r9 env table row whose name is cut", EnvTable + "Azure SQL Admin Password for \u2026 ", Plain, ""],
+        ["r9 env table row whose name is cut, a word", EnvTable + "Azure SQL Admin Password for \u2026 ", "sunshine", ""],
+        ["r9 env table row whose name fills its column, after a row", EnvTable + "PATH                           C:\\Windows\nSQL Admin Password for Prod DB ", Plain, ""],
+        ["r9 env table row whose name fills its column, a word, after a row", EnvTable + "PATH                           C:\\Windows\nSQL Admin Password for Prod DB ", "sunshine", ""],
+        ["r9 env table row whose name is cut, after a row", EnvTable + "PATH                           C:\\Windows\nAzure SQL Admin Password for \u2026 ", Plain, ""],
+        ["r9 env table row whose name is cut, a word, after a row", EnvTable + "PATH                           C:\\Windows\nAzure SQL Admin Password for \u2026 ", "sunshine", ""],
+        ["r9 base64 inside a terminal title", "data \u001B]0;", Base64Of("password: " + Pw), "\u0007 end"],
     ];
 
     // Technical lines the scanner does not catch yet, listed in docs/23 §9 "Known gaps". A row moves to Rows when its gap is
@@ -724,7 +733,7 @@ public sealed class EvasionCorpusTests
     [TestMethod]
     public void TheCorpusHasEveryRow()
     {
-        Assert.IsGreaterThanOrEqualTo(573, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
+        Assert.IsGreaterThanOrEqualTo(582, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
     }
 
     [TestMethod]

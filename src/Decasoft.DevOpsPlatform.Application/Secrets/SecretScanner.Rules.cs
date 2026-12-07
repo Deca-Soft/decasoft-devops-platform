@@ -1149,9 +1149,9 @@ public sealed partial class SecretScanner
                 var name = namedRows && nameColumn < cells.Count ? CellText(copy.Text, cells[nameColumn]) : null;
 
                 // A line of prose in a Name/Value table is passed over, not taken as its end: rows can follow it. A name of many
-                // words is a row's when two or more spaces part it from its value; prose parts its words with one.
+                // words is a row's when the next column's text starts right where its dashes do, as a padded or cut name leaves it.
                 if (shape == TableShape.Fixed && name is not null && name.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries).Length > MostColumnNameWords
-                    && !EndsInColumnGap(copy.Text, cells[nameColumn]))
+                    && !StartsAtItsColumn(copy.Text, cells[nameColumn + 1]))
                 {
                     continue;
                 }
@@ -1240,12 +1240,14 @@ public sealed partial class SecretScanner
         return cells;
     }
 
-    private static bool EndsInColumnGap(string text, (int Start, int Length) cell)
-    {
-        var span = text.AsSpan(cell.Start, cell.Length);
-        var filled = span.TrimEnd(" \t");
-        return !filled.IsWhiteSpace() && span.Length - filled.Length >= 2;
-    }
+    private static bool StartsAtItsColumn(string text, (int Start, int Length) cell) =>
+        (cell.Length > 0 && cell.Start > 0 && text[cell.Start - 1] is ' ' or '\t' && !char.IsWhiteSpace(text[cell.Start]))
+        || IsCutAtColumn(text, cell);
+
+    // The readable copy's NFKC turns the "…" ending a name cut to its column into "...", two characters wider.
+    private static bool IsCutAtColumn(string text, (int Start, int Length) cell) =>
+        cell.Length > 2 && cell.Start >= 2 && text.AsSpan(cell.Start - 2, 3).SequenceEqual("...")
+        && text[cell.Start + 1] is ' ' or '\t' && !char.IsWhiteSpace(text[cell.Start + 2]);
 
     private static string CellText(string text, (int Start, int Length) cell)
     {
