@@ -16,6 +16,9 @@ public static class PreviewErrorCodes
     public const string NotAuthor = "previews.not_author";
     public const string BundleMismatch = "previews.bundle_mismatch";
     public const string RunNotFound = "previews.run_not_found";
+    public const string EnvironmentMismatch = "previews.environment_mismatch";
+    public const string CreationKeyInUse = "previews.creation_key_in_use";
+    public const string TooManyOpen = "previews.too_many_open";
 }
 
 /// <summary>Why a run failed, as stored. Azure's own error code, when there is one, is kept apart in <see cref="PreviewRun.AzureErrorCode"/>.</summary>
@@ -71,6 +74,12 @@ public sealed partial class PreviewRun
     public static readonly TimeSpan Timeout = TimeSpan.FromMinutes(15);
 
     public const int MaxStoredChanges = 500;
+
+    // One job previews every queued run in turn, so one person's backlog delays everyone else's previews.
+    public const int MaxOpenPerUser = 5;
+
+    // Finishing expired rows rides on the job's claim; a bounded batch keeps that transaction short after a long outage.
+    public const int ExpiredBatchSize = 20;
     public const int ResourceIdMaxLength = 2048;
     public const int DeploymentMaxLength = 65_536;
     public const int FailureCodeMaxLength = 64;
@@ -128,7 +137,10 @@ public sealed partial class PreviewRun
 
     public bool HasDelete { get; private set; }
 
-    /// <summary>Changes counted but not stored: past <see cref="MaxStoredChanges"/>, or with an empty or overlong resource ID.</summary>
+    /// <summary>
+    /// Changes counted but not stored: past <see cref="MaxStoredChanges"/>, or with an empty or overlong resource ID. Ignored
+    /// resources are never stored and not counted here (<see cref="IgnoreCount"/>).
+    /// </summary>
     public int ChangesOmitted { get; private set; }
 
     public string? FailureCode { get; private set; }
@@ -201,8 +213,10 @@ public sealed partial class PreviewRun
     }
 
     /// <summary>
-    /// Records the counts of every change and stores up to <see cref="MaxStoredChanges"/> resource IDs, deletes first. A result
-    /// that arrives at or after <see cref="ExpiresAtUtc"/> is recorded as timed out, so a run that read as failed never turns into a success.
+    /// Records the counts of every change and stores up to <see cref="MaxStoredChanges"/> resource IDs, deletes first. An
+    /// <see cref="PreviewChangeKind.Ignore"/> is counted only: incremental what-if names every other resource of the group so,
+    /// and its ID would show a requester what the group holds beyond the request. A result that arrives at or after
+    /// <see cref="ExpiresAtUtc"/> is recorded as timed out, so a run that read as failed never turns into a success.
     /// </summary>
     public void Succeed(int expectedVersion, IReadOnlyList<PreviewChange> changes, DateTimeOffset nowUtc)
     {
@@ -228,14 +242,17 @@ public sealed partial class PreviewRun
         UnknownCount = kinds.Count(kind => kind == PreviewChangeKind.Unknown);
         HasDelete = DeleteCount > 0;
 
-        var storable = changes
+        var named = changes
             .Select((change, index) => (change.ResourceId, Kind: kinds[index]))
+            .Where(change => change.Kind != PreviewChangeKind.Ignore)
+            .ToList();
+        var storable = named
             .Where(change => change.ResourceId is { Length: > 0 and <= ResourceIdMaxLength })
             .OrderBy(change => change.Kind == PreviewChangeKind.Delete ? 0 : 1)
             .Take(MaxStoredChanges)
             .ToList();
         _changes.AddRange(storable.Select(change => new PreviewRunChange(change.Kind, change.ResourceId)));
-        ChangesOmitted = changes.Count - storable.Count;
+        ChangesOmitted = named.Count - storable.Count;
         Finish(PreviewRunStatus.Succeeded, failureCode: null, azureErrorCode: null, nowUtc);
     }
 

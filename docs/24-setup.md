@@ -236,6 +236,11 @@ $env:EntraCheck__ServicePrincipalId = '<service-principal-id>'
 | `EntraCheck:ServicePrincipalId` | The service principal's object ID, from step 2. Unset, the account check before write actions is off and the app logs that at start | Locally no; outside `Development` yes |
 | `Inventory:ResourceGroups:<n>:SubscriptionId`, `Inventory:ResourceGroups:<n>:ResourceGroup` | Extra resource groups to scan, `<n>` counting from 0 | No |
 | `Inventory:ScanOnStart` | `false` stops the scan the app runs at start; the default is `true` | No |
+| `Azure:Preview:Credential` | How the preview job signs in to Azure for what-if, as its own identity, never `Azure:Credential`'s: `CertificateFromUserStore` (a test service principal) or `ManagedIdentity`. It defaults to `None`, and then every preview fails as `previews.identity_unavailable` | Locally no; outside `Development` yes |
+| `Azure:Preview:ClientId` | Client ID of that service principal or managed identity; never the one `Azure:ClientId` names | With `Azure:Preview:Credential` |
+| `Azure:Preview:TenantId` | The service principal's tenant; it must equal `AzureAd:TenantId`. A managed identity takes none | For `CertificateFromUserStore` |
+| `Azure:Preview:CertificateThumbprint` | Thumbprint of the service principal's certificate in `CurrentUser\My`, its private key not exportable (Windows) | For `CertificateFromUserStore` |
+| `Previews:LeaseDuration`, `Previews:LeaseRenewAfter` | The preview job's lease: how long another instance waits for a pass whose process died (default 10 minutes; 1 minute to 1 day), and how often a pass renews it and a held lease is tried again (default 1 minute; 5 seconds to half the duration) | No |
 
 **What the inventory scans.** From DOP-86 on, the inventory scans the resource group of every project environment, plus each group in `Inventory:ResourceGroups`; an Admin adds environments on the Projects page. Before DOP-86, it scans only `Inventory:ResourceGroups`, so at least one entry is needed there. Either way, your Azure CLI account needs Reader on each group.
 
@@ -252,11 +257,15 @@ $env:Inventory__ResourceGroups__0__ResourceGroup = '<resource-group>'
 - `AzureAd:TenantId` or `AzureAd:ClientId` is not a GUID, or the certificate list is empty;
 - `Azure:Credential` is set and `Azure:TenantId` is not;
 - `EntraCheck:ServicePrincipalId` is set while `Azure:Credential` is unset, or while `Azure:TenantId` differs from `AzureAd:TenantId`;
-- an `Inventory:ResourceGroups` entry has no valid subscription ID or group name.
+- an `Inventory:ResourceGroups` entry has no valid subscription ID or group name;
+- `Azure:Preview:Credential` is unset outside `Development`;
+- `Azure:Preview:Credential` is set without `Azure:Preview:ClientId` or with the client ID of `Azure:ClientId`, as `CertificateFromUserStore` without `Azure:Preview:TenantId` or `Azure:Preview:CertificateThumbprint`, or with an `Azure:Preview:TenantId` other than `AzureAd:TenantId`;
+- `Previews:LeaseDuration` or `Previews:LeaseRenewAfter` is out of its range.
 
 These gaps never stop it:
 
 - without `Azure:Credential`, every scan fails;
+- without `Azure:Preview:Credential` (allowed only in `Development`), every preview fails;
 - without `EntraCheck:ServicePrincipalId`, the account check before write actions is off (allowed only in `Development`);
 - with no group to scan, the Inventory page says "Not configured";
 - `appsettings.Development.json` holds the original tenant's IDs, so a forgotten `AzureAd:TenantId` or `AzureAd:ClientId` shows up only at sign-in (step 9).

@@ -334,6 +334,10 @@ public sealed class ServiceRoleCheckTests
 
         public Task<PreviewRun?> GetNextQueuedForUpdateAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) => Counted<PreviewRun?>(null);
 
+        public Task<IReadOnlyList<PreviewRun>> ListExpiredOpenForUpdateAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) => Counted<IReadOnlyList<PreviewRun>>([]);
+
+        public Task<int> CountOpenRequestedByAsync(int requestedByUserId, DateTimeOffset nowUtc, CancellationToken cancellationToken) => Counted(0);
+
         public Task<TResult?> GetLatestForVersionAsync<TResult>(int changeRequestId, int versionNumber, Expression<Func<PreviewRun, TResult>> selector, CancellationToken cancellationToken) =>
             Counted<TResult?>(default);
 

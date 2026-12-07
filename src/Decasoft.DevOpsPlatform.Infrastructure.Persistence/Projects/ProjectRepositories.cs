@@ -154,6 +154,12 @@ internal sealed class ProjectEnvironmentRepository(PlatformDbContext db) : IProj
     public Task<bool> AnyVisibleAsync(InventoryScope scope, CancellationToken cancellationToken) =>
         db.Set<ProjectEnvironment>().Visible(db, scope).AnyAsync(cancellationToken);
 
+    public Task<TResult?> GetVisibleAsync<TResult>(int environmentId, InventoryScope scope, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        return db.Set<ProjectEnvironment>().Visible(db, scope).Where(e => e.Id == environmentId).Select(selector).FirstOrDefaultAsync(cancellationToken);
+    }
+
     private sealed class VisiblePair
     {
         public Guid SubscriptionId { get; init; }

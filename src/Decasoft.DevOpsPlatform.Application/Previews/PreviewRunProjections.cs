@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using Decasoft.DevOpsPlatform.Domain.Previews;
+using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 
 namespace Decasoft.DevOpsPlatform.Application.Previews;
@@ -11,7 +12,10 @@ public sealed record PreviewCountsDto(int Create, int Delete, int Deploy, int Ig
 
 /// <param name="Status">As a reader should take it: queued or running past <paramref name="ExpiresAtUtc"/> reads as failed, timed out.</param>
 /// <param name="Counts">Null unless the preview succeeded; like <paramref name="HasDelete"/>.</param>
-/// <param name="Changes">Up to <see cref="PreviewRun.MaxStoredChanges"/>, deletes first; <paramref name="ChangesOmitted"/> more were counted but not stored.</param>
+/// <param name="Changes">
+/// Up to <see cref="PreviewRun.MaxStoredChanges"/>, deletes first; <paramref name="ChangesOmitted"/> more were counted but not stored.
+/// Ignored resources are only counted (<see cref="PreviewCountsDto.Ignore"/>), never listed.
+/// </param>
 /// <param name="AzureErrorCode">Azure's code only, never its message.</param>
 public sealed record PreviewRunDto(
     int PreviewRunId,
@@ -72,9 +76,20 @@ internal sealed record PreviewRunRow(
 }
 
 /// <summary>The request's facts a preview is checked against, and the one version it is for.</summary>
-internal sealed record PreviewTarget(int RequesterUserId, PreviewTargetVersion? Version);
+internal sealed record PreviewTarget(
+    int ProjectId,
+    int EnvironmentId,
+    string StackName,
+    int RequesterUserId,
+    ChangeRequestStatus Status,
+    PreviewTargetVersion? Version);
 
 internal sealed record PreviewTargetVersion(string BundleHash, int AuthorUserId);
+
+/// <summary>Where the request's environment is now: the inputs must name the same subscription and group.</summary>
+internal sealed record PreviewEnvironment(int ProjectId, Guid SubscriptionId, string ResourceGroup);
+
+internal sealed record PreviewRunState(int PreviewRunId, PreviewRunStatus Status, DateTimeOffset ExpiresAtUtc);
 
 // Property access and constructors only: the repository translates these to SQL.
 internal static class PreviewRunProjections
@@ -93,12 +108,26 @@ internal static class PreviewRunProjections
             new PreviewCountsDto(r.CreateCount, r.DeleteCount, r.DeployCount, r.IgnoreCount, r.ModifyCount, r.NoChangeCount, r.UnsupportedCount, r.UnknownCount),
             r.HasDelete,
             r.ChangesOmitted,
-            r.Changes.OrderBy(c => c.Id).Take(PreviewRun.MaxStoredChanges).Select(c => new PreviewChangeDto(c.Kind, c.ResourceId)).ToList(),
+            r.Changes
+                .OrderBy(c => c.Kind == PreviewChangeKind.Delete ? 0 : 1)
+                .ThenBy(c => c.Id)
+                .Take(PreviewRun.MaxStoredChanges)
+                .Select(c => new PreviewChangeDto(c.Kind, c.ResourceId))
+                .ToList(),
             r.FailureCode,
             r.AzureErrorCode);
 
+    public static readonly Expression<Func<PreviewRun, PreviewRunState>> State = r => new PreviewRunState(r.Id, r.Status, r.ExpiresAtUtc);
+
+    public static readonly Expression<Func<ProjectEnvironment, PreviewEnvironment>> Environment = e =>
+        new PreviewEnvironment(e.ProjectId, e.SubscriptionId, e.ResourceGroup);
+
     public static Expression<Func<ChangeRequest, PreviewTarget>> Target(int versionNumber) => r =>
         new PreviewTarget(
+            r.ProjectId,
+            r.EnvironmentId,
+            r.StackName,
             r.RequesterUserId,
+            r.Status,
             r.Versions.Where(v => v.Number == versionNumber).Select(v => new PreviewTargetVersion(v.BundleHash, v.AuthorUserId)).FirstOrDefault());
 }

@@ -21,11 +21,12 @@ public sealed class PreviewIdentityTests
     private static readonly Guid Tenant = Guid.Parse("11111111-1111-1111-1111-111111111111");
     private static readonly Guid InventoryClient = Guid.Parse("22222222-2222-2222-2222-222222222222");
     private static readonly Guid PreviewClient = Guid.Parse("33333333-3333-3333-3333-333333333333");
+    private const string Thumbprint = "0123456789ABCDEF0123456789ABCDEF01234567";
 
     public TestContext TestContext { get; set; } = null!;
 
     [TestMethod]
-    public void AnUnsetPreviewIdentityStartsTheHost()
+    public void AnUnsetPreviewIdentityNeedsNoOtherSetting()
     {
         var result = Validate(new PreviewIdentityOptions());
 
@@ -33,68 +34,57 @@ public sealed class PreviewIdentityTests
     }
 
     [TestMethod]
-    [DataRow(PreviewCredentialKind.ManagedIdentity)]
-    [DataRow(PreviewCredentialKind.CertificateFile)]
-    public void ThePreviewIdentityCanNotBeTheInventorysIdentity(PreviewCredentialKind credential)
+    [DataRow(PreviewCredentialKind.ManagedIdentity, AzureCredentialKind.ManagedIdentity)]
+    [DataRow(PreviewCredentialKind.ManagedIdentity, AzureCredentialKind.CertificateFromUserStore)]
+    [DataRow(PreviewCredentialKind.ManagedIdentity, AzureCredentialKind.AzureCli)]
+    [DataRow(PreviewCredentialKind.ManagedIdentity, AzureCredentialKind.None)]
+    [DataRow(PreviewCredentialKind.CertificateFromUserStore, AzureCredentialKind.ManagedIdentity)]
+    [DataRow(PreviewCredentialKind.CertificateFromUserStore, AzureCredentialKind.CertificateFromUserStore)]
+    [DataRow(PreviewCredentialKind.CertificateFromUserStore, AzureCredentialKind.AzureCli)]
+    [DataRow(PreviewCredentialKind.CertificateFromUserStore, AzureCredentialKind.None)]
+    public void ThePreviewIdentityCanNotBeTheInventorysIdentityWhateverTheInventorysCredential(PreviewCredentialKind credential, AzureCredentialKind inventoryCredential)
     {
-        var path = Path.GetTempFileName();
-        try
-        {
-            var result = Validate(new PreviewIdentityOptions { Credential = credential, TenantId = Tenant, ClientId = InventoryClient, CertificatePath = path });
+        var inventory = new AzureAdapterOptions { Credential = inventoryCredential, TenantId = Tenant, ClientId = InventoryClient };
 
-            Assert.IsTrue(result.Failed);
-            Assert.Contains("Azure:Preview:ClientId names the inventory's identity", result.FailureMessage);
-        }
-        finally
-        {
-            File.Delete(path);
-        }
-    }
-
-    [TestMethod]
-    public void AManagedIdentityOfItsOwnStartsTheHost()
-    {
-        var result = Validate(new PreviewIdentityOptions { Credential = PreviewCredentialKind.ManagedIdentity, TenantId = Tenant, ClientId = PreviewClient });
-
-        Assert.IsTrue(result.Succeeded);
-    }
-
-    [TestMethod]
-    public void ACertificateFileThatExistsStartsTheHost()
-    {
-        var path = Path.GetTempFileName();
-        try
-        {
-            var result = Validate(new PreviewIdentityOptions { Credential = PreviewCredentialKind.CertificateFile, TenantId = Tenant, ClientId = PreviewClient, CertificatePath = path });
-
-            Assert.IsTrue(result.Succeeded);
-        }
-        finally
-        {
-            File.Delete(path);
-        }
-    }
-
-    [TestMethod]
-    [DataRow(null, "must be an absolute path")]
-    [DataRow("certs/preview.pem", "must be an absolute path")]
-    [DataRow("Z:/no-such-folder-dop99/preview.pem", "names no file")]
-    public void ACertificatePathThatNamesNoFileFailsTheStartWithoutRepeatingThePath(string? path, string expected)
-    {
-        var result = Validate(new PreviewIdentityOptions { Credential = PreviewCredentialKind.CertificateFile, TenantId = Tenant, ClientId = PreviewClient, CertificatePath = path });
+        var result = Validate(new PreviewIdentityOptions { Credential = credential, TenantId = Tenant, ClientId = InventoryClient, CertificateThumbprint = Thumbprint }, inventory);
 
         Assert.IsTrue(result.Failed);
-        Assert.Contains(expected, result.FailureMessage);
-        Assert.DoesNotContain("preview.pem", result.FailureMessage);
+        Assert.Contains("Azure:Preview:ClientId names the inventory's identity", result.FailureMessage);
     }
 
     [TestMethod]
-    public void AnIncompleteIdentityFailsTheStart()
+    public void AManagedIdentityOfItsOwnNeedsNoTenant()
+    {
+        var result = Validate(new PreviewIdentityOptions { Credential = PreviewCredentialKind.ManagedIdentity, ClientId = PreviewClient });
+
+        Assert.IsTrue(result.Succeeded, result.FailureMessage);
+    }
+
+    [TestMethod]
+    public void ACertificateFromTheUserStoreOfItsOwnIsAccepted()
+    {
+        var result = Validate(new PreviewIdentityOptions { Credential = PreviewCredentialKind.CertificateFromUserStore, TenantId = Tenant, ClientId = PreviewClient, CertificateThumbprint = Thumbprint });
+
+        Assert.IsTrue(result.Succeeded, result.FailureMessage);
+    }
+
+    [TestMethod]
+    public void ACertificateFromTheUserStoreNeedsItsTenantClientAndThumbprint()
+    {
+        var result = Validate(new PreviewIdentityOptions { Credential = PreviewCredentialKind.CertificateFromUserStore });
+
+        Assert.IsTrue(result.Failed);
+        Assert.Contains("Azure:Preview:TenantId", result.FailureMessage);
+        Assert.Contains("Azure:Preview:ClientId", result.FailureMessage);
+        Assert.Contains("Azure:Preview:CertificateThumbprint", result.FailureMessage);
+    }
+
+    [TestMethod]
+    public void AManagedIdentityWithoutItsClientIdIsRefused()
     {
         var result = Validate(new PreviewIdentityOptions { Credential = PreviewCredentialKind.ManagedIdentity });
 
         Assert.IsTrue(result.Failed);
-        Assert.Contains("Azure:Preview:TenantId", result.FailureMessage);
         Assert.Contains("Azure:Preview:ClientId", result.FailureMessage);
     }
 
@@ -141,8 +131,8 @@ public sealed class PreviewIdentityTests
         Assert.AreEqual(0, handler.Requests, "Nothing reached Azure without a token.");
     }
 
-    private static ValidateOptionsResult Validate(PreviewIdentityOptions options) =>
-        new PreviewIdentityOptionsValidator(Options.Create(new AzureAdapterOptions
+    private static ValidateOptionsResult Validate(PreviewIdentityOptions options, AzureAdapterOptions? inventory = null) =>
+        new PreviewIdentityOptionsValidator(Options.Create(inventory ?? new AzureAdapterOptions
         {
             Credential = AzureCredentialKind.CertificateFromUserStore,
             TenantId = Tenant,

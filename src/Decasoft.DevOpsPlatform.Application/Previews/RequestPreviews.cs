@@ -5,7 +5,9 @@ using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Deployments;
+using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Previews;
+using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 
 namespace Decasoft.DevOpsPlatform.Application.Previews;
@@ -15,26 +17,35 @@ public sealed record QueuePreviewCommand(int ChangeRequestId, int VersionNumber,
 
 /// <summary>
 /// Queues a what-if preview of a request version and reads its latest result. The preview job makes the Azure call later,
-/// after the run and its audit entry are committed together.
+/// after the run and its audit entry are committed together. Both see only requests whose environment the caller's
+/// inventory scope sees: what-if names resources of the whole group.
 /// </summary>
 public sealed class RequestPreviews(
     IPreviewRunRepository runs,
     IChangeRequestRepository requests,
+    IProjectEnvironmentRepository environments,
     IAuditEntryRepository audit,
     IUnitOfWork unitOfWork,
     TemplateGate gate,
     IPreviewQueueTrigger trigger,
     IAuthorizer authorizer,
     IActionGuard guard,
+    IVisibleScopeResolver visibility,
     ICurrentUser user,
     TimeProvider time)
 {
     /// <param name="inputs">What the version's bundle was built from; the bundle rebuilt from them must hash to the version's bundle hash.</param>
-    /// <param name="settings">The stack settings of that bundle.</param>
-    /// <returns>The run's id; the same id for a command repeated with the same <see cref="QueuePreviewCommand.CreationKey"/>.</returns>
+    /// <returns>
+    /// The run's id; the same id for a command repeated with the same <see cref="QueuePreviewCommand.CreationKey"/>, and the
+    /// version's open run when it has one.
+    /// </returns>
     /// <exception cref="DomainException">
-    /// A refusal of the gate or the parameters; <see cref="PreviewErrorCodes.NotAuthor"/> when the current user didn't write the
-    /// version; <see cref="PreviewErrorCodes.BundleMismatch"/> when the inputs aren't the version's.
+    /// A refusal of the gate or the parameters; <see cref="PreviewErrorCodes.RequestNotFound"/> also for a request whose
+    /// environment the user doesn't see; <see cref="PreviewErrorCodes.NotAuthor"/> when the current user didn't write the
+    /// version; <see cref="PreviewErrorCodes.NotAllowedInStatus"/> for a closed request;
+    /// <see cref="PreviewErrorCodes.EnvironmentMismatch"/> when the inputs aren't for the request's environment, its
+    /// subscription and group as they are now, or its stack; <see cref="PreviewErrorCodes.BundleMismatch"/> when the inputs
+    /// aren't the version's; <see cref="PreviewErrorCodes.TooManyOpen"/>; <see cref="PreviewErrorCodes.CreationKeyInUse"/>.
     /// </exception>
     public async Task<int> QueueAsync(QueuePreviewCommand command, DeploymentInputs inputs, StackSettings settings, CancellationToken cancellationToken)
     {
@@ -47,28 +58,51 @@ public sealed class RequestPreviews(
             throw new DomainException(PreviewErrorCodes.ReferenceInvalid, DomainErrorKind.Validation, "The deployment is for another request.");
         }
 
-        var bundleHash = ApprovalBundle.Create(PreparedDeployment.Prepare(gate, inputs), settings, DeploymentScriptGenerator.Version).Sha256;
+        // Everything below checks the copy the job will read back, so what is stored is what was hashed and scanned.
         var deployment = PreviewDeployment.Write(inputs, settings);
+        var (stored, storedSettings) = PreviewDeployment.Read(deployment);
+        var prepared = PreparedDeployment.Prepare(gate, stored);
+        var bundleHash = ApprovalBundle.Create(prepared, storedSettings, DeploymentScriptGenerator.Version).Sha256;
+        var scope = visibility.Resolve();
         var actor = user.UserId;
 
         var previewRunId = 0;
+        var wake = false;
         await unitOfWork.ExecuteInTransactionAsync(
             async ct =>
             {
-                // A retry after a commit whose answer was lost finds the run the first attempt wrote.
-                if (await runs.GetForUpdateByCreationKeyAsync(command.CreationKey, ct).ConfigureAwait(false) is { } queued)
+                // A retry after a commit whose answer was lost finds the run the first attempt wrote, and wakes the job the
+                // first attempt may not have reached.
+                if (await runs.GetForUpdateByCreationKeyAsync(command.CreationKey, ct).ConfigureAwait(false) is { } existing)
                 {
-                    previewRunId = queued.Id;
+                    if (existing.ChangeRequestId != command.ChangeRequestId || existing.VersionNumber != command.VersionNumber || existing.RequestedByUserId != actor)
+                    {
+                        throw new DomainException(PreviewErrorCodes.CreationKeyInUse, DomainErrorKind.Conflict, "That creation key was used for another preview.");
+                    }
+
+                    previewRunId = existing.Id;
+                    wake = true;
                     return;
                 }
 
-                var target = await requests.GetAsync(command.ChangeRequestId, PreviewRunProjections.Target(command.VersionNumber), ct).ConfigureAwait(false)
-                    ?? throw new DomainException(PreviewErrorCodes.RequestNotFound, DomainErrorKind.NotFound, "The change request doesn't exist.");
-                var version = target.Version
+                wake = false;
+
+                var target = await GetVisibleTargetAsync(command.ChangeRequestId, command.VersionNumber, scope, ct).ConfigureAwait(false);
+                var version = target.Request.Version
                     ?? throw new DomainException(PreviewErrorCodes.VersionNotFound, DomainErrorKind.NotFound, "The change request has no such version.");
                 if (version.AuthorUserId != actor)
                 {
                     throw new DomainException(PreviewErrorCodes.NotAuthor, DomainErrorKind.Forbidden, "Only the person who wrote a version previews it.");
+                }
+
+                if (!ChangeRequest.OpenStatuses.Contains(target.Request.Status))
+                {
+                    throw new DomainException(PreviewErrorCodes.NotAllowedInStatus, DomainErrorKind.Rule, "Only an open change request is previewed.");
+                }
+
+                if (!IsForTarget(stored, prepared, target))
+                {
+                    throw new DomainException(PreviewErrorCodes.EnvironmentMismatch, DomainErrorKind.Conflict, "The deployment is not for the request's environment and stack as they are now.");
                 }
 
                 if (!string.Equals(version.BundleHash, bundleHash, StringComparison.Ordinal))
@@ -77,30 +111,46 @@ public sealed class RequestPreviews(
                 }
 
                 var now = time.GetUtcNow();
+                if (await runs.GetLatestForVersionAsync(command.ChangeRequestId, command.VersionNumber, PreviewRunProjections.State, ct).ConfigureAwait(false) is { } latest
+                    && PreviewRun.StatusAt(latest.Status, latest.ExpiresAtUtc, now) is PreviewRunStatus.Queued or PreviewRunStatus.Running)
+                {
+                    previewRunId = latest.PreviewRunId;
+                    return;
+                }
+
+                if (await runs.CountOpenRequestedByAsync(actor, now, ct).ConfigureAwait(false) >= PreviewRun.MaxOpenPerUser)
+                {
+                    throw new DomainException(PreviewErrorCodes.TooManyOpen, DomainErrorKind.Rule, $"At most {PreviewRun.MaxOpenPerUser} of a person's previews wait or run at once.");
+                }
+
                 var run = PreviewRun.Queue(command.CreationKey, command.ChangeRequestId, command.VersionNumber, bundleHash, actor, deployment, now);
                 runs.Add(run);
                 await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
                 audit.Add(AuditEntry.PreviewQueued(command.CreationKey, run, now));
                 previewRunId = run.Id;
+                wake = true;
             },
             cancellationToken).ConfigureAwait(false);
 
-        trigger.RequestRun();
+        if (wake)
+        {
+            trigger.RequestRun();
+        }
+
         return previewRunId;
     }
 
-    /// <returns>The version's newest run, or null when it has none.</returns>
     /// <exception cref="DomainException">
-    /// Forbidden unless the user requested the change or may read every request's previews; NotFound for a missing request.
+    /// NotFound for a missing request and for one whose environment the user doesn't see; Forbidden unless the user requested
+    /// the change or may read every request's previews.
     /// </exception>
     public async Task<PreviewRunDto?> GetLatestAsync(int changeRequestId, int versionNumber, CancellationToken cancellationToken)
     {
         authorizer.Demand(AppAction.ReadPreviews);
-        var target = await requests.GetAsync(changeRequestId, PreviewRunProjections.Target(versionNumber), cancellationToken).ConfigureAwait(false)
-            ?? throw new DomainException(PreviewErrorCodes.RequestNotFound, DomainErrorKind.NotFound, "The change request doesn't exist.");
+        var target = await GetVisibleTargetAsync(changeRequestId, versionNumber, visibility.Resolve(), cancellationToken).ConfigureAwait(false);
 
         // Resource IDs name what a project has; a requester reads only their own requests' previews.
-        if (target.RequesterUserId != user.UserId && !authorizer.IsAllowed(AppAction.ReadAnyRequestPreview))
+        if (target.Request.RequesterUserId != user.UserId && !authorizer.IsAllowed(AppAction.ReadAnyRequestPreview))
         {
             throw new DomainException(AuthErrorCodes.Forbidden, DomainErrorKind.Forbidden, "Only the requester and the approvers read a request's previews.");
         }
@@ -108,4 +158,24 @@ public sealed class RequestPreviews(
         var row = await runs.GetLatestForVersionAsync(changeRequestId, versionNumber, PreviewRunProjections.Row, cancellationToken).ConfigureAwait(false);
         return row?.ToDto(time.GetUtcNow());
     }
+
+    // NotFound alike for a missing request and a hidden one, before any Forbidden: the answer says nothing about the id.
+    private async Task<(PreviewTarget Request, PreviewEnvironment Environment)> GetVisibleTargetAsync(int changeRequestId, int versionNumber, InventoryScope scope, CancellationToken cancellationToken)
+    {
+        var target = await requests.GetAsync(changeRequestId, PreviewRunProjections.Target(versionNumber), cancellationToken).ConfigureAwait(false);
+        var environment = target is null
+            ? null
+            : await environments.GetVisibleAsync(target.EnvironmentId, scope, PreviewRunProjections.Environment, cancellationToken).ConfigureAwait(false);
+        return target is not null && environment is not null
+            ? (target, environment)
+            : throw new DomainException(PreviewErrorCodes.RequestNotFound, DomainErrorKind.NotFound, "The change request doesn't exist.");
+    }
+
+    // A version's hash alone can't tell: a closed request's environment may have moved since, or the version may name another.
+    private static bool IsForTarget(DeploymentInputs inputs, PreparedDeployment prepared, (PreviewTarget Request, PreviewEnvironment Environment) target) =>
+        inputs.EnvironmentId == target.Request.EnvironmentId
+        && target.Environment.ProjectId == target.Request.ProjectId
+        && string.Equals(prepared.StackName.Value, target.Request.StackName, StringComparison.Ordinal)
+        && inputs.Scope.SubscriptionId == target.Environment.SubscriptionId
+        && ResourceGroupNames.Same(inputs.Scope.ResourceGroupName, target.Environment.ResourceGroup);
 }

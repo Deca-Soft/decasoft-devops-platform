@@ -10,6 +10,7 @@ using Decasoft.DevOpsPlatform.Application.Users;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
+using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
@@ -37,8 +38,10 @@ public sealed class PreviewRunPersistenceTests
     private static readonly DateTimeOffset At = new(2026, 12, 7, 9, 0, 0, TimeSpan.Zero);
 
     private readonly FakeTimeProvider _time = new(At);
+    private readonly Guid _requesterObjectId = Guid.NewGuid();
     private ServiceProvider? _services;
     private int _requesterId;
+    private int _memberId;
     private int _requestId;
     private DeploymentInputs? _inputs;
     private string _bundleHash = string.Empty;
@@ -75,6 +78,10 @@ public sealed class PreviewRunPersistenceTests
             var environment = project.AddEnvironment(project.Version, Guid.NewGuid(), "Production", Subscription, "rg-payments", EnvironmentKind.Prod, true);
             scope.GetRequiredService<IProjectEnvironmentRepository>().Add(environment);
             await unitOfWork.SaveAsync(TestContext.CancellationToken);
+            var member = project.AddMember(project.Version, Guid.NewGuid(), _requesterObjectId);
+            scope.GetRequiredService<IProjectMemberRepository>().Add(member);
+            await unitOfWork.SaveAsync(TestContext.CancellationToken);
+            _memberId = member.Id;
 
             var request = ChangeRequest.Create(Guid.NewGuid(), project, environment.Id, BlueprintRegistry.StoragePrivate.Key, "stpayments01", _requesterId);
             scope.GetRequiredService<IChangeRequestRepository>().Add(request);
@@ -220,6 +227,74 @@ public sealed class PreviewRunPersistenceTests
         Assert.AreEqual(2, await CountAsync<AuditEntry>(), "The ledger kept the first entry through the round trip.");
     }
 
+    [TestMethod]
+    public async Task ARemovedMemberNoLongerReadsTheRequestsPreview()
+    {
+        await QueueAsync();
+        var before = await ReadAsync();
+
+        await InScopeAsync<IServiceProvider>(async scope =>
+        {
+            var members = scope.GetRequiredService<IProjectMemberRepository>();
+            members.Remove((await members.GetForUpdateAsync(_memberId, TestContext.CancellationToken))!);
+            await scope.GetRequiredService<IUnitOfWork>().SaveAsync(TestContext.CancellationToken);
+        });
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(ReadAsync);
+
+        Assert.IsNotNull(before);
+        Assert.AreEqual($"{PreviewErrorCodes.RequestNotFound}|{DomainErrorKind.NotFound}", $"{error.Code}|{error.Kind}");
+    }
+
+    [TestMethod]
+    public async Task QueueingAgainWhileTheVersionsRunIsOpenReturnsThatRun()
+    {
+        var first = await QueueAsync();
+
+        var second = await QueueAsync();
+
+        Assert.AreEqual(first, second);
+        Assert.AreEqual("1|1", $"{await CountAsync<PreviewRun>()}|{await CountAsync<AuditEntry>()}");
+    }
+
+    [TestMethod]
+    public async Task ExpiredRunsReachTheirFinalStatusWhenTheJobLooksForWork()
+    {
+        var running = await QueueAsync();
+        await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken));
+        _time.Advance(PreviewRun.Timeout);
+        var queued = await QueueAsync();
+        _time.Advance(PreviewRun.Timeout);
+        var current = await QueueAsync();
+
+        var claimed = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken));
+
+        var stored = await InScopeAsync<PlatformDbContext, List<PreviewRun>>(db => db.Set<PreviewRun>().OrderBy(r => r.Id).ToListAsync(TestContext.CancellationToken));
+        Assert.AreEqual(current, claimed!.PreviewRunId);
+        Assert.AreEqual(
+            $"{running} {PreviewRunStatus.Failed} {PreviewFailureCodes.TimedOut};{queued} {PreviewRunStatus.Failed} {PreviewFailureCodes.TimedOut};{current} {PreviewRunStatus.Running} ",
+            string.Join(';', stored.Select(r => $"{r.Id} {r.Status} {r.FailureCode}")));
+    }
+
+    // SQL Server gives a batch's IDENTITY values in no promised order, so the order the result was stored in can't be relied on.
+    [TestMethod]
+    public async Task DeletesAreReadFirstWhateverOrderTheirRowsWereGiven()
+    {
+        await QueueAsync();
+        var claimed = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken));
+        var changes = Enumerable.Range(0, 40)
+            .Select(n => new PredictedChange($"/subscriptions/x/resourceGroups/rg-payments/providers/Microsoft.Web/sites/create{n:D2}", PredictedChangeKind.Create, null))
+            .Concat(Enumerable.Range(0, 5).Select(n => new PredictedChange($"/subscriptions/x/resourceGroups/rg-payments/providers/Microsoft.Web/sites/delete{n}", PredictedChangeKind.Delete, null)))
+            .ToList();
+
+        await InScopeAsync<PreviewRuns>(runs => runs.SucceedAsync(claimed!.PreviewRunId, claimed.Version, new PreviewResult(changes), TestContext.CancellationToken));
+        // A delete row given the highest id of all, as a batch insert may.
+        await SqlAsync($"INSERT INTO [PreviewRunChanges] ([PreviewRunId], [Kind], [ResourceId]) VALUES ({claimed!.PreviewRunId}, N'Delete', N'/subscriptions/x/resourceGroups/rg-payments/providers/Microsoft.Web/sites/delete5');");
+        var read = await ReadAsync();
+
+        Assert.HasCount(46, read!.Changes);
+        Assert.AreEqual("Delete,Delete,Delete,Delete,Delete,Delete,Create", string.Join(',', read.Changes.Take(7).Select(c => c.Kind)));
+    }
+
     private static SecretScanner Scanner() => new(CanarySet.None, TimeProvider.System);
 
     private static TemplateGate Gate() => new(Scanner());
@@ -239,17 +314,19 @@ public sealed class PreviewRunPersistenceTests
     // The service as a page would get it, with the token's roles deciding (the Entra check is the WebTests').
     private RequestPreviews Service(IServiceProvider scope)
     {
-        var user = new RequesterUser(_requesterId);
+        var user = new RequesterUser(_requesterId, _requesterObjectId);
         var authorizer = new RoleAuthorizer(user);
         return new RequestPreviews(
             scope.GetRequiredService<IPreviewRunRepository>(),
             scope.GetRequiredService<IChangeRequestRepository>(),
+            scope.GetRequiredService<IProjectEnvironmentRepository>(),
             scope.GetRequiredService<IAuditEntryRepository>(),
             scope.GetRequiredService<IUnitOfWork>(),
             Gate(),
             new NoTrigger(),
             authorizer,
             new RoleGuard(authorizer),
+            new VisibleScopeResolver(user),
             user,
             _time);
     }
@@ -286,11 +363,11 @@ public sealed class PreviewRunPersistenceTests
             return true;
         });
 
-    private sealed class RequesterUser(int userId) : ICurrentUser
+    private sealed class RequesterUser(int userId, Guid objectId) : ICurrentUser
     {
         public int UserId => userId;
 
-        public Guid ObjectId { get; } = Guid.NewGuid();
+        public Guid ObjectId => objectId;
 
         public IReadOnlyList<string> Roles { get; } = [AppRoles.Requester];
     }

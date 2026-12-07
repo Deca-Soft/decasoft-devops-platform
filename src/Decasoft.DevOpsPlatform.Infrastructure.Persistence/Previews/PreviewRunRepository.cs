@@ -24,6 +24,21 @@ internal sealed class PreviewRunRepository(PlatformDbContext db) : IPreviewRunRe
             .OrderBy(r => r.Id)
             .FirstOrDefaultAsync(cancellationToken);
 
+    public async Task<IReadOnlyList<PreviewRun>> ListExpiredOpenForUpdateAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+        await db.Set<PreviewRun>()
+            .AsTracking()
+            .Where(r => (r.Status == PreviewRunStatus.Queued || r.Status == PreviewRunStatus.Running) && r.ExpiresAtUtc <= nowUtc)
+            .OrderBy(r => r.Id)
+            .Take(PreviewRun.ExpiredBatchSize)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+    public Task<int> CountOpenRequestedByAsync(int requestedByUserId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+        db.Set<PreviewRun>()
+            .CountAsync(
+                r => (r.Status == PreviewRunStatus.Queued || r.Status == PreviewRunStatus.Running) && r.RequestedByUserId == requestedByUserId && r.ExpiresAtUtc > nowUtc,
+                cancellationToken);
+
     public Task<TResult?> GetLatestForVersionAsync<TResult>(int changeRequestId, int versionNumber, Expression<Func<PreviewRun, TResult>> selector, CancellationToken cancellationToken)
     {
         ReadSelectorGuard.EnsureNoEntity(db.Model, selector);

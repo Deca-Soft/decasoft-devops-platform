@@ -614,10 +614,10 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("UX_PreviewRuns_CreationKey");
 
                     b.HasIndex("Id")
-                        .HasDatabaseName("IX_PreviewRuns_Queued")
-                        .HasFilter("[Status] = N'Queued'");
+                        .HasDatabaseName("IX_PreviewRuns_Open")
+                        .HasFilter("[Status] IN (N'Queued', N'Running')");
 
-                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("Id"), new[] { "ExpiresAtUtc" });
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("Id"), new[] { "Status", "ExpiresAtUtc", "RequestedByUserId" });
 
                     b.HasIndex("RequestedByUserId");
 

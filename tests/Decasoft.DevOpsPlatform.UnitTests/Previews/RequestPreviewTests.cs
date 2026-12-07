@@ -1,4 +1,6 @@
+using System.Collections;
 using Decasoft.DevOpsPlatform.Application.Azure.Previews;
+using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Application.Jobs;
 using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Application.Security;
@@ -23,6 +25,7 @@ public sealed class RequestPreviewTests
     private const int Requester = 7;
     private const int OtherRequester = 8;
     private const int Approver = 9;
+    private const int ProjectId = 3;
     private const string AzureText = "The template's value s3cr3t-marker of stbilling01 is invalid";
 
     private static readonly DateTimeOffset At = new(2026, 12, 7, 9, 0, 0, TimeSpan.Zero);
@@ -97,7 +100,7 @@ public sealed class RequestPreviewTests
     }
 
     [TestMethod]
-    public async Task AWhatIfThatOutlivesTheRunIsCutOffAndRecordedAsTimedOut()
+    public async Task AWhatIfStillRunningAtHalfTheLeaseIsCutOffAndRecordedAsTimedOutLongBeforeTheRunExpires()
     {
         var setup = new Setup();
         await setup.QueueAsync();
@@ -112,6 +115,7 @@ public sealed class RequestPreviewTests
 
         var run = setup.Store.Runs.Single();
         Assert.AreEqual($"{PreviewRunStatus.Failed}|{PreviewFailureCodes.TimedOut}", $"{run.Status}|{run.FailureCode}");
+        Assert.IsLessThan(run.ExpiresAtUtc, setup.Time.GetUtcNow(), "The call was cut off by the lease, not by the run's expiry.");
     }
 
     [TestMethod]
@@ -264,10 +268,245 @@ public sealed class RequestPreviewTests
         Assert.AreEqual($"{AuthErrorCodes.Forbidden}|{AuthErrorCodes.Forbidden}", $"{other.Code}|{viewer.Code}");
     }
 
+    [TestMethod]
+    public async Task ARemovedMemberCanNeitherQueueNorReadAndIsToldTheRequestDoesNotExist()
+    {
+        var setup = new Setup();
+        await setup.QueueAsync();
+        setup.Store.Members.RemoveAll(m => m.MemberObjectId == PreviewUser.ObjectIdOf(Requester));
+
+        var read = await Assert.ThrowsExactlyAsync<DomainException>(() => setup.ReadAsync(Requester));
+        var queue = await Assert.ThrowsExactlyAsync<DomainException>(() => setup.QueueAsync());
+
+        Assert.AreEqual($"{PreviewErrorCodes.RequestNotFound}|{DomainErrorKind.NotFound}", $"{read.Code}|{read.Kind}");
+        Assert.AreEqual($"{PreviewErrorCodes.RequestNotFound}|{DomainErrorKind.NotFound}", $"{queue.Code}|{queue.Kind}");
+        Assert.AreEqual("1|1", $"{setup.Store.Runs.Count}|{setup.Store.Audit.Count}");
+    }
+
+    // The answer for a request the caller can't see is the answer for one that doesn't exist, so the id says nothing.
+    [TestMethod]
+    public async Task ARequestTheCallerCanNotSeeAnswersExactlyAsAMissingOne()
+    {
+        const int Outsider = 10;
+        const int MissingRequestId = 999;
+        var setup = new Setup();
+        await setup.QueueAsync();
+        var outsider = new PreviewUser(Outsider, AppRoles.Requester);
+
+        var hiddenRead = await Assert.ThrowsExactlyAsync<DomainException>(() => setup.ReadAsync(Outsider));
+        var missingRead = await Assert.ThrowsExactlyAsync<DomainException>(() => setup.ReadAsync(Outsider, changeRequestId: MissingRequestId));
+        var hiddenQueue = await Assert.ThrowsExactlyAsync<DomainException>(() => setup.QueueAsync(user: outsider));
+        var missingQueue = await Assert.ThrowsExactlyAsync<DomainException>(() =>
+            setup.QueueAsync(user: outsider, inputs: DeploymentFixture.Inputs(requestId: MissingRequestId), changeRequestId: MissingRequestId));
+
+        Assert.AreEqual($"{missingRead.Code}|{missingRead.Kind}|{missingRead.Message}", $"{hiddenRead.Code}|{hiddenRead.Kind}|{hiddenRead.Message}");
+        Assert.AreEqual($"{missingQueue.Code}|{missingQueue.Kind}|{missingQueue.Message}", $"{hiddenQueue.Code}|{hiddenQueue.Kind}|{hiddenQueue.Message}");
+        Assert.AreEqual(DomainErrorKind.NotFound, hiddenQueue.Kind);
+        Assert.HasCount(1, setup.Store.Runs);
+    }
+
+    [TestMethod]
+    [DataRow(ChangeRequestStatus.Cancelled)]
+    [DataRow(ChangeRequestStatus.Run)]
+    public async Task AClosedRequestIsNotPreviewed(ChangeRequestStatus closed)
+    {
+        var setup = new Setup();
+        typeof(ChangeRequest).GetProperty(nameof(ChangeRequest.Status))!.SetValue(setup.Request, closed);
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => setup.QueueAsync());
+
+        Assert.AreEqual($"{PreviewErrorCodes.NotAllowedInStatus}|{DomainErrorKind.Rule}", $"{error.Code}|{error.Kind}");
+        Assert.IsEmpty(setup.Store.Runs);
+        Assert.AreEqual(0, setup.Trigger.Requests);
+    }
+
+    [TestMethod]
+    public async Task InputsForAGroupTheEnvironmentNoLongerHasAreRefusedEvenWhenTheyAreTheVersions()
+    {
+        var setup = new Setup();
+        setup.Environment.Change(
+            setup.Environment.Version, DeploymentFixture.EnvironmentName, DeploymentFixture.Subscription, "rg-billing-moved", EnvironmentKind.Dev, isProduction: false, hasOpenChangeRequests: false);
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => setup.QueueAsync());
+
+        Assert.AreEqual(PreviewErrorCodes.EnvironmentMismatch, error.Code);
+        Assert.IsEmpty(setup.Store.Runs);
+    }
+
+    // Each version below was built from the inputs it is queued with, so only the request's own environment and stack refuse them.
+    [TestMethod]
+    public async Task InputsForAnotherEnvironmentOrStackThanTheRequestsAreRefused()
+    {
+        var setup = new Setup();
+        var otherEnvironment = DeploymentFixture.Inputs(requestId: 50, environmentId: 8);
+        var otherSubscription = DeploymentFixture.Inputs(requestId: 51, scope: Application.Azure.ResourceGroupScope.Create(Guid.Parse("99999999-9999-9999-9999-999999999999"), "rg-billing-dev"));
+        var otherInstance = DeploymentFixture.Inputs(DeploymentFixture.Values(accountName: "stbilling02"), requestId: 52);
+        setup.AddRequest(50, otherEnvironment);
+        setup.AddRequest(51, otherSubscription);
+        setup.AddRequest(52, otherInstance);
+
+        var codes = new List<string>();
+        foreach (var (requestId, inputs) in new[] { (50, otherEnvironment), (51, otherSubscription), (52, otherInstance) })
+        {
+            codes.Add((await Assert.ThrowsExactlyAsync<DomainException>(() => setup.QueueAsync(inputs: inputs, changeRequestId: requestId))).Code);
+        }
+
+        CollectionAssert.AreEqual(Enumerable.Repeat(PreviewErrorCodes.EnvironmentMismatch, 3).ToArray(), codes);
+        Assert.IsEmpty(setup.Store.Runs);
+    }
+
+    // Incremental what-if names every other resource of the group as Ignore; a requester would read the whole group.
+    [TestMethod]
+    public async Task IgnoredResourcesAreCountedButTheirIdsAreNeverStored()
+    {
+        var setup = new Setup();
+        setup.Preview.Answer = _ => new PreviewResult(
+        [
+            new PredictedChange("/subscriptions/x/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/stbilling01", PredictedChangeKind.Create, null),
+            new PredictedChange("/subscriptions/x/resourceGroups/rg/providers/Microsoft.KeyVault/vaults/kv-payroll", PredictedChangeKind.Ignore, null),
+            new PredictedChange("/subscriptions/x/resourceGroups/rg/providers/Microsoft.Sql/servers/sql-hr", PredictedChangeKind.Ignore, null),
+        ]);
+        await setup.QueueAsync();
+
+        await setup.RunPassAsync(TestContext.CancellationToken);
+        var read = await setup.ReadAsync(Requester);
+
+        Assert.AreEqual($"{PreviewRunStatus.Succeeded}|1|2|0", $"{read!.Status}|{read.Counts!.Create}|{read.Counts.Ignore}|{read.ChangesOmitted}");
+        Assert.AreEqual("Create", string.Join(';', read.Changes.Select(c => c.Kind)));
+        Assert.IsFalse(Stored(setup.Store.Runs.Single()).Contains("payroll", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public async Task QueueingAVersionWhoseRunIsStillOpenReturnsThatRun()
+    {
+        var setup = new Setup();
+
+        var first = await setup.QueueAsync();
+        var whileQueued = await setup.QueueAsync();
+        await setup.Runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken);
+        var whileRunning = await setup.QueueAsync();
+        setup.Time.Advance(PreviewRun.Timeout);
+        var afterExpiry = await setup.QueueAsync();
+
+        Assert.AreEqual($"{first}|{first}", $"{whileQueued}|{whileRunning}");
+        Assert.AreNotEqual(first, afterExpiry, "A run that reads as failed is no longer open.");
+        Assert.AreEqual("2|2", $"{setup.Store.Runs.Count}|{setup.Store.Audit.Count}");
+    }
+
+    [TestMethod]
+    public async Task APersonWithTooManyOpenPreviewsIsRefusedAnother()
+    {
+        var setup = new Setup();
+        var requests = Enumerable.Range(60, PreviewRun.MaxOpenPerUser).ToList();
+        foreach (var requestId in requests)
+        {
+            var inputs = DeploymentFixture.Inputs(DeploymentFixture.Values(accountName: $"stbilling{requestId}"), requestId: requestId);
+            setup.AddRequest(requestId, inputs, instanceName: $"stbilling{requestId}");
+            await setup.QueueAsync(inputs: inputs, changeRequestId: requestId);
+        }
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => setup.QueueAsync());
+        setup.Time.Advance(PreviewRun.Timeout);
+        var afterExpiry = await setup.QueueAsync();
+
+        Assert.AreEqual($"{PreviewErrorCodes.TooManyOpen}|{DomainErrorKind.Rule}", $"{error.Code}|{error.Kind}");
+        Assert.HasCount(PreviewRun.MaxOpenPerUser + 1, setup.Store.Runs, "Runs that expired no longer count.");
+        Assert.AreEqual(afterExpiry, setup.Store.Runs[^1].Id);
+    }
+
+    [TestMethod]
+    public async Task ACreationKeyAlreadyUsedForAnotherRequestIsRefusedNotAnsweredWithThatRun()
+    {
+        var setup = new Setup();
+        var inputs = DeploymentFixture.Inputs(DeploymentFixture.Values(accountName: "stbilling02"), requestId: 50);
+        setup.AddRequest(50, inputs, instanceName: "stbilling02");
+        var key = Guid.NewGuid();
+        await setup.QueueAsync(key);
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => setup.QueueAsync(key, inputs: inputs, changeRequestId: 50));
+
+        Assert.AreEqual($"{PreviewErrorCodes.CreationKeyInUse}|{DomainErrorKind.Conflict}", $"{error.Code}|{error.Kind}");
+        Assert.HasCount(1, setup.Store.Runs);
+    }
+
+    // The hash is taken from the copy the job will read back, so what is stored is what was checked.
+    [TestMethod]
+    public async Task TheStoredDeploymentIsTheCopyThatWasHashedAndScanned()
+    {
+        var setup = new Setup();
+        var shifting = DeploymentFixture.Inputs(new ChangesAfterFirstRead(DeploymentFixture.Values(), "sku", "Standard_ZRS"));
+
+        await setup.QueueAsync(inputs: shifting);
+
+        var run = setup.Store.Runs.Single();
+        var (stored, settings) = PreviewDeployment.Read(run.Deployment);
+        Assert.AreEqual(run.BundleHash, ApprovalBundle.Create(PreparedDeployment.Prepare(BlueprintFiles.Gate(), stored), settings, DeploymentScriptGenerator.Version).Sha256);
+    }
+
+    [TestMethod]
+    public async Task AClaimWhoseCommitFailsLeavesTheRunQueuedForTheNextPass()
+    {
+        var setup = new Setup();
+        await setup.QueueAsync();
+        setup.Store.FailNextCommit = true;
+
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => setup.Runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken));
+        var pass = await setup.RunPassAsync(TestContext.CancellationToken);
+
+        Assert.AreEqual(1, pass.Previewed, "The run was still queued after the failed commit.");
+        Assert.AreEqual(PreviewRunStatus.Succeeded, setup.Store.Runs.Single().Status);
+    }
+
+    [TestMethod]
+    public async Task AResultThatCanNotBeRecordedAfterAzureAnsweredIsNotLoggedAsARefusalBeforeAzure()
+    {
+        var setup = new Setup();
+        // Another writer changed the run while Azure answered, so recording the result meets a version conflict.
+        setup.Preview.Answer = _ =>
+        {
+            var run = setup.Store.Runs.Single();
+            typeof(PreviewRun).GetProperty(nameof(PreviewRun.Version))!.SetValue(run, run.Version + 1);
+            return new PreviewResult([]);
+        };
+        await setup.QueueAsync();
+
+        await setup.RunPassAsync(TestContext.CancellationToken);
+
+        var templates = setup.Log.Entries.Select(entry => $"{entry.State.FirstOrDefault(pair => pair.Key == "{OriginalFormat}").Value}").ToList();
+        Assert.HasCount(1, setup.Preview.Calls);
+        Assert.IsFalse(templates.Any(t => t.Contains("before any Azure call", StringComparison.Ordinal)), string.Join(" / ", templates));
+        Assert.IsTrue(templates.Any(t => t.Contains("after Azure answered", StringComparison.Ordinal)), string.Join(" / ", templates));
+    }
+
     // Every text the run row and its changes hold.
     private static string Stored(PreviewRun run) =>
         string.Join('|', typeof(PreviewRun).GetProperties().Where(p => p.PropertyType == typeof(string)).Select(p => p.GetValue(run)))
         + string.Join('|', run.Changes.Select(c => c.ResourceId));
+
+    // A caller's values that read differently after the first time, so two reads of the inputs can disagree.
+    private sealed class ChangesAfterFirstRead(IReadOnlyDictionary<string, string?> first, string field, string later) : IReadOnlyDictionary<string, string?>
+    {
+        private int _reads;
+
+        public int Count => first.Count;
+
+        public IEnumerable<string> Keys => first.Keys;
+
+        public IEnumerable<string?> Values => Current().Values;
+
+        public string? this[string key] => Current()[key];
+
+        public bool ContainsKey(string key) => first.ContainsKey(key);
+
+        public bool TryGetValue(string key, out string? value) => Current().TryGetValue(key, out value);
+
+        public IEnumerator<KeyValuePair<string, string?>> GetEnumerator() => Current().GetEnumerator();
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+        private IReadOnlyDictionary<string, string?> Current() =>
+            Interlocked.Increment(ref _reads) == 1 ? first : new Dictionary<string, string?>(first) { [field] = later };
+    }
 
     private sealed class HangingPreview(TaskCompletionSource called) : IPreviewService
     {
@@ -284,14 +523,23 @@ public sealed class RequestPreviewTests
         public Setup()
         {
             Preview = new FakePreviewService(Store);
-            var project = Project.Create(Guid.NewGuid(), DeploymentFixture.ProjectKey, "Billing");
-            typeof(AuditableEntity).GetProperty(nameof(AuditableEntity.Id))!.SetValue(project, 3);
-            var request = ChangeRequest.Create(Guid.NewGuid(), project, DeploymentFixture.EnvironmentId, BlueprintRegistry.StoragePrivate.Key, DeploymentFixture.AccountName, Requester);
-            typeof(AuditableEntity).GetProperty(nameof(AuditableEntity.Id))!.SetValue(request, DeploymentFixture.RequestId);
-            request.AddVersion(request.Version, Guid.NewGuid(), Requester, BundleHash, [new("accountName", ParameterProvenance.Person), new("sku", ParameterProvenance.Person)], At);
-            Store.Requests.Add(request);
+            Project = Project.Create(Guid.NewGuid(), DeploymentFixture.ProjectKey, "Billing");
+            SetId(Project, ProjectId);
+            Environment = Project.AddEnvironment(
+                Project.Version, Guid.NewGuid(), DeploymentFixture.EnvironmentName, DeploymentFixture.Subscription, DeploymentFixture.Scope.ResourceGroupName, EnvironmentKind.Dev, isProduction: false);
+            SetId(Environment, DeploymentFixture.EnvironmentId);
+            Store.Environments.Add(Environment);
+            Store.Members.Add((ProjectId, PreviewUser.ObjectIdOf(Requester)));
+            Store.Members.Add((ProjectId, PreviewUser.ObjectIdOf(OtherRequester)));
+            Request = AddRequest(DeploymentFixture.RequestId, DeploymentFixture.Inputs());
             Runs = new PreviewRuns(Store, Store, Time);
         }
+
+        public Project Project { get; }
+
+        public ProjectEnvironment Environment { get; }
+
+        public ChangeRequest Request { get; }
 
         public FakeTimeProvider Time { get; } = new(At);
 
@@ -307,12 +555,23 @@ public sealed class RequestPreviewTests
 
         public RecordingLogger<PreviewWorker> Log { get; } = new();
 
-        public Task<int> QueueAsync(Guid? key = null, PreviewUser? user = null, Application.Deployments.DeploymentInputs? inputs = null) =>
-            Service(user ?? new PreviewUser(Requester, AppRoles.Requester)).QueueAsync(
-                new QueuePreviewCommand(DeploymentFixture.RequestId, 1, key ?? Guid.NewGuid()), inputs ?? DeploymentFixture.Inputs(), StackSettings.Default, CancellationToken.None);
+        /// <param name="versionInputs">What the request's one version was built from; the request itself is always for environment 7.</param>
+        public ChangeRequest AddRequest(int requestId, DeploymentInputs versionInputs, string instanceName = DeploymentFixture.AccountName)
+        {
+            var request = ChangeRequest.Create(Guid.NewGuid(), Project, DeploymentFixture.EnvironmentId, BlueprintRegistry.StoragePrivate.Key, instanceName, Requester);
+            SetId(request, requestId);
+            var bundleHash = DeploymentFixture.Generator().Generate(PreparedDeployment.Prepare(BlueprintFiles.Gate(), versionInputs), StackSettings.Default).Bundle.Sha256;
+            request.AddVersion(request.Version, Guid.NewGuid(), Requester, bundleHash, [new("accountName", ParameterProvenance.Person), new("sku", ParameterProvenance.Person)], At);
+            Store.Requests.Add(request);
+            return request;
+        }
 
-        public Task<PreviewRunDto?> ReadAsync(int userId, string role = AppRoles.Requester) =>
-            Service(new PreviewUser(userId, role)).GetLatestAsync(DeploymentFixture.RequestId, 1, CancellationToken.None);
+        public Task<int> QueueAsync(Guid? key = null, PreviewUser? user = null, DeploymentInputs? inputs = null, int changeRequestId = DeploymentFixture.RequestId) =>
+            Service(user ?? new PreviewUser(Requester, AppRoles.Requester)).QueueAsync(
+                new QueuePreviewCommand(changeRequestId, 1, key ?? Guid.NewGuid()), inputs ?? DeploymentFixture.Inputs(), StackSettings.Default, CancellationToken.None);
+
+        public Task<PreviewRunDto?> ReadAsync(int userId, string role = AppRoles.Requester, int changeRequestId = DeploymentFixture.RequestId) =>
+            Service(new PreviewUser(userId, role)).GetLatestAsync(changeRequestId, 1, CancellationToken.None);
 
         public Task<PreviewPassResult> RunPassAsync(CancellationToken cancellationToken) => Worker(Preview).RunAsync(TestLeases.Timing, cancellationToken);
 
@@ -322,7 +581,9 @@ public sealed class RequestPreviewTests
         private RequestPreviews Service(PreviewUser user)
         {
             var authorizer = new RoleAuthorizer(user);
-            return new RequestPreviews(Store, Store, Store, Store, BlueprintFiles.Gate(), Trigger, authorizer, new TokenRoleGuard(authorizer), user, Time);
+            return new RequestPreviews(Store, Store, Store, Store, Store, BlueprintFiles.Gate(), Trigger, authorizer, new TokenRoleGuard(authorizer), new VisibleScopeResolver(user), user, Time);
         }
+
+        private static void SetId(object entity, int id) => typeof(AuditableEntity).GetProperty(nameof(AuditableEntity.Id))!.SetValue(entity, id);
     }
 }

@@ -33,12 +33,12 @@ internal sealed class PreviewRunConfiguration : IEntityTypeConfiguration<Preview
         builder.HasIndex(r => r.ClaimKey).IsUnique().HasFilter("[ClaimKey] IS NOT NULL").HasDatabaseName("UX_PreviewRuns_ClaimKey");
         builder.HasIndex(r => new { r.ChangeRequestId, r.VersionNumber, r.Id }).HasDatabaseName("IX_PreviewRuns_ChangeRequestId_VersionNumber_Id");
 
-        // The job's queue: only the few queued rows, so taking the next one never scans finished runs.
-        // Any session writing the table needs QUOTED_IDENTIFIER ON, as SqlClient sets it.
+        // Only the few open rows: the job finishes expired ones at each claim, so claiming, finishing and counting a person's
+        // open runs never scan finished runs. Any session writing the table needs QUOTED_IDENTIFIER ON, as SqlClient sets it.
         builder.HasIndex(r => r.Id)
-            .IncludeProperties(r => r.ExpiresAtUtc)
-            .HasFilter($"[Status] = N'{nameof(PreviewRunStatus.Queued)}'")
-            .HasDatabaseName("IX_PreviewRuns_Queued");
+            .IncludeProperties(r => new { r.Status, r.ExpiresAtUtc, r.RequestedByUserId })
+            .HasFilter($"[Status] IN (N'{nameof(PreviewRunStatus.Queued)}', N'{nameof(PreviewRunStatus.Running)}')")
+            .HasDatabaseName("IX_PreviewRuns_Open");
 
         // A run names a version the request has, with that version's bundle hash.
         builder.HasOne<ChangeRequestVersion>().WithMany()

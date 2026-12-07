@@ -35,9 +35,12 @@ internal sealed class PreviewJobOptionsValidator : IValidateOptions<PreviewJobOp
     }
 }
 
-// No timer and no poll: a pass runs only when this process queues a preview, or once more when the lease was held. An idle
-// database is never woken, so a free-tier or serverless one can pause. Every instance runs this loop; the lease lets one pass
-// run at a time, and a pass takes every run still queued, whichever process queued it.
+// No timer and no poll. A pass runs when the job starts, since a run queued before a restart has nobody else to wake it; when
+// this process queues a preview; and once more after a pass that didn't run: RenewAfter later when the lease was held (the
+// holder renews by then, so its expiry says nothing) or the pass crashed, a lease's duration later when it was lost unconfirmed.
+// At most one retry is pending, and a crashed retry is not retried. An idle database is woken only at start, so a free-tier or
+// serverless one can pause. Every instance runs this loop; the lease lets one pass run at a time, and a pass takes every run
+// still queued, whichever process queued it.
 internal sealed partial class PreviewJob(
     PreviewWorker worker,
     IOptions<PreviewJobOptions> options,
@@ -56,6 +59,7 @@ internal sealed partial class PreviewJob(
     {
         var settings = options.Value;
         var leaseTiming = new JobLeaseTiming(settings.LeaseDuration, settings.LeaseRenewAfter);
+        RequestRun();
         var request = _requests.Reader.WaitToReadAsync(stoppingToken).AsTask();
         CancellationTokenSource? retryCancel = null;
         Task? retry = null;
@@ -77,15 +81,16 @@ internal sealed partial class PreviewJob(
                 }
 
                 // A request that arrived meanwhile, and a pending retry, are merged into this pass.
+                var isRetry = !request.IsCompleted;
                 _requests.Reader.TryRead(out _);
                 CancelRetry();
-                if (await RunOnceAsync(leaseTiming, stoppingToken).ConfigureAwait(false) is { RetryAtUtc: { } retryAt } result)
+                var (result, crash) = await RunOnceAsync(leaseTiming, stoppingToken).ConfigureAwait(false);
+                if (RetryAt(result, crash, isRetry, leaseTiming) is { } retryAt)
                 {
                     // At least a second: a lease released between the attempt and the read reports a time already past.
                     var delay = TimeSpan.FromTicks(Math.Max((retryAt - time.GetUtcNow()).Ticks, TimeSpan.FromSeconds(1).Ticks));
                     retryCancel = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                     retry = Task.Delay(delay, time, retryCancel.Token);
-                    LogWillRetry(logger, result.End, retryAt);
                 }
 
                 if (request.IsCompleted)
@@ -108,27 +113,59 @@ internal sealed partial class PreviewJob(
         }
     }
 
-    private async Task<PreviewPassResult?> RunOnceAsync(JobLeaseTiming leaseTiming, CancellationToken stoppingToken)
+    private DateTimeOffset? RetryAt(PreviewPassResult? result, string? crash, bool isRetry, JobLeaseTiming leaseTiming)
+    {
+        var now = time.GetUtcNow();
+        if (crash is not null)
+        {
+            if (isRetry)
+            {
+                LogPassCrashed(logger, crash);
+                return null;
+            }
+
+            LogCrashedWillRetry(logger, crash, now + leaseTiming.RenewAfter);
+            return now + leaseTiming.RenewAfter;
+        }
+
+        DateTimeOffset? retryAt = result switch
+        {
+            { End: PreviewPassEnd.LeaseHeldElsewhere, RetryAtUtc: { } heldUntil } when heldUntil < now + leaseTiming.RenewAfter => heldUntil,
+            { End: PreviewPassEnd.LeaseHeldElsewhere } => now + leaseTiming.RenewAfter,
+            { RetryAtUtc: { } at } => at,
+            _ => null,
+        };
+        if (result is not null && retryAt is { } retryAtUtc)
+        {
+            LogWillRetry(logger, result.End, retryAtUtc);
+        }
+
+        return retryAt;
+    }
+
+    private async Task<(PreviewPassResult? Result, string? Crash)> RunOnceAsync(JobLeaseTiming leaseTiming, CancellationToken stoppingToken)
     {
         try
         {
-            return await worker.RunAsync(leaseTiming, stoppingToken).ConfigureAwait(false);
+            return (await worker.RunAsync(leaseTiming, stoppingToken).ConfigureAwait(false), null);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
+            return (null, null);
         }
-#pragma warning disable CA1031 // A background job must survive any failure; the next queued preview runs the pass again.
+#pragma warning disable CA1031 // A background job must survive any failure; a retry, the next request or the next start runs the pass again.
         catch (Exception error)
 #pragma warning restore CA1031
         {
-            LogPassCrashed(logger, error.GetType().Name);
+            return (null, error.GetType().Name);
         }
-
-        return null;
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Preview job did not finish its pass ({End}); it tries once more at {RetryAtUtc}.")]
     private static partial void LogWillRetry(ILogger logger, PreviewPassEnd end, DateTimeOffset retryAtUtc);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Preview job stopped with {ErrorType}; it tries once more at {RetryAtUtc}.")]
+    private static partial void LogCrashedWillRetry(ILogger logger, string errorType, DateTimeOffset retryAtUtc);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Preview job stopped with {ErrorType}; queued previews run at the next request, or read as failed once they expire.")]
     private static partial void LogPassCrashed(ILogger logger, string errorType);

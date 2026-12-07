@@ -1,20 +1,23 @@
 using System.Linq.Expressions;
+using System.Reflection;
 using Decasoft.DevOpsPlatform.Application.Azure.Previews;
 using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Previews;
+using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Previews;
 
 /// <summary>
-/// The preview tables, the request it reads and the audit ledger, as one database: rows added in a transaction are seen by
-/// others only once it commits, and an operation that throws leaves no added row behind.
+/// The preview tables, the request and environment it reads and the audit ledger, as one database: rows added in a
+/// transaction are seen by others only once it commits, and an operation that throws leaves no added or changed row behind.
 /// </summary>
-internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRepository, IAuditEntryRepository, IUnitOfWork
+internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRepository, IProjectEnvironmentRepository, IAuditEntryRepository, IUnitOfWork
 {
     private readonly List<PreviewRun> _pendingRuns = [];
     private readonly List<AuditEntry> _pendingAudit = [];
@@ -26,6 +29,14 @@ internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRe
     public List<ChangeRequest> Requests { get; } = [];
 
     public List<PreviewRun> Runs { get; } = [];
+
+    public List<ProjectEnvironment> Environments { get; } = [];
+
+    /// <summary>The members' object IDs and their projects, as the ProjectMembers table holds them.</summary>
+    public List<(int ProjectId, Guid MemberObjectId)> Members { get; } = [];
+
+    /// <summary>Plays a commit that fails after the operation ran: the transaction rolls back and the error reaches the caller.</summary>
+    public bool FailNextCommit { get; set; }
 
     /// <summary>Committed entries only.</summary>
     public List<AuditEntry> Audit { get; } = [];
@@ -49,6 +60,26 @@ internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRe
 
     public Task<PreviewRun?> GetNextQueuedForUpdateAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
         Task.FromResult(Runs.Where(r => r.Status == PreviewRunStatus.Queued && r.ExpiresAtUtc > nowUtc).OrderBy(r => r.Id).FirstOrDefault());
+
+    public Task<IReadOnlyList<PreviewRun>> ListExpiredOpenForUpdateAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<PreviewRun>>([.. Runs
+            .Where(r => r.Status is PreviewRunStatus.Queued or PreviewRunStatus.Running && r.ExpiresAtUtc <= nowUtc)
+            .OrderBy(r => r.Id)
+            .Take(PreviewRun.ExpiredBatchSize)]);
+
+    public Task<int> CountOpenRequestedByAsync(int requestedByUserId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+        Task.FromResult(Runs.Count(r => r.Status is PreviewRunStatus.Queued or PreviewRunStatus.Running && r.RequestedByUserId == requestedByUserId && r.ExpiresAtUtc > nowUtc));
+
+    // The scope as the SQL repository applies it to environments: Mapped and All see every one.
+    public Task<TResult?> GetVisibleAsync<TResult>(int environmentId, InventoryScope scope, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult(Environments
+            .Where(e => e.Id == environmentId && scope.Kind switch
+            {
+                InventoryScopeKind.All or InventoryScopeKind.Mapped => true,
+                InventoryScopeKind.Member => Members.Any(m => m.ProjectId == e.ProjectId && m.MemberObjectId == scope.MemberObjectId),
+                _ => false,
+            })
+            .AsQueryable().Select(selector).FirstOrDefault());
 
     public Task<TResult?> GetLatestForVersionAsync<TResult>(int changeRequestId, int versionNumber, Expression<Func<PreviewRun, TResult>> selector, CancellationToken cancellationToken) =>
         Task.FromResult(Runs.Where(r => r.ChangeRequestId == changeRequestId && r.VersionNumber == versionNumber)
@@ -90,16 +121,23 @@ internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRe
     public async Task ExecuteInTransactionAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken)
     {
         var runsBefore = Runs.ToList();
+        var rowsBefore = runsBefore.Select(RunRow.Of).ToList();
         _transactions++;
         try
         {
             await operation(cancellationToken);
             await SaveAsync(cancellationToken);
+            if (FailNextCommit)
+            {
+                FailNextCommit = false;
+                throw new InvalidOperationException("The commit failed.");
+            }
         }
         catch
         {
             Runs.Clear();
             Runs.AddRange(runsBefore);
+            rowsBefore.ForEach(row => row.Restore());
             _pendingRuns.Clear();
             _pendingAudit.Clear();
             _uncommittedAudit.Clear();
@@ -134,6 +172,64 @@ internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRe
     public Task<bool> AnyInEnvironmentAsync(int environmentId, CancellationToken cancellationToken) => throw new NotSupportedException();
 
     public Task<bool> AnyOpenInEnvironmentAsync(int environmentId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    void IProjectEnvironmentRepository.Add(ProjectEnvironment environment) => throw new NotSupportedException();
+
+    public void Remove(ProjectEnvironment environment) => throw new NotSupportedException();
+
+    Task<ProjectEnvironment?> IProjectEnvironmentRepository.GetForUpdateAsync(int environmentId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    Task<ProjectEnvironment?> IProjectEnvironmentRepository.GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<int> CountInProjectAsync(int projectId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<IReadOnlyList<TResult>> ListAsync<TResult>(Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<IReadOnlyList<InventoryGroupKey>> ListVisibleAmongAsync(InventoryScope scope, IReadOnlyCollection<InventoryGroupKey> groups, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<IReadOnlyList<SharedGroup>> ListSharedAmongAsync(IReadOnlyCollection<InventoryGroupKey> groups, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<IReadOnlyList<InventoryGroupKey>> ListGroupsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<bool> AnyVisibleAsync(InventoryScope scope, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    // A run's every field as read, so a rolled-back transaction undoes changes made to a run in place, as the database does.
+    private sealed class RunRow
+    {
+        private static readonly FieldInfo[] Fields = typeof(PreviewRun).GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+
+        private readonly PreviewRun _run;
+        private readonly object?[] _values;
+        private readonly List<PreviewRunChange> _changes;
+
+        private RunRow(PreviewRun run)
+        {
+            _run = run;
+            _values = [.. Fields.Select(field => field.GetValue(run))];
+            _changes = [.. run.Changes];
+        }
+
+        public static RunRow Of(PreviewRun run) => new(run);
+
+        public void Restore()
+        {
+            for (var i = 0; i < Fields.Length; i++)
+            {
+                if (Fields[i].GetValue(_run) is List<PreviewRunChange> changes)
+                {
+                    changes.Clear();
+                    changes.AddRange(_changes);
+                }
+                else
+                {
+                    Fields[i].SetValue(_run, _values[i]);
+                }
+            }
+        }
+    }
 }
 
 /// <summary>A preview that answers what it is told to, and records what the database held when Azure was called.</summary>
@@ -159,7 +255,9 @@ internal sealed class PreviewUser(int userId, params string[] roles) : ICurrentU
 {
     public int UserId => userId;
 
-    public Guid ObjectId { get; } = Guid.NewGuid();
+    public Guid ObjectId { get; } = ObjectIdOf(userId);
+
+    public static Guid ObjectIdOf(int userId) => new(userId, 0, 0, [0, 0, 0, 0, 0, 0, 0, 1]);
 
     public IReadOnlyList<string> Roles => roles;
 }

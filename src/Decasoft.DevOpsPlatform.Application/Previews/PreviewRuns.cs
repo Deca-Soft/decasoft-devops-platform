@@ -15,6 +15,10 @@ public sealed record ClaimedPreview(int PreviewRunId, int Version, string Bundle
 public sealed class PreviewRuns(IPreviewRunRepository runs, IUnitOfWork unitOfWork, TimeProvider time)
 {
     /// <param name="claimKey">New for each claim, so a retried claim returns the run it took instead of taking another.</param>
+    /// <summary>
+    /// Also finishes up to <see cref="PreviewRun.ExpiredBatchSize"/> runs that expired still queued or running as timed out, so
+    /// their rows reach the status readers already see and leave the job's index.
+    /// </summary>
     /// <returns>The oldest queued run that hasn't expired, now running; null when there is none.</returns>
     public async Task<ClaimedPreview?> ClaimNextAsync(Guid claimKey, CancellationToken cancellationToken)
     {
@@ -29,6 +33,11 @@ public sealed class PreviewRuns(IPreviewRunRepository runs, IUnitOfWork unitOfWo
                 }
 
                 var now = time.GetUtcNow();
+                foreach (var expired in await runs.ListExpiredOpenForUpdateAsync(now, ct).ConfigureAwait(false))
+                {
+                    expired.Fail(expired.Version, PreviewFailureCodes.TimedOut, azureErrorCode: null, now);
+                }
+
                 run = await runs.GetNextQueuedForUpdateAsync(now, ct).ConfigureAwait(false);
                 run?.Start(run.Version, claimKey, now);
             },

@@ -12,11 +12,13 @@ namespace Decasoft.DevOpsPlatform.AzureTests;
 /// <summary>
 /// V5 (docs/16): what-if with <c>ProviderNoRbac</c> under the preview service principal alone (DOP-99): the inventory's
 /// credential is left unset, so a call that used it would fail. Needs DEVOPSAPP_PREVIEW_CLIENT_ID and
-/// DEVOPSAPP_PREVIEW_CERT_PATH besides the tenant, subscription and test group. Nothing is created: what-if only predicts.
+/// DEVOPSAPP_PREVIEW_CERT_THUMBPRINT (its certificate in <c>CurrentUser\My</c>, Windows only) besides the tenant, subscription and
+/// test group. Nothing is created: what-if only predicts.
 /// </summary>
 [TestClass]
 [TestCategory("LocalOnly")]
 [CICondition(ConditionMode.Exclude)]
+[OSCondition(OperatingSystems.Windows)]
 public sealed class PreviewLiveTests
 {
     private const string AccountName = "stdevopsappprobe";
@@ -62,10 +64,10 @@ public sealed class PreviewLiveTests
     private static ServiceProvider PreviewServices() => LiveAzure.BuildServicesFrom(new Dictionary<string, string?>
     {
         ["Azure:Credential"] = "None",
-        ["Azure:Preview:Credential"] = "CertificateFile",
+        ["Azure:Preview:Credential"] = "CertificateFromUserStore",
         ["Azure:Preview:TenantId"] = LiveAzure.Required("DEVOPSAPP_TEST_TENANT_ID"),
         ["Azure:Preview:ClientId"] = LiveAzure.Required("DEVOPSAPP_PREVIEW_CLIENT_ID"),
-        ["Azure:Preview:CertificatePath"] = LiveAzure.Required("DEVOPSAPP_PREVIEW_CERT_PATH"),
+        ["Azure:Preview:CertificateThumbprint"] = LiveAzure.Required("DEVOPSAPP_PREVIEW_CERT_THUMBPRINT"),
     });
 
     private static PreparedDeployment Prepare(ResourceGroupScope scope)

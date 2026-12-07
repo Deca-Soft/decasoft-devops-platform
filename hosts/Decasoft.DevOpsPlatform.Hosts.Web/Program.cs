@@ -9,6 +9,7 @@ using Decasoft.DevOpsPlatform.Hosts.Web.Components;
 using Decasoft.DevOpsPlatform.Hosts.Web.Inventory;
 using Decasoft.DevOpsPlatform.Hosts.Web.Previews;
 using Decasoft.DevOpsPlatform.Infrastructure.Azure;
+using Decasoft.DevOpsPlatform.Infrastructure.Azure.Previews;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
 using Decasoft.DevOpsPlatform.Web.UI;
 using Decasoft.DevOpsPlatform.Web.UI.Inventory;
@@ -77,6 +78,8 @@ builder.Services.AddSingleton<IValidateOptions<PreviewJobOptions>, PreviewJobOpt
 builder.Services.AddSingleton<PreviewJob>();
 builder.Services.AddSingleton<IPreviewQueueTrigger>(sp => sp.GetRequiredService<PreviewJob>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<PreviewJob>());
+// Singleton: stateless, like the validators the options system registers itself.
+builder.Services.AddSingleton<IValidateOptions<PreviewIdentityOptions>, PreviewIdentityHostValidator>();
 
 builder.Services.AddOptions<EntraSignInOptions>()
     .BindConfiguration(EntraSignInOptions.SectionName)

@@ -87,15 +87,12 @@ public sealed partial class PreviewWorker(IBackgroundOperationRunner runner, Tim
         using var deadline = new CancellationTokenSource(callTime, time);
         using var call = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
 
-        string failureCode;
+        string? failureCode = null;
         string? azureErrorCode = null;
+        PreviewResult? result = null;
         try
         {
-            var result = await runner.RunAsync<PreviewExecution, PreviewResult>((execution, ct) => execution.RunAsync(claimed, ct), call.Token).ConfigureAwait(false);
-            await lease.EnsureHeldAsync(cancellationToken).ConfigureAwait(false);
-            await runner.RunAsync<PreviewRuns>((runs, ct) => runs.SucceedAsync(claimed.PreviewRunId, claimed.Version, result, ct), cancellationToken).ConfigureAwait(false);
-            LogPreviewed(logger, claimed.PreviewRunId, result.Changes.Count);
-            return;
+            result = await runner.RunAsync<PreviewExecution, PreviewResult>((execution, ct) => execution.RunAsync(claimed, ct), call.Token).ConfigureAwait(false);
         }
         catch (PreviewFailedException error) when (!cancellationToken.IsCancellationRequested)
         {
@@ -121,8 +118,24 @@ public sealed partial class PreviewWorker(IBackgroundOperationRunner runner, Tim
             LogPreviewCrashed(logger, claimed.PreviewRunId, error.GetType().Name);
         }
 
+        if (result is not null)
+        {
+            await lease.EnsureHeldAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await runner.RunAsync<PreviewRuns>((runs, ct) => runs.SucceedAsync(claimed.PreviewRunId, claimed.Version, result, ct), cancellationToken).ConfigureAwait(false);
+                LogPreviewed(logger, claimed.PreviewRunId, result.Changes.Count);
+                return;
+            }
+            catch (Exception error) when (!cancellationToken.IsCancellationRequested && !JobRunLease.IsLost(error))
+            {
+                failureCode = error is DomainException { Code: var code } ? code : PreviewFailureCodes.Error;
+                LogResultNotRecorded(logger, claimed.PreviewRunId, failureCode, error.GetType().Name);
+            }
+        }
+
         await lease.EnsureHeldAsync(cancellationToken).ConfigureAwait(false);
-        await MarkFailedAsync(claimed, failureCode, azureErrorCode, cancellationToken).ConfigureAwait(false);
+        await MarkFailedAsync(claimed, failureCode ?? PreviewFailureCodes.Error, azureErrorCode, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task MarkFailedAsync(ClaimedPreview claimed, string failureCode, string? azureErrorCode, CancellationToken cancellationToken)
@@ -161,6 +174,9 @@ public sealed partial class PreviewWorker(IBackgroundOperationRunner runner, Tim
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Preview {PreviewRunId} failed with {ErrorType}.")]
     private static partial void LogPreviewCrashed(ILogger logger, int previewRunId, string errorType);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Preview {PreviewRunId} could not record its result after Azure answered: {FailureCode} ({ErrorType}).")]
+    private static partial void LogResultNotRecorded(ILogger logger, int previewRunId, string failureCode, string errorType);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Preview {PreviewRunId} failed and could not be marked Failed: {ErrorType}; it reads as failed once it expires.")]
     private static partial void LogNotMarkedFailed(ILogger logger, int previewRunId, string errorType);
