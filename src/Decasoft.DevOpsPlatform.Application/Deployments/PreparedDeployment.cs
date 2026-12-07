@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Blueprints;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
 using Decasoft.DevOpsPlatform.Domain.Common;
@@ -8,6 +9,7 @@ using Decasoft.DevOpsPlatform.Domain.Projects;
 
 namespace Decasoft.DevOpsPlatform.Application.Deployments;
 
+/// <param name="Scope">The environment's subscription and resource group; the preview and the bundle both take it from here.</param>
 /// <param name="Values">The requester's values for the blueprint's fields; the platform's own come in the other members.</param>
 public sealed record DeploymentInputs(
     string BlueprintKey,
@@ -15,13 +17,14 @@ public sealed record DeploymentInputs(
     string ProjectKey,
     int EnvironmentId,
     string EnvironmentName,
+    ResourceGroupScope Scope,
     int RequestId,
     IReadOnlyDictionary<string, string?> Values);
 
 /// <summary>
 /// A registry blueprint whose compiled template passed the <see cref="TemplateGate"/> and whose parameters passed the
-/// <see cref="BlueprintParameterValidator"/>. The only form in which a template reaches a preview or an approval bundle, and
-/// only <see cref="Prepare"/> builds one (an architecture test holds it to that).
+/// <see cref="BlueprintParameterValidator"/> and the secret scanner, with the scope it is for. The only form in which a template
+/// reaches a preview or an approval bundle, and only <see cref="Prepare"/> builds one (an architecture test holds it to that).
 /// </summary>
 public sealed class PreparedDeployment
 {
@@ -32,10 +35,11 @@ public sealed class PreparedDeployment
 
     private static readonly JsonWriterOptions FileFormat = new() { Indented = true, NewLine = "\n" };
 
-    private PreparedDeployment(Blueprint blueprint, int environmentId, string templateJson, string parametersFile, string parametersJson, StackName stackName)
+    private PreparedDeployment(Blueprint blueprint, int environmentId, ResourceGroupScope scope, string templateJson, string parametersFile, string parametersJson, StackName stackName)
     {
         Blueprint = blueprint;
         EnvironmentId = environmentId;
+        Scope = scope;
         TemplateJson = templateJson;
         ParametersFile = parametersFile;
         ParametersJson = parametersJson;
@@ -45,6 +49,8 @@ public sealed class PreparedDeployment
     public Blueprint Blueprint { get; }
 
     public int EnvironmentId { get; }
+
+    public ResourceGroupScope Scope { get; }
 
     public string TemplateJson { get; }
 
@@ -57,12 +63,13 @@ public sealed class PreparedDeployment
 
     /// <exception cref="DomainException">
     /// The first refusal's code: an unknown blueprint, a field the validator refuses, a platform value out of its range, a stack
-    /// name Azure would refuse, or the gate's first finding.
+    /// name Azure would refuse, the gate's first finding, or <see cref="DeploymentErrorCodes.SecretInParameters"/>.
     /// </exception>
     public static PreparedDeployment Prepare(TemplateGate gate, DeploymentInputs inputs)
     {
         ArgumentNullException.ThrowIfNull(gate);
         ArgumentNullException.ThrowIfNull(inputs);
+        ArgumentNullException.ThrowIfNull(inputs.Scope);
         ArgumentNullException.ThrowIfNull(inputs.Values);
 
         var blueprint = BlueprintRegistry.Find(inputs.BlueprintKey, inputs.BlueprintVersion)
@@ -88,7 +95,7 @@ public sealed class PreparedDeployment
         }
 
         RequirePlatformValues(inputs);
-        var stackName = StackName.For(inputs.ProjectKey, inputs.EnvironmentId, values[blueprint.InstanceField]!);
+        var stackName = StackName.For(inputs.ProjectKey, inputs.EnvironmentId, blueprint.Key, values[blueprint.InstanceField]!);
 
         var templateJson = blueprint.ReadTemplateJson();
         gate.Demand(templateJson, blueprint.AllowList);
@@ -104,7 +111,19 @@ public sealed class PreparedDeployment
         }) + "\n";
         var parametersJson = Write(writer => WriteParameters(writer, blueprint, values, inputs));
 
-        return new PreparedDeployment(blueprint, inputs.EnvironmentId, templateJson, parametersFile, parametersJson, stackName);
+        // A preview already sends params.json to Azure, so the scan runs here and not only when a bundle is made.
+        using (var parameters = JsonDocument.Parse(parametersFile))
+        {
+            if (gate.HoldsSecret(parameters.RootElement))
+            {
+                throw new DomainException(
+                    DeploymentErrorCodes.SecretInParameters,
+                    DomainErrorKind.Rule,
+                    "The parameters file holds text that looks like a secret; secrets never go into a parameters file.");
+            }
+        }
+
+        return new PreparedDeployment(blueprint, inputs.EnvironmentId, inputs.Scope, templateJson, parametersFile, parametersJson, stackName);
     }
 
     // An unknown name is the caller's text and may hold anything, so only the blueprint's own names are repeated.

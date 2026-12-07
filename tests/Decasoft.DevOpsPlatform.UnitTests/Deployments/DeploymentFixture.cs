@@ -21,6 +21,8 @@ internal static class DeploymentFixture
 
     public static readonly Guid Principal = Guid.Parse("7d3e9a10-4b2c-4f6e-8a1d-5c7b9e2f4a60");
 
+    public static readonly Guid SecondPrincipal = Guid.Parse("2a6c8e01-3b5d-4f7a-9c1e-0d2f4a6b8c9e");
+
     public static ResourceGroupScope Scope { get; } = ResourceGroupScope.Create(Subscription, "rg-billing-dev");
 
     public static Dictionary<string, string?> Values(string accountName = AccountName, string sku = "Standard_LRS") => new()
@@ -34,21 +36,31 @@ internal static class DeploymentFixture
         string projectKey = ProjectKey,
         string environmentName = EnvironmentName,
         int requestId = RequestId,
-        int environmentId = EnvironmentId) =>
-        new(BlueprintRegistry.StoragePrivate.Key, BlueprintRegistry.StoragePrivate.Version, projectKey, environmentId, environmentName, requestId, values ?? Values());
+        int environmentId = EnvironmentId,
+        ResourceGroupScope? scope = null) =>
+        new(BlueprintRegistry.StoragePrivate.Key, BlueprintRegistry.StoragePrivate.Version, projectKey, environmentId, environmentName, scope ?? Scope, requestId, values ?? Values());
 
     public static PreparedDeployment Prepare(
         IReadOnlyDictionary<string, string?>? values = null,
         string projectKey = ProjectKey,
         string environmentName = EnvironmentName,
-        int environmentId = EnvironmentId) =>
-        PreparedDeployment.Prepare(BlueprintFiles.Gate(), Inputs(values, projectKey, environmentName, environmentId: environmentId));
+        int environmentId = EnvironmentId,
+        ResourceGroupScope? scope = null) =>
+        PreparedDeployment.Prepare(BlueprintFiles.Gate(), Inputs(values, projectKey, environmentName, environmentId: environmentId, scope: scope));
 
     public static DeploymentScriptGenerator Generator(ISecretScanner? secrets = null) =>
         new(secrets ?? new SecretScanner(CanarySet.None, new FakeTimeProvider()));
 
-    public static GeneratedDeployment Generate(PreparedDeployment? prepared = null, ResourceGroupScope? scope = null, StackSettings? settings = null) =>
-        Generator().Generate(prepared ?? Prepare(), scope ?? Scope, settings ?? StackSettings.Default);
+    /// <param name="scope">Only without <paramref name="prepared"/>: the scope is part of the prepared deployment.</param>
+    public static GeneratedDeployment Generate(PreparedDeployment? prepared = null, ResourceGroupScope? scope = null, StackSettings? settings = null)
+    {
+        if (prepared is not null && scope is not null)
+        {
+            throw new ArgumentException("Give the scope to Prepare; a prepared deployment already holds one.", nameof(scope));
+        }
+
+        return Generator().Generate(prepared ?? Prepare(scope: scope), settings ?? StackSettings.Default);
+    }
 
     public static bool SameJson(string expected, string actual)
     {
@@ -58,7 +70,7 @@ internal static class DeploymentFixture
     }
 }
 
-/// <summary>Scans as a real scanner would, but reports one hit in every JSON document: proves the caller acts on a hit.</summary>
+/// <summary>Reports a hit in every text and every JSON document, whatever it holds: proves the caller acts on a hit.</summary>
 internal sealed class SecretEverywhere : ISecretScanner
 {
     public SecretScan Scan(string text) => new([new SecretHit(SecretKind.KeywordToken, 0, text.Length)]);

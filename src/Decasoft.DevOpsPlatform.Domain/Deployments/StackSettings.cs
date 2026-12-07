@@ -13,7 +13,8 @@ public static class DeploymentErrorCodes
     public const string StackNameInvalid = "deployments.stack_name_invalid";
     public const string StackSettingsInvalid = "deployments.stack_settings_invalid";
     public const string SecretInParameters = "deployments.secret_in_parameters";
-    public const string ResourceGroupParentheses = "deployments.resource_group_parentheses";
+    public const string ResourceGroupNotScriptSafe = "deployments.resource_group_not_script_safe";
+    public const string UnmanageModeNotPreviewable = "deployments.unmanage_mode_not_previewable";
 }
 
 /// <summary>What the stack does with a resource it managed that the new template no longer has (docs/06).</summary>

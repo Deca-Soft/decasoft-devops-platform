@@ -30,13 +30,13 @@ public sealed class PreviewLiveTests
         var blueprint = BlueprintRegistry.StoragePrivate;
         var deployment = PreparedDeployment.Prepare(
             new TemplateGate(new SecretScanner(CanarySet.None, TimeProvider.System)),
-            new DeploymentInputs(blueprint.Key, blueprint.Version, "probe", 1, "dev", 1, new Dictionary<string, string?>
+            new DeploymentInputs(blueprint.Key, blueprint.Version, "probe", 1, "dev", LiveAzure.Scope, 1, new Dictionary<string, string?>
             {
                 ["accountName"] = AccountName,
                 ["sku"] = "Standard_LRS",
             }));
 
-        var result = await preview.PreviewAsync(LiveAzure.Scope, deployment, TestContext.CancellationToken);
+        var result = await preview.PreviewAsync(deployment, TestContext.CancellationToken);
 
         foreach (var change in result.Changes)
         {

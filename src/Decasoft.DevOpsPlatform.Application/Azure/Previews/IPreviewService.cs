@@ -10,9 +10,9 @@ public interface IPreviewService
 {
     /// <param name="deployment">
     /// Previewing sends the template and parameters to Azure, so they reach it only as <see cref="PreparedDeployment.Prepare"/>
-    /// built them: the gated template and the validated parameters.
+    /// built them: the gated template, the validated and scanned parameters, and the environment's scope.
     /// </param>
-    Task<PreviewResult> PreviewAsync(ResourceGroupScope scope, PreparedDeployment deployment, CancellationToken cancellationToken);
+    Task<PreviewResult> PreviewAsync(PreparedDeployment deployment, CancellationToken cancellationToken);
 }
 
 /// <summary>What-if change types (https://learn.microsoft.com/azure/azure-resource-manager/templates/deploy-what-if#change-types).</summary>

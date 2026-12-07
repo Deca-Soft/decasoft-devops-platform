@@ -2,14 +2,15 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Secrets;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Deployments;
 
 namespace Decasoft.DevOpsPlatform.Application.Deployments;
 
-/// <param name="Content">Written as UTF-8 without a byte order mark; lines end in LF.</param>
+/// <param name="Content">
+/// Written as its UTF-8 bytes; lines end in LF. deploy.ps1 starts with U+FEFF, so its bytes begin with a byte order mark.
+/// </param>
 public sealed record DeploymentFile(string Name, string Content);
 
 public sealed class GeneratedDeployment
@@ -36,7 +37,8 @@ public sealed class GeneratedDeployment
 
 /// <summary>
 /// Builds the approval bundle and renders the docs/06 steps for bash and PowerShell from one step list. Every value in a
-/// script is a GUID, a validated name or a hash, single-quoted for its shell; parameter values stay in <c>params.json</c>.
+/// script is a GUID (or GUIDs separated by spaces), a validated name or a hash, single-quoted for its shell; parameter values
+/// stay in <c>params.json</c>. Nothing is deployed until the operator, having read the preview, types <c>deploy</c>.
 /// </summary>
 public sealed partial class DeploymentScriptGenerator(ISecretScanner secrets)
 {
@@ -46,27 +48,43 @@ public sealed partial class DeploymentScriptGenerator(ISecretScanner secrets)
     public const string BashFileName = "deploy.sh";
     public const string PowerShellFileName = "deploy.ps1";
 
+    private const string ConfirmationWord = "deploy";
+    private const string ConfirmationPrompt = "Type deploy to run step 2, or anything else to stop";
+    private const string Stopped = "Stopped before step 2. Nothing was deployed.";
     private const int NotApprovedExitCode = 3;
 
     /// <exception cref="DomainException">
-    /// <see cref="DeploymentErrorCodes.ResourceGroupParentheses"/> when the resource group's name holds a parenthesis, and
-    /// <see cref="DeploymentErrorCodes.SecretInParameters"/> when the secret scanner flags <c>params.json</c>.
+    /// <see cref="DeploymentErrorCodes.ResourceGroupNotScriptSafe"/>, <see cref="DeploymentErrorCodes.UnmanageModeNotPreviewable"/>,
+    /// or <see cref="DeploymentErrorCodes.SecretInParameters"/> when the secret scanner flags <c>params.json</c>.
     /// </exception>
-    public GeneratedDeployment Generate(PreparedDeployment prepared, ResourceGroupScope scope, StackSettings settings)
+    public GeneratedDeployment Generate(PreparedDeployment prepared, StackSettings settings)
     {
         ArgumentNullException.ThrowIfNull(prepared);
-        ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(settings);
 
-        // On Windows az is az.cmd, which expands its arguments inside a parenthesised block: cmd.exe ends it at a value's ")".
-        if (scope.ResourceGroupName.AsSpan().ContainsAny('(', ')'))
+        var scope = prepared.Scope;
+
+        // az reads a leading hyphen as an option, and on Windows az is az.cmd, which expands its arguments inside a
+        // parenthesised block: cmd.exe ends it at a value's ")".
+        if (scope.ResourceGroupName.StartsWith('-') || scope.ResourceGroupName.AsSpan().ContainsAny('(', ')'))
         {
             throw new DomainException(
-                DeploymentErrorCodes.ResourceGroupParentheses,
+                DeploymentErrorCodes.ResourceGroupNotScriptSafe,
                 DomainErrorKind.Rule,
-                "A resource group whose name holds parentheses can be previewed but not deployed by script: the Azure CLI on Windows would not receive the name whole.");
+                "A resource group whose name starts with a hyphen or holds parentheses can be previewed but not deployed by script: the Azure CLI would not receive the name whole.");
         }
 
+        // az deployment group what-if ignores --action-on-unmanage (docs/08-review C11), so a mode that deletes would reach Azure
+        // unpreviewed until the stack what-if comes (DOP-99, DOP-100).
+        if (settings.ActionOnUnmanage != ActionOnUnmanage.DetachAll)
+        {
+            throw new DomainException(
+                DeploymentErrorCodes.UnmanageModeNotPreviewable,
+                DomainErrorKind.Rule,
+                "Only detachAll can be deployed for now: no preview shows what deleteResources or deleteAll would delete.");
+        }
+
+        // A second guard: Prepare already scanned the same bytes with the gate's scanner.
         using (var parameters = JsonDocument.Parse(prepared.ParametersFile))
         {
             if (secrets.ScanJson(parameters.RootElement).Found)
@@ -78,7 +96,7 @@ public sealed partial class DeploymentScriptGenerator(ISecretScanner secrets)
             }
         }
 
-        var bundle = ApprovalBundle.Create(prepared, scope, settings, Version);
+        var bundle = ApprovalBundle.Create(prepared, settings, Version);
         var input = new ScriptInput(
             bundle.Sha256,
             bundle.TemplateSha256,
@@ -126,6 +144,18 @@ public sealed partial class DeploymentScriptGenerator(ISecretScanner secrets)
 
         foreach (var step in Steps(input))
         {
+            if (step.ConfirmFirst)
+            {
+                script.Append('\n')
+                    .Append("printf \"%s: \" ").Append(FixedText(ConfirmationPrompt)).Append('\n')
+                    .Append("answer=\"\"\n")
+                    .Append("read -r answer || true\n")
+                    .Append("if [ \"${answer}\" != ").Append(FixedText(ConfirmationWord)).Append(" ]; then\n")
+                    .Append("  echo ").Append(FixedText(Stopped)).Append('\n')
+                    .Append("  exit 0\n")
+                    .Append("fi\n");
+            }
+
             script.Append('\n')
                 .Append("echo \"").Append(step.Title).Append("\"\n")
                 .Append(string.Join(' ', step.Arguments.Select(argument => argument.Kind switch
@@ -141,7 +171,10 @@ public sealed partial class DeploymentScriptGenerator(ISecretScanner secrets)
 
     internal static string RenderPowerShell(ScriptInput input)
     {
+        // The byte order mark makes Windows PowerShell 5.1 read the file as UTF-8, should it ever run it despite #Requires.
         var script = new StringBuilder()
+            .Append('\uFEFF')
+            .Append("#Requires -Version 7.0\n")
             .Append("$ErrorActionPreference = \"Stop\"\n\n")
             .Append("$approvalBundle = ").Append(PowerShellQuoted(input.BundleSha256)).Append('\n')
             .Append("Write-Host \"Approval bundle: $approvalBundle\"\n")
@@ -164,6 +197,16 @@ public sealed partial class DeploymentScriptGenerator(ISecretScanner secrets)
 
         foreach (var step in Steps(input))
         {
+            if (step.ConfirmFirst)
+            {
+                script.Append('\n')
+                    .Append("$answer = Read-Host ").Append(FixedText(ConfirmationPrompt)).Append('\n')
+                    .Append("if ($answer -cne ").Append(FixedText(ConfirmationWord)).Append(") {\n")
+                    .Append("    Write-Host ").Append(FixedText(Stopped)).Append('\n')
+                    .Append("    exit 0\n")
+                    .Append("}\n");
+            }
+
             script.Append('\n')
                 .Append("Write-Host \"").Append(step.Title).Append("\"\n")
                 .Append(string.Join(' ', step.Arguments.Select(argument => argument.Kind switch
@@ -179,23 +222,27 @@ public sealed partial class DeploymentScriptGenerator(ISecretScanner secrets)
         return script.ToString();
     }
 
-    // docs/06 "Script shape" at resource group scope. Step 2b (stack what-if) needs a stored stack ID, so it is left out for now.
+    // docs/06 "Script shape" at resource group scope. Every call names its subscription instead of `az account set`, whose
+    // default is shared by every shell of the operator. The stack what-if needs a stored stack ID, so it is left out for now.
     private static List<Step> Steps(ScriptInput input)
     {
         Argument[] whatIf =
         [
             Word("az"), Word("deployment"), Word("group"), Word("what-if"),
+            Word("--subscription"), Value(input.SubscriptionId),
             Word("--resource-group"), Value(input.ResourceGroup),
             Word("--template-file"), Word(PreparedDeployment.TemplateFileName),
             Word("--parameters"), new(ArgumentKind.FileReference, "@" + PreparedDeployment.ParametersFileName),
             Word("--validation-level"), Word("ProviderNoRbac"),
         ];
 
+        // No --yes: az's own confirmation shows too when the stack already exists.
         List<Argument> deploy =
         [
             Word("az"), Word("stack"), Word("group"), Word("create"),
-            Word("--name"), Value(input.StackName),
+            Word("--subscription"), Value(input.SubscriptionId),
             Word("--resource-group"), Value(input.ResourceGroup),
+            Word("--name"), Value(input.StackName),
             Word("--template-file"), Word(PreparedDeployment.TemplateFileName),
             Word("--parameters"), new(ArgumentKind.FileReference, "@" + PreparedDeployment.ParametersFileName),
             Word("--action-on-unmanage"), Word(StackTokens.Of(input.ActionOnUnmanage)),
@@ -206,20 +253,19 @@ public sealed partial class DeploymentScriptGenerator(ISecretScanner secrets)
             deploy.Add(Word("--deny-settings-apply-to-child-scopes"));
         }
 
+        // az splits this one value on spaces
+        // (https://learn.microsoft.com/azure/azure-resource-manager/bicep/deployment-stacks#protect-managed-resources).
         if (input.ExcludedPrincipals.Count > 0)
         {
             deploy.Add(Word("--deny-settings-excluded-principals"));
-            deploy.AddRange(input.ExcludedPrincipals.Select(Value));
+            deploy.Add(Value(string.Join(' ', input.ExcludedPrincipals)));
         }
-
-        deploy.Add(Word("--yes"));
 
         return
         [
-            new("Step 1 of 4: select the subscription", [Word("az"), Word("account"), Word("set"), Word("--subscription"), Value(input.SubscriptionId)]),
-            new("Step 2 of 4: preview the change (what-if)", whatIf),
-            new("Step 3 of 4: deploy the stack", deploy),
-            new("Step 4 of 4: verify (what-if again; expect no unexplained differences)", whatIf),
+            new("Step 1 of 3: preview the change (what-if)", whatIf, ConfirmFirst: false),
+            new("Step 2 of 3: deploy the stack", deploy, ConfirmFirst: true),
+            new("Step 3 of 3: verify (what-if again; expect no unexplained differences)", whatIf, ConfirmFirst: false),
         ];
     }
 
@@ -228,6 +274,10 @@ public sealed partial class DeploymentScriptGenerator(ISecretScanner secrets)
 
     private static Argument Value(string text) => new(ArgumentKind.Value, text);
 
+    // Single quotes mark a value; these fixed texts hold nothing either shell expands, so double quotes are safe for them.
+    private static string FixedText(string text) =>
+        SafeText().IsMatch(text) ? $"\"{text}\"" : throw new ArgumentException("Only fixed text with no shell characters is double-quoted.", nameof(text));
+
     private static string BashQuoted(string value) => $"'{value.Replace("'", "'\\''", StringComparison.Ordinal)}'";
 
     // PowerShell also ends a single-quoted string at U+2018, U+2019, U+201A and U+201B; doubling any of them keeps it literal.
@@ -235,6 +285,9 @@ public sealed partial class DeploymentScriptGenerator(ISecretScanner secrets)
 
     [GeneratedRegex(@"\A[A-Za-z0-9-][A-Za-z0-9._-]*\z", RegexOptions.CultureInvariant)]
     private static partial Regex SafeWord();
+
+    [GeneratedRegex(@"\A[A-Za-z0-9 ,.]+\z", RegexOptions.CultureInvariant)]
+    private static partial Regex SafeText();
 
     [GeneratedRegex(@"['‘’‚‛]", RegexOptions.CultureInvariant)]
     private static partial Regex PowerShellSingleQuote();
@@ -260,5 +313,5 @@ public sealed partial class DeploymentScriptGenerator(ISecretScanner secrets)
 
     private sealed record Argument(ArgumentKind Kind, string Text);
 
-    private sealed record Step(string Title, IReadOnlyList<Argument> Arguments);
+    private sealed record Step(string Title, IReadOnlyList<Argument> Arguments, bool ConfirmFirst);
 }

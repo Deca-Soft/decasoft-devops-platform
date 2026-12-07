@@ -15,7 +15,7 @@ public sealed class ApprovalBundleTests
 {
     // Confirmed with an independent RFC 8785 implementation (Node.js: keys sorted by UTF-16 code unit, JSON.stringify
     // for every value) over the same document. A change here means every approval given so far no longer matches.
-    private const string GoldenSha256 = "c2be5931bc9595c3408f49ce1e9809644aa2192c479dcdc1ca65abb7298cdbc2";
+    private const string GoldenSha256 = "323efafd2121e2d7e4a37cccc7d42618678d5c5fd49f66267a4e6634128e857f";
 
     [TestMethod]
     public void TheGoldenBundleHasItsRecordedHash()
@@ -51,7 +51,7 @@ public sealed class ApprovalBundleTests
         Assert.AreEqual(DeploymentFixture.Subscription.ToString("D"), (string)document["scope"]!["subscriptionId"]!);
         Assert.AreEqual("rg-billing-dev", (string)document["scope"]!["resourceGroup"]!);
         Assert.AreEqual(DeploymentFixture.EnvironmentId, (int)document["environmentId"]!);
-        Assert.AreEqual("stack-billing-e7-stbilling01", (string)document["stackName"]!);
+        Assert.AreEqual("stack-billing-e7-storage-private-stbilling01", (string)document["stackName"]!);
         Assert.AreEqual("detachAll", (string)document["actionOnUnmanage"]!);
         Assert.AreEqual("none", (string)document["denySettings"]!["mode"]!);
         Assert.AreEqual(BlueprintRegistry.BicepVersion, (string)document["bicepVersion"]!);
@@ -116,7 +116,7 @@ public sealed class ApprovalBundleTests
             DeploymentFixture.Generate(DeploymentFixture.Prepare(projectKey: "payroll")).Bundle.Sha256,
             DeploymentFixture.Generate(DeploymentFixture.Prepare(environmentName: "test")).Bundle.Sha256,
             DeploymentFixture.Generate(DeploymentFixture.Prepare(environmentId: 8)).Bundle.Sha256,
-            DeploymentFixture.Generate(settings: new StackSettings(ActionOnUnmanage.DeleteResources, DenySettingsMode.None)).Bundle.Sha256,
+            DeploymentFixture.Generate(settings: new StackSettings(ActionOnUnmanage.DetachAll, DenySettingsMode.DenyWriteAndDelete)).Bundle.Sha256,
             DeploymentFixture.Generate(settings: new StackSettings(ActionOnUnmanage.DetachAll, DenySettingsMode.DenyDelete)).Bundle.Sha256,
             DeploymentFixture.Generate(settings: new StackSettings(ActionOnUnmanage.DetachAll, DenySettingsMode.DenyDelete, applyToChildScopes: true)).Bundle.Sha256,
             DeploymentFixture.Generate(settings: new StackSettings(ActionOnUnmanage.DetachAll, DenySettingsMode.DenyDelete, excludedPrincipals: [DeploymentFixture.Principal])).Bundle.Sha256,
@@ -126,22 +126,11 @@ public sealed class ApprovalBundleTests
     }
 
     [TestMethod]
-    public void AParametersFileTheSecretScannerFlagsIsRefused()
+    public void TheGeneratorScansTheParametersAgainBeforeABundleExists()
     {
         var generator = DeploymentFixture.Generator(new SecretEverywhere());
 
-        var error = Assert.ThrowsExactly<DomainException>(() => generator.Generate(DeploymentFixture.Prepare(), DeploymentFixture.Scope, StackSettings.Default));
-
-        Assert.AreEqual(DeploymentErrorCodes.SecretInParameters, error.Code);
-    }
-
-    // An environment name is free text, so a key shaped like one can reach params.json.
-    [TestMethod]
-    public void TheRealScannerRefusesAKeyShapedEnvironmentName()
-    {
-        var prepared = DeploymentFixture.Prepare(environmentName: "AKIAIOSFODNN7EXAMPLE");
-
-        var error = Assert.ThrowsExactly<DomainException>(() => DeploymentFixture.Generate(prepared));
+        var error = Assert.ThrowsExactly<DomainException>(() => generator.Generate(DeploymentFixture.Prepare(), StackSettings.Default));
 
         Assert.AreEqual(DeploymentErrorCodes.SecretInParameters, error.Code);
     }

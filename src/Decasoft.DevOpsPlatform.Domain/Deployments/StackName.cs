@@ -5,9 +5,10 @@ using Decasoft.DevOpsPlatform.Domain.Common;
 namespace Decasoft.DevOpsPlatform.Domain.Deployments;
 
 /// <summary>
-/// One deployment stack per blueprint instance, at resource group scope: <c>stack-&lt;project&gt;-e&lt;environment ID&gt;-&lt;instance&gt;</c>
-/// (docs/06). Azure allows <c>^[-\w\._\(\)]+$</c>; the project key and instance are held to letters, digits and inner hyphens,
-/// so the name goes into a deployment script as it is.
+/// One deployment stack per blueprint instance, at resource group scope:
+/// <c>stack-&lt;project&gt;-e&lt;environment ID&gt;-&lt;blueprint&gt;-&lt;instance&gt;</c> (docs/06). Azure allows
+/// <c>^[-\w\._\(\)]+$</c>; the project key, blueprint key and instance are held to letters, digits and inner hyphens, so the
+/// name goes into a deployment script as it is.
 /// </summary>
 public sealed partial record StackName
 {
@@ -23,14 +24,14 @@ public sealed partial record StackName
 
     public string Value { get; }
 
-    public static StackName For(string projectKey, int environmentId, string instanceName)
+    public static StackName For(string projectKey, int environmentId, string blueprintKey, string instanceName)
     {
-        if (!IsSegment(projectKey) || environmentId < 1 || !IsSegment(instanceName))
+        if (!IsSegment(projectKey) || environmentId < 1 || !IsSegment(blueprintKey) || !IsSegment(instanceName))
         {
-            throw Invalid("A stack name's project key and instance are letters, digits and inner hyphens, and its environment ID is 1 or more.");
+            throw Invalid("A stack name's project key, blueprint key and instance are letters, digits and inner hyphens, and its environment ID is 1 or more.");
         }
 
-        var value = string.Create(CultureInfo.InvariantCulture, $"{Prefix}{projectKey}-e{environmentId}-{instanceName}");
+        var value = string.Create(CultureInfo.InvariantCulture, $"{Prefix}{projectKey}-e{environmentId}-{blueprintKey}-{instanceName}");
         return value.Length <= MaxLength ? new StackName(value) : throw Invalid($"A stack name is at most {MaxLength} characters.");
     }
 

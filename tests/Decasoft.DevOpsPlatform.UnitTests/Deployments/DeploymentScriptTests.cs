@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Deployments;
@@ -13,13 +14,13 @@ public sealed partial class DeploymentScriptTests
     private const string Template = "TEMPLATE";
     private const string Parameters = "PARAMETERS";
 
-    // docs/06 "Script shape" at resource group scope, after the file checks.
+    // docs/06 "Script shape" at resource group scope, after the file checks. Every call names its subscription: the CLI's
+    // default subscription is shared by every shell of the operator.
     private static readonly string[] ExpectedSteps =
     [
-        "az account set --subscription 'SUB'",
-        "az deployment group what-if --resource-group 'RG' --template-file template.json --parameters @params.json --validation-level ProviderNoRbac",
-        "az stack group create --name 'STACK' --resource-group 'RG' --template-file template.json --parameters @params.json --action-on-unmanage detachAll --deny-settings-mode none --yes",
-        "az deployment group what-if --resource-group 'RG' --template-file template.json --parameters @params.json --validation-level ProviderNoRbac",
+        "az deployment group what-if --subscription 'SUB' --resource-group 'RG' --template-file template.json --parameters @params.json --validation-level ProviderNoRbac",
+        "az stack group create --subscription 'SUB' --resource-group 'RG' --name 'STACK' --template-file template.json --parameters @params.json --action-on-unmanage detachAll --deny-settings-mode none",
+        "az deployment group what-if --subscription 'SUB' --resource-group 'RG' --template-file template.json --parameters @params.json --validation-level ProviderNoRbac",
     ];
 
     public static IEnumerable<object[]> Shells => [["bash"], ["pwsh"]];
@@ -38,15 +39,57 @@ public sealed partial class DeploymentScriptTests
     [TestMethod]
     public void BothScriptsRunTheSameCommandsInTheSameOrder()
     {
-        var generated = DeploymentFixture.Generate(settings: new StackSettings(ActionOnUnmanage.DeleteResources, DenySettingsMode.DenyWriteAndDelete, applyToChildScopes: true, [DeploymentFixture.Principal]));
+        var generated = DeploymentFixture.Generate(settings: new StackSettings(ActionOnUnmanage.DetachAll, DenySettingsMode.DenyWriteAndDelete, applyToChildScopes: true, [DeploymentFixture.Principal, DeploymentFixture.SecondPrincipal]));
 
         var bash = AzLines(generated.Bash.Content).ToList();
         var powerShell = AzLines(generated.PowerShell.Content).Select(line => line.Replace("\"@params.json\"", "@params.json", StringComparison.Ordinal)).ToList();
 
         CollectionAssert.AreEqual(bash, powerShell);
-        Assert.Contains(
-            $"--action-on-unmanage deleteResources --deny-settings-mode denyWriteAndDelete --deny-settings-apply-to-child-scopes --deny-settings-excluded-principals '{DeploymentFixture.Principal:D}' --yes",
-            bash[2]);
+        Assert.EndsWith(
+            $"--action-on-unmanage detachAll --deny-settings-mode denyWriteAndDelete --deny-settings-apply-to-child-scopes --deny-settings-excluded-principals '{DeploymentFixture.SecondPrincipal:D} {DeploymentFixture.Principal:D}'",
+            bash[1]);
+    }
+
+    // Windows PowerShell 5.1 reads a file without a byte order mark as Windows-1252 and would break non-ASCII names.
+    [TestMethod]
+    public void ThePowerShellScriptHasAByteOrderMarkAndRequiresPowerShellSeven()
+    {
+        var generated = DeploymentFixture.Generate();
+
+        var bytes = Encoding.UTF8.GetBytes(generated.PowerShell.Content);
+
+        CollectionAssert.AreEqual(new byte[] { 0xEF, 0xBB, 0xBF }, bytes[..3]);
+        Assert.StartsWith("﻿#Requires -Version 7.0\n", generated.PowerShell.Content);
+        Assert.DoesNotContain("﻿", generated.Bash.Content);
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(Shells))]
+    public void TheOperatorIsAskedAfterThePreviewAndBeforeTheStack(string shell)
+    {
+        var script = Script(DeploymentFixture.Generate(), shell);
+
+        var preview = script.IndexOf("az deployment group what-if", StringComparison.Ordinal);
+        var prompt = script.IndexOf(shell == "bash" ? "read -r" : "Read-Host", StringComparison.Ordinal);
+        var stack = script.IndexOf("az stack group create", StringComparison.Ordinal);
+
+        Assert.IsGreaterThan(0, preview, script);
+        Assert.IsGreaterThan(preview, prompt, script);
+        Assert.IsGreaterThan(prompt, stack, script);
+        Assert.DoesNotContain("--yes", script);
+    }
+
+    // az deployment group what-if ignores --action-on-unmanage (docs/08-review C11): until a stack what-if exists, a mode that
+    // deletes would reach Azure unseen.
+    [TestMethod]
+    [DataRow(ActionOnUnmanage.DeleteResources)]
+    [DataRow(ActionOnUnmanage.DeleteAll)]
+    public void AnUnmanageModeThatDeletesIsRefusedBeforeABundleExists(ActionOnUnmanage mode)
+    {
+        var error = Assert.ThrowsExactly<DomainException>(() => DeploymentFixture.Generate(settings: new StackSettings(mode, DenySettingsMode.None)));
+
+        Assert.AreEqual(DeploymentErrorCodes.UnmanageModeNotPreviewable, error.Code);
+        Assert.AreEqual(DomainErrorKind.Rule, error.Kind);
     }
 
     [TestMethod]
@@ -58,7 +101,7 @@ public sealed partial class DeploymentScriptTests
 
         var templateCheck = script.IndexOf($"template.json {Quoted(generated.Bundle.TemplateSha256)}", StringComparison.Ordinal);
         var parametersCheck = script.IndexOf($"params.json {Quoted(generated.Bundle.ParametersSha256)}", StringComparison.Ordinal);
-        var firstStep = script.IndexOf("az account set", StringComparison.Ordinal);
+        var firstStep = script.IndexOf("az deployment group what-if", StringComparison.Ordinal);
 
         Assert.IsGreaterThan(0, templateCheck, script);
         Assert.IsGreaterThan(templateCheck, parametersCheck, script);
@@ -72,9 +115,13 @@ public sealed partial class DeploymentScriptTests
     {
         var first = DeploymentFixture.Generate(settings: new StackSettings(ActionOnUnmanage.DetachAll, DenySettingsMode.DenyDelete, excludedPrincipals: [DeploymentFixture.Principal]));
         var second = DeploymentFixture.Generate(
-            DeploymentFixture.Prepare(DeploymentFixture.Values(accountName: "stpayroll99", sku: "Standard_ZRS"), projectKey: "payroll", environmentName: "Prod West (EU)", environmentId: 12),
-            ResourceGroupScope.Create(Guid.Parse("9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"), "Grupo_señal.prod-01"),
-            new StackSettings(ActionOnUnmanage.DetachAll, DenySettingsMode.DenyDelete, excludedPrincipals: [Guid.Parse("00000000-0000-4000-8000-000000000001")]));
+            DeploymentFixture.Prepare(
+                DeploymentFixture.Values(accountName: "stpayroll99", sku: "Standard_ZRS"),
+                projectKey: "payroll",
+                environmentName: "Prod West (EU)",
+                environmentId: 12,
+                scope: ResourceGroupScope.Create(Guid.Parse("9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"), "Grupo_señal.prod-01")),
+            settings: new StackSettings(ActionOnUnmanage.DetachAll, DenySettingsMode.DenyDelete, excludedPrincipals: [Guid.Parse("00000000-0000-4000-8000-000000000001"), DeploymentFixture.SecondPrincipal]));
         var firstScript = Script(first, shell);
         var secondScript = Script(second, shell);
 
@@ -83,27 +130,31 @@ public sealed partial class DeploymentScriptTests
         foreach (var value in QuotedText().Matches(firstScript).Concat(QuotedText().Matches(secondScript)).Select(match => match.Value[1..^1]))
         {
             Assert.IsTrue(
-                Guid.TryParseExact(value, "D", out _) || Sha256Hex().IsMatch(value) || IsStackName(value) || IsResourceGroupName(value),
-                $"'{value}' is not a GUID, a validated name or a hash.");
+                value.Split(' ').All(guid => Guid.TryParseExact(guid, "D", out _)) || Sha256Hex().IsMatch(value) || IsStackName(value) || IsResourceGroupName(value),
+                $"'{value}' is not GUIDs, a validated name or a hash.");
         }
     }
 
-    // Azure allows them in a resource group name, but az.cmd on Windows would not receive them whole (DeploymentScriptShellTests).
+    // Azure allows these resource group names, but az would read a leading hyphen as an option, and az.cmd on Windows would
+    // not receive a parenthesis whole (DeploymentScriptShellTests).
     [TestMethod]
     [DataRow("rg-billing(dev)")]
     [DataRow("rg-billing)")]
     [DataRow("(rg-billing")]
-    public void AResourceGroupNameWithParenthesesIsRefusedBeforeABundleExists(string resourceGroup)
+    [DataRow("-rg-billing")]
+    [DataRow("--debug")]
+    public void AResourceGroupNameAScriptCannotPassWholeIsRefusedBeforeABundleExists(string resourceGroup)
     {
         var scope = ResourceGroupScope.Create(DeploymentFixture.Subscription, resourceGroup);
 
         var error = Assert.ThrowsExactly<DomainException>(() => DeploymentFixture.Generate(scope: scope));
 
-        Assert.AreEqual(DeploymentErrorCodes.ResourceGroupParentheses, error.Code);
+        Assert.AreEqual(DeploymentErrorCodes.ResourceGroupNotScriptSafe, error.Code);
         Assert.AreEqual(DomainErrorKind.Rule, error.Kind);
     }
 
-    // The stack name is built from the project key, environment ID and instance name; nothing else from the parameters gets in.
+    // The stack name is built from the project key, environment ID, blueprint key and instance name; nothing else from the
+    // parameters gets in.
     [TestMethod]
     [DynamicData(nameof(Shells))]
     public void ParameterValuesAppearOnlyInTheParametersFile(string shell)

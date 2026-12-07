@@ -1,4 +1,5 @@
 using System.Reflection;
+using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Previews;
 using Decasoft.DevOpsPlatform.Application.Deployments;
 
@@ -58,6 +59,20 @@ public sealed class PreparedDeploymentTests
 
         Assert.IsTrue(parameters.Any(parameter => parameter.ParameterType == typeof(PreparedDeployment)));
         Assert.IsFalse(parameters.Any(parameter => parameter.ParameterType == typeof(string)), "A string parameter would let a template skip the gate.");
+    }
+
+    // The scope travels inside the prepared deployment, so a preview and a bundle can't name two different groups.
+    [TestMethod]
+    public void NeitherThePreviewPortNorTheGeneratorTakesAScopeOfItsOwn()
+    {
+        var parameterTypes = typeof(IPreviewService).GetMethods()
+            .Concat(typeof(DeploymentScriptGenerator).GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+            .SelectMany(method => method.GetParameters())
+            .Select(parameter => parameter.ParameterType)
+            .ToList();
+
+        Assert.IsNotEmpty(parameterTypes);
+        Assert.DoesNotContain(typeof(ResourceGroupScope), parameterTypes);
     }
 
     private static bool Returns(Type type) =>

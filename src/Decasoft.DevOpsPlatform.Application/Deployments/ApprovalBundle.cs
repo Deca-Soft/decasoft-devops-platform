@@ -17,7 +17,7 @@ public sealed class ApprovalBundle
 {
     public const int CurrentSchemaVersion = 1;
 
-    private ApprovalBundle(PreparedDeployment prepared, ResourceGroupScope scope, StackSettings settings, int generatorVersion)
+    private ApprovalBundle(PreparedDeployment prepared, StackSettings settings, int generatorVersion)
     {
         BlueprintKey = prepared.Blueprint.Key;
         BlueprintVersion = prepared.Blueprint.Version;
@@ -25,7 +25,7 @@ public sealed class ApprovalBundle
         TemplateJson = prepared.TemplateJson;
         ParametersFile = prepared.ParametersFile;
         ParametersJson = prepared.ParametersJson;
-        Scope = scope;
+        Scope = prepared.Scope;
         StackName = prepared.StackName;
         Settings = settings;
         GeneratorVersion = generatorVersion;
@@ -67,12 +67,11 @@ public sealed class ApprovalBundle
 
     private string ParametersJson { get; }
 
-    internal static ApprovalBundle Create(PreparedDeployment prepared, ResourceGroupScope scope, StackSettings settings, int generatorVersion)
+    internal static ApprovalBundle Create(PreparedDeployment prepared, StackSettings settings, int generatorVersion)
     {
         ArgumentNullException.ThrowIfNull(prepared);
-        ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(settings);
-        return new ApprovalBundle(prepared, scope, settings, generatorVersion);
+        return new ApprovalBundle(prepared, settings, generatorVersion);
     }
 
     /// <summary>

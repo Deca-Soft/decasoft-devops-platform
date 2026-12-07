@@ -54,7 +54,7 @@ public sealed class PreparedDeploymentTests
 
         Assert.AreSame(BlueprintRegistry.StoragePrivate, prepared.Blueprint);
         Assert.AreEqual(BlueprintRegistry.StoragePrivate.ReadTemplateJson(), prepared.TemplateJson);
-        Assert.AreEqual("stack-billing-e7-stbilling01", prepared.StackName.Value);
+        Assert.AreEqual("stack-billing-e7-storage-private-stbilling01", prepared.StackName.Value);
         Assert.AreEqual(DeploymentFixture.EnvironmentId, prepared.EnvironmentId);
     }
 
@@ -137,8 +137,8 @@ public sealed class PreparedDeploymentTests
         var first = DeploymentFixture.Prepare(environmentName: "Prod West", environmentId: 3);
         var second = DeploymentFixture.Prepare(environmentName: "prod-west", environmentId: 4);
 
-        Assert.AreEqual("stack-billing-e3-stbilling01", first.StackName.Value);
-        Assert.AreEqual("stack-billing-e4-stbilling01", second.StackName.Value);
+        Assert.AreEqual("stack-billing-e3-storage-private-stbilling01", first.StackName.Value);
+        Assert.AreEqual("stack-billing-e4-storage-private-stbilling01", second.StackName.Value);
     }
 
     // Environment names are free text for people; only the environment's key reaches the stack name.
@@ -163,14 +163,28 @@ public sealed class PreparedDeploymentTests
         Assert.AreEqual(DeploymentErrorCodes.RequestIdInvalid, Refused(DeploymentFixture.Inputs(requestId: requestId)));
     }
 
-    // A 32-character key, the largest int key and a 24-character account name make 75 characters, under Azure's 90.
+    // With storage-private, a 32-character key and a 24-character account name leave room for a 9-digit environment ID.
     [TestMethod]
-    public void TheLongestPlatformValuesStillMakeAStackName()
+    public void ANineDigitEnvironmentIdFitsAndATenDigitOneIsRefusedWithTheLongestKeyAndName()
     {
-        var prepared = DeploymentFixture.Prepare(DeploymentFixture.Values(accountName: new string('s', 24)), projectKey: new string('p', 32), environmentId: int.MaxValue);
+        var values = DeploymentFixture.Values(accountName: new string('s', 24));
+        var projectKey = new string('p', 32);
 
-        Assert.AreEqual($"stack-{new string('p', 32)}-e{int.MaxValue}-{new string('s', 24)}", prepared.StackName.Value);
-        Assert.IsLessThanOrEqualTo(StackName.MaxLength, prepared.StackName.Value.Length);
+        var longest = DeploymentFixture.Prepare(values, projectKey: projectKey, environmentId: 999_999_999);
+
+        Assert.AreEqual($"stack-{projectKey}-e999999999-storage-private-{new string('s', 24)}", longest.StackName.Value);
+        Assert.HasCount(StackName.MaxLength, longest.StackName.Value);
+        Assert.AreEqual(DeploymentErrorCodes.StackNameInvalid, Refused(DeploymentFixture.Inputs(values, projectKey: projectKey, environmentId: 1_000_000_000)));
+    }
+
+    // A preview sends params.json to Azure, so a value the bundle would refuse never gets that far.
+    [TestMethod]
+    public void AParametersFileTheSecretScannerFlagsIsRefusedBeforeAPreviewCanSendIt()
+    {
+        var error = Assert.ThrowsExactly<DomainException>(() => DeploymentFixture.Prepare(environmentName: "AKIAIOSFODNN7EXAMPLE"));
+
+        Assert.AreEqual(DeploymentErrorCodes.SecretInParameters, error.Code);
+        Assert.DoesNotContain("AKIAIOSFODNN7EXAMPLE", error.Message);
     }
 
     // Validating one reading of the caller's values and writing another would put unchecked text in params.json.

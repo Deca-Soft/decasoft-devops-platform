@@ -48,8 +48,11 @@ internal static class ScriptShells
             cancellationToken);
     }
 
-    /// <summary>Runs the script in its folder with PATH holding only the fake az and, for bash, the folder of bash's own tools.</summary>
-    public static async Task<Run> RunWithFakeAzAsync(string shell, string folder, CancellationToken cancellationToken)
+    /// <summary>
+    /// Runs the script in its folder with PATH holding only the fake az and, for bash, the folder of bash's own tools.
+    /// <paramref name="input"/> is what the operator types; null closes standard input at once.
+    /// </summary>
+    public static async Task<Run> RunWithFakeAzAsync(string shell, string folder, CancellationToken cancellationToken, string? input = null)
     {
         var executable = Require(shell);
         var fakes = Path.Combine(folder, "fake-bin");
@@ -67,8 +70,34 @@ internal static class ScriptShells
         };
 
         var run = shell == Bash
-            ? await RunAsync(executable, ["deploy.sh"], folder, environment, cancellationToken)
-            : await RunAsync(executable, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(folder, "deploy.ps1")], folder, environment, cancellationToken);
+            ? await RunAsync(executable, ["deploy.sh"], folder, environment, cancellationToken, input)
+            : await RunAsync(executable, RunPowerShellScript(folder), folder, environment, cancellationToken, input);
+        return run with { AzCalls = ReadCalls(log) };
+    }
+
+    /// <summary>
+    /// Runs deploy.ps1 in Windows PowerShell 5.1, with PATH holding only a fake az.ps1 that records every call. Inconclusive
+    /// when powershell.exe is missing; call it only on Windows.
+    /// </summary>
+    public static async Task<Run> RunInWindowsPowerShellAsync(string folder, string? input, CancellationToken cancellationToken)
+    {
+        var executable = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
+        if (!File.Exists(executable))
+        {
+            Assert.Inconclusive("Windows PowerShell 5.1 (powershell.exe) was not found.");
+        }
+
+        var fakes = Path.Combine(folder, "fake-bin");
+        Directory.CreateDirectory(fakes);
+        var log = Path.Combine(folder, "az-calls.log");
+        File.WriteAllText(Path.Combine(fakes, "az.ps1"), RecordArguments);
+        var environment = new Dictionary<string, string>
+        {
+            ["PATH"] = fakes,
+            ["FAKE_AZ_LOG"] = log,
+        };
+
+        var run = await RunAsync(executable, RunPowerShellScript(folder), folder, environment, cancellationToken, input);
         return run with { AzCalls = ReadCalls(log) };
     }
 
@@ -76,7 +105,7 @@ internal static class ScriptShells
     /// Runs deploy.ps1 in pwsh on Windows against a fake <c>az.cmd</c> shaped like the Azure CLI's own, so cmd.exe reads the
     /// arguments again: they are expanded inside a parenthesised block before the recorder sees them.
     /// </summary>
-    public static async Task<Run> RunWithFakeAzCmdAsync(string folder, CancellationToken cancellationToken)
+    public static async Task<Run> RunWithFakeAzCmdAsync(string folder, string? input, CancellationToken cancellationToken)
     {
         var executable = Require(PowerShell);
         var fakes = Path.Combine(folder, "fake-bin");
@@ -101,9 +130,12 @@ internal static class ScriptShells
             ["FAKE_AZ_PWSH"] = executable,
         };
 
-        var run = await RunAsync(executable, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(folder, "deploy.ps1")], folder, environment, cancellationToken);
+        var run = await RunAsync(executable, RunPowerShellScript(folder), folder, environment, cancellationToken, input);
         return run with { AzCalls = ReadCalls(log) };
     }
+
+    // Not -NonInteractive: the script's Read-Host would refuse to read the operator's answer from standard input.
+    private static string[] RunPowerShellScript(string folder) => ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(folder, "deploy.ps1")];
 
     private const string RecordArguments = """
         $parts = @('CALL') + @($args | ForEach-Object { [string]$_ })
@@ -160,11 +192,18 @@ internal static class ScriptShells
         return calls;
     }
 
-    private static async Task<Run> RunAsync(string executable, string[] arguments, string folder, Dictionary<string, string> environment, CancellationToken cancellationToken)
+    private static async Task<Run> RunAsync(
+        string executable,
+        string[] arguments,
+        string folder,
+        Dictionary<string, string> environment,
+        CancellationToken cancellationToken,
+        string? input = null)
     {
         var start = new ProcessStartInfo(executable)
         {
             WorkingDirectory = folder,
+            RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
@@ -188,6 +227,7 @@ internal static class ScriptShells
         var error = process.StandardError.ReadToEndAsync(timeout.Token);
         try
         {
+            await WriteInputAsync(process, input, timeout.Token);
             await process.WaitForExitAsync(timeout.Token);
         }
         catch (OperationCanceledException)
@@ -197,6 +237,23 @@ internal static class ScriptShells
         }
 
         return new Run(process.ExitCode, await output, await error, []);
+    }
+
+    // A script that stops before its prompt may have closed the pipe already; what it would have read no longer matters.
+    private static async Task WriteInputAsync(Process process, string? input, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (input is not null)
+            {
+                await process.StandardInput.WriteAsync(input.AsMemory(), cancellationToken);
+            }
+
+            process.StandardInput.Close();
+        }
+        catch (IOException)
+        {
+        }
     }
 
     private static string? FindBash()

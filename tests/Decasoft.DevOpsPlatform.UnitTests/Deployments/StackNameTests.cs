@@ -8,30 +8,38 @@ namespace Decasoft.DevOpsPlatform.UnitTests.Deployments;
 public sealed partial class StackNameTests
 {
     [TestMethod]
-    public void TheNameIsTheStackPrefixThenProjectEnvironmentIdAndInstance()
+    public void TheNameIsTheStackPrefixThenProjectEnvironmentIdBlueprintAndInstance()
     {
-        var name = StackName.For("billing", 7, "stbilling01");
+        var name = StackName.For("billing", 7, "storage-private", "stbilling01");
 
-        Assert.AreEqual("stack-billing-e7-stbilling01", name.Value);
+        Assert.AreEqual("stack-billing-e7-storage-private-stbilling01", name.Value);
     }
 
-    // docs/06: across projects, two stacks can share a name only when an instance holds an environment segment.
     [TestMethod]
-    public void OnlyAnInstanceHoldingAnEnvironmentSegmentLetsTwoStacksShareAName()
+    public void TwoBlueprintsWithOneInstanceNameGetTwoStacks()
+    {
+        Assert.AreNotEqual(StackName.For("billing", 7, "storage-private", "data01"), StackName.For("billing", 7, "web-app", "data01"));
+    }
+
+    // docs/06: across projects, two stacks can share a name only when the part after the environment holds an environment segment.
+    [TestMethod]
+    public void OnlyAnEnvironmentSegmentAfterTheEnvironmentLetsTwoStacksShareAName()
     {
         string[] projectKeys = ["a", "a-e1", "a-e12", "a-e1-e2", "billing"];
         int[] environmentIds = [1, 2, 12, 21];
+        string[] blueprintKeys = ["storage-private", "e2", "web"];
         string[] instances = ["x", "e2-x", "x-e1-y", "stbilling01", "e"];
         var stacks = (from projectKey in projectKeys
                       from environmentId in environmentIds
+                      from blueprintKey in blueprintKeys
                       from instance in instances
-                      select (Instance: instance, Name: StackName.For(projectKey, environmentId, instance).Value)).ToList();
+                      select (Tail: $"{blueprintKey}-{instance}", Name: StackName.For(projectKey, environmentId, blueprintKey, instance).Value)).ToList();
 
         var shared = stacks.GroupBy(stack => stack.Name).Where(group => group.Count() > 1).ToList();
 
         Assert.IsNotEmpty(shared, "The inputs no longer reach the documented case.");
         Assert.IsTrue(
-            shared.All(group => group.Any(stack => EnvironmentSegment().IsMatch(stack.Instance))),
+            shared.All(group => group.Any(stack => EnvironmentSegment().IsMatch(stack.Tail))),
             string.Join(", ", shared.Select(group => group.Key)));
     }
 
@@ -48,12 +56,13 @@ public sealed partial class StackNameTests
     [DataRow("a.b")]
     [DataRow("a_b")]
     [DataRow("señal")]
-    public void AProjectKeyOrInstanceThatIsNotLettersDigitsAndInnerHyphensIsRefused(string segment)
+    public void AProjectKeyBlueprintKeyOrInstanceThatIsNotLettersDigitsAndInnerHyphensIsRefused(string segment)
     {
         var codes = new[]
         {
-            Refused(() => StackName.For(segment, 7, "stbilling01")),
-            Refused(() => StackName.For("billing", 7, segment)),
+            Refused(() => StackName.For(segment, 7, "storage-private", "stbilling01")),
+            Refused(() => StackName.For("billing", 7, segment, "stbilling01")),
+            Refused(() => StackName.For("billing", 7, "storage-private", segment)),
         };
 
         Assert.IsTrue(codes.All(code => code == DeploymentErrorCodes.StackNameInvalid), string.Join(", ", codes));
@@ -66,18 +75,18 @@ public sealed partial class StackNameTests
     [DataRow(int.MinValue)]
     public void AnEnvironmentIdBelowOneIsRefused(int environmentId)
     {
-        Assert.AreEqual(DeploymentErrorCodes.StackNameInvalid, Refused(() => StackName.For("billing", environmentId, "stbilling01")));
+        Assert.AreEqual(DeploymentErrorCodes.StackNameInvalid, Refused(() => StackName.For("billing", environmentId, "storage-private", "stbilling01")));
     }
 
     [TestMethod]
     public void ANameOfNinetyCharactersIsAcceptedAndOneMoreIsRefused()
     {
-        var longest = StackName.For("p", 1, new string('a', StackName.MaxLength - "stack-p-e1-".Length));
+        var longest = StackName.For("p", 1, "b", new string('a', StackName.MaxLength - "stack-p-e1-b-".Length));
 
         Assert.HasCount(StackName.MaxLength, longest.Value);
         Assert.AreEqual(
             DeploymentErrorCodes.StackNameInvalid,
-            Refused(() => StackName.For("p", 1, new string('a', StackName.MaxLength - "stack-p-e1-".Length + 1))));
+            Refused(() => StackName.For("p", 1, "b", new string('a', StackName.MaxLength - "stack-p-e1-b-".Length + 1))));
     }
 
     private static string Refused(Action action) => Assert.ThrowsExactly<DomainException>(action).Code;

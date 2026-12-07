@@ -31,12 +31,20 @@ public sealed class DeploymentScriptShellTests
 
     public TestContext TestContext { get; set; } = null!;
 
+    public static IEnumerable<object?[]> Refusals =>
+    [
+        [ScriptShells.Bash, "no\n"], [ScriptShells.PowerShell, "no\n"],
+        [ScriptShells.Bash, "Deploy\n"], [ScriptShells.PowerShell, "Deploy\n"],
+        [ScriptShells.Bash, "deploy it\n"], [ScriptShells.PowerShell, "deploy it\n"],
+        [ScriptShells.Bash, null], [ScriptShells.PowerShell, null],
+    ];
+
     [TestMethod]
     [DynamicData(nameof(Shells))]
     public async Task TheGeneratedScriptParses(string shell)
     {
         using var folder = new TemporaryFolder();
-        var generated = DeploymentFixture.Generate(settings: new StackSettings(ActionOnUnmanage.DeleteAll, DenySettingsMode.DenyWriteAndDelete, applyToChildScopes: true, [DeploymentFixture.Principal]));
+        var generated = DeploymentFixture.Generate(settings: new StackSettings(ActionOnUnmanage.DetachAll, DenySettingsMode.DenyWriteAndDelete, applyToChildScopes: true, [DeploymentFixture.Principal, DeploymentFixture.SecondPrincipal]));
         var script = folder.Write(generated, shell);
 
         var run = await ScriptShells.ParseAsync(shell, script, TestContext.CancellationToken);
@@ -59,28 +67,46 @@ public sealed class DeploymentScriptShellTests
     // The positive control: without it a fake az that is never found would make every refusal test pass.
     [TestMethod]
     [DynamicData(nameof(Shells))]
-    public async Task AnUntouchedBundleRunsEveryStepInOrder(string shell)
+    public async Task AnUntouchedBundleConfirmedWithDeployRunsEveryStepInOrder(string shell)
     {
         using var folder = new TemporaryFolder();
         var generated = DeploymentFixture.Generate();
         folder.Write(generated, shell);
         var subscription = DeploymentFixture.Subscription.ToString("D");
-        string[] accountSet = ["account", "set", "--subscription", subscription];
+        string[] whatIf =
+        [
+            "deployment", "group", "what-if", "--subscription", subscription, "--resource-group", "rg-billing-dev", "--template-file", "template.json",
+            "--parameters", "@params.json", "--validation-level", "ProviderNoRbac",
+        ];
         string[] stackCreate =
         [
-            "stack", "group", "create", "--name", "stack-billing-e7-stbilling01", "--resource-group", "rg-billing-dev", "--template-file", "template.json",
-            "--parameters", "@params.json", "--action-on-unmanage", "detachAll", "--deny-settings-mode", "none", "--yes",
+            "stack", "group", "create", "--subscription", subscription, "--resource-group", "rg-billing-dev", "--name", generated.Bundle.StackName.Value,
+            "--template-file", "template.json", "--parameters", "@params.json", "--action-on-unmanage", "detachAll", "--deny-settings-mode", "none",
         ];
-        string[] whatIf = ["deployment", "group", "what-if", "--resource-group", "rg-billing-dev", "--template-file", "template.json", "--parameters", "@params.json", "--validation-level", "ProviderNoRbac"];
 
-        var run = await ScriptShells.RunWithFakeAzAsync(shell, folder.Path, TestContext.CancellationToken);
+        var run = await ScriptShells.RunWithFakeAzAsync(shell, folder.Path, TestContext.CancellationToken, "deploy\n");
 
         Assert.AreEqual(0, run.ExitCode, run.Output + run.Error);
-        Assert.HasCount(4, run.AzCalls, run.Output + run.Error);
-        CollectionAssert.AreEqual(accountSet, run.AzCalls[0].ToArray());
-        CollectionAssert.AreEqual(whatIf, run.AzCalls[1].ToArray());
-        CollectionAssert.AreEqual(stackCreate, run.AzCalls[2].ToArray());
-        CollectionAssert.AreEqual(whatIf, run.AzCalls[3].ToArray());
+        Assert.HasCount(3, run.AzCalls, run.Output + run.Error);
+        CollectionAssert.AreEqual(whatIf, run.AzCalls[0].ToArray());
+        CollectionAssert.AreEqual(stackCreate, run.AzCalls[1].ToArray());
+        CollectionAssert.AreEqual(whatIf, run.AzCalls[2].ToArray());
+    }
+
+    // The operator reads the preview first; any answer but "deploy", or none, leaves Azure as it was.
+    [TestMethod]
+    [DynamicData(nameof(Refusals))]
+    public async Task AnyAnswerButDeployStopsAfterThePreviewHavingChangedNothing(string shell, string? answer)
+    {
+        using var folder = new TemporaryFolder();
+        folder.Write(DeploymentFixture.Generate(), shell);
+
+        var run = await ScriptShells.RunWithFakeAzAsync(shell, folder.Path, TestContext.CancellationToken, answer);
+
+        Assert.AreEqual(0, run.ExitCode, run.Output + run.Error);
+        Assert.HasCount(1, run.AzCalls, run.Output + run.Error);
+        Assert.AreEqual("deployment group what-if", string.Join(" ", run.AzCalls[0].Take(3)));
+        Assert.IsFalse(run.AzCalls.Any(call => call[0] == "stack"), "The stack was created without the operator typing deploy.");
     }
 
     [TestMethod]
@@ -92,7 +118,7 @@ public sealed class DeploymentScriptShellTests
         folder.Write(generated, shell);
         folder.Replace(PreparedDeployment.ParametersFileName, generated.Parameters.Content.Replace("stbilling01", "stbilling02", StringComparison.Ordinal));
 
-        var run = await ScriptShells.RunWithFakeAzAsync(shell, folder.Path, TestContext.CancellationToken);
+        var run = await ScriptShells.RunWithFakeAzAsync(shell, folder.Path, TestContext.CancellationToken, "deploy\n");
 
         AssertStoppedBeforeStepOne(run, PreparedDeployment.ParametersFileName);
     }
@@ -106,7 +132,7 @@ public sealed class DeploymentScriptShellTests
         folder.Write(generated, shell);
         folder.Replace(PreparedDeployment.TemplateFileName, generated.Template.Content.Replace("\"Disabled\"", "\"Enabled\"", StringComparison.Ordinal));
 
-        var run = await ScriptShells.RunWithFakeAzAsync(shell, folder.Path, TestContext.CancellationToken);
+        var run = await ScriptShells.RunWithFakeAzAsync(shell, folder.Path, TestContext.CancellationToken, "deploy\n");
 
         AssertStoppedBeforeStepOne(run, PreparedDeployment.TemplateFileName);
     }
@@ -119,7 +145,7 @@ public sealed class DeploymentScriptShellTests
         folder.Write(DeploymentFixture.Generate(), shell);
         File.Delete(System.IO.Path.Combine(folder.Path, PreparedDeployment.ParametersFileName));
 
-        var run = await ScriptShells.RunWithFakeAzAsync(shell, folder.Path, TestContext.CancellationToken);
+        var run = await ScriptShells.RunWithFakeAzAsync(shell, folder.Path, TestContext.CancellationToken, "deploy\n");
 
         AssertStoppedBeforeStepOne(run, PreparedDeployment.ParametersFileName);
     }
@@ -137,16 +163,35 @@ public sealed class DeploymentScriptShellTests
             shell == ScriptShells.Bash ? DeploymentScriptGenerator.BashFileName : DeploymentScriptGenerator.PowerShellFileName,
             shell == ScriptShells.Bash ? DeploymentScriptGenerator.RenderBash(input) : DeploymentScriptGenerator.RenderPowerShell(input));
 
-        var run = await ScriptShells.RunWithFakeAzAsync(shell, folder.Path, TestContext.CancellationToken);
+        var run = await ScriptShells.RunWithFakeAzAsync(shell, folder.Path, TestContext.CancellationToken, "deploy\n");
 
         Assert.AreEqual(0, run.ExitCode, run.Output + run.Error);
         Assert.IsFalse(File.Exists(System.IO.Path.Combine(folder.Path, "pwned")), "A hostile value ran as a command.");
-        Assert.HasCount(4, run.AzCalls, run.Output + run.Error);
-        Assert.AreEqual(input.SubscriptionId, run.AzCalls[0][3]);
-        Assert.AreEqual(input.ResourceGroup, run.AzCalls[1][4]);
-        Assert.AreEqual(input.StackName, run.AzCalls[2][4]);
-        Assert.AreEqual(input.ResourceGroup, run.AzCalls[2][6]);
-        CollectionAssert.AreEqual(input.ExcludedPrincipals.ToArray(), run.AzCalls[2].SkipWhile(argument => argument != "--deny-settings-excluded-principals").Skip(1).SkipLast(1).ToArray());
+        Assert.HasCount(3, run.AzCalls, run.Output + run.Error);
+        Assert.AreEqual(input.SubscriptionId, run.AzCalls[0][4]);
+        Assert.AreEqual(input.ResourceGroup, run.AzCalls[0][6]);
+        Assert.AreEqual(input.SubscriptionId, run.AzCalls[1][4]);
+        Assert.AreEqual(input.ResourceGroup, run.AzCalls[1][6]);
+        Assert.AreEqual(input.StackName, run.AzCalls[1][8]);
+        CollectionAssert.AreEqual(
+            new[] { string.Join(' ', input.ExcludedPrincipals) },
+            run.AzCalls[1].SkipWhile(argument => argument != "--deny-settings-excluded-principals").Skip(1).ToArray());
+    }
+
+    // az takes the excluded principals as one value split on spaces (docs/06).
+    [TestMethod]
+    [DynamicData(nameof(Shells))]
+    public async Task TheExcludedPrincipalsReachAzAsOneValue(string shell)
+    {
+        using var folder = new TemporaryFolder();
+        folder.Write(DeploymentFixture.Generate(settings: new StackSettings(ActionOnUnmanage.DetachAll, DenySettingsMode.DenyDelete, excludedPrincipals: [DeploymentFixture.Principal, DeploymentFixture.SecondPrincipal])), shell);
+
+        var run = await ScriptShells.RunWithFakeAzAsync(shell, folder.Path, TestContext.CancellationToken, "deploy\n");
+
+        Assert.HasCount(3, run.AzCalls, run.Output + run.Error);
+        CollectionAssert.AreEqual(
+            new[] { "--deny-settings-excluded-principals", $"{DeploymentFixture.SecondPrincipal:D} {DeploymentFixture.Principal:D}" },
+            run.AzCalls[1].TakeLast(2).ToArray());
     }
 
     // On Windows az is az.cmd, and cmd.exe reads its arguments again inside a parenthesised block.
@@ -156,19 +201,19 @@ public sealed class DeploymentScriptShellTests
     {
         using var folder = new TemporaryFolder();
         var scope = ResourceGroupScope.Create(DeploymentFixture.Subscription, "Grupo_señal.prod-01");
-        var generated = DeploymentFixture.Generate(scope: scope, settings: new StackSettings(ActionOnUnmanage.DetachAll, DenySettingsMode.DenyDelete, excludedPrincipals: [DeploymentFixture.Principal]));
+        var generated = DeploymentFixture.Generate(scope: scope, settings: new StackSettings(ActionOnUnmanage.DetachAll, DenySettingsMode.DenyDelete, excludedPrincipals: [DeploymentFixture.Principal, DeploymentFixture.SecondPrincipal]));
         folder.Write(generated, ScriptShells.PowerShell);
 
-        var run = await ScriptShells.RunWithFakeAzCmdAsync(folder.Path, TestContext.CancellationToken);
+        var run = await ScriptShells.RunWithFakeAzCmdAsync(folder.Path, "deploy\n", TestContext.CancellationToken);
 
         Assert.AreEqual(0, run.ExitCode, run.Output + run.Error);
-        Assert.HasCount(4, run.AzCalls, run.Output + run.Error);
-        Assert.AreEqual(DeploymentFixture.Subscription.ToString("D"), run.AzCalls[0][3]);
-        Assert.AreEqual(scope.ResourceGroupName, run.AzCalls[1][4]);
-        Assert.AreEqual("@params.json", run.AzCalls[1][8]);
-        Assert.AreEqual(generated.Bundle.StackName.Value, run.AzCalls[2][4]);
-        Assert.AreEqual(scope.ResourceGroupName, run.AzCalls[2][6]);
-        Assert.Contains(DeploymentFixture.Principal.ToString("D"), run.AzCalls[2]);
+        Assert.HasCount(3, run.AzCalls, run.Output + run.Error);
+        Assert.AreEqual(DeploymentFixture.Subscription.ToString("D"), run.AzCalls[0][4]);
+        Assert.AreEqual(scope.ResourceGroupName, run.AzCalls[0][6]);
+        Assert.AreEqual("@params.json", run.AzCalls[0][10]);
+        Assert.AreEqual(scope.ResourceGroupName, run.AzCalls[1][6]);
+        Assert.AreEqual(generated.Bundle.StackName.Value, run.AzCalls[1][8]);
+        Assert.AreEqual($"{DeploymentFixture.SecondPrincipal:D} {DeploymentFixture.Principal:D}", run.AzCalls[1][^1]);
     }
 
     // Why the generator refuses parentheses in a resource group name: cmd.exe ends az.cmd's block at the value's ")".
@@ -176,7 +221,52 @@ public sealed class DeploymentScriptShellTests
     [OSCondition(OperatingSystems.Windows)]
     public async Task AResourceGroupNameWithParenthesesNeverReachesAzCmdWhole()
     {
+        using var plain = new TemporaryFolder();
+        using var parenthesised = new TemporaryFolder();
+
+        var control = await RunThroughAzCmdAsync(plain, "rg-billing-dev");
+        var run = await RunThroughAzCmdAsync(parenthesised, "rg-billing(dev)");
+
+        Assert.HasCount(3, control.AzCalls, "The same script with a plain name reaches the recorder: " + control.Output + control.Error);
+        Assert.AreNotEqual(0, run.ExitCode);
+        Assert.IsFalse(run.AzCalls.SelectMany(call => call).Any(argument => argument.Contains("rg-billing", StringComparison.Ordinal)));
+    }
+
+    // Windows PowerShell 5.1 reads a file without a byte order mark as Windows-1252, where some UTF-8 bytes are quotes or spaces.
+    [TestMethod]
+    [OSCondition(OperatingSystems.Windows)]
+    [DataRow("rgĒxĒ")]
+    [DataRow("rg-főnök")]
+    public async Task WindowsPowerShellReadsANonAsciiResourceGroupNameWhole(string resourceGroup)
+    {
         using var folder = new TemporaryFolder();
+        var generated = DeploymentFixture.Generate(scope: ResourceGroupScope.Create(DeploymentFixture.Subscription, resourceGroup));
+        folder.Write(generated, ScriptShells.PowerShell);
+        folder.Replace(DeploymentScriptGenerator.PowerShellFileName, WithoutVersionRequirement(generated.PowerShell.Content));
+
+        var run = await ScriptShells.RunInWindowsPowerShellAsync(folder.Path, "deploy\n", TestContext.CancellationToken);
+        var groups = run.AzCalls.Where(call => call.Contains("--resource-group")).Select(call => call.SkipWhile(argument => argument != "--resource-group").ElementAt(1)).ToList();
+
+        Assert.AreEqual(0, run.ExitCode, run.Output + run.Error);
+        Assert.HasCount(3, groups, run.Output + run.Error);
+        Assert.IsTrue(groups.All(group => group == resourceGroup), string.Join(" | ", groups));
+    }
+
+    [TestMethod]
+    [OSCondition(OperatingSystems.Windows)]
+    public async Task WindowsPowerShellRefusesToRunTheScriptAtAll()
+    {
+        using var folder = new TemporaryFolder();
+        folder.Write(DeploymentFixture.Generate(), ScriptShells.PowerShell);
+
+        var run = await ScriptShells.RunInWindowsPowerShellAsync(folder.Path, "deploy\n", TestContext.CancellationToken);
+
+        Assert.AreNotEqual(0, run.ExitCode);
+        Assert.IsEmpty(run.AzCalls, run.Output + run.Error);
+    }
+
+    private async Task<ScriptShells.Run> RunThroughAzCmdAsync(TemporaryFolder folder, string resourceGroup)
+    {
         var generated = DeploymentFixture.Generate();
         folder.Write(generated, ScriptShells.PowerShell);
         var input = new DeploymentScriptGenerator.ScriptInput(
@@ -184,20 +274,18 @@ public sealed class DeploymentScriptShellTests
             generated.Bundle.TemplateSha256,
             generated.Bundle.ParametersSha256,
             DeploymentFixture.Subscription.ToString("D"),
-            "rg-billing(dev)",
+            resourceGroup,
             generated.Bundle.StackName.Value,
             ActionOnUnmanage.DetachAll,
             DenySettingsMode.None,
             ApplyToChildScopes: false,
             ExcludedPrincipals: []);
         folder.Replace(DeploymentScriptGenerator.PowerShellFileName, DeploymentScriptGenerator.RenderPowerShell(input));
-
-        var run = await ScriptShells.RunWithFakeAzCmdAsync(folder.Path, TestContext.CancellationToken);
-
-        Assert.AreNotEqual(0, run.ExitCode);
-        Assert.HasCount(1, run.AzCalls, "Step 1 holds no parentheses, so it reaches the recorder: " + run.Output + run.Error);
-        Assert.IsFalse(run.AzCalls.SelectMany(call => call).Any(argument => argument.Contains("rg-billing", StringComparison.Ordinal)));
+        return await ScriptShells.RunWithFakeAzCmdAsync(folder.Path, "deploy\n", TestContext.CancellationToken);
     }
+
+    // Only to show what the byte order mark alone does: the real script never runs in 5.1 (WindowsPowerShellRefusesToRunTheScriptAtAll).
+    private static string WithoutVersionRequirement(string script) => script.Replace("#Requires -Version 7.0\n", string.Empty, StringComparison.Ordinal);
 
     private static void AssertStoppedBeforeStepOne(ScriptShells.Run run, string fileName)
     {

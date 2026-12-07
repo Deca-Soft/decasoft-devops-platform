@@ -17,10 +17,11 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Azure.Previews;
 /// </summary>
 internal sealed class ArmWhatIfPreviewService(ArmClient arm) : IPreviewService
 {
-    public async Task<PreviewResult> PreviewAsync(ResourceGroupScope scope, PreparedDeployment deployment, CancellationToken cancellationToken)
+    public async Task<PreviewResult> PreviewAsync(PreparedDeployment deployment, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(deployment);
+        var scope = deployment.Scope;
+
 
         // A fresh name per preview: what-if keeps no deployment record, and names never collide.
         var deploymentName = $"devopsapp-preview-{Guid.NewGuid():N}";

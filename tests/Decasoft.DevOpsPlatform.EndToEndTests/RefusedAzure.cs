@@ -24,7 +24,7 @@ internal sealed class RefusedAzure : IInventoryReader, IChangeFeed, IPreviewServ
     public Task MoveToPoisonAsync(ChangeFeedMessage message, CancellationToken cancellationToken) =>
         throw Refuse(nameof(IChangeFeed));
 
-    public Task<PreviewResult> PreviewAsync(ResourceGroupScope scope, PreparedDeployment deployment, CancellationToken cancellationToken) =>
+    public Task<PreviewResult> PreviewAsync(PreparedDeployment deployment, CancellationToken cancellationToken) =>
         throw Refuse(nameof(IPreviewService));
 
     private InvalidOperationException Refuse(string port)
