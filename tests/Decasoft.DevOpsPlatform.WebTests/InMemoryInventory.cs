@@ -170,10 +170,13 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
         return Task.FromResult(_runs.Where(r => r.FinishedAtUtc is not null).AsQueryable().Select(selector).LastOrDefault());
     }
 
+    /// <summary>Thrown by the newest run id's read, which Scan now's baseline and every progress check make.</summary>
+    public Exception? LatestRunIdFailure { get; set; }
+
     public Task<int> GetLatestIdAsync(CancellationToken cancellationToken)
     {
         Reads++;
-        return Task.FromResult(_runs.Count);
+        return LatestRunIdFailure is { } failure ? Task.FromException<int>(failure) : Task.FromResult(_runs.Count);
     }
 
     public Task<bool> AnyBetweenAsync(int afterInventoryRunId, int beforeInventoryRunId, CancellationToken cancellationToken) => throw new NotSupportedException();

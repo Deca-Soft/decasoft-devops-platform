@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Decasoft.DevOpsPlatform.Web.UI;
+using Decasoft.DevOpsPlatform.Web.UI.Projects;
 using Decasoft.DevOpsPlatform.WebTests;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
@@ -39,6 +40,9 @@ public enum Screen
 
     /// <summary>An Admin when no project has an environment and nothing is configured: the rows an earlier scan left stay, unmapped.</summary>
     InventoryNotConfigured,
+
+    /// <summary>The Add environment dialog on the billing project with the resource group list open.</summary>
+    ProjectsScopePicker,
 }
 
 /// <summary>
@@ -81,6 +85,7 @@ public abstract partial class BrowserTest : IAsyncDisposable
     internal const string UnmappedResource = "stsandbox01";
 
     private readonly List<IPage> _pages = [];
+    private readonly List<IBrowserContext> _otherContexts = [];
     private IBrowserContext? _context;
     private LocalOidcServer? _provider;
     private PlatformHost? _host;
@@ -165,6 +170,11 @@ public abstract partial class BrowserTest : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        foreach (var context in _otherContexts)
+        {
+            await context.DisposeAsync();
+        }
+
         if (_context is not null)
         {
             await _context.DisposeAsync();
@@ -207,8 +217,25 @@ public abstract partial class BrowserTest : IAsyncDisposable
         _host.StartServer();
         Assert.AreEqual(string.Empty, _host.UnsafeSettings());
 
+        _context = await NewContextAsync(width, colorScheme, timeZoneId);
+        await _context.Tracing.StartAsync(new() { Screenshots = true, Snapshots = true, Sources = false });
+        return await NewTabAsync();
+    }
+
+    /// <summary>A second browser on the same host: its own cookies, so another person signs in there.</summary>
+    internal async Task<IPage> OpenAnotherBrowserAsync(int width)
+    {
+        var context = await NewContextAsync(width, ColorScheme.Light, "UTC");
+        _otherContexts.Add(context);
+        var page = await context.NewPageAsync();
+        _pages.Add(page);
+        return page;
+    }
+
+    private static async Task<IBrowserContext> NewContextAsync(int width, ColorScheme colorScheme, string timeZoneId)
+    {
         var browser = await Browser.GetAsync();
-        _context = await browser.NewContextAsync(new()
+        var context = await browser.NewContextAsync(new()
         {
             ViewportSize = new() { Width = width, Height = width == PhoneWidth ? 844 : 800 },
             DeviceScaleFactor = 1,
@@ -217,9 +244,8 @@ public abstract partial class BrowserTest : IAsyncDisposable
             ColorScheme = colorScheme,
             ReducedMotion = ReducedMotion.Reduce,
         });
-        _context.SetDefaultTimeout(15_000);
-        await _context.Tracing.StartAsync(new() { Screenshots = true, Snapshots = true, Sources = false });
-        return await NewTabAsync();
+        context.SetDefaultTimeout(15_000);
+        return context;
     }
 
     internal async Task<IPage> NewTabAsync()
@@ -231,15 +257,16 @@ public abstract partial class BrowserTest : IAsyncDisposable
 
     internal async Task SignInAsync(IPage page, string user)
     {
+        var redemptionsBefore = Host.ProviderCalls.Count(uri => uri.GetLeftPart(UriPartial.Path) == Provider.TokenEndpoint);
         await page.GotoAsync(new Uri(Host.Root, "inventory").AbsoluteUri);
         await page.WaitForURLAsync(url => url.StartsWith(Provider.AuthorizeEndpoint + "?", StringComparison.Ordinal));
         // The provider's picker is not a platform page, so it has no test IDs; its buttons are named by the user key.
         await page.Locator($"button[name='user'][value='{user}']").ClickAsync();
         await page.WaitForURLAsync(url => url.StartsWith(Host.Root.AbsoluteUri, StringComparison.Ordinal) && !url.Contains("/signin-oidc", StringComparison.Ordinal));
-        Assert.ContainsSingle(
-            uri => uri.GetLeftPart(UriPartial.Path) == Provider.TokenEndpoint,
-            Host.ProviderCalls,
-            "One code redemption through the provider-only handler; none means MSAL bypassed it and the leak check saw none of MSAL's calls.");
+        Assert.AreEqual(
+            redemptionsBefore + 1,
+            Host.ProviderCalls.Count(uri => uri.GetLeftPart(UriPartial.Path) == Provider.TokenEndpoint),
+            "One code redemption per sign-in through the provider-only handler; none means MSAL bypassed it and the leak check saw none of MSAL's calls.");
     }
 
     /// <summary>Any query string allowed: the cookie handler adds a ReturnUrl to the access-denied redirect.</summary>
@@ -308,6 +335,25 @@ public abstract partial class BrowserTest : IAsyncDisposable
 
     internal static ILocator ProjectsDialog(IPage page) =>
         page.Locator("fluent-dialog").Filter(new() { Has = page.GetByTestId(TestIds.ProjectsDialog) });
+
+    /// <summary>The text box of a Projects dialog field: inside a Fluent text input's open shadow root, or a native input for a field with a list.</summary>
+    internal static ILocator FieldInput(ILocator dialog, string field) =>
+        dialog.Locator($"input[data-field='{field}'], [data-field='{field}'] input");
+
+    /// <summary>A Fluent text input reports its value at blur.</summary>
+    internal static async Task FillAsync(ILocator dialog, string field, string value)
+    {
+        var input = FieldInput(dialog, field);
+        await input.FillAsync(value);
+        await input.BlurAsync();
+    }
+
+    /// <summary>The dialog shows, and its subscription and group lists have been read (or have failed).</summary>
+    internal static async Task WaitForScopeListsAsync(ILocator dialog)
+    {
+        await Assertions.Expect(dialog.GetByTestId(TestIds.ProjectsDialog)).ToBeVisibleAsync();
+        await Assertions.Expect(dialog.GetByText("Loading the list…")).ToHaveCountAsync(0);
+    }
 
     /// <summary>A card's own action: beside its title from 640 px up, in its overflow menu below.</summary>
     internal static async Task ChooseProjectActionAsync(IPage page, ILocator card, string action)
@@ -396,7 +442,20 @@ public abstract partial class BrowserTest : IAsyncDisposable
                 await WaitForInventoryRowsAsync(page, SeededResources.Length + 2);
                 await page.GotoAsync(new Uri(Host.Root, "projects").AbsoluteUri);
                 await ChooseProjectActionAsync(page, ProjectCard(page, "billing"), "Add environment");
-                await Assertions.Expect(ProjectsDialog(page).GetByTestId(TestIds.ProjectsDialog)).ToBeVisibleAsync();
+                await WaitForScopeListsAsync(ProjectsDialog(page));
+                break;
+            case Screen.ProjectsScopePicker:
+                // No shared badges behind the dialog, as for ProjectsMemberSearch.
+                SeedScope(shared: false);
+                await SignInAsync(page, "admin");
+                await WaitForInventoryRowsAsync(page, SeededResources.Length + 2);
+                await page.GotoAsync(new Uri(Host.Root, "projects").AbsoluteUri);
+                await ChooseProjectActionAsync(page, ProjectCard(page, "billing"), "Add environment");
+                await WaitForScopeListsAsync(ProjectsDialog(page));
+                await FieldInput(ProjectsDialog(page), ProjectField.ResourceGroup).ClickAsync();
+                await Assertions.Expect(ProjectsDialog(page).GetByTestId(TestIds.FieldOptions).GetByRole(AriaRole.Option)).ToHaveCountAsync(4);
+                // The open list re-centres the dialog, leaving the pointer over an option; its hover would enter the image.
+                await page.Mouse.MoveAsync(0, 0);
                 break;
             case Screen.ProjectsMemberSearch:
                 // No shared badges behind the dialog: axe-core 4.14 doesn't model the top layer, and its overlap check looks through the modal.

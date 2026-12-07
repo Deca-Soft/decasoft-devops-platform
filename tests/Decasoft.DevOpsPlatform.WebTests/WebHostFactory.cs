@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -132,12 +133,26 @@ internal sealed class WebHostFactory(
 
     protected override IHost CreateHost(IHostBuilder builder)
     {
+        // Host configuration reaches WebApplication.CreateBuilder as arguments, before it adds appsettings with a file watcher:
+        // https://learn.microsoft.com/aspnet/core/test/integration-tests#customize-the-webapplicationfactory-with-test-configurations
+        builder.ConfigureHostConfiguration(configuration => configuration.AddInMemoryCollection([new("hostBuilder:reloadConfigOnChange", "false")]));
         if (serviceProviderFactory is not null)
         {
             builder.UseServiceProviderFactory(serviceProviderFactory);
         }
 
-        return base.CreateHost(builder);
+        // base.CreateHost without its Kestrel-only step; a host Program refuses after Build never reaches the factory's Dispose.
+        var host = builder.Build();
+        try
+        {
+            host.Start();
+            return host;
+        }
+        catch
+        {
+            host.Dispose();
+            throw;
+        }
     }
 
     private static void RemoveInventorySyncJob(IServiceCollection services)

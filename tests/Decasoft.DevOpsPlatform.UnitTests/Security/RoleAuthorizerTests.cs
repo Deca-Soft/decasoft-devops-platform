@@ -57,10 +57,34 @@ public sealed class RoleAuthorizerTests
     }
 
     [TestMethod]
+    [DataRow(AppRoles.Requester)]
+    [DataRow(AppRoles.Approver)]
+    [DataRow(AppRoles.BackupApprover)]
+    [DataRow(AppRoles.Viewer)]
+    public void OnlyAnAdminMayListAzureScopes(string role)
+    {
+        Assert.IsFalse(new RoleAuthorizer(new FakeCurrentUser(role)).IsAllowed(AppAction.ListAzureScopes));
+        Assert.ThrowsExactly<DomainException>(() => new RoleAuthorizer(new FakeCurrentUser(role)).Demand(AppAction.ListAzureScopes));
+        Assert.IsTrue(new RoleAuthorizer(new FakeCurrentUser(role, AppRoles.Admin)).IsAllowed(AppAction.ListAzureScopes));
+    }
+
+    // A read: opening Add or Edit environment never runs the Entra check.
+    [TestMethod]
+    public void ListingAzureScopesIsAReadAnAdminDemandsWithoutTheGuard()
+    {
+        var authorizer = new RoleAuthorizer(new FakeCurrentUser(AppRoles.Admin));
+
+        authorizer.Demand(AppAction.ListAzureScopes);
+
+        Assert.IsFalse(AuthorizationTable.IsWrite(AppAction.ListAzureScopes));
+    }
+
+    [TestMethod]
     [DataRow(AppAction.ReadInventory)]
     [DataRow(AppAction.RequestInventoryScan)]
     [DataRow(AppAction.ApproveInventoryRemoval)]
     [DataRow(AppAction.SearchPeople)]
+    [DataRow(AppAction.ListAzureScopes)]
     public void AUserWithoutAnAppRoleIsDenied(AppAction action)
     {
         var authorizer = new RoleAuthorizer(new FakeCurrentUser("Guest", "admin", "ADMIN"));

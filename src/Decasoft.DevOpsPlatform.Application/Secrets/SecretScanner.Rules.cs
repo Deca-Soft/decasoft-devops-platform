@@ -33,8 +33,10 @@ public sealed partial class SecretScanner
     private const int MostLinesBeforeValue = 3;
     private const int MinimumTitleWordPassword = 5;
     private const int MostColumnNameWords = 3;
+    private const int MostSpacesInProse = 2;
     private const int MinimumMachineTokenLength = 20;
     private const int WorkPerClockReading = 256;
+    private const int CharactersPerWork = 256;
     private const int AtlasTokenIdLength = 14;
     private const int AccountKeyBodyLength = 86;
     private const int LinesBeforeContra = 3;
@@ -377,6 +379,15 @@ public sealed partial class SecretScanner
         Commas,
     }
 
+    private enum ColumnFit
+    {
+        Exact,
+        Whole,
+        Split,
+    }
+
+    private readonly record struct FixedLayout(List<int> Columns, bool ByScannedColumns);
+
     private static Detector Rule(
         SecretKind kind,
         Func<Regex> pattern,
@@ -439,12 +450,16 @@ public sealed partial class SecretScanner
             }
 
             var match = pattern.Match(text, start);
-            if (match.Success)
+            if (!match.Success)
             {
-                var hit = judge(match, copy);
-                yield return hit;
-                next = hit is var (hitStart, hitLength) ? (rescanLine ? hitStart + hitLength : match.Index + Math.Max(1, match.Length)) : Resume(match);
+                // Yielded so the caller reads its clock: a long text of anchors that never match would not be timed otherwise.
+                yield return null;
+                continue;
             }
+
+            var hit = judge(match, copy);
+            yield return hit;
+            next = hit is var (hitStart, hitLength) ? (rescanLine ? hitStart + hitLength : match.Index + Math.Max(1, match.Length)) : Resume(match);
         }
     }
 
@@ -904,8 +919,8 @@ public sealed partial class SecretScanner
         }
     }
 
-    // One pass over the JSON objects of the text, nested ones included: a "value" is judged by the "name" or "key" beside it
-    // in the same object, and any "value" whose object holds a Key Vault secret id is a secret read back from Key Vault.
+    // One pass over the JSON objects of the text: a "value" is judged by the "name", "key" or Key Vault secret id beside it,
+    // or else by the nearest parent property that names a secret, as ScanJson does ({"credentials": {"prod": {"value": "X"}}}).
     private static IEnumerable<(int Start, int Length)?> ObjectValues(CopyText copy)
     {
         var text = copy.Text;
@@ -915,14 +930,19 @@ public sealed partial class SecretScanner
             switch (text[at])
             {
                 case '{':
-                    objects.Push(new ObjectFields());
+                    var opener = PropertyNameBefore(text, at);
+                    var named = opener is not null && EndsWithKeyword(opener) ? Keyword.OfName(opener) : null;
+                    objects.Push(new ObjectFields
+                    {
+                        Inherited = named ?? (objects.Count > 0 ? objects.Peek().Inherited?.Nested : null),
+                        Direct = named is not null,
+                    });
                     break;
                 case '}' when objects.Count > 0:
                     var closed = objects.Pop();
                     foreach (var value in closed.Values)
                     {
-                        var secret = text.Substring(value.Start, value.Length);
-                        yield return closed.Keyword is { } keyword && secret.Length > 0 && (keyword.Accepts(secret) || keyword.AcceptsWord(secret)) ? value : null;
+                        yield return closed.Holds(text.Substring(value.Start, value.Length)) ? value : null;
                     }
 
                     break;
@@ -964,10 +984,38 @@ public sealed partial class SecretScanner
         {
             foreach (var value in open.Values)
             {
-                var secret = text.Substring(value.Start, value.Length);
-                yield return open.Keyword is { } keyword && secret.Length > 0 && (keyword.Accepts(secret) || keyword.AcceptsWord(secret)) ? value : null;
+                yield return open.Holds(text.Substring(value.Start, value.Length)) ? value : null;
             }
         }
+    }
+
+    private static string? PropertyNameBefore(string text, int open)
+    {
+        var at = SkipBlanksBack(text, open - 1);
+        if (at < 0 || text[at] != ':')
+        {
+            return null;
+        }
+
+        at = SkipBlanksBack(text, at - 1);
+        if (at < 1 || text[at] != '"')
+        {
+            return null;
+        }
+
+        var start = text.LastIndexOf('"', at - 1, Math.Min(at, LongestFieldName + 1));
+        return start < 0 ? null : text[(start + 1)..at];
+    }
+
+    private static int SkipBlanksBack(string text, int at)
+    {
+        var stop = Math.Max(-1, at - LongestFieldName);
+        while (at > stop && char.IsWhiteSpace(text[at]))
+        {
+            at--;
+        }
+
+        return at;
     }
 
     private static int EndOfString(string text, int open)
@@ -1054,15 +1102,22 @@ public sealed partial class SecretScanner
                 continue;
             }
 
-            var header = copy.Line(index);
-            var rule = copy.Line(index + 1);
+            List<FixedLayout>? layouts = null;
+            List<string>? names;
+            int headerCellCount;
+            if (shape == TableShape.Fixed)
+            {
+                (layouts, names) = FixedHeader(copy, index);
+                headerCellCount = names?.Count ?? 0;
+            }
+            else
+            {
+                var headerCells = Cells(copy.Line(index), shape, lines[index].Start);
+                names = HeaderNames(copy.Text, headerCells, shape);
+                headerCellCount = headerCells.Count;
+            }
 
-            var ruleStart = lines[index + 1].Start;
-            var columns = shape == TableShape.Fixed ? Cells(rule, shape, ruleStart) : Cells(header, shape, lines[index].Start);
-            var headerCells = shape == TableShape.Fixed ? FixedSpans(header, columns, ruleStart, lines[index].Start) : columns;
-            var names = headerCells.Select(cell => CellText(copy.Text, cell).Trim('*', '`', '"', '?', ':').Trim()).ToList();
-            if (names.Count < 2 || !names.All(name => name.Length == 0 || name == "#" || ColumnName().IsMatch(name))
-                || (shape == TableShape.Commas && names.Any(name => name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length > MostColumnNameWords)))
+            if (names is null)
             {
                 continue;
             }
@@ -1083,21 +1138,41 @@ public sealed partial class SecretScanner
 
             var separator = rowSeparator;
             var row = firstRow;
+            var pastBareLine = false;
             for (; row < lines.Count && row < index + MostTableRows; row++)
             {
                 var line = copy.Line(row);
-                if (line.Trim().Length == 0 || !line.Contains(separator))
+                if (line.Trim().Length == 0)
                 {
                     break;
                 }
 
-                var cells = shape == TableShape.Fixed ? FixedSpans(line, columns, ruleStart, lines[row].Start) : Cells(line, shape, lines[row].Start);
-                if (shape == TableShape.Commas && cells.Count != headerCells.Count)
+                // A "..." or "[truncated]" line under a fixed-width table marks rows left out: rows can follow it.
+                if (!line.Contains(separator))
+                {
+                    if (shape == TableShape.Fixed)
+                    {
+                        pastBareLine = true;
+                        continue;
+                    }
+
+                    break;
+                }
+
+                var cells = layouts is not null ? FixedRow(copy, row, layouts, namedRows ? nameColumn : -1, pastBareLine) : Cells(line, shape, lines[row].Start);
+                if (cells is null)
+                {
+                    continue;
+                }
+
+                if (shape == TableShape.Commas && cells.Count != headerCellCount)
                 {
                     break;
                 }
 
-                var rowKeyword = namedRows && nameColumn < cells.Count ? Keyword.OfName(CellText(copy.Text, cells[nameColumn])) : null;
+                var name = namedRows && nameColumn < cells.Count ? CellText(copy.Text, cells[nameColumn]) : null;
+
+                var rowKeyword = name is null ? null : Keyword.OfName(name);
                 for (var column = 0; column < keywords.Count && column < cells.Count; column++)
                 {
                     if ((column == valueColumn && rowKeyword is not null ? rowKeyword : keywords[column]) is not { } keyword)
@@ -1166,20 +1241,154 @@ public sealed partial class SecretScanner
         return cells;
     }
 
-    // A fixed-width cell runs from its column's dashes to the next column's; the last one to the end of the line.
-    private static List<(int Start, int Length)> FixedSpans(string line, List<(int Start, int Length)> columns, int ruleStart, int lineStart)
+    private static List<string>? HeaderNames(string text, List<(int Start, int Length)> cells, TableShape shape)
     {
-        var body = line.TrimEnd('\r');
-        var cells = new List<(int Start, int Length)>();
+        var names = cells.ConvertAll(cell => CellText(text, cell).Trim('*', '`', '"', '?', ':').Trim());
+        return names.Count < 2 || !names.All(name => name.Length == 0 || name == "#" || ColumnName().IsMatch(name))
+            || (shape == TableShape.Commas && names.Any(name => name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length > MostColumnNameWords))
+            ? null
+            : names;
+    }
+
+    // Format-Table pads by the characters as written, but a rule led by an invisible character, or a name padded to its visible
+    // width, lines up only by the copy's own columns; a copy keeping escape bytes as text has only the scanned text's.
+    private static (List<FixedLayout>? Layouts, List<string>? Names) FixedHeader(CopyText copy, int header)
+    {
+        var (ruleStart, ruleLength) = copy.Lines[header + 1];
+        var rule = Cells(copy.Text.Substring(ruleStart, ruleLength), TableShape.Fixed, ruleStart);
+        var own = rule.ConvertAll(cell => cell.Start - ruleStart);
+        List<FixedLayout> layouts = copy.HasOwnColumns ? [new(own, ByScannedColumns: false)] : [];
+        if (copy.HasScannedColumns)
+        {
+            var scanned = rule.ConvertAll(cell => copy.ColumnOf(cell.Start, ruleStart));
+            layouts.Add(new(scanned, ByScannedColumns: true));
+            if (copy.HasOwnColumns && !scanned.SequenceEqual(own))
+            {
+                layouts.Add(new(own, ByScannedColumns: true));
+            }
+        }
+
+        var lineStart = copy.Lines[header].Start;
+        var read = layouts.ConvertAll(layout =>
+        {
+            var cells = FixedSpans(copy, header, layout);
+            return (Layout: layout, Names: HeaderNames(copy.Text, cells, TableShape.Fixed), Fit: FitOf(copy.Text, lineStart, cells));
+        });
+        var chosen = read.FindIndex(candidate => candidate.Names is not null && candidate.Fit != ColumnFit.Split);
+        chosen = chosen >= 0 ? chosen : read.FindIndex(candidate => candidate.Names is not null);
+        if (chosen < 0 || read[chosen].Names is not { } names)
+        {
+            return (null, null);
+        }
+
+        List<FixedLayout> lined = [read[chosen].Layout];
+        lined.AddRange(read.Where((candidate, at) => at != chosen && candidate.Names?.SequenceEqual(names) == true).Select(candidate => candidate.Layout));
+        return (lined, names);
+    }
+
+    // The header's layout reads any row, even one it splits ("administrator" run into the next column); another reads only a row
+    // it lines up padded as Format-Table pads one, as prose holding an invisible character can line up by the scanned columns.
+    private static List<(int Start, int Length)>? FixedRow(CopyText copy, int row, List<FixedLayout> layouts, int nameColumn, bool pastBareLine)
+    {
+        var lineStart = copy.Lines[row].Start;
+        var first = FixedSpans(copy, row, layouts[0]);
+        for (var layout = 0; layout < layouts.Count; layout++)
+        {
+            var cells = layout == 0 ? first : FixedSpans(copy, row, layouts[layout]);
+            var fit = FitOf(copy.Text, lineStart, cells);
+            if (fit != ColumnFit.Split && (layout == 0 || (fit == ColumnFit.Exact && IsPadded(copy.Text, lineStart, cells)))
+                && ReadsAsRow(copy.Text, cells, nameColumn, pastBareLine))
+            {
+                return cells;
+            }
+        }
+
+        return ReadsAsRow(copy.Text, first, nameColumn, pastBareLine) ? first : null;
+    }
+
+    // A line of prose in a Name/Value table is passed over, not taken as its end: rows can follow it. A name of many words is
+    // a row's only when the next column's text starts at its dashes, as a padded or cut name leaves it.
+    private static bool ReadsAsRow(string text, List<(int Start, int Length)> cells, int nameColumn, bool pastBareLine) =>
+        nameColumn < 0 || nameColumn >= cells.Count
+        || CellText(text, cells[nameColumn]).Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries).Length <= MostColumnNameWords
+        || StartsAtItsColumn(text, cells, nameColumn + 1, pastBareLine);
+
+    private static bool IsPadded(string text, int lineStart, List<(int Start, int Length)> cells) =>
+        cells.TrueForAll(cell => cell.Start <= lineStart || text.AsSpan(cell.Start, cell.Length).IsWhiteSpace()
+            || IsCutAtColumn(text, cell) || IsCutBefore(text, cell) || HasBlanksBefore(text, cell.Start, MostSpacesInProse + 1));
+
+    private static bool HasBlanksBefore(string text, int at, int count) =>
+        at >= count && text.AsSpan(at - count, count).IndexOfAnyExcept(' ', '\t') < 0;
+
+    // A fixed-width cell runs from its column's dashes to the next column's; the last one to the end of the line.
+    private static List<(int Start, int Length)> FixedSpans(CopyText copy, int line, FixedLayout layout)
+    {
+        var (lineStart, length) = copy.Lines[line];
+        var lineEnd = lineStart + copy.Text.AsSpan(lineStart, length).TrimEnd('\r').Length;
+        var columns = layout.Columns;
+        var starts = new int[columns.Count];
+        var at = lineStart;
         for (var column = 0; column < columns.Count; column++)
         {
-            var start = Math.Min(body.Length, columns[column].Start - ruleStart);
-            var end = column + 1 < columns.Count ? Math.Min(body.Length, columns[column + 1].Start - ruleStart) : body.Length;
-            cells.Add((lineStart + start, Math.Max(0, end - start)));
+            starts[column] = at = layout.ByScannedColumns
+                ? copy.AtColumn(lineStart, lineEnd, columns[column], at)
+                : Math.Max(at, Math.Min(lineEnd, lineStart + columns[column]));
+        }
+
+        var cells = new List<(int Start, int Length)>(columns.Count);
+        for (var column = 0; column < columns.Count; column++)
+        {
+            var end = column + 1 < columns.Count ? starts[column + 1] : lineEnd;
+            cells.Add((starts[column], Math.Max(0, end - starts[column])));
         }
 
         return cells;
     }
+
+    private static ColumnFit FitOf(string text, int lineStart, List<(int Start, int Length)> cells)
+    {
+        var fit = ColumnFit.Exact;
+        foreach (var cell in cells)
+        {
+            if (cell.Start <= lineStart || text.AsSpan(cell.Start, cell.Length).IsWhiteSpace() || IsCutAtColumn(text, cell))
+            {
+                continue;
+            }
+
+            if (char.IsWhiteSpace(text[cell.Start]))
+            {
+                fit = ColumnFit.Whole;
+            }
+            else if (!char.IsWhiteSpace(text[cell.Start - 1]))
+            {
+                return ColumnFit.Split;
+            }
+        }
+
+        return fit;
+    }
+
+    // Past a line with no blank the table may have ended, and prose can line a word up with a column: there a name must be
+    // cut to its column or padded wider than the two spaces a sentence can hold.
+    private static bool StartsAtItsColumn(string text, List<(int Start, int Length)> cells, int next, bool pastBareLine)
+    {
+        if (next >= cells.Count)
+        {
+            return false;
+        }
+
+        var cell = cells[next];
+        return IsCutAtColumn(text, cell) || IsCutBefore(text, cell)
+            || (cell.Length > 0 && !char.IsWhiteSpace(text[cell.Start]) && HasBlanksBefore(text, cell.Start, pastBareLine ? MostSpacesInProse + 1 : 1));
+    }
+
+    // The readable copy's NFKC turns the "…" ending a name cut to its column into "...", two characters wider.
+    private static bool IsCutAtColumn(string text, (int Start, int Length) cell) =>
+        cell.Length > 2 && cell.Start >= 2 && text.AsSpan(cell.Start - 2, 3).SequenceEqual("...")
+        && text[cell.Start + 1] is ' ' or '\t' && !char.IsWhiteSpace(text[cell.Start + 2]);
+
+    private static bool IsCutBefore(string text, (int Start, int Length) cell) =>
+        cell.Length > 0 && cell.Start >= 4 && text.AsSpan(cell.Start - 4, 4).SequenceEqual("... ") && !char.IsWhiteSpace(text[cell.Start]);
 
     private static string CellText(string text, (int Start, int Length) cell)
     {
@@ -1741,8 +1950,8 @@ public sealed partial class SecretScanner
             && !IsNotAValue(value);
     }
 
-    // "password: sunshine": one word on its own after an explicit "password:" or "pwd=" is what the password was set to.
-    private static bool HasKeywordStem(string text) => text.AsSpan().ContainsAny(KeywordStemValues);
+    // KeywordInName's ignore-case match reads the Kelvin sign as "k"; an ordinal ignore-case search does not.
+    private static bool HasKeywordStem(string text) => text.AsSpan().ContainsAny(KeywordStemValues) || text.Contains('\u212A', StringComparison.Ordinal);
 
     // A header whose cells are all column names (ColumnName, once trimmed) holds no other ASCII character.
     private static bool MayBeHeader(ReadOnlySpan<char> header)
@@ -1779,6 +1988,7 @@ public sealed partial class SecretScanner
 
     private static Match KeywordInNameMatch(string text) => HasKeywordStem(text) ? KeywordInName().Match(text) : Match.Empty;
 
+    // "password: sunshine": one word on its own after an explicit "password:" or "pwd=" is what the password was set to.
     private static bool IsPlainWord(string value)
     {
         value = value.Trim();
@@ -1994,6 +2204,10 @@ public sealed partial class SecretScanner
 
         public bool TakesPasswords => password && !NameLike && accept is null;
 
+        // Past another name the parent may be a group of settings ({"secrets": {"region": {"value": …}}}): the value must
+        // itself look secret.
+        public Keyword Nested => TakesPasswords ? this : Strong;
+
         public bool Accepts(string value) => accept?.Invoke(value) ?? (NameLike ? IsStrong(value) : password ? IsPassword(value) : IsSecretValue(value));
 
         public bool AcceptsWord(string value) => password && !NameLike && accept is null && allowsWord && IsPlainWord(value);
@@ -2031,11 +2245,23 @@ public sealed partial class SecretScanner
     {
         public Keyword? Keyword { get; set; }
 
+        public Keyword? Inherited { get; init; }
+
+        public bool Direct { get; init; }
+
         public List<(int Start, int Length)> Values { get; } = [];
+
+        // A single word counts beside a password name or right under it, never past another name (docs/23 §9).
+        public bool Holds(string value) =>
+            value.Length > 0 && ((Keyword ?? (Direct ? Inherited : null)) is { } named
+                ? named.Accepts(value) || named.AcceptsWord(value)
+                : Inherited?.Accepts(value) == true);
     }
 
-    /// <summary>A copy's text, with the lines a rule asks for worked out once.</summary>
-    private sealed class CopyText(string text)
+    /// <summary>
+    /// A copy's text, with the lines a rule asks for worked out once, and, for a copy made readable, the scanned text's columns.
+    /// </summary>
+    private sealed class CopyText(string text, ReadableText? readable = null)
     {
         private readonly Dictionary<Regex, Dictionary<int, int>> _commands = [];
         private int[]? _lineStarts;
@@ -2049,6 +2275,47 @@ public sealed partial class SecretScanner
         private int[] LineStarts => _lineStarts ??= FindLineStarts(Text);
 
         public string Line(int index) => Text.Substring(Lines[index].Start, Lines[index].Length);
+
+        public bool HasScannedColumns => readable is not null;
+
+        public bool HasOwnColumns => readable is not { KeepsEscapeText: true };
+
+        // Format-Table pads by the characters as written, which the readable copy folds (a trademark sign to "TM") or drops (a
+        // zero-width space, a combining mark), and not by the escape sequences that colour it: columns are the scanned text's.
+        public int ColumnOf(int at, int lineStart) =>
+            readable is null ? at - lineStart : ScannedColumn(readable, ScannedLineStart(readable, lineStart), at);
+
+        /// <summary>The first place from <paramref name="from"/> on the line that stands at or past <paramref name="column"/>.</summary>
+        public int AtColumn(int lineStart, int lineEnd, int column, int from)
+        {
+            if (readable is null)
+            {
+                return Math.Min(lineEnd, lineStart + column);
+            }
+
+            var scannedLineStart = ScannedLineStart(readable, lineStart);
+            var at = from;
+            while (at < lineEnd && ScannedColumn(readable, scannedLineStart, at) < column)
+            {
+                at++;
+            }
+
+            return at;
+        }
+
+        private static int ScannedColumn(ReadableText readable, int scannedLineStart, int at) =>
+            readable.Width(scannedLineStart, readable.Original(at, 1).Start);
+
+        private static int ScannedLineStart(ReadableText readable, int lineStart)
+        {
+            if (lineStart == 0)
+            {
+                return 0;
+            }
+
+            var (start, length) = readable.Original(lineStart - 1, 1);
+            return start + length;
+        }
 
         private static int[] FindLineStarts(string text)
         {

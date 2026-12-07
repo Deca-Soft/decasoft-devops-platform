@@ -10,6 +10,7 @@ namespace Decasoft.DevOpsPlatform.Hosts.Web.Inventory;
 // configuration lacks.
 internal sealed partial class InventorySyncJob(
     InventorySyncCoordinator coordinator,
+    IInventoryRunPublisher runEvents,
     IOptions<InventorySyncOptions> options,
     TimeProvider time,
     ILogger<InventorySyncJob> logger) : BackgroundService, IInventorySyncTrigger
@@ -88,6 +89,17 @@ internal sealed partial class InventorySyncJob(
                         retryCancel = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                         retry = Task.Delay(delay, time, retryCancel.Token);
                         LogWillRetry(logger, result.End, retryAt);
+                    }
+                }
+
+                // Not while a retry is due: a page waiting for the scan it asked for would stop waiting before it ran.
+                if (retry is null && !stoppingToken.IsCancellationRequested)
+                {
+                    var ran = result is null or { End: InventoryRunEnd.Ran or InventoryRunEnd.NothingToScan };
+                    // A request made during an attempt that couldn't run is still to come; saying it couldn't run would be false.
+                    if (ran || !_requests.Reader.TryPeek(out _))
+                    {
+                        runEvents.PublishRunEnded(ran ? InventoryRunEndKind.Ran : InventoryRunEndKind.CouldNotRun);
                     }
                 }
 

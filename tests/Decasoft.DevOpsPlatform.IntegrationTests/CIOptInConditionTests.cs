@@ -22,6 +22,10 @@ public sealed class CIOptInConditionTests
     public void ACIRunWithAnyOtherValueSkips(string optIn) => Assert.IsFalse(CIOptInConditionAttribute.Runs(inCI: true, optIn));
 
     [TestMethod]
+    public void TheSkipMessageNamesTheVariableAndNoPipeline() =>
+        Assert.AreEqual("Runs in CI only when X=1.", new CIOptInConditionAttribute("X").IgnoreMessage);
+
+    [TestMethod]
     public void EveryLocalOnlyClassHereRunsInCIOnlyWhenTheSqlTestsAreAskedFor()
     {
         var localOnly = CIOptInConditionAttribute.LocalOnlyClasses(typeof(CIOptInConditionTests).Assembly);
@@ -45,6 +49,18 @@ public sealed class CIOptInConditionTests
     [TestMethod]
     public void TheGuardRefusesAnOptInForAnotherVariable() =>
         Assert.IsNotNull(CIOptInConditionAttribute.GuardProblem(typeof(OptInOnly), "Y"));
+
+    [TestMethod]
+    public void TheGuardAcceptsAnOptInForAnyOfSeveralAllowedVariables() =>
+        Assert.IsNull(CIOptInConditionAttribute.GuardProblem(typeof(OptInOnly), "Y", "X"));
+
+    [TestMethod]
+    public void TheGuardRefusesAnOptInForNoneOfSeveralAllowedVariablesAndNamesThemAll() =>
+        Assert.Contains("needs [CIOptInCondition(Y or Z)]", CIOptInConditionAttribute.GuardProblem(typeof(OptInOnly), "Y", "Z") ?? string.Empty);
+
+    [TestMethod]
+    public void TheGuardStillRefusesCIConditionBesideAnAllowedOptInAmongSeveral() =>
+        Assert.Contains("also carries [CICondition]", CIOptInConditionAttribute.GuardProblem(typeof(OptInAndExclude), "Y", "X") ?? string.Empty);
 
     // Shapes for the guard to read, never run, so they are not test classes.
 #pragma warning disable MSTEST0041

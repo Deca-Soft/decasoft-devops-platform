@@ -231,11 +231,7 @@ else
     private Task CreateAsync() => OpenAsync("Create project", new DialogForm
     {
         Title = "New project",
-        Fields =
-        [
-            new DialogField(ProjectField.Name, "Name", Project.NameMaxLength, ProjectsViewModelMapper.NameInvalid) { Placeholder = "Payments" },
-            new DialogField(ProjectField.Key, "Key", Project.KeyMaxLength, ProjectsViewModelMapper.KeyInvalid) { Placeholder = "payments" },
-        ],
+        Fields = ProjectsViewModelMapper.NewProjectFields(),
         SaveAsync = form =>
         {
             // New per save: a retry of this command is recognised as the same one; another save is another command.
@@ -286,7 +282,8 @@ else
     {
         Title = $"Add an environment to {project.Name}",
         Caption = KeyCaption(project),
-        Fields = EnvironmentFields(name: null, subscriptionId: null, resourceGroup: null),
+        Fields = ProjectsViewModelMapper.EnvironmentFields(name: null, subscriptionId: null, resourceGroup: null),
+        LoadChoicesAsync = LoadScopesAsync,
         SaveAsync = form =>
         {
             var command = new AddEnvironmentCommand(
@@ -300,7 +297,8 @@ else
     {
         Title = $"Edit {environment.Name} of {project.Name}",
         Caption = KeyCaption(project),
-        Fields = EnvironmentFields(environment.Name, environment.SubscriptionId, environment.ResourceGroup),
+        Fields = ProjectsViewModelMapper.EnvironmentFields(environment.Name, environment.SubscriptionId, environment.ResourceGroup),
+        LoadChoicesAsync = LoadScopesAsync,
         SaveAsync = form =>
         {
             var command = new ChangeEnvironmentCommand(
@@ -382,21 +380,30 @@ else
         },
     });
 
-    private static DialogField[] EnvironmentFields(string? name, string? subscriptionId, string? resourceGroup) =>
-    [
-        new(ProjectField.Name, "Environment name", ProjectEnvironment.NameMaxLength, ProjectsViewModelMapper.EnvironmentNameInvalid) { Placeholder = "Production", Value = name },
-        new(ProjectField.Subscription, "Subscription ID", 36, ProjectsViewModelMapper.SubscriptionInvalid)
+    private async Task LoadScopesAsync(DialogForm form, CancellationToken cancellationToken)
+    {
+        AzureScopesDto? scopes = null;
+        try
         {
-            Placeholder = "00000000-0000-0000-0000-000000000000",
-            IsGuid = true,
-            Value = subscriptionId,
-        },
-        new(ProjectField.ResourceGroup, "Resource group", ProjectEnvironment.ResourceGroupMaxLength, ProjectsViewModelMapper.ResourceGroupInvalid)
+            scopes = await Runner.RunAsync<EnvironmentScopeChoices, AzureScopesDto>((s, ct) => s.ListAsync(ct), cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            Placeholder = "rg-payments-prod",
-            Value = resourceGroup,
-        },
-    ];
+            throw;
+        }
+        catch (DomainException exception)
+        {
+            ProjectsLog.Refused(Logger, exception.Code);
+        }
+#pragma warning disable CA1031 // An exception escaping the dialog's first render would end the user's circuit.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            ProjectsLog.ScopesUnavailable(Logger, exception.GetType().Name, ProjectsViewModelMapper.ScopesFailureOf(exception));
+        }
+
+        form.OfferScopes(scopes);
+    }
 
     private static string Count(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
 

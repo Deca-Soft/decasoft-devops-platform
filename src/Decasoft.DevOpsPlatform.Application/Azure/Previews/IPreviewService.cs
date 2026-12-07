@@ -1,3 +1,5 @@
+using Decasoft.DevOpsPlatform.Application.Deployments;
+
 namespace Decasoft.DevOpsPlatform.Application.Azure.Previews;
 
 /// <summary>
@@ -6,9 +8,11 @@ namespace Decasoft.DevOpsPlatform.Application.Azure.Previews;
 /// </summary>
 public interface IPreviewService
 {
-    /// <param name="templateJson">Compiled ARM JSON (Bicep is compiled and checked by the template guard first).</param>
-    /// <param name="parametersJson">The <c>parameters</c> object (<c>{"name":{"value":...}}</c>), or null.</param>
-    Task<PreviewResult> PreviewAsync(ResourceGroupScope scope, string templateJson, string? parametersJson, CancellationToken cancellationToken);
+    /// <param name="deployment">
+    /// Previewing sends the template and parameters to Azure, so they reach it only as <see cref="PreparedDeployment.Prepare"/>
+    /// built them: the gated template, the validated and scanned parameters, and the environment's scope.
+    /// </param>
+    Task<PreviewResult> PreviewAsync(PreparedDeployment deployment, CancellationToken cancellationToken);
 }
 
 /// <summary>What-if change types (https://learn.microsoft.com/azure/azure-resource-manager/templates/deploy-what-if#change-types).</summary>
