@@ -227,13 +227,13 @@ public sealed partial class SecretScanner
         "percentage", "created", "until", "used", "hashing",
     ];
 
-    // The NameSuffixes that name when a password was set, changed or expires ("pwd_last_set"), not the field holding something
-    // about it ("passwordProfile", "password_policy").
-    private static readonly string[] StateSuffixes =
-    [
-        "expiry", "expires", "expiresat", "expiration", "lifetime", "reset", "changed", "expired", "ttl", "lastset", "age", "created",
-        "until", "used", "date", "time", "timestamp",
-    ];
+    // Words naming when a password was set, changed or expires ("pwd_last_set"), not a field about it ("passwordProfile"). No
+    // "at": "passwordFormat" is no state.
+    private static readonly HashSet<string> StateWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "set", "lastset", "changed", "lastchanged", "rotated", "rotation", "updated", "modified", "reset", "created", "expiry", "expires",
+        "expiresat", "expiration", "expired", "lifetime", "ttl", "age", "until", "used", "date", "time", "timestamp",
+    };
 
     private static readonly HashSet<string> PlaceholderWords = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -307,12 +307,11 @@ public sealed partial class SecretScanner
         "tu", "su", "nuestra", "nuestro",
     };
 
-    // A closed list, not any plural: "jenkins pass:" or "users pass:" may still label a password, and a label read as the verb
-    // drops a passphrase led by a number.
+    // A closed list of test and build words, not any plural or pronoun: "jenkins pass:" and "root and admin, both pass:" may
+    // label a password, and a label read as the verb drops a passphrase led by a number.
     private static readonly HashSet<string> PassingSubjects = new(StringComparer.OrdinalIgnoreCase)
     {
         "tests", "builds", "checks", "rules", "runs", "suites", "jobs", "pipelines", "specs", "cases", "steps", "stages", "gates", "scans",
-        "they", "both", "all",
     };
 
     private static readonly System.Buffers.SearchValues<char> TableSeparators = System.Buffers.SearchValues.Create("|\t;,");
@@ -785,8 +784,7 @@ public sealed partial class SecretScanner
             && !(first.Length == 4 && first[..2] is "19" or "20");
     }
 
-    // The verb, as in "tests pass: 606", is a lower-case "pass" straight after a word that passes (PassingSubjects), then ":", a
-    // blank and the value. Any other word before it ("wifi pass:", "login: admin pass:", "1. pass:") makes a label.
+    // "tests pass: 606" is a verb, "wifi pass:", "login: admin pass:" and "1. pass:" are labels: only the word before tells them apart.
     private static bool IsPassVerb(Match match, CopyText copy)
     {
         var colon = match.Groups["explicit"];
@@ -1851,9 +1849,8 @@ public sealed partial class SecretScanner
             return false;
         }
 
-        // "pwd_last_set yesterday; db-password": past a password word naming when it was set or changed, a later one names the
-        // password, joined to a name or not. Otherwise one inside an identifier or a path ("forceChangePasswordNextSignIn" after
-        // "passwordProfile", "secrets/db-password", "C:\secrets\password.txt") names neither.
+        // A password word joined to a name or path names nothing ("forceChangePasswordNextSignIn", "C:\secrets\password.txt"),
+        // unless an earlier one named its state: "pwd_last_set yesterday; db-password" lists the password beside its state.
         var first = KeywordInNameMatch(line);
         var pastState = false;
         for (var keyword = first; keyword.Success; keyword = keyword.NextMatch())
@@ -1865,7 +1862,8 @@ public sealed partial class SecretScanner
 
             var attached = AttachedName(line, keyword.Index + keyword.Length);
             var next = NextWord(line, keyword.Index + keyword.Length).ToLowerInvariant();
-            if (!IsNameSuffix(attached) && !NameSuffixSet.Contains(next))
+            var state = HasStateSegment(attached);
+            if (!state && !NameSuffixSet.Contains(next))
             {
                 if (keyword == first || pastState || !(char.IsLetterOrDigit(line[keyword.Index - 1]) || line[keyword.Index - 1] is '-' or '_' or '/' or '\\' or '.'))
                 {
@@ -1874,7 +1872,7 @@ public sealed partial class SecretScanner
             }
             else
             {
-                pastState |= EndsWithAny(attached, StateSuffixes) || StateSuffixes.Contains(next);
+                pastState |= state || StateWords.Contains(next);
             }
         }
 
@@ -2175,25 +2173,11 @@ public sealed partial class SecretScanner
     private static bool IsTemplateName(string inner) =>
         PlaceholderWords.Contains(inner) || (inner.Length < 12 && TemplateName().IsMatch(inner));
 
-    private static bool IsNameSuffix(string suffix) => EndsWithAny(suffix, NameSuffixes);
-
-    private static bool EndsWithAny(string suffix, string[] words)
+    private static bool IsNameSuffix(string suffix)
     {
-        if (suffix.Length == 0)
+        foreach (var word in NameSuffixes)
         {
-            return false;
-        }
-
-        var bare = suffix.AsSpan().IndexOfAny('_', '-', '.') < 0 ? suffix
-            : suffix.Replace("_", string.Empty, StringComparison.Ordinal).Replace("-", string.Empty, StringComparison.Ordinal).Replace(".", string.Empty, StringComparison.Ordinal);
-        if (bare.Length == 0)
-        {
-            return false;
-        }
-
-        foreach (var word in words)
-        {
-            if (bare.EndsWith(word, StringComparison.OrdinalIgnoreCase))
+            if (EndsWithSegment(suffix, word))
             {
                 return true;
             }
@@ -2201,6 +2185,53 @@ public sealed partial class SecretScanner
 
         return false;
     }
+
+    // "tomcat" does not end in "at", nor "android" in "id": a suffix word counts only from the start of a segment, so a name
+    // ending in another word ("password_for_tomcat") still names the password itself.
+    private static bool EndsWithSegment(string name, string word)
+    {
+        var at = name.Length;
+        for (var index = word.Length - 1; index >= 0; index--)
+        {
+            do
+            {
+                at--;
+            }
+            while (at >= 0 && IsNameSeparator(name[at]));
+
+            if (at < 0 || char.ToLowerInvariant(name[at]) != word[index])
+            {
+                return false;
+            }
+        }
+
+        return at == 0 || IsSegmentStart(name, at);
+    }
+
+    // Any segment, not the last: "passwordLastChangedAt" and "password_updated_at" name a state though they end in "at".
+    private static bool HasStateSegment(string name)
+    {
+        var start = 0;
+        for (var at = 0; at <= name.Length; at++)
+        {
+            if (at == name.Length || !char.IsLetterOrDigit(name[at]) || (at > start && IsSegmentStart(name, at)))
+            {
+                if (at > start && StateWords.Contains(name[start..at]))
+                {
+                    return true;
+                }
+
+                start = at < name.Length && !char.IsLetterOrDigit(name[at]) ? at + 1 : at;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsNameSeparator(char character) => character is '_' or '-' or '.';
+
+    private static bool IsSegmentStart(string name, int at) =>
+        !char.IsLetterOrDigit(name[at - 1]) || (char.IsUpper(name[at]) && char.IsLower(name[at - 1]));
 
     private static bool HasMixedAlphabet(string value) =>
         value.Any(char.IsAsciiDigit) && value.Any(char.IsAsciiLetterUpper) && value.Any(char.IsAsciiLetterLower);

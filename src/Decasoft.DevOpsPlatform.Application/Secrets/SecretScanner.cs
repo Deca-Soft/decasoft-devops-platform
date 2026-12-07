@@ -731,22 +731,6 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         return blocks;
     }
 
-    // Terraform prints "db_password = <sensitive>": laid out as a line break, not a blank, the next assignment is not joined to
-    // it ("db_password = storage_key ="), while a tagged value under it is still read as the value on the line after the "=".
-    private static bool IsSensitivePlaceholder(string text, Match tag)
-    {
-        if (!tag.ValueSpan.Equals("<sensitive>", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        var lineStart = tag.Index == 0 ? 0 : text.LastIndexOf('\n', tag.Index - 1) + 1;
-        var lineEnd = text.IndexOf('\n', tag.Index);
-        lineEnd = lineEnd < 0 ? text.Length : lineEnd;
-        return text.AsSpan(tag.Index + tag.Length, lineEnd - tag.Index - tag.Length).IsWhiteSpace()
-            && text.AsSpan(lineStart, tag.Index - lineStart).TrimEnd() is [.., '='];
-    }
-
     private static void LayOutHtml(string text, int start, int end, MappedText into, CopyClock clock)
     {
         var at = start;
@@ -763,7 +747,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             }
 
             AppendContent(text, at, tag.Index, into);
-            var lead = IsSensitivePlaceholder(text, tag) ? '\n' : tag.Groups["name"].Value.ToLowerInvariant() switch
+            var lead = tag.Groups["name"].Value.ToLowerInvariant() switch
             {
                 "td" or "th" => '\t',
                 "dd" => ':',
