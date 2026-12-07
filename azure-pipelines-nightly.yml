@@ -1,5 +1,5 @@
-# Runs what PR CI skips (SQL tests on a container, the blueprint recompile, end-to-end browser tests) only on schedule
-# or by hand, because it shares CI's 1,800 free hosted minutes a month. Live Azure and Claude tests never run here.
+# Runs what PR CI skips (SQL tests on a container, end-to-end browser tests), plus the blueprint recompile PR CI also runs,
+# only on schedule or by hand, because it shares CI's 1,800 free hosted minutes a month. Live Azure and Claude tests never run here.
 trigger: none
 pr: none
 

@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -11,7 +12,7 @@ public sealed partial class BlueprintRegistryTests
 {
     public static IEnumerable<object[]> Blueprints => BlueprintRegistry.All.Select(blueprint => new object[] { blueprint.Key, blueprint.Version });
 
-    // Without it the JSON could be edited by hand and still be deployed as if Bicep had produced it.
+    // The hash only ties the bytes to the registry entry; BicepRecompileTests proves Bicep produced them.
     [TestMethod]
     [DynamicData(nameof(Blueprints))]
     public void EachEmbeddedTemplateMatchesItsRecordedSha256(string key, int version)
@@ -21,6 +22,32 @@ public sealed partial class BlueprintRegistryTests
         var hash = Convert.ToHexStringLower(SHA256.HashData(Blueprint.ReadResource(blueprint.TemplateResourceName)));
 
         Assert.AreEqual(blueprint.TemplateSha256, hash);
+    }
+
+    // Fails on a property nobody reviewed even where Bicep is not installed, such as one added to the JSON with a new hash.
+    [TestMethod]
+    [DynamicData(nameof(Blueprints))]
+    public void EachTemplatesResourcesMatchTheirReviewedSnapshot(string key, int version)
+    {
+        var blueprint = Find(key, version);
+        using var template = JsonDocument.Parse(blueprint.ReadTemplateJson());
+        using var reviewed = JsonDocument.Parse(File.ReadAllText(Path.Combine(BlueprintFiles.ReviewedFolder, $"{key}.v{version}.resources.json")));
+
+        var resources = template.RootElement.GetProperty("resources");
+
+        Assert.IsTrue(
+            JsonElement.DeepEquals(reviewed.RootElement, resources),
+            $"The compiled resources of {key} v{version} differ from the reviewed snapshot: review the change, then update the snapshot.");
+    }
+
+    // A caller outside the Domain could otherwise pair a template with an allow-list or a hash of its own.
+    [TestMethod]
+    public void NoCodeOutsideTheDomainCanBuildABlueprint()
+    {
+        var constructors = typeof(Blueprint).GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+
+        Assert.IsNotEmpty(constructors);
+        Assert.IsTrue(constructors.All(constructor => constructor.IsAssembly), "Every Blueprint constructor must be internal.");
     }
 
     [TestMethod]

@@ -13,6 +13,8 @@ public static class TemplateGateCodes
     public const string DeploymentScript = "template.deployment_script";
     public const string TemplateLink = "template.template_link";
     public const string ListInOutput = "template.list_in_output";
+    public const string ReferenceInOutput = "template.reference_in_output";
+    public const string ResourceReadNotAllowed = "template.resource_read_not_allowed";
     public const string RoleNotAllowed = "template.role_not_allowed";
     public const string ResourceTypeNotAllowed = "template.resource_type_not_allowed";
     public const string ApiVersionNotAllowed = "template.api_version_not_allowed";
@@ -33,11 +35,7 @@ public sealed record TemplateGateResult(IReadOnlyList<TemplateGateFinding> Findi
     public bool Passed => Findings.Count == 0;
 }
 
-/// <summary>
-/// The deterministic check of a compiled ARM template before any preview, since a preview already sends the template to Azure
-/// (docs/08 S4). Anything it cannot read exactly is refused. Deployment scripts, modules and policy exemptions are refused even
-/// when an allow-list names them.
-/// </summary>
+/// <summary>Runs before any preview, because a preview already sends the template to Azure (docs/08 S4).</summary>
 public sealed partial class TemplateGate(ISecretScanner secrets)
 {
     public const int MaxTemplateLength = 256 * 1024;
@@ -66,7 +64,8 @@ public sealed partial class TemplateGate(ISecretScanner secrets)
         {
             document = JsonDocument.Parse(templateJson, ReadOptions);
         }
-        catch (JsonException)
+        // ArgumentException: an unpaired surrogate in the string, which the parser cannot transcode.
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             return Refused(TemplateGateCodes.Malformed);
         }
@@ -74,7 +73,7 @@ public sealed partial class TemplateGate(ISecretScanner secrets)
         using (document)
         {
             var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
+            if (root.ValueKind != JsonValueKind.Object || !Readable(root))
             {
                 return Refused(TemplateGateCodes.Malformed);
             }
@@ -86,8 +85,9 @@ public sealed partial class TemplateGate(ISecretScanner secrets)
                 findings.Add(new(TemplateGateCodes.Extension, "$"));
             }
 
-            CheckResources(root, allowList, findings);
-            CheckOutputs(root, findings);
+            var variables = Variables(root, findings);
+            CheckResources(root, allowList, variables, findings);
+            CheckOutputs(root, variables, findings);
             CheckParameters(root, findings);
             if (secrets.ScanJson(root).Found)
             {
@@ -112,6 +112,43 @@ public sealed partial class TemplateGate(ISecretScanner secrets)
     }
 
     private static TemplateGateResult Refused(string code) => new([new TemplateGateFinding(code, "$")]);
+
+    // An escaped unpaired surrogate parses, then throws wherever it is read as text.
+    private static bool Readable(JsonElement root)
+    {
+        try
+        {
+            ReadText(root);
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    private static void ReadText(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.String)
+        {
+            _ = element.GetString();
+        }
+        else if (element.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var property in element.EnumerateObject())
+            {
+                _ = property.Name;
+                ReadText(property.Value);
+            }
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+            {
+                ReadText(item);
+            }
+        }
+    }
 
     // ARM reads property names ignoring case, so two names differing only in case leave it unclear which one Azure would use.
     private static void WalkRoot(JsonElement root, List<TemplateGateFinding> findings)
@@ -176,7 +213,7 @@ public sealed partial class TemplateGate(ISecretScanner secrets)
         }
     }
 
-    private static void CheckResources(JsonElement root, TemplateAllowList allowList, List<TemplateGateFinding> findings)
+    private static void CheckResources(JsonElement root, TemplateAllowList allowList, Dictionary<string, JsonElement> variables, List<TemplateGateFinding> findings)
     {
         if (!TryGet(root, "resources", out var resources))
         {
@@ -191,11 +228,17 @@ public sealed partial class TemplateGate(ISecretScanner secrets)
 
         for (var index = 0; index < items.Count; index++)
         {
-            CheckResource(items[index], parentType: null, $"resources[{index}]", allowList, findings);
+            CheckResource(items[index], parentType: null, $"resources[{index}]", allowList, variables, findings);
         }
     }
 
-    private static void CheckResource(JsonElement resource, string? parentType, string place, TemplateAllowList allowList, List<TemplateGateFinding> findings)
+    private static void CheckResource(
+        JsonElement resource,
+        string? parentType,
+        string place,
+        TemplateAllowList allowList,
+        Dictionary<string, JsonElement> variables,
+        List<TemplateGateFinding> findings)
     {
         if (resource.ValueKind != JsonValueKind.Object)
         {
@@ -243,6 +286,13 @@ public sealed partial class TemplateGate(ISecretScanner secrets)
             }
         }
 
+        // ARM rejects a template that reads an undefined variable, so only a computed name leaves a read unknown.
+        var reads = ResourceReads(resource.EnumerateObject().Where(member => !Is(member.Name, "resources")).Select(member => member.Value), variables);
+        if (reads.ComputedName || reads.Calls.Any(call => !allowList.ResourceReadFunctions.Any(allowed => Is(allowed, call))))
+        {
+            findings.Add(new(TemplateGateCodes.ResourceReadNotAllowed, place));
+        }
+
         if (!TryGet(resource, "resources", out var children))
         {
             return;
@@ -262,7 +312,7 @@ public sealed partial class TemplateGate(ISecretScanner secrets)
             }
             else
             {
-                CheckResource(items[index], type, $"{place}.resources[{index}]", allowList, findings);
+                CheckResource(items[index], type, $"{place}.resources[{index}]", allowList, variables, findings);
             }
         }
     }
@@ -291,9 +341,8 @@ public sealed partial class TemplateGate(ISecretScanner secrets)
         return match.Success ? Guid.Parse(match.Groups["id"].Value) : null;
     }
 
-    private static void CheckOutputs(JsonElement root, List<TemplateGateFinding> findings)
+    private static void CheckOutputs(JsonElement root, Dictionary<string, JsonElement> variables, List<TemplateGateFinding> findings)
     {
-        var variables = Variables(root, findings);
         if (!TryGet(root, "outputs", out var outputs))
         {
             return;
@@ -308,14 +357,23 @@ public sealed partial class TemplateGate(ISecretScanner secrets)
         var index = 0;
         foreach (var output in outputs.EnumerateObject())
         {
-            if (ReachesListCall(output.Value, variables))
+            // Whoever can read the deployment reads its outputs, so the allow-list never opens them; an unknown read counts as a list call.
+            var reads = ResourceReads([output.Value], variables);
+            if (reads.ComputedName || reads.UndefinedName || reads.Calls.Any(IsListCall))
             {
                 findings.Add(new(TemplateGateCodes.ListInOutput, $"outputs[{index}]"));
+            }
+
+            if (reads.Calls.Any(call => !IsListCall(call)))
+            {
+                findings.Add(new(TemplateGateCodes.ReferenceInOutput, $"outputs[{index}]"));
             }
 
             index++;
         }
     }
+
+    private static bool IsListCall(string function) => function.StartsWith("list", StringComparison.OrdinalIgnoreCase);
 
     private static Dictionary<string, JsonElement> Variables(JsonElement root, List<TemplateGateFinding> findings)
     {
@@ -335,7 +393,7 @@ public sealed partial class TemplateGate(ISecretScanner secrets)
         {
             if (!Is(variable.Name, "copy"))
             {
-                variables[variable.Name] = variable.Value;
+                AddVariable(variables, variable.Name, variable.Value, findings);
             }
             else if (variable.Value.ValueKind != JsonValueKind.Array)
             {
@@ -347,7 +405,7 @@ public sealed partial class TemplateGate(ISecretScanner secrets)
                 {
                     if (copied.ValueKind == JsonValueKind.Object && TryGetString(copied, "name", out var name))
                     {
-                        variables[name] = copied;
+                        AddVariable(variables, name, copied, findings);
                     }
                 }
             }
@@ -356,35 +414,44 @@ public sealed partial class TemplateGate(ISecretScanner secrets)
         return variables;
     }
 
-    // An output can reach a list call through variables, so they are followed; a name the gate can't resolve counts as one.
-    private static bool ReachesListCall(JsonElement output, Dictionary<string, JsonElement> variables)
+    // Which of two variables of one name ARM would read is unclear.
+    private static void AddVariable(Dictionary<string, JsonElement> variables, string name, JsonElement value, List<TemplateGateFinding> findings)
     {
-        var pending = new Queue<JsonElement>([output]);
+        if (!variables.TryAdd(name, value))
+        {
+            findings.Add(new(TemplateGateCodes.Malformed, "$"));
+        }
+    }
+
+    private readonly record struct Reads(IReadOnlySet<string> Calls, bool ComputedName, bool UndefinedName);
+
+    // A list or reference call can hide behind any number of variables, so they are followed.
+    private static Reads ResourceReads(IEnumerable<JsonElement> values, Dictionary<string, JsonElement> variables)
+    {
+        var calls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var computedName = false;
+        var undefinedName = false;
+        var pending = new Queue<JsonElement>(values);
         var followed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         while (pending.TryDequeue(out var element))
         {
             foreach (var text in Strings(element))
             {
-                if (ListCall().IsMatch(text))
+                foreach (Match call in ResourceReadCall().Matches(text))
                 {
-                    return true;
+                    calls.Add(call.Groups["name"].Value);
                 }
 
                 var literal = LiteralVariableCall().Matches(text);
-                if (AnyVariableCall().Count(text) != literal.Count)
-                {
-                    return true;
-                }
-
+                computedName |= AnyVariableCall().Count(text) != literal.Count;
                 foreach (Match match in literal)
                 {
                     var name = match.Groups["name"].Value;
                     if (!variables.TryGetValue(name, out var value))
                     {
-                        return true;
+                        undefinedName = true;
                     }
-
-                    if (followed.Add(name))
+                    else if (followed.Add(name))
                     {
                         pending.Enqueue(value);
                     }
@@ -392,7 +459,7 @@ public sealed partial class TemplateGate(ISecretScanner secrets)
             }
         }
 
-        return false;
+        return new(calls, computedName, undefinedName);
     }
 
     private static IEnumerable<string> Strings(JsonElement element)
@@ -432,18 +499,107 @@ public sealed partial class TemplateGate(ISecretScanner secrets)
             return;
         }
 
+        JsonElement? definitions = TryGet(root, "definitions", out var section) && section.ValueKind == JsonValueKind.Object ? section : null;
         var index = 0;
         foreach (var parameter in parameters.EnumerateObject())
         {
-            if (parameter.Value.ValueKind == JsonValueKind.Object
-                && TryGetString(parameter.Value, "type", out var type)
-                && (Is(type, "securestring") || Is(type, "secureObject"))
-                && Has(parameter.Value, "defaultValue"))
+            if (parameter.Value.ValueKind == JsonValueKind.Object && Has(parameter.Value, "defaultValue"))
             {
-                findings.Add(new(TemplateGateCodes.SecretLiteral, $"parameters[{index}]"));
+                switch (HoldsSecureType(parameter.Value, definitions))
+                {
+                    case null:
+                        findings.Add(new(TemplateGateCodes.Malformed, $"parameters[{index}]"));
+                        break;
+                    case true:
+                        findings.Add(new(TemplateGateCodes.SecretLiteral, $"parameters[{index}]"));
+                        break;
+                }
             }
 
             index++;
+        }
+    }
+
+    // A languageVersion 2.0 type can hold a secure type behind $ref or inside an object, map, array, tuple or union;
+    // null when a $ref names anything but one of the template's own definitions.
+    private static bool? HoldsSecureType(JsonElement type, JsonElement? definitions)
+    {
+        var pending = new Queue<JsonElement>([type]);
+        var followed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (pending.TryDequeue(out var current))
+        {
+            if (current.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            if (TryGet(current, "$ref", out var reference))
+            {
+                if (reference.ValueKind != JsonValueKind.String
+                    || DefinitionReference().Match(reference.GetString()!) is not { Success: true } match
+                    || definitions is not { } section
+                    || !TryGet(section, match.Groups["name"].Value, out var definition))
+                {
+                    return null;
+                }
+
+                if (followed.Add(match.Groups["name"].Value))
+                {
+                    pending.Enqueue(definition);
+                }
+            }
+
+            if (TryGetString(current, "type", out var name) && (Is(name, "securestring") || Is(name, "secureObject")))
+            {
+                return true;
+            }
+
+            foreach (var nested in NestedTypes(current))
+            {
+                pending.Enqueue(nested);
+            }
+        }
+
+        return false;
+    }
+
+    private static IEnumerable<JsonElement> NestedTypes(JsonElement type)
+    {
+        if (TryGet(type, "properties", out var properties) && properties.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var property in properties.EnumerateObject())
+            {
+                yield return property.Value;
+            }
+        }
+
+        if (TryGet(type, "items", out var items))
+        {
+            yield return items;
+        }
+
+        if (TryGet(type, "additionalProperties", out var additional))
+        {
+            yield return additional;
+        }
+
+        if (TryGet(type, "prefixItems", out var prefixItems) && prefixItems.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in prefixItems.EnumerateArray())
+            {
+                yield return item;
+            }
+        }
+
+        if (TryGet(type, "discriminator", out var discriminator)
+            && discriminator.ValueKind == JsonValueKind.Object
+            && TryGet(discriminator, "mapping", out var mapping)
+            && mapping.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var variant in mapping.EnumerateObject())
+            {
+                yield return variant.Value;
+            }
         }
     }
 
@@ -479,8 +635,11 @@ public sealed partial class TemplateGate(ISecretScanner secrets)
         return found.ValueKind == JsonValueKind.String;
     }
 
-    [GeneratedRegex(@"(?<![A-Za-z0-9_])list\w*\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex ListCall();
+    [GeneratedRegex(@"(?<![A-Za-z0-9_])(?<name>list\w*|references?)\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ResourceReadCall();
+
+    [GeneratedRegex(@"\A#/definitions/(?<name>[^/]+)\z", RegexOptions.CultureInvariant)]
+    private static partial Regex DefinitionReference();
 
     [GeneratedRegex(@"(?<![A-Za-z0-9_])variables\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex AnyVariableCall();

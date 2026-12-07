@@ -7,11 +7,17 @@ namespace Decasoft.DevOpsPlatform.Domain.Blueprints;
 public sealed record ResourceTypeVersion(string ResourceType, string ApiVersion);
 
 /// <summary>What the template gate lets one blueprint's template hold (docs/10, "Template guard allow-list").</summary>
-public sealed class TemplateAllowList(IReadOnlyList<ResourceTypeVersion> resources, IReadOnlyList<Guid> roleDefinitionIds)
+public sealed class TemplateAllowList(
+    IReadOnlyList<ResourceTypeVersion> resources,
+    IReadOnlyList<Guid> roleDefinitionIds,
+    IReadOnlyList<string>? resourceReadFunctions = null)
 {
     public IReadOnlyList<ResourceTypeVersion> Resources { get; } = resources ?? throw new ArgumentNullException(nameof(resources));
 
     public IReadOnlyList<Guid> RoleDefinitionIds { get; } = roleDefinitionIds ?? throw new ArgumentNullException(nameof(roleDefinitionIds));
+
+    /// <summary>The <c>list*</c>, <c>reference</c> or <c>references</c> functions a resource may call, each by its exact name; never an output.</summary>
+    public IReadOnlyList<string> ResourceReadFunctions { get; } = resourceReadFunctions ?? [];
 }
 
 /// <summary>
@@ -21,6 +27,10 @@ public sealed class TemplateAllowList(IReadOnlyList<ResourceTypeVersion> resourc
 public sealed class Blueprint
 {
     internal const string ResourcePrefix = "Blueprints/";
+
+    internal Blueprint()
+    {
+    }
 
     public required string Key { get; init; }
 

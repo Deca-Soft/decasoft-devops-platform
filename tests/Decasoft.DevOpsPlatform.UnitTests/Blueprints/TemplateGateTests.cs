@@ -134,6 +134,129 @@ public sealed partial class TemplateGateTests
     }
 
     [TestMethod]
+    [DataRow("[reference(resourceId('Microsoft.Storage/storageAccounts', 'stfake'), '2025-06-01', 'Full').properties]", DisplayName = "reference")]
+    [DataRow("[references('accounts', 'Full')]", DisplayName = "references")]
+    [DataRow("[concat('x', REFERENCE ('stfake').primaryEndpoints.blob)]", DisplayName = "reference in another case inside another function")]
+    public void AReferenceCallInAnOutputIsRefused(string value)
+    {
+        var result = Check(Template(Storage, outputs: Output(value)), StorageOnly);
+
+        Assert.AreEqual(new TemplateGateFinding(TemplateGateCodes.ReferenceInOutput, "outputs[0]"), Assert.ContainsSingle(result.Findings));
+    }
+
+    [TestMethod]
+    [DataRow("""{ "inner": "[reference('stfake').primaryEndpoints]", "outer": "[variables('inner')]" }""", "[variables('outer')]", DisplayName = "through variables")]
+    [DataRow("""{ "copy": [ { "name": "ends", "count": 1, "input": "[reference('stfake').primaryEndpoints]" } ] }""", "[variables('ends')[0]]", DisplayName = "through a copied variable")]
+    public void AReferenceCallReachingAnOutputThroughVariablesIsRefused(string variables, string value)
+    {
+        var result = Check(Template(Storage, outputs: Output(value), variables: variables), StorageOnly);
+
+        Assert.AreEqual(new TemplateGateFinding(TemplateGateCodes.ReferenceInOutput, "outputs[0]"), Assert.ContainsSingle(result.Findings));
+    }
+
+    [TestMethod]
+    [DataRow("[reference('account').primaryEndpoints.blob]", TemplateGateCodes.ReferenceInOutput, DisplayName = "reference")]
+    [DataRow("[listKeys('account', '2025-06-01').keys[0].value]", TemplateGateCodes.ListInOutput, DisplayName = "listKeys")]
+    public void AResourceReadThroughASymbolicNameInAnOutputIsRefused(string value, string code)
+    {
+        var template = $$"""{ "languageVersion": "2.0", "contentVersion": "1.0.0.0", "resources": { "account": {{Storage}} }, "outputs": {{Output(value)}} }""";
+
+        var result = Check(template, StorageOnly);
+
+        Assert.AreEqual(new TemplateGateFinding(code, "outputs[0]"), Assert.ContainsSingle(result.Findings));
+    }
+
+    // The allow-list lets a resource read another one; an output would hand the value to whoever reads the deployment.
+    [TestMethod]
+    public void AnOutputIsRefusedItsResourceReadEvenWhenTheAllowListNamesTheFunction()
+    {
+        var allowList = new TemplateAllowList(StorageOnly.Resources, [], ["listKeys", "reference"]);
+        var outputs = $$"""{ "key": { "type": "string", "value": "[{{ListKeys}}]" }, "ends": { "type": "object", "value": "[reference('stfake')]" } }""";
+
+        var result = Check(Template(Storage, outputs: outputs), allowList);
+
+        CollectionAssert.AreEquivalent(
+            new[] { new TemplateGateFinding(TemplateGateCodes.ListInOutput, "outputs[0]"), new TemplateGateFinding(TemplateGateCodes.ReferenceInOutput, "outputs[1]") },
+            result.Findings.ToArray());
+    }
+
+    [TestMethod]
+    [DataRow("\"properties\": { \"siteConfig\": { \"key\": \"[" + ListKeys + "]\" } }", DisplayName = "listKeys in a nested property")]
+    [DataRow("\"properties\": { \"endpoint\": \"[reference(resourceId('Microsoft.Storage/storageAccounts', 'other'), '2025-06-01').primaryEndpoints.blob]\" }", DisplayName = "reference in a property")]
+    [DataRow("\"properties\": { \"all\": \"[references('accounts')]\" }", DisplayName = "references in a property")]
+    [DataRow("\"properties\": { \"rules\": [ { \"sas\": \"[ListAccountSas('stother', '2025-06-01', createObject()).accountSasToken]\" } ] }", DisplayName = "listAccountSas in another case inside an array")]
+    [DataRow("\"tags\": { \"key\": \"[" + ListKeys + "]\" }", DisplayName = "listKeys in a tag")]
+    [DataRow("\"tags\": { \"blob\": \"[Reference ('stother').primaryEndpoints.blob]\" }", DisplayName = "reference in a tag in another case with a space")]
+    [DataRow("\"location\": \"[reference('stother').primaryLocation]\"", DisplayName = "reference in another member of the resource")]
+    public void AResourceReadCallInAResourceIsRefusedUnlessTheAllowListNamesIt(string member)
+    {
+        var storage = $$"""{ "type": "Microsoft.Storage/storageAccounts", "apiVersion": "2025-06-01", "name": "stfake", {{member}} }""";
+
+        var result = Check(Template(storage), StorageOnly);
+
+        Assert.AreEqual(new TemplateGateFinding(TemplateGateCodes.ResourceReadNotAllowed, "resources[0]"), Assert.ContainsSingle(result.Findings));
+    }
+
+    [TestMethod]
+    [DataRow("""{ "key": "[listKeys('stother', '2025-06-01').keys[0].value]" }""", "[variables('key')]", DisplayName = "through a variable")]
+    [DataRow("""{ "key": "x" }""", "[variables(concat('k', 'ey'))]", DisplayName = "through a variable the gate can't name")]
+    public void AResourceReadCallReachingAResourceThroughVariablesIsRefused(string variables, string value)
+    {
+        var storage = $$"""{ "type": "Microsoft.Storage/storageAccounts", "apiVersion": "2025-06-01", "name": "stfake", "properties": { "x": "{{value}}" } }""";
+
+        var result = Check(Template(storage, variables: variables), StorageOnly);
+
+        Assert.AreEqual(new TemplateGateFinding(TemplateGateCodes.ResourceReadNotAllowed, "resources[0]"), Assert.ContainsSingle(result.Findings));
+    }
+
+    [TestMethod]
+    public void AChildResourceIsCheckedForResourceReadsOnItsOwn()
+    {
+        var allowList = new TemplateAllowList([.. StorageOnly.Resources, new("Microsoft.Storage/storageAccounts/blobServices", "2025-06-01")], []);
+        var storage = $$"""{ "type": "Microsoft.Storage/storageAccounts", "apiVersion": "2025-06-01", "name": "stfake", "resources": [ { "type": "blobServices", "apiVersion": "2025-06-01", "name": "default", "properties": { "k": "[{{ListKeys}}]" } } ] }""";
+
+        var result = Check(Template(storage), allowList);
+
+        Assert.AreEqual(new TemplateGateFinding(TemplateGateCodes.ResourceReadNotAllowed, "resources[0].resources[0]"), Assert.ContainsSingle(result.Findings));
+    }
+
+    [TestMethod]
+    public void AResourceReadCallTheAllowListNamesPasses()
+    {
+        var allowList = new TemplateAllowList(StorageOnly.Resources, [], ["listKeys", "Reference"]);
+        var storage = $$"""{ "type": "Microsoft.Storage/storageAccounts", "apiVersion": "2025-06-01", "name": "stfake", "properties": { "k": "[ListKeys('stother', '2025-06-01').keys[0].value]", "e": "[reference('stother').primaryEndpoints.blob]" } }""";
+
+        var result = Check(Template(storage), allowList);
+
+        Assert.IsTrue(result.Passed, string.Join(", ", result.Findings));
+    }
+
+    [TestMethod]
+    [DataRow("list", DisplayName = "the bare list function")]
+    [DataRow("listKey", DisplayName = "a prefix of the name")]
+    [DataRow("references", DisplayName = "references for listKeys")]
+    public void TheAllowListLetsOnlyTheFunctionItNamesExactly(string allowed)
+    {
+        var allowList = new TemplateAllowList(StorageOnly.Resources, [], [allowed]);
+        var storage = $$"""{ "type": "Microsoft.Storage/storageAccounts", "apiVersion": "2025-06-01", "name": "stfake", "properties": { "k": "[{{ListKeys}}]" } }""";
+
+        var result = Check(Template(storage), allowList);
+
+        Assert.AreEqual(new TemplateGateFinding(TemplateGateCodes.ResourceReadNotAllowed, "resources[0]"), Assert.ContainsSingle(result.Findings));
+    }
+
+    [TestMethod]
+    [DataRow("""{ "keys": "a", "copy": [ { "name": "Keys", "count": 1, "input": "b" } ] }""", DisplayName = "a copied variable named like an earlier one")]
+    [DataRow("""{ "copy": [ { "name": "keys", "count": 1, "input": "b" } ], "KEYS": "a" }""", DisplayName = "a variable named like an earlier copied one")]
+    [DataRow("""{ "copy": [ { "name": "keys", "count": 1, "input": "a" }, { "name": "keys", "count": 1, "input": "b" } ] }""", DisplayName = "two copied variables of one name")]
+    public void ACopiedVariableWhoseNameCollidesWithAnotherIsRefused(string variables)
+    {
+        var result = Check(Template(Storage, variables: variables), StorageOnly);
+
+        Assert.AreEqual(new TemplateGateFinding(TemplateGateCodes.Malformed, "$"), Assert.ContainsSingle(result.Findings));
+    }
+
+    [TestMethod]
     [DataRow($"[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '{Reader}')]")]
     [DataRow($"[resourceId('Microsoft.Authorization/roleDefinitions', '{Reader}')]")]
     [DataRow($"/providers/Microsoft.Authorization/roleDefinitions/{Reader}")]
@@ -282,6 +405,74 @@ public sealed partial class TemplateGateTests
     }
 
     [TestMethod]
+    [DataRow("""{ "admin": { "$ref": "#/definitions/secret", "defaultValue": "x" } }""", """{ "secret": { "type": "securestring" } }""", DisplayName = "a securestring through $ref")]
+    [DataRow("""{ "admin": { "$ref": "#/definitions/secret", "defaultValue": {} } }""", """{ "secret": { "type": "secureObject" } }""", DisplayName = "a secureObject through $ref")]
+    [DataRow("""{ "admin": { "$ref": "#/definitions/alias", "defaultValue": "x" } }""", """{ "alias": { "$ref": "#/definitions/secret" }, "secret": { "type": "SecureString" } }""", DisplayName = "a $ref to a $ref in another case")]
+    [DataRow("""{ "admin": { "type": "object", "properties": { "login": { "type": "string" }, "password": { "type": "securestring" } }, "defaultValue": {} } }""", "{}", DisplayName = "a securestring property of an object")]
+    [DataRow("""{ "admin": { "type": "object", "properties": { "inner": { "$ref": "#/definitions/login" } }, "defaultValue": {} } }""", """{ "login": { "type": "object", "properties": { "password": { "type": "securestring" } } } }""", DisplayName = "a securestring two levels down through $ref")]
+    [DataRow("""{ "admin": { "type": "array", "items": { "type": "securestring" }, "defaultValue": [] } }""", "{}", DisplayName = "an array of securestring")]
+    [DataRow("""{ "admin": { "type": "object", "additionalProperties": { "$ref": "#/definitions/secret" }, "defaultValue": {} } }""", """{ "secret": { "type": "secureObject" } }""", DisplayName = "a map of secureObject")]
+    [DataRow("""{ "admin": { "type": "array", "prefixItems": [ { "type": "string" }, { "type": "securestring" } ], "items": false, "defaultValue": [] } }""", "{}", DisplayName = "a tuple holding a securestring")]
+    [DataRow("""{ "admin": { "type": "object", "discriminator": { "propertyName": "kind", "mapping": { "plain": { "type": "object", "properties": {} }, "secret": { "$ref": "#/definitions/secret" } } }, "defaultValue": {} } }""", """{ "secret": { "type": "object", "properties": { "kind": { "type": "string" }, "password": { "type": "securestring" } } } }""", DisplayName = "a union with a secure variant")]
+    public void ADefaultValueOnATypedSecureParameterIsRefused(string parameters, string definitions)
+    {
+        var result = Check(Template(Storage, parameters: parameters, header: TypedHeader(definitions)), StorageOnly);
+
+        Assert.AreEqual(new TemplateGateFinding(TemplateGateCodes.SecretLiteral, "parameters[0]"), Assert.ContainsSingle(result.Findings));
+    }
+
+    [TestMethod]
+    public void ADefaultValueOnATypedParameterWithNothingSecurePasses()
+    {
+        var parameters = """{ "name": { "$ref": "#/definitions/name", "defaultValue": "x" }, "tree": { "$ref": "#/definitions/node", "defaultValue": {} } }""";
+        var definitions = """{ "name": { "type": "string" }, "node": { "type": "object", "properties": { "label": { "$ref": "#/definitions/name" }, "child": { "$ref": "#/definitions/node", "nullable": true } } } }""";
+
+        var result = Check(Template(Storage, parameters: parameters, header: TypedHeader(definitions)), StorageOnly);
+
+        Assert.IsTrue(result.Passed, string.Join(", ", result.Findings));
+    }
+
+    [TestMethod]
+    [DataRow("#/definitions/missing", DisplayName = "a definition that is not there")]
+    [DataRow("https://example.invalid/types.json#/definitions/secret", DisplayName = "a document outside the template")]
+    [DataRow("#/parameters/admin", DisplayName = "a place other than definitions")]
+    public void ADefaultValueOnAParameterWhoseTypeTheGateCannotResolveIsRefused(string reference)
+    {
+        var parameters = $$"""{ "admin": { "$ref": "{{reference}}", "defaultValue": "x" } }""";
+
+        var result = Check(Template(Storage, parameters: parameters, header: TypedHeader("""{ "secret": { "type": "securestring" } }""")), StorageOnly);
+
+        Assert.AreEqual(new TemplateGateFinding(TemplateGateCodes.Malformed, "parameters[0]"), Assert.ContainsSingle(result.Findings));
+    }
+
+    [TestMethod]
+    [DataRow("escaped in a value")]
+    [DataRow("escaped in a name")]
+    [DataRow("escaped in a resource type")]
+    [DataRow("raw in a value")]
+    [DataRow("raw in a name")]
+    public void AnUnpairedSurrogateIsRefusedAsMalformed(string where)
+    {
+        var template = UnpairedSurrogate(where);
+
+        var result = Check(template, StorageOnly);
+
+        Assert.AreEqual(new TemplateGateFinding(TemplateGateCodes.Malformed, "$"), Assert.ContainsSingle(result.Findings));
+    }
+
+    [TestMethod]
+    [DataRow("escaped in a value")]
+    [DataRow("raw in a name")]
+    public void DemandRefusesAnUnpairedSurrogateWithTheMalformedCode(string where)
+    {
+        var template = UnpairedSurrogate(where);
+
+        var error = Assert.ThrowsExactly<DomainException>(() => BlueprintFiles.Gate().Demand(template, StorageOnly));
+
+        Assert.AreEqual(TemplateGateCodes.Malformed, error.Code);
+    }
+
+    [TestMethod]
     [DataRow("not json", DisplayName = "not JSON")]
     [DataRow("[]", DisplayName = "an array")]
     [DataRow("{ \"resources\": [], \"Resources\": [] }", DisplayName = "the same name twice in another case")]
@@ -355,6 +546,20 @@ public sealed partial class TemplateGateTests
         $$"""{ "type": "Microsoft.Authorization/roleAssignments", "apiVersion": "2022-04-01", "name": "[guid('a')]", "properties": { {{(roleDefinitionId is null ? string.Empty : $"\"roleDefinitionId\": \"{roleDefinitionId}\",")}} "principalId": "00000000-0000-0000-0000-000000000001" } }""";
 
     private static string Output(string value) => $$"""{ "result": { "type": "string", "value": "{{value}}" } }""";
+
+    private static string TypedHeader(string definitions) => $$"""
+        "languageVersion": "2.0", "definitions": {{definitions}},
+        """;
+
+    private static string UnpairedSurrogate(string where) => where switch
+    {
+        "escaped in a value" => Template(Storage, variables: """{ "a": "x\uD800y" }"""),
+        "escaped in a name" => Template(Storage, variables: """{ "\uDC00": "a" }"""),
+        "escaped in a resource type" => Template("""{ "type": "Microsoft.Storage/storageAccounts\uD800", "apiVersion": "2025-06-01", "name": "stfake" }"""),
+        "raw in a value" => Template(Storage, variables: "{ \"a\": \"x" + '\uD800' + "y\" }"),
+        "raw in a name" => Template(Storage, variables: "{ \"" + '\uDC00' + "\": \"a\" }"),
+        _ => throw new ArgumentOutOfRangeException(nameof(where)),
+    };
 
     private static string Template(string resource, string? second = null, string outputs = "{}", string variables = "{}", string parameters = "{}", string header = "") =>
         $$"""

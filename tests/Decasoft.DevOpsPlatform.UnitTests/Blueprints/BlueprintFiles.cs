@@ -11,6 +11,9 @@ internal static class BlueprintFiles
     public static string TemplatesFolder { get; } =
         Path.Combine(RepositoryRoot(), "src", "Decasoft.DevOpsPlatform.Domain", "Blueprints", "Templates");
 
+    public static string ReviewedFolder { get; } =
+        Path.Combine(RepositoryRoot(), "tests", "Decasoft.DevOpsPlatform.UnitTests", "Blueprints", "Reviewed");
+
     public static string PinnedBicepVersion { get; } = File.ReadAllText(Path.Combine(TemplatesFolder, "bicep-version.txt")).Trim();
 
     public static TemplateGate Gate() => new(new SecretScanner(CanarySet.None, new FakeTimeProvider()));

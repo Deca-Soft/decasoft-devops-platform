@@ -4,7 +4,7 @@ using Decasoft.DevOpsPlatform.IntegrationTests;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Blueprints;
 
-/// <summary>Needs the pinned Bicep CLI where <c>az bicep install --version v&lt;pinned&gt;</c> puts it; the nightly installs it.</summary>
+/// <summary>Needs the pinned Bicep CLI where <c>az bicep install --version v&lt;pinned&gt;</c> puts it; PR CI and the nightly install it.</summary>
 [TestClass]
 [TestCategory("LocalOnly")]
 [CIOptInCondition(BlueprintFiles.BicepTestsVariable)]
@@ -13,6 +13,15 @@ public sealed class BicepRecompileTests
     public TestContext TestContext { get; set; } = null!;
 
     public static IEnumerable<object[]> Blueprints => BlueprintRegistry.All.Select(blueprint => new object[] { blueprint.Key, blueprint.Version });
+
+    [TestInitialize]
+    public void RequireTheOptIn()
+    {
+        if (Environment.GetEnvironmentVariable(BlueprintFiles.BicepTestsVariable) != "1")
+        {
+            Assert.Inconclusive($"Bicep recompile tests are off. Set {BlueprintFiles.BicepTestsVariable}=1 to run them locally.");
+        }
+    }
 
     [TestMethod]
     public async Task TheInstalledBicepIsThePinnedVersion()
