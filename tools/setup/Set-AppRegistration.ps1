@@ -117,6 +117,23 @@ function Get-List($Value) {
     }
 }
 
+# PowerShell's equality and containment operators compare with the culture, which ignores U+00AD, U+200B, U+FEFF and
+# NUL: a value edited by hand with one of them would look unchanged.
+function Test-SameText($Left, $Right, [switch] $IgnoreCase) {
+    $comparison = if ($IgnoreCase) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+    return [string]::Equals($Left, $Right, $comparison)
+}
+
+function Test-TextIn($List, $Value, [switch] $IgnoreCase) {
+    foreach ($item in $List) {
+        if (Test-SameText $item $Value -IgnoreCase:$IgnoreCase) {
+            return $true
+        }
+    }
+
+    return $false
+}
+
 function ConvertTo-GraphRole($Role, [bool] $Enabled) {
     return [ordered]@{
         allowedMemberTypes = @(Get-List $Role.allowedMemberTypes)
@@ -143,7 +160,7 @@ function Compare-AppRoles($Existing, $Desired, [bool] $Apply) {
 
     foreach ($want in $Desired) {
         $have = $Existing | Where-Object { [guid] $_.id -eq [guid] $want.id } | Select-Object -First 1
-        $sameValue = $Existing | Where-Object { $_.value -ceq $want.value -and [guid] $_.id -ne [guid] $want.id } | Select-Object -First 1
+        $sameValue = $Existing | Where-Object { (Test-SameText $_.value $want.value) -and [guid] $_.id -ne [guid] $want.id } | Select-Object -First 1
         if ($sameValue) {
             $conflicts.Add("Role '$($want.value)' exists with another id. Moving it to the fixed id would drop its assignments: change it by hand (docs/24-setup.md, 'Troubleshooting').")
             continue
@@ -156,9 +173,9 @@ function Compare-AppRoles($Existing, $Desired, [bool] $Apply) {
         }
 
         $byHand = @(
-            if ($have.value -cne $want.value) { "value '$($have.value)'" }
+            if (-not (Test-SameText $have.value $want.value)) { "value '$($have.value)'" }
             if (-not $have.isEnabled) { 'disabled' }
-            if (((@(Get-List $have.allowedMemberTypes) | Sort-Object) -join ',') -cne ((@($want.allowedMemberTypes) | Sort-Object) -join ',')) { "member types $(@(Get-List $have.allowedMemberTypes) -join ', ')" }
+            if (-not (Test-SameText ((@(Get-List $have.allowedMemberTypes) | Sort-Object) -join ',') ((@($want.allowedMemberTypes) | Sort-Object) -join ','))) { "member types $(@(Get-List $have.allowedMemberTypes) -join ', ')" }
         )
         if ($byHand.Count -gt 0 -and -not $Apply) {
             $conflicts.Add("Role '$($want.value)' (id $($want.id)) differs in the registration, perhaps changed by hand: $($byHand -join '; '). Run with -ApplyRoleChanges to set it back.")
@@ -167,8 +184,8 @@ function Compare-AppRoles($Existing, $Desired, [bool] $Apply) {
 
         $differs = @(
             $byHand
-            if ($have.displayName -cne $want.displayName) { 'display name' }
-            if ($have.description -cne $want.description) { 'description' }
+            if (-not (Test-SameText $have.displayName $want.displayName)) { 'display name' }
+            if (-not (Test-SameText $have.description $want.description)) { 'description' }
         )
         if ($differs.Count -gt 0) {
             $changes.Add("Update role '$($want.value)': $($differs -join ', ').")
@@ -183,11 +200,11 @@ function Compare-Web($Existing, [string[]] $RedirectUris, [string] $Logout) {
     $notes = [System.Collections.Generic.List[string]]::new()
     $have = @(Get-List $Existing.redirectUris)
 
-    foreach ($uri in $RedirectUris | Where-Object { $have -cnotcontains $_ }) {
+    foreach ($uri in $RedirectUris | Where-Object { -not (Test-TextIn $have $_) }) {
         $changes.Add("Add redirect URI $uri.")
     }
 
-    foreach ($uri in $have | Where-Object { $RedirectUris -cnotcontains $_ }) {
+    foreach ($uri in $have | Where-Object { -not (Test-TextIn $RedirectUris $_) }) {
         $notes.Add("Redirect URI $uri is not in -RedirectBaseUrl; left as it is.")
     }
 
@@ -196,7 +213,7 @@ function Compare-Web($Existing, [string[]] $RedirectUris, [string] $Logout) {
         $changes.Add("Set the front-channel logout URL to $Logout.")
         $logoutToKeep = $Logout
     }
-    elseif ($logoutToKeep -cne $Logout) {
+    elseif (-not (Test-SameText $logoutToKeep $Logout)) {
         $notes.Add("The front-channel logout URL is $logoutToKeep, not $Logout; left as it is.")
     }
 
@@ -206,7 +223,7 @@ function Compare-Web($Existing, [string[]] $RedirectUris, [string] $Logout) {
     }
 
     $web = [ordered]@{
-        redirectUris          = @($have + @($RedirectUris | Where-Object { $have -cnotcontains $_ }))
+        redirectUris          = @($have + @($RedirectUris | Where-Object { -not (Test-TextIn $have $_) }))
         logoutUrl             = $logoutToKeep
         implicitGrantSettings = [ordered]@{ enableIdTokenIssuance = $false; enableAccessTokenIssuance = $false }
     }
@@ -245,7 +262,7 @@ function Compare-ResourceAccess($Existing) {
     }
 
     foreach ($name in $signInScopes.Keys) {
-        if (-not ($graphAccess | Where-Object { [guid] $_.id -eq [guid] $signInScopes[$name] -and $_.type -ceq 'Scope' })) {
+        if (-not ($graphAccess | Where-Object { [guid] $_.id -eq [guid] $signInScopes[$name] -and (Test-SameText $_.type 'Scope') })) {
             $graphAccess.Add([ordered]@{ id = $signInScopes[$name]; type = 'Scope' })
             $changes.Add("Declare the Microsoft Graph delegated permission $name.")
         }
@@ -267,7 +284,7 @@ if (-not (Get-Command az -ErrorAction SilentlyContinue)) {
 }
 
 $bases = @(foreach ($base in $RedirectBaseUrl) {
-        if (-not $base.IsAbsoluteUri -or $base.Scheme -ne 'https' -or $base.AbsolutePath -ne '/' -or $base.Query -or $base.Fragment) {
+        if (-not $base.IsAbsoluteUri -or -not (Test-SameText $base.Scheme 'https') -or -not (Test-SameText $base.AbsolutePath '/') -or $base.Query -or $base.Fragment) {
             throw "-RedirectBaseUrl '$base' must be https://host[:port] with no path, query or fragment."
         }
 
@@ -295,7 +312,7 @@ $apps = @(if ($ClientId -ne [guid]::Empty) {
     }
     else {
         # The CLI's display name filter also matches names that only start with it.
-        Get-List (Invoke-AzJson -Arguments @('ad', 'app', 'list', '--display-name', $DisplayName, '--query', "[].$appFields")) | Where-Object { $_.displayName -eq $DisplayName }
+        Get-List (Invoke-AzJson -Arguments @('ad', 'app', 'list', '--display-name', $DisplayName, '--query', "[].$appFields")) | Where-Object { Test-SameText $_.displayName $DisplayName -IgnoreCase }
     })
 if ($ClientId -ne [guid]::Empty -and $apps.Count -eq 0) {
     throw "No app registration has client ID $ClientId in this tenant. Check -ClientId, or leave it out to find or create '$DisplayName' by name."
@@ -304,7 +321,7 @@ if ($apps.Count -gt 1) {
     throw "$($apps.Count) app registrations are named '$DisplayName'. Pick one with -ClientId."
 }
 $app = $apps | Select-Object -First 1
-if ($app -and $ClientId -eq [guid]::Empty -and @(Get-List $app.tags) -cnotcontains $tag) {
+if ($app -and $ClientId -eq [guid]::Empty -and -not (Test-TextIn @(Get-List $app.tags) $tag)) {
     throw "'$($app.displayName)' has no $tag tag, so this script did not create it, and a name alone is not enough to change it. If it is DevopsApp's registration for this environment, run again with -ClientId $($app.appId); the script then adds the tag."
 }
 
@@ -336,7 +353,7 @@ if (-not $app) {
 }
 else {
     Write-Host "App registration    '$($app.displayName)', client ID $($app.appId)"
-    if ($app.signInAudience -ne 'AzureADMyOrg') {
+    if (-not (Test-SameText $app.signInAudience 'AzureADMyOrg' -IgnoreCase)) {
         $notes.Add("The registration accepts accounts from outside this tenant ($($app.signInAudience)); docs/22 explains what that allows. Left as it is.")
     }
 
@@ -360,7 +377,7 @@ else {
     }
 
     $tags = @(Get-List $app.tags)
-    $tagChanges = @(if ($tags -cnotcontains $tag) { "Add the tag $tag." })
+    $tagChanges = @(if (-not (Test-TextIn $tags $tag)) { "Add the tag $tag." })
     Write-Section 'App registration' $tagChanges
     Write-Section 'App roles' $roleDiff.Changes
     Write-Section 'API permissions' $accessDiff.Changes
@@ -395,7 +412,7 @@ $principal = $principals | Select-Object -First 1
 if ($principal) {
     $principalChanges = @(if (-not $principal.appRoleAssignmentRequired) { 'Require assignment: only people with an app role can sign in.' })
     Write-Section 'Service principal' $principalChanges
-    if (@(Get-List $principal.tags) -notcontains 'WindowsAzureActiveDirectoryIntegratedApp') {
+    if (-not (Test-TextIn @(Get-List $principal.tags) 'WindowsAzureActiveDirectoryIntegratedApp' -IgnoreCase)) {
         $notes.Add("Enterprise applications' default filter hides this service principal: clear the filters and search by name.")
     }
 

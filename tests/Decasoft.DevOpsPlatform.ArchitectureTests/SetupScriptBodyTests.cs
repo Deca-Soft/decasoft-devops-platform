@@ -272,6 +272,138 @@ public sealed class SetupScriptBodyTests
         Assert.AreEqual("https://app.example.com/signout-oidc", web.GetProperty("logoutUrl").GetString());
     }
 
+    // ICU's culture-aware compare, behind PowerShell's -eq, -ceq and -cnotcontains, ignores these code points.
+    [TestMethod]
+    [DataRow(0x00AD)]
+    [DataRow(0x200B)]
+    [DataRow(0xFEFF)]
+    [DataRow(0x0000)]
+    public async Task ARoleValueThatDiffersOnlyByAnInvisibleCharacterIsAConflict(int invisible)
+    {
+        var run = await RunAsync(apps: App(AllRoles(appendTo: "value", appended: (char)invisible), LocalRedirectUris), principals: Principals());
+
+        Assert.AreNotEqual(0, run.ExitCode, run.Output);
+        Assert.IsEmpty(run.Rest, run.Output);
+        Assert.Contains("Conflict:", run.Output);
+    }
+
+    [TestMethod]
+    [DataRow("value", 0x00AD)]
+    [DataRow("allowedMemberTypes", 0x00AD)]
+    [DataRow("displayName", 0x200B)]
+    [DataRow("description", 0xFEFF)]
+    public async Task ARoleFieldThatDiffersOnlyByAnInvisibleCharacterIsSetBack(string field, int invisible)
+    {
+        var run = await RunAsync(apps: App(AllRoles(appendTo: field, appended: (char)invisible), LocalRedirectUris), principals: Principals(), arguments: "-ApplyRoleChanges");
+
+        Assert.AreEqual(0, run.ExitCode, run.Output);
+        var roles = run.Single("PATCH", $"/applications/{ObjectId}").GetProperty("appRoles");
+        AssertTheFiveRoles(roles);
+        var admin = ScriptRoles().Single(role => role.GetProperty("value").GetString() == "Admin");
+        var sent = roles.EnumerateArray().Single(role => role.GetProperty("id").GetString() == admin.GetProperty("id").GetString());
+        Assert.AreEqual(admin.GetProperty("displayName").GetString(), sent.GetProperty("displayName").GetString());
+        Assert.AreEqual(admin.GetProperty("description").GetString(), sent.GetProperty("description").GetString());
+    }
+
+    [TestMethod]
+    [DataRow(0x200B)]
+    [DataRow(0x00AD)]
+    [DataRow(0xFEFF)]
+    [DataRow(0x0000)]
+    public async Task ARedirectUriThatDiffersOnlyByAnInvisibleCharacterIsAddedAgainAndTheOtherNoted(int invisible)
+    {
+        var handEdited = LocalRedirectUris[0] + (char)invisible;
+
+        var run = await RunAsync(apps: App(AllRoles(), [handEdited, LocalRedirectUris[1]]), principals: Principals());
+
+        Assert.AreEqual(0, run.ExitCode, run.Output);
+        AssertStrings([handEdited, .. LocalRedirectUris], run.Single("PATCH", $"/applications/{ObjectId}").GetProperty("web").GetProperty("redirectUris"));
+        Assert.Contains("is not in -RedirectBaseUrl; left as it is.", run.Output);
+    }
+
+    [TestMethod]
+    public async Task ALogoutUrlThatDiffersOnlyByAnInvisibleCharacterIsNoted()
+    {
+        var run = await RunAsync(apps: App(AllRoles(), LocalRedirectUris, logoutUrl: LogoutUrl + (char)0x200B), principals: Principals());
+
+        Assert.AreEqual(0, run.ExitCode, run.Output);
+        Assert.IsEmpty(run.Rest, run.Output);
+        Assert.Contains("The front-channel logout URL is", run.Output);
+    }
+
+    [TestMethod]
+    [DataRow(0x200B)]
+    [DataRow(0x00AD)]
+    public async Task ATagThatDiffersOnlyByAnInvisibleCharacterDoesNotMarkTheRegistrationAsDevopsApps(int invisible)
+    {
+        var run = await RunAsync(apps: App(AllRoles(), LocalRedirectUris, tags: [Tag + (char)invisible]), principals: Principals());
+
+        Assert.AreNotEqual(0, run.ExitCode, run.Output);
+        Assert.IsEmpty(run.Rest, "The script changed a registration whose tag only looks like DevopsApp.");
+        Assert.Contains("-ClientId", run.Output);
+    }
+
+    [TestMethod]
+    public async Task ARegistrationNamedByClientIdWithATagThatDiffersOnlyByAnInvisibleCharacterGetsTheRealTag()
+    {
+        var handEdited = Tag + (char)0x200B;
+
+        var run = await RunAsync(apps: App(AllRoles(), LocalRedirectUris, tags: [handEdited]), principals: Principals(), arguments: $"-ClientId '{AppId}'");
+
+        Assert.AreEqual(0, run.ExitCode, run.Output);
+        AssertStrings([handEdited, Tag], run.Single("PATCH", $"/applications/{ObjectId}").GetProperty("tags"));
+    }
+
+    [TestMethod]
+    public async Task ASignInPermissionWhoseTypeDiffersOnlyByAnInvisibleCharacterIsDeclaredAgain()
+    {
+        object[] access =
+        [
+            new
+            {
+                resourceAppId = GraphAppId,
+                resourceAccess = new object[] { new { id = OpenIdScopeId, type = "Scope" + (char)0x00AD }, new { id = ProfileScopeId, type = "Scope" } },
+            },
+        ];
+
+        var run = await RunAsync(apps: App(AllRoles(), LocalRedirectUris, requiredResourceAccess: access), principals: Principals());
+
+        Assert.AreEqual(0, run.ExitCode, run.Output);
+        var graph = run.Single("PATCH", $"/applications/{ObjectId}").GetProperty("requiredResourceAccess").EnumerateArray().Single();
+        CollectionAssert.Contains(
+            graph.GetProperty("resourceAccess").EnumerateArray().Select(item => $"{item.GetProperty("id").GetString()}={item.GetProperty("type").GetString()}").ToArray(),
+            $"{OpenIdScopeId}=Scope");
+    }
+
+    [TestMethod]
+    public async Task ARegistrationWhoseNameDiffersOnlyByAnInvisibleCharacterIsNotTakenForTheOneNamed()
+    {
+        var run = await RunAsync(apps: App(AllRoles(), LocalRedirectUris, displayName: "DevopsApp-local" + (char)0x200B), principals: "[]");
+
+        Assert.AreEqual(0, run.ExitCode, run.Output);
+        Assert.AreEqual("DevopsApp-local", run.Single("POST", "/applications").GetProperty("displayName").GetString());
+        Assert.IsFalse(run.Rest.Any(call => call.Uri.EndsWith($"/applications/{ObjectId}", StringComparison.Ordinal)), run.Output);
+    }
+
+    [TestMethod]
+    public async Task ARegistrationWhoseNameDiffersOnlyInCaseIsStillTheOneNamed()
+    {
+        var run = await RunAsync(apps: App(AllRoles(), LocalRedirectUris, displayName: "devopsapp-LOCAL"), principals: Principals());
+
+        Assert.AreEqual(0, run.ExitCode, run.Output);
+        Assert.IsEmpty(run.Rest, run.Output);
+        Assert.Contains("No changes.", run.Output);
+    }
+
+    [TestMethod]
+    public async Task AServicePrincipalTagThatDiffersOnlyByAnInvisibleCharacterIsNoted()
+    {
+        var run = await RunAsync(apps: App(AllRoles(), LocalRedirectUris), principals: Principals(tags: [IntegratedAppTag[0] + (char)0x200B]));
+
+        Assert.AreEqual(0, run.ExitCode, run.Output);
+        Assert.Contains("default filter hides this service principal", run.Output);
+    }
+
     private static void AssertTheFiveRoles(JsonElement roles)
     {
         Assert.AreEqual(JsonValueKind.Array, roles.ValueKind, $"appRoles must be a JSON array, not {roles.ValueKind}: {roles.GetRawText()[..Math.Min(200, roles.GetRawText().Length)]}");
@@ -306,19 +438,24 @@ public sealed class SetupScriptBodyTests
         return [.. json.RootElement.EnumerateArray().Select(role => role.Clone())];
     }
 
-    private static object[] AllRoles(string? changed = null) =>
-        [.. ScriptRoles().Select(role => Role(role, role.GetProperty("value").GetString() == "Admin" ? changed : null))];
+    private static object[] AllRoles(string? changed = null, string? appendTo = null, char appended = default) =>
+        [.. ScriptRoles().Select(role => role.GetProperty("value").GetString() == "Admin" ? Role(role, changed, appendTo, appended) : Role(role))];
 
-    private static object Role(JsonElement role, string? changed = null) => new
+    private static object Role(JsonElement role, string? changed = null, string? appendTo = null, char appended = default)
     {
-        id = role.GetProperty("id").GetString(),
-        value = changed == "value" ? "PlatformAdmin" : role.GetProperty("value").GetString(),
-        displayName = role.GetProperty("displayName").GetString(),
-        description = role.GetProperty("description").GetString(),
-        allowedMemberTypes = changed == "allowedMemberTypes" ? new[] { "User", "Application" } : UserOnly,
-        isEnabled = changed != "isEnabled",
-        origin = "Application",
-    };
+        string Text(string field) => role.GetProperty(field).GetString() + (appendTo == field ? appended.ToString() : string.Empty);
+
+        return new
+        {
+            id = role.GetProperty("id").GetString(),
+            value = changed == "value" ? "PlatformAdmin" : Text("value"),
+            displayName = Text("displayName"),
+            description = Text("description"),
+            allowedMemberTypes = changed == "allowedMemberTypes" ? ["User", "Application"] : appendTo == "allowedMemberTypes" ? ["User" + appended] : UserOnly,
+            isEnabled = changed != "isEnabled",
+            origin = "Application",
+        };
+    }
 
     private static object[] SignInScopes() =>
     [
@@ -329,13 +466,13 @@ public sealed class SetupScriptBodyTests
         },
     ];
 
-    private static string App(object[] roles, string[] redirectUris, string[]? tags = null, string? logoutUrl = LogoutUrl, object[]? requiredResourceAccess = null) => JsonSerializer.Serialize(new[]
+    private static string App(object[] roles, string[] redirectUris, string[]? tags = null, string? logoutUrl = LogoutUrl, object[]? requiredResourceAccess = null, string displayName = "DevopsApp-local") => JsonSerializer.Serialize(new[]
     {
         new
         {
             id = ObjectId,
             appId = AppId,
-            displayName = "DevopsApp-local",
+            displayName,
             signInAudience = "AzureADMyOrg",
             tags = tags ?? [Tag],
             appRoles = roles,
@@ -350,8 +487,8 @@ public sealed class SetupScriptBodyTests
         },
     });
 
-    private static string Principals(bool assignmentRequired = true) =>
-        JsonSerializer.Serialize(new[] { new { id = PrincipalId, tags = IntegratedAppTag, appRoleAssignmentRequired = assignmentRequired } });
+    private static string Principals(bool assignmentRequired = true, string[]? tags = null) =>
+        JsonSerializer.Serialize(new[] { new { id = PrincipalId, tags = tags ?? IntegratedAppTag, appRoleAssignmentRequired = assignmentRequired } });
 
     private static async Task<ScriptRun> RunAsync(string apps, string principals, string arguments = "", bool confirm = true)
     {
