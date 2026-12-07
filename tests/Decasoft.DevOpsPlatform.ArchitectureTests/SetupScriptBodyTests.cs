@@ -421,9 +421,8 @@ public sealed class SetupScriptBodyTests
         Assert.AreNotEqual(0, run.ExitCode, run.Output);
         Assert.IsEmpty(run.Rest, "A second registration was created next to one whose name only looks different.");
         Assert.Contains("looks like 'DevopsApp-local' but differs by an invisible character", run.Output);
-        Assert.Contains($"'DevopsApp-local{Escaped(0x200B)}'", run.Output);
-        Assert.Contains("-ClientId", run.Output);
-        Assert.Contains(AppId, run.Output);
+        Assert.Contains($"'DevopsApp-local{Escaped(0x200B)}', client ID {AppId}", run.Output);
+        Assert.Contains($"-ClientId {AppId}", run.Output);
     }
 
     [TestMethod]
@@ -666,7 +665,7 @@ public sealed class SetupScriptBodyTests
                     . ([scriptblock]::Create($function.Extent.Text))
                 }
 
-                {{expression}}
+                {{Guarded(expression)}}
                 """);
 
             return await RunPwshAsync(harness);
@@ -725,7 +724,21 @@ public sealed class SetupScriptBodyTests
             $global:LASTEXITCODE = 1
         }
 
-        & '{{script.Replace("'", "''", StringComparison.Ordinal)}}' -TenantId '{{TenantId}}' {{arguments}}
+        {{Guarded($"& '{script.Replace("'", "''", StringComparison.Ordinal)}' -TenantId '{TenantId}' {arguments}")}}
+        """;
+
+    // pwsh writes an uncaught error with colour codes, wrapped at the console width, which differs between machines;
+    // the message alone, on one line, reads the same everywhere.
+    private static string Guarded(string body) => $$"""
+        $PSStyle.OutputRendering = 'PlainText'
+        try {
+            {{body}}
+        }
+        catch {
+            [Console]::Error.WriteLine($_.Exception.Message)
+            [Console]::Error.WriteLine($_.ScriptStackTrace)
+            exit 1
+        }
         """;
 
     private sealed record RestCall(string Method, string Uri, JsonElement Body);
