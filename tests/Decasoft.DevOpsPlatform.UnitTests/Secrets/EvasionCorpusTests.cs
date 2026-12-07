@@ -861,6 +861,27 @@ public sealed class EvasionCorpusTests
         ["r17 token before a token led by a drive letter, mixed case", "token ", "C:/Xk9mP2vLq7" + "Rt5Wz8Yb3NcQ", ""],
         ["r17 key before a token led by the letter D and a colon", "key ", "D:/Xk9mP2vLq7" + "Rt5Wz8Yb3NcQ", ""],
         ["r17 kubectl literal under any name, a token led by a drive letter", "kubectl create secret generic x --from-literal=CONN=", "C:/Xk9mP2vLq7" + "Rt5Wz8Yb3NcQ", ""],
+
+        // DOP-114 round 2: a later password word after punctuation still names the password on a label line.
+        ["r18 label line naming when a pwd was last set, then a password after a comma", "pwd_last_set,password\n", "Xk9!mP2vLq", ""],
+        ["r18 label line naming a password's last change, then a password after a semicolon", "password_last_changed;password\n", "Xk9!mP2vLq", ""],
+        ["r18 label line naming a password's last change, then a password in brackets", "password_last_changed (password)\n", "Xk9!mP2vLq", ""],
+        ["r18 label line naming when a pwd was last set, then a password in backticks", "pwd_last_set yesterday; `password`\n", "Xk9!mP2vLq", ""],
+        ["r18 label line holding a json array of names, then a password", "[\"pwd_last_set\", \"password\"]\n", "Xk9!mP2vLq", ""],
+        ["r18 label line holding json names, then a password", "\"pwd_last_set\": 1, \"password\"\n", "Xk9!mP2vLq", ""],
+
+        // An indented "pass:" or one with its value on the next line is a label, not the verb.
+        ["r18 indented pass label before a passphrase led by a number", "  pass: ", "42 correct horse " + "battery", ""],
+        ["r18 yaml list item pass label before a passphrase led by a number", "- pass: ", "7 blue ocean " + "tango", ""],
+        ["r18 tab-indented pass label before a passphrase led by a number", "\tpass: ", "42 correct horse " + "battery", ""],
+        ["r18 pass label after a word, a passphrase led by a number on the next line", "wifi pass:\n", "42 correct horse " + "battery", ""],
+
+        // A column name holding a closed bracket is a column, not a call.
+        ["r18 markdown header with a column of owners", "| Name | Owner(s) | Password |\n|---|---|---|\n| sql | team | ", "Xk9mP2vLq" + "7!", " |"],
+        ["r18 tab-separated header with a column of owners", "Name\tOwner(s)\tPassword\nsql\tteam\t", "Xk9mP2vLq" + "7!", ""],
+        ["r18 semicolon-separated header with a column of owners, a word in the password column", "Name;Owner(s);Password\nsql;team;", "sunshine", ""],
+        ["r18 csv header with a column of owners, a word in the password column", "Name,Owner(s),Password\nsql,team,", "sunshine", ""],
+        ["r18 fixed-width header with a creation time in UTC", "Name    Created(UTC)  Password\n----    ------------  --------\nsql     2026-11-02    ", "Xk9mP2vLq" + "7!", ""],
     ];
 
     // Technical lines the scanner does not catch yet, listed in docs/23 §9 "Known gaps". A row moves to Rows when its gap is
@@ -876,6 +897,8 @@ public sealed class EvasionCorpusTests
         ["r14 env table row whose name holds a lower-case article and fills its column, past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\nSQL Admin Password for the DBs ", "sunshine", ""],
         ["r14 narrow env table row whose name holds a zero-width space and a lower-case article, one blank before a word", NarrowEnvTable + "the Admin\u200B Password ", "sunshine", ""],
         ["r15 narrow env table row whose kebab-case name holds a zero-width space, two blanks before a word", NarrowEnvTable + "db-admin\u200B-password  ", "sunshine", ""],
+        ["r18 a value in a code tag on the line after a sensitive placeholder", "password = <sensitive>\n<code>", "Xk9!mP2vLq" + "7", "</code>"],
+        ["r18 a value in a cell tag on the line after a sensitive placeholder", "password = <sensitive>\n<td>", "Xk9!mP2vLq" + "7", "</td>"],
     ];
 
     [TestMethod]
@@ -903,13 +926,13 @@ public sealed class EvasionCorpusTests
     [TestMethod]
     public void TheCorpusHasEveryRow()
     {
-        Assert.IsGreaterThanOrEqualTo(718, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
+        Assert.IsGreaterThanOrEqualTo(733, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
     }
 
     [TestMethod]
     public void TheKnownGapsAreTheOnesDocs23Lists()
     {
-        Assert.HasCount(9, KnownGaps);
+        Assert.HasCount(11, KnownGaps);
     }
 
     private static SecretScanner Scanner() => new(CanarySet.None, new FakeTimeProvider());

@@ -573,7 +573,7 @@ public sealed partial class SecretScanner
             | (match.Groups["next"].Success ? ValueContext.NextLine : ValueContext.None)
             | (pipe ? ValueContext.Pipe : ValueContext.None)
             | (match.Groups["explicit"].Success && !match.Groups["word"].Success ? ValueContext.Bare : ValueContext.None)
-            | (IsPassVerb(match, copy.Text) ? ValueContext.AfterPass : ValueContext.None);
+            | (IsPassVerb(match, copy) ? ValueContext.AfterPass : ValueContext.None);
         var keyword = Keyword.Of(match);
         var verb = match.Groups["verb"];
         var value = match.Groups["value"];
@@ -769,13 +769,28 @@ public sealed partial class SecretScanner
             && !(first.Length == 4 && first[..2] is "19" or "20");
     }
 
-    // The verb, as in "tests pass: 606", is a lower-case word of its own after a blank, then ":". "dbPass:", "DB_PASS:", "pass:" at
-    // the start of a line and "pass =" are labels.
-    private static bool IsPassVerb(Match match, string text) =>
-        match.Groups["pw"].Value.Equals("pass", StringComparison.Ordinal)
-        && match.Groups["suffix"].Length == 0
-        && match.Index > 0 && text[match.Index - 1] is ' ' or '\t'
-        && match.Groups["explicit"].Value == ":";
+    // The verb, as in "tests pass: 606", is a lower-case word after another word and a blank, then ":" and the value on the same
+    // line. "dbPass:", "DB_PASS:", an indented or listed "pass:", "pass =" and "wifi pass:" above its value are labels.
+    private static bool IsPassVerb(Match match, CopyText copy)
+    {
+        if (!match.Groups["pw"].Value.Equals("pass", StringComparison.Ordinal) || match.Groups["suffix"].Length > 0
+            || match.Groups["explicit"].Value != ":" || match.Groups["next"].Success
+            || match.Index == 0 || copy.Text[match.Index - 1] is not (' ' or '\t'))
+        {
+            return false;
+        }
+
+        var lineStart = copy.LineStart(match.Index);
+        foreach (var character in copy.Text.AsSpan(lineStart, match.Index - lineStart))
+        {
+            if (char.IsLetterOrDigit(character))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     // "password: correct horse battery 42 staple": three to eight words standing alone after an explicit password label, one
     // of them holding a digit or a symbol. Words alone ("rotate monthly please") read as a sentence; they are left to the
@@ -1277,18 +1292,19 @@ public sealed partial class SecretScanner
     private static List<string>? HeaderNames(string text, List<(int Start, int Length)> cells, TableShape shape)
     {
         var names = cells.ConvertAll(cell => CellText(text, cell).Trim('*', '`', '"', '?', ':').Trim());
-        // "getConnection(url, user, password)" is a call's arguments split at its commas; "Notes (see below" is still a column.
-        return names.Count < 2 || !names.All(name => name.Length == 0 || name == "#" || ColumnName().IsMatch(name)) || names.Any(IsCall)
+        // "getConnection(url, user, password)" is a call's arguments split at its commas; "Notes (see below" and "Owner(s)" are
+        // still columns.
+        return names.Count < 2 || !names.All(name => name.Length == 0 || name == "#" || ColumnName().IsMatch(name)) || names.Any(OpensACall)
             || (shape == TableShape.Commas && names.Any(name => name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length > MostColumnNameWords))
             ? null
             : names;
     }
 
-    private static bool IsCall(string name)
+    private static bool OpensACall(string name)
     {
         for (var open = name.Length > 1 ? name.IndexOf('(', 1) : -1; open > 0; open = name.IndexOf('(', open + 1))
         {
-            if (char.IsLetterOrDigit(name[open - 1]) || name[open - 1] == '_')
+            if ((char.IsLetterOrDigit(name[open - 1]) || name[open - 1] == '_') && name.IndexOf(')', open) < 0)
             {
                 return true;
             }
@@ -1814,13 +1830,13 @@ public sealed partial class SecretScanner
             return false;
         }
 
-        // "pwd_last_set yesterday; admin password": a later password word standing alone can still name the password, past one
-        // naming its state; inside an identifier or a path ("forceChangePasswordNextSignIn", "secrets/db-password") it names neither.
+        // "pwd_last_set yesterday; admin password": a later password word can still name the password, past one naming its
+        // state; inside an identifier or a path ("forceChangePasswordNextSignIn", "secrets/db-password") it names neither.
         var first = KeywordInNameMatch(line);
         for (var keyword = first; keyword.Success; keyword = keyword.NextMatch())
         {
             if (keyword.Groups["pw"].Success
-                && (keyword == first || line[keyword.Index - 1] is ' ' or '\t')
+                && (keyword == first || !(char.IsLetterOrDigit(line[keyword.Index - 1]) || line[keyword.Index - 1] is '-' or '_' or '/' or '.'))
                 && !IsNameSuffix(AttachedName(line, keyword.Index + keyword.Length))
                 && !NameSuffixSet.Contains(NextWord(line, keyword.Index + keyword.Length).ToLowerInvariant()))
             {
