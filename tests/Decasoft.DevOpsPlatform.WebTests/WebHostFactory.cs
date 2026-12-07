@@ -60,6 +60,9 @@ internal sealed class WebHostFactory(
         builder.UseSetting("Azure:TenantId", TenantId);
         builder.UseSetting("Azure:ClientId", "00000000-0000-0000-0000-0000000000c1");
         builder.UseSetting("Azure:CertificateThumbprint", "0000000000000000000000000000000000000000");
+        // Outside Development previews need their own identity; a managed identity is only built when a preview runs, and none runs here.
+        builder.UseSetting("Azure:Preview:Credential", "ManagedIdentity");
+        builder.UseSetting("Azure:Preview:ClientId", "00000000-0000-0000-0000-0000000000c2");
         foreach (var (key, value) in settings ?? new Dictionary<string, string>())
         {
             builder.UseSetting(key, value);
@@ -85,7 +88,7 @@ internal sealed class WebHostFactory(
 
         builder.ConfigureTestServices(services =>
         {
-            RemoveInventorySyncJob(services);
+            RemoveHostedJobs(services);
             if (signInAuthority is null)
             {
                 services.PostConfigure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, UseStaticEntraMetadata);
@@ -155,12 +158,15 @@ internal sealed class WebHostFactory(
         }
     }
 
-    private static void RemoveInventorySyncJob(IServiceCollection services)
+    // The jobs stay registered, so their triggers resolve; a test that needs a job's loop starts it itself.
+    private static void RemoveHostedJobs(IServiceCollection services)
     {
-        var job = services.Single(descriptor =>
-            descriptor.ServiceType == typeof(IHostedService)
-            && descriptor.ImplementationFactory?.Method.ReturnType.Name == "InventorySyncJob");
-        services.Remove(job);
+        foreach (var name in new[] { "InventorySyncJob", "PreviewJob" })
+        {
+            services.Remove(services.Single(descriptor =>
+                descriptor.ServiceType == typeof(IHostedService)
+                && descriptor.ImplementationFactory?.Method.ReturnType.Name == name));
+        }
     }
 
     private void UseStaticEntraMetadata(OpenIdConnectOptions options)

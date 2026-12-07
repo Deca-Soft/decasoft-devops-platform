@@ -27,13 +27,15 @@ internal static class AzureCredentialFactory
         };
     }
 
-    private static X509Certificate2 LoadFromUserStore(string thumbprint)
+    private static X509Certificate2 LoadFromUserStore(string thumbprint) =>
+        FindInUserStore(thumbprint) ?? throw new InvalidOperationException("The test certificate was not found in CurrentUser\\My.");
+
+    /// <returns>The one certificate with this thumbprint in <c>CurrentUser\My</c>; null when there is none or several.</returns>
+    internal static X509Certificate2? FindInUserStore(string thumbprint)
     {
         using var store = new X509Store(StoreName.My, StoreLocation.CurrentUser);
         store.Open(OpenFlags.ReadOnly | OpenFlags.OpenExistingOnly);
         var found = store.Certificates.Find(X509FindType.FindByThumbprint, thumbprint, validOnly: false);
-        return found.Count == 1
-            ? found[0]
-            : throw new InvalidOperationException("The test certificate was not found in CurrentUser\\My.");
+        return found.Count == 1 ? found[0] : null;
     }
 }

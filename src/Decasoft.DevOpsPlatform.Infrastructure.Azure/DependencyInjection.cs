@@ -56,7 +56,17 @@ public static class DependencyInjection
             return new ChangeNoiseRule(settings.ChangeFeedDeliveryPrincipalId, AzureAdapterOptions.StorageAccountOf(settings.ChangeQueueUri));
         });
 
-        // Singleton: stateless wrapper over the Singleton ArmClient.
+        services.AddOptions<PreviewIdentityOptions>()
+            .BindConfiguration(PreviewIdentityOptions.SectionName)
+            .ValidateOnStart();
+        // Singleton: stateless, like the validators the options system registers itself.
+        services.AddSingleton<IValidateOptions<PreviewIdentityOptions>, PreviewIdentityOptionsValidator>();
+        // Singleton: the preview identity's own credential, never the inventory's (docs/16 V5); it caches tokens internally.
+        services.AddKeyedSingleton(PreviewIdentityOptions.ServiceKey, (sp, _) => PreviewCredentialFactory.Create(sp.GetRequiredService<IOptions<PreviewIdentityOptions>>().Value));
+        // Singleton: ArmClient is thread-safe and reuses its HTTP pipeline; this one signs in only as the preview identity.
+        services.AddKeyedSingleton(PreviewIdentityOptions.ServiceKey, (sp, key) => new ArmClient(sp.GetRequiredKeyedService<TokenCredential>(key)));
+
+        // Singleton: stateless wrapper over the preview identity's Singleton ArmClient.
         services.AddSingleton<IPreviewService, ArmWhatIfPreviewService>();
 
         // Singleton: the same credential, built on the first Graph call; services that only construct the check (every page

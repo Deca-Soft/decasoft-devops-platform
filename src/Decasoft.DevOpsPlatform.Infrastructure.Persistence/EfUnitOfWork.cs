@@ -1,6 +1,8 @@
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
+using Decasoft.DevOpsPlatform.Infrastructure.Persistence.Previews;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence.Requests;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -53,6 +55,11 @@ internal sealed class EfUnitOfWork(PlatformDbContext context) : IUnitOfWork
             context.ChangeTracker.Clear();
             throw new DomainException(PersistenceErrorCodes.ConcurrencyConflict, DomainErrorKind.Conflict, "The row was changed or deleted after it was loaded.");
         }
+        catch (DbUpdateException error) when (IsDuplicateIn(error, PreviewRunConfiguration.OpenPerVersionIndex))
+        {
+            context.ChangeTracker.Clear();
+            throw new DomainException(PreviewErrorCodes.OpenRunExists, DomainErrorKind.Conflict, "The version already has a preview waiting or running.");
+        }
         catch (DbUpdateException error) when (error.InnerException is SqlException { Number: DuplicateKeyInUniqueIndex or DuplicateKeyInConstraint })
         {
             // The rejected rows stay tracked and would be sent again on the next save: drop them.
@@ -66,6 +73,10 @@ internal sealed class EfUnitOfWork(PlatformDbContext context) : IUnitOfWork
             throw ProjectEnvironment.RemovalRefusedForChangeRequests();
         }
     }
+
+    private static bool IsDuplicateIn(DbUpdateException error, string indexName) =>
+        error.InnerException is SqlException { Number: DuplicateKeyInUniqueIndex or DuplicateKeyInConstraint } duplicate
+        && duplicate.Message.Contains($"'{indexName}'", StringComparison.Ordinal);
 
     private static bool IsEnvironmentRemovalRefusedByAChangeRequest(DbUpdateException error) =>
         error.InnerException is SqlException { Number: ConstraintViolation } refusal

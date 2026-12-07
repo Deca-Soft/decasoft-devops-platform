@@ -56,6 +56,9 @@ public interface IProjectEnvironmentRepository
 
     /// <summary>Whether <paramref name="scope"/> sees any environment at all.</summary>
     Task<bool> AnyVisibleAsync(InventoryScope scope, CancellationToken cancellationToken);
+
+    /// <summary>The environment when <paramref name="scope"/> sees it; null when it is missing or hidden alike.</summary>
+    Task<TResult?> GetVisibleAsync<TResult>(int environmentId, InventoryScope scope, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken);
 }
 
 /// <summary>A resource group that environments of more than one project map (DOP-85).</summary>
