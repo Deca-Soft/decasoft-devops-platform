@@ -13,7 +13,8 @@ public enum InventoryItemSort
 }
 
 /// <summary>No user or visibility fields: the Application service sets those, never the UI.</summary>
-public sealed record InventoryItemFilter(string? ResourceGroup = null, string? Type = null, string? NameContains = null);
+/// <param name="IncludeHidden">Whether the rows of the types <see cref="ResourceTypes"/> hides are counted and listed.</param>
+public sealed record InventoryItemFilter(string? ResourceGroup = null, string? Type = null, string? NameContains = null, bool IncludeHidden = false);
 
 public sealed record InventoryGroupCount(Guid SubscriptionId, string ResourceGroup, int Rows);
 
@@ -48,8 +49,11 @@ public interface IInventoryItemRepository
     /// <summary>Every group that has rows, at most <see cref="InventoryItem.GroupsMaxCount"/>.</summary>
     Task<IReadOnlyList<InventoryGroupCount>> CountPerGroupAsync(CancellationToken cancellationToken);
 
-    /// <summary>The distinct resource types of the rows <paramref name="scope"/> sees, in type order, at most <see cref="InventoryItem.TypesMaxCount"/>.</summary>
-    Task<IReadOnlyList<string>> ListTypesAsync(InventoryScope scope, CancellationToken cancellationToken);
+    /// <summary>
+    /// The distinct resource types of the rows <paramref name="scope"/> sees, in type order, at most <see cref="InventoryItem.TypesMaxCount"/>;
+    /// the hidden types only when <paramref name="includeHidden"/>, so they never take a visible type's place under the cap.
+    /// </summary>
+    Task<IReadOnlyList<string>> ListTypesAsync(InventoryScope scope, bool includeHidden, CancellationToken cancellationToken);
 
     /// <summary>Deletes at once, not on save: call it inside <c>IUnitOfWork.ExecuteInTransactionAsync</c>.</summary>
     Task<int> DeleteGroupAsync(Guid subscriptionId, string resourceGroup, CancellationToken cancellationToken);

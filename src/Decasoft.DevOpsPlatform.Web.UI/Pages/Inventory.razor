@@ -101,28 +101,40 @@ else
         }
     </div>
 
-    <form class="filters" @onsubmit="ApplyFilterAsync" @onsubmit:preventDefault aria-label="Filter resources" data-testid="@TestIds.InventoryFilters">
-        <FluentTextInput Label="Name contains" @bind-Value="nameText" MaxLength="100" />
-        <FluentTextInput Label="Resource group" @bind-Value="resourceGroupText" MaxLength="90" />
-        @* A native select, not FluentSelect: its combobox pairs aria-haspopup with aria-controls, which axe can never
-           decide and the suite fails on (the same reason as the profile menu). *@
-        <div class="field">
-            <label for="inventory-type-filter">Type</label>
-            <span class="select-wrap">
-                <select id="inventory-type-filter" class="select" @bind="typeText" data-testid="@TestIds.InventoryTypeFilter">
-                    @foreach (var option in typeOptions)
-                    {
-                        <option value="@option.Type">@option.Text</option>
-                    }
-                </select>
-                <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" aria-hidden="true" />
-            </span>
-        </div>
-        <div class="filter-actions">
-            <FluentButton Type="ButtonType.Submit" Appearance="ButtonAppearance.Primary">Apply</FluentButton>
-            <FluentButton Type="ButtonType.Button" OnClick="ClearFilterAsync">Clear</FluentButton>
-        </div>
-    </form>
+    <div class="filter-row">
+        <form class="filters" @onsubmit="ApplyFilterAsync" @onsubmit:preventDefault aria-label="Filter resources" data-testid="@TestIds.InventoryFilters">
+            <FluentTextInput Label="Name contains" @bind-Value="nameText" MaxLength="100" />
+            <FluentTextInput Label="Resource group" @bind-Value="resourceGroupText" MaxLength="90" />
+            @* A native select, not FluentSelect: its combobox pairs aria-haspopup with aria-controls, which axe can never
+               decide and the suite fails on (the same reason as the profile menu). *@
+            <div class="field">
+                <label for="inventory-type-filter">Type</label>
+                <span class="select-wrap">
+                    <select id="inventory-type-filter" class="select" @bind="typeText" data-testid="@TestIds.InventoryTypeFilter">
+                        @* An empty value is "All types"; the filter then sends no type. *@
+                        <option value="">All types</option>
+                        @foreach (var group in typeGroups)
+                        {
+                            <optgroup label="@group.Label">
+                                @foreach (var option in group.Options)
+                                {
+                                    <option value="@option.Type">@option.Text</option>
+                                }
+                            </optgroup>
+                        }
+                    </select>
+                    <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" aria-hidden="true" />
+                </span>
+            </div>
+            <div class="filter-actions">
+                <FluentButton Type="ButtonType.Submit" Appearance="ButtonAppearance.Primary">Apply</FluentButton>
+                <FluentButton Type="ButtonType.Button" OnClick="ClearFilterAsync">Clear</FluentButton>
+            </div>
+        </form>
+        @* Outside the form: it applies at once, as in the Azure portal, while the form's fields wait for Apply. *@
+        <FluentCheckbox Label="Show hidden types" @bind-Value="showHidden" @bind-Value:after="ShowHiddenChangedAsync" Class="show-hidden"
+                        data-testid="@TestIds.InventoryShowHidden" />
+    </div>
 
     <section class="results" aria-label="Resources">
         <div class="grid" data-testid="@TestIds.InventoryGrid">
@@ -188,9 +200,12 @@ else
         ? @<FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Informative" Content="Unmapped" Class="unmapped" data-testid="@TestIds.InventoryUnmapped" />
         : @<text></text>;
 
-    // An empty value is "All types"; the filter then sends no type.
-    private static readonly ResourceTypeOption AllTypes = new(string.Empty, "All types");
-    private IReadOnlyList<ResourceTypeOption> typeOptions = [AllTypes];
+    private IReadOnlyList<ResourceTypeOptionGroup> typeGroups = [];
+
+    [CascadingParameter]
+    private InventoryViewChoices Choices { get; set; } = default!;
+
+    private bool showHidden;
 
     // Decorative: the type is written out beside it, so screen readers skip the chip.
     private static RenderFragment TypeChip(string type)
@@ -240,6 +255,8 @@ else
     {
         gridSource = new InventoryGridSource(Runner, Logger);
         itemsProvider = LoadPageAsync;
+        showHidden = Choices.ShowHiddenTypes;
+        appliedFilter = new InventoryItemFilter(IncludeHidden: showHidden);
         await LoadScanLineAsync();
     }
 
@@ -326,7 +343,7 @@ else
         scanLine = null;
         groupLines = [];
         removalLine = null;
-        typeOptions = [AllTypes];
+        typeGroups = [];
         refusals = [];
         access = new InventoryScanAccess(IsConfigured: false, CanRequest: false);
         accessLoaded = false;
@@ -355,7 +372,7 @@ else
 
     private async Task ApplyFilterAsync()
     {
-        appliedFilter = new InventoryItemFilter(resourceGroupText, string.IsNullOrEmpty(typeText) ? null : typeText, nameText);
+        appliedFilter = new InventoryItemFilter(resourceGroupText, string.IsNullOrEmpty(typeText) ? null : typeText, nameText, showHidden);
         await ReloadGridAsync();
     }
 
@@ -363,8 +380,52 @@ else
     {
         nameText = resourceGroupText = null;
         typeText = string.Empty;
-        appliedFilter = new InventoryItemFilter();
+        appliedFilter = new InventoryItemFilter(IncludeHidden: showHidden);
         await ReloadGridAsync();
+    }
+
+    private async Task ShowHiddenChangedAsync()
+    {
+        Choices.ShowHiddenTypes = showHidden;
+        // A hidden type picked while they showed would match nothing once they are hidden again.
+        if (!showHidden && ResourceTypes.Of(typeText ?? string.Empty).Hidden)
+        {
+            typeText = string.Empty;
+        }
+
+        var appliedType = appliedFilter.Type is { } type && !showHidden && ResourceTypes.Of(type).Hidden ? null : appliedFilter.Type;
+        appliedFilter = appliedFilter with { Type = appliedType, IncludeHidden = showHidden };
+        await ReloadGridAsync();
+        if (blocked is null)
+        {
+            await LoadTypesAsync();
+        }
+    }
+
+    private async Task LoadTypesAsync()
+    {
+        var includeHidden = showHidden;
+        try
+        {
+            var types = await Runner.RunAsync<InventoryQueries, IReadOnlyList<string>>((q, ct) => q.ListTypesAsync(includeHidden, ct), CancellationToken.None);
+            // A second click while this read ran asked for the other list; its own read sets that one.
+            if (includeHidden == showHidden)
+            {
+                typeGroups = ResourceTypeLooks.FilterOptionsFor(types);
+            }
+        }
+        catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
+        {
+            InventoryLog.Refused(Logger, exception.Code);
+            Block(message);
+        }
+#pragma warning disable CA1031 // An exception escaping an event handler would end the user's circuit.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            InventoryLog.LoadFailed(Logger, exception.GetType().Name);
+            error = "The resource types couldn't be loaded. Try again in a moment.";
+        }
     }
 
     private async Task RefreshAsync()
@@ -427,10 +488,10 @@ else
             var failed = await Runner.RunAsync<InventoryQueries, IReadOnlyList<InventoryScanDto>>((q, ct) => q.ListLatestFailedScanPerGroupAsync(ct), CancellationToken.None);
             var removalRun = await Runner.RunAsync<InventoryQueries, IReadOnlyList<InventoryScanDto>>((q, ct) => q.ListLatestRemovalRunAsync(ct), CancellationToken.None);
             var unscanned = await Runner.RunAsync<InventoryScanRequests, InventoryUnscannedGroupsDto>((s, ct) => s.ListUnscannedGroupsAsync(ct), CancellationToken.None);
-            var types = await Runner.RunAsync<InventoryQueries, IReadOnlyList<string>>((q, ct) => q.ListTypesAsync(ct), CancellationToken.None);
+            var types = await Runner.RunAsync<InventoryQueries, IReadOnlyList<string>>((q, ct) => q.ListTypesAsync(showHidden, ct), CancellationToken.None);
             var open = await Runner.RunAsync<InventoryRemovalApprovals, InventoryRemovalRefusalsDto>((s, ct) => s.ListOpenAsync(ct), CancellationToken.None);
             access = scanAccess;
-            typeOptions = [AllTypes, .. ResourceTypeLooks.FilterOptionsFor(types)];
+            typeGroups = ResourceTypeLooks.FilterOptionsFor(types);
             accessLoaded = true;
             visibility = seen;
             status = new LoadedStatus(seen, scanAccess.IsConfigured, scan, failed, removalRun, unscanned, open);

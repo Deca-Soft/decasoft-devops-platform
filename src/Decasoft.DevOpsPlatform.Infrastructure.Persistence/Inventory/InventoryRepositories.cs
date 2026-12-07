@@ -91,9 +91,8 @@ internal sealed class InventoryItemRepository(PlatformDbContext db) : IInventory
         return [.. counts.Select(g => new InventoryGroupCount(g.SubscriptionId, g.ResourceGroup, g.Rows))];
     }
 
-    public async Task<IReadOnlyList<string>> ListTypesAsync(InventoryScope scope, CancellationToken cancellationToken) =>
-        await db.Set<InventoryItem>()
-            .AsNoTracking()
+    public async Task<IReadOnlyList<string>> ListTypesAsync(InventoryScope scope, bool includeHidden, CancellationToken cancellationToken) =>
+        await WithoutHiddenTypes(db.Set<InventoryItem>().AsNoTracking(), includeHidden)
             .Visible(db, scope)
             .Select(i => i.Type)
             .Distinct()
@@ -111,7 +110,7 @@ internal sealed class InventoryItemRepository(PlatformDbContext db) : IInventory
     {
         ArgumentNullException.ThrowIfNull(filter);
 
-        var query = db.Set<InventoryItem>().AsQueryable();
+        var query = WithoutHiddenTypes(db.Set<InventoryItem>(), filter.IncludeHidden);
         if (filter.ResourceGroup is { } resourceGroup)
         {
             query = query.Where(i => i.ResourceGroupKey == ResourceGroupNames.KeyOf(resourceGroup));
@@ -130,6 +129,19 @@ internal sealed class InventoryItemRepository(PlatformDbContext db) : IInventory
         }
 
         return query;
+    }
+
+    // NOT IN over one parameter per hidden type (EF Core 10's default for a parameterized collection): the list lives in
+    // code, so a computed column would need a migration for every change. Type's default collation ignores case, as Azure does.
+    private static IQueryable<InventoryItem> WithoutHiddenTypes(IQueryable<InventoryItem> query, bool includeHidden)
+    {
+        if (includeHidden)
+        {
+            return query;
+        }
+
+        var hidden = ResourceTypes.HiddenTypes;
+        return query.Where(i => !hidden.Contains(i.Type));
     }
 
     private static IQueryable<InventoryItem> Order(IQueryable<InventoryItem> query, InventoryItemSort sort, bool descending) =>

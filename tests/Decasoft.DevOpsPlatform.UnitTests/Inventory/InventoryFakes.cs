@@ -203,7 +203,8 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
     }
 
     private IEnumerable<InventoryItem> Filter(InventoryItemFilter filter) => Items.Where(i =>
-        (filter.ResourceGroup is null || ResourceGroupNames.Same(i.ResourceGroup, filter.ResourceGroup))
+        (filter.IncludeHidden || !ResourceTypes.Of(i.Type).Hidden)
+        && (filter.ResourceGroup is null || ResourceGroupNames.Same(i.ResourceGroup, filter.ResourceGroup))
         && (filter.Type is null || string.Equals(i.Type, filter.Type, StringComparison.OrdinalIgnoreCase))
         && (filter.NameContains is null || i.Name.Contains(filter.NameContains, StringComparison.OrdinalIgnoreCase)));
 
@@ -235,8 +236,9 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
             .OrderBy(g => g.ResourceGroup, StringComparer.OrdinalIgnoreCase).ThenBy(g => g.SubscriptionId)
             .Take(InventoryItem.GroupsMaxCount)]);
 
-    public Task<IReadOnlyList<string>> ListTypesAsync(InventoryScope scope, CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyList<string>>([.. Items.Where(i => Sees(scope, i.SubscriptionId, i.ResourceGroup)).Select(i => i.Type).Distinct(StringComparer.OrdinalIgnoreCase)
+    public Task<IReadOnlyList<string>> ListTypesAsync(InventoryScope scope, bool includeHidden, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<string>>([.. Items.Where(i => Sees(scope, i.SubscriptionId, i.ResourceGroup) && (includeHidden || !ResourceTypes.Of(i.Type).Hidden))
+            .Select(i => i.Type).Distinct(StringComparer.OrdinalIgnoreCase)
             .Order(StringComparer.OrdinalIgnoreCase).Take(InventoryItem.TypesMaxCount)]);
 
     public Task<int> DeleteGroupAsync(Guid subscriptionId, string resourceGroup, CancellationToken cancellationToken) =>

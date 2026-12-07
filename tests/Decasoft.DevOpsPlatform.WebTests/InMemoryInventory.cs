@@ -107,6 +107,7 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
     // The filter as the SQL repository applies it: the group by its key, type and name case-insensitively like the collation.
     private IEnumerable<InventoryItem> Visible(InventoryItemFilter filter, InventoryScope scope) =>
         _items.Where(i => Projects.Sees(scope, i.SubscriptionId, i.ResourceGroup)
+            && (filter.IncludeHidden || !ResourceTypes.Of(i.Type).Hidden)
             && (filter.ResourceGroup is null || ResourceGroupNames.Same(i.ResourceGroup, filter.ResourceGroup))
             && (filter.Type is null || string.Equals(i.Type, filter.Type, StringComparison.OrdinalIgnoreCase))
             && (filter.NameContains is null || i.Name.Contains(filter.NameContains, StringComparison.OrdinalIgnoreCase)));
@@ -273,10 +274,10 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
     public Task<IReadOnlyList<InventoryGroupCount>> CountPerGroupAsync(CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
-    public Task<IReadOnlyList<string>> ListTypesAsync(InventoryScope scope, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<string>> ListTypesAsync(InventoryScope scope, bool includeHidden, CancellationToken cancellationToken)
     {
         Reads++;
-        return Task.FromResult<IReadOnlyList<string>>([.. Visible(new InventoryItemFilter(), scope).Select(i => i.Type).Distinct(StringComparer.OrdinalIgnoreCase)
+        return Task.FromResult<IReadOnlyList<string>>([.. Visible(new InventoryItemFilter(IncludeHidden: includeHidden), scope).Select(i => i.Type).Distinct(StringComparer.OrdinalIgnoreCase)
             .Order(StringComparer.OrdinalIgnoreCase).Take(InventoryItem.TypesMaxCount)]);
     }
 
