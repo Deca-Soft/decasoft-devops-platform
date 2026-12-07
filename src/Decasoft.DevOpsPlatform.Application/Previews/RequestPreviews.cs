@@ -158,8 +158,8 @@ public sealed class RequestPreviews(
     }
 
     /// <exception cref="DomainException">
-    /// NotFound for a missing request and for one whose environment the user doesn't see; Forbidden unless the user requested
-    /// the change or may read every request's previews.
+    /// NotFound for a missing request and for one outside the user's request scope; Forbidden unless the user requested the
+    /// change or may read every request's previews.
     /// </exception>
     public async Task<PreviewRunDto?> GetLatestAsync(int changeRequestId, int versionNumber, CancellationToken cancellationToken)
     {
