@@ -430,11 +430,18 @@ else
             options.Parameters.Add(nameof(ProjectsDialog.Form), form);
             options.Footer.PrimaryAction.Label = primary;
             options.Footer.PrimaryAction.Visible = primary is not null;
+            // Fluent binds Enter to the primary button while focus is on the dialog or its footer, where a dialog without fields
+            // starts: the Enter that opened a confirmation, pressed again or held, would confirm it.
+            if (form.Fields.Count == 0)
+            {
+                options.Footer.PrimaryAction.ShortCut = null;
+            }
+
             options.Footer.SecondaryAction.Label = primary is null ? "Close" : "Cancel";
         });
 
     // Fluent shows the dialog a render and a JS call after this, so until then its trigger still takes a click or an Enter.
-    // The task ends when the dialog's result is set, as it starts to close.
+    // The task ends once the dialog closes: as Escape starts closing it, or after a button's close has removed it.
     private async Task ShowOneDialogAsync<TDialog>(Action<DialogOptions> options) where TDialog : ComponentBase
     {
         if (dialogShown)
