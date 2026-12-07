@@ -24,9 +24,10 @@ Put each claim in the cheapest suite that can break the way production breaks:
   fail with a sibling that expects the opposite outcome (Enter saves a dialog with fields).
   The fake runner answers each call by service and result type. It records every call with the values its
   operation captured, so a test can check which command ran and with which `ExpectedVersion`; it answers a
-  cancelled token with `OperationCanceledException`; and a call it had no answer for fails the test. Two
-  reads with the same service and result type (the rows count with and without hidden rows) get the same
-  answer: the fake can't tell them apart.
+  cancelled token with `OperationCanceledException` without recording the call; and a call it had no
+  answer for fails the test, because every test class inherits `ComponentTest`, whose cleanup checks it
+  (`ComponentTestRulesTests` fails a class that doesn't). Two reads with the same service and result type
+  (the rows count with and without hidden rows) get the same answer: the fake can't tell them apart.
 - **WebTests**: the claim crosses the page: who may open it, what the real service saves or refuses,
   what is logged, how the host starts.
 - **E2E**: only a browser can break it: Fluent's scripts, focus, layout widths, axe, images, two events

@@ -11,24 +11,18 @@ using Microsoft.FluentUI.AspNetCore.Components;
 namespace Decasoft.DevOpsPlatform.ComponentTests;
 
 [TestClass]
-public sealed class ProjectsPageTests
+public sealed class ProjectsPageTests : ComponentTest
 {
     private const string Dialogs = $"[data-testid={TestIds.ProjectsDialog}]";
     private const int BillingVersion = 4;
     private static readonly Guid Subscription = Guid.Parse("00000000-0000-0000-0000-0000000000a1");
     private static readonly Guid MemberObjectId = Guid.Parse("00000000-0000-0000-0000-0000000000d1");
 
-    private readonly FakeOperationRunner runner = new();
-
     public ProjectsPageTests()
     {
-        runner.Answer<ProjectAdministration, ProjectsOverviewDto>(Overview());
-        runner.Complete<ProjectAdministration>();
+        Runner.Answer<ProjectAdministration, ProjectsOverviewDto>(Overview());
+        Runner.Complete<ProjectAdministration>();
     }
-
-    [TestCleanup]
-    public void EveryCallTheTestMadeWasAnswered() =>
-        Assert.IsEmpty(runner.Unanswered, string.Join(", ", runner.Unanswered.Select(call => $"{call.Service.Name} -> {call.Result.Name}")));
 
     [TestMethod]
     [DataRow($"[data-testid={TestIds.ProjectsNew}]", null)]
@@ -38,7 +32,7 @@ public sealed class ProjectsPageTests
     [DataRow("[aria-label='Actions for Billing']", "Rename")]
     public void ASecondClickWhileADialogIsOpenOpensNoSecondDialogAndTheTriggerOpensOneAgainOnceItCloses(string trigger, string? menuItem)
     {
-        using var context = PageContext.Create(runner);
+        using var context = CreateContext();
         var page = RenderPage(context);
 
         Trigger(page, trigger, menuItem).Click();
@@ -57,14 +51,14 @@ public sealed class ProjectsPageTests
     [DataRow("[aria-label='Delete project Empty']", "Delete project")]
     public void EnterOnAConfirmationWithoutFieldsConfirmsNothingAndLeavesItOpen(string trigger, string confirm)
     {
-        using var context = PageContext.Create(runner);
+        using var context = CreateContext();
         var page = RenderPage(context);
         page.Find(trigger).Click();
         Assert.IsNotNull(FooterButton(page, confirm));
 
         PressEnter(page);
 
-        Assert.IsEmpty(runner.CommandsRunOn<ProjectAdministration>(), "Enter must not run the confirmation's command.");
+        Assert.IsEmpty(Runner.CommandsRunOn<ProjectAdministration>(), "Enter must not run the confirmation's command.");
         Assert.HasCount(1, page.FindAll(Dialogs));
     }
 
@@ -72,13 +66,13 @@ public sealed class ProjectsPageTests
     [TestMethod]
     public void EnterInADialogWithFieldsSavesIt()
     {
-        using var context = PageContext.Create(runner);
+        using var context = CreateContext();
         var page = RenderPage(context);
         page.Find("[aria-label='Rename Billing']").Click();
 
         PressEnter(page);
 
-        var call = Assert.ContainsSingle(runner.CommandsRunOn<ProjectAdministration>());
+        var call = Assert.ContainsSingle(Runner.CommandsRunOn<ProjectAdministration>());
         var rename = Assert.ContainsSingle(call.Captured.OfType<RenameProjectCommand>());
         Assert.AreEqual(1, rename.ProjectId);
         Assert.AreEqual(BillingVersion, rename.ExpectedVersion);
@@ -89,8 +83,8 @@ public sealed class ProjectsPageTests
     [TestMethod]
     public void WithNoProjectsThePageSaysSoAndShowsNoCard()
     {
-        runner.Answer<ProjectAdministration, ProjectsOverviewDto>(Overview(projects: []));
-        using var context = PageContext.Create(runner);
+        Runner.Answer<ProjectAdministration, ProjectsOverviewDto>(Overview(projects: []));
+        using var context = CreateContext();
 
         var page = RenderPage(context);
 
@@ -104,13 +98,13 @@ public sealed class ProjectsPageTests
     [TestMethod]
     public void AListThatFailsToLoadShowsTheErrorBarWithoutItsCauseAndNoEmptyState()
     {
-        runner.Fail<ProjectAdministration, ProjectsOverviewDto>(new TimeoutException("Server=sql-test; the database did not answer."));
-        using var context = PageContext.Create(runner);
+        Runner.Fail<ProjectAdministration, ProjectsOverviewDto>(new TimeoutException("Server=sql-test; the database did not answer."));
+        using var context = CreateContext();
 
         var page = RenderPage(context);
 
         var error = page.Find($"[data-testid={TestIds.ProjectsError}]");
-        Assert.IsTrue(runner.WasCalled<ProjectAdministration, ProjectsOverviewDto>());
+        Assert.IsTrue(Runner.WasCalled<ProjectAdministration, ProjectsOverviewDto>());
         Assert.AreEqual("The projects couldn't be loaded. Try again in a moment.", error.TextContent.Trim());
         Assert.AreEqual("alert", error.GetAttribute("role"));
         Assert.DoesNotContain("Server=", page.Markup);
