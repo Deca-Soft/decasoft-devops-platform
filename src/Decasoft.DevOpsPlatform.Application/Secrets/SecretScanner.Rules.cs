@@ -235,6 +235,12 @@ public sealed partial class SecretScanner
         "expiresat", "expiration", "expired", "lifetime", "ttl", "age", "until", "used", "date", "time", "timestamp",
     };
 
+    // "password_set_up", "PasswordSet" and "password_rotated" may name the password itself: these name a state only after
+    // "last" or before a time word ("password_set_at"), so a token under them is still read.
+    private static readonly HashSet<string> AmbiguousStateWords = new(StringComparer.OrdinalIgnoreCase) { "set", "rotated", "updated", "modified" };
+
+    private static readonly HashSet<string> StateTimeWords = new(StringComparer.OrdinalIgnoreCase) { "at", "date", "time", "timestamp", "utc" };
+
     private static readonly HashSet<string> PlaceholderWords = new(StringComparer.OrdinalIgnoreCase)
     {
         "changeme", "change-me", "password", "passwd", "secret", "token", "none", "null", "nil", "empty", "redacted", "todo",
@@ -1311,9 +1317,10 @@ public sealed partial class SecretScanner
     private static List<string>? HeaderNames(string text, List<(int Start, int Length)> cells, TableShape shape)
     {
         var names = cells.ConvertAll(cell => CellText(text, cell).Trim('*', '`', '"', '?', ':').Trim());
-        // "getConnection(url, user, password)" is a call's arguments split at its commas; "Notes (see below" and "Owner(s)" are
-        // still columns.
-        return names.Count < 2 || !names.All(name => name.Length == 0 || name == "#" || ColumnName().IsMatch(name)) || names.Any(OpensACall)
+        // "getConnection(url, user, password)" is a call's arguments split at its commas; "Notes (see below", "Owner(s)" and a
+        // secret's own cell, "password(prod", are still columns.
+        return names.Count < 2 || !names.All(name => name.Length == 0 || name == "#" || ColumnName().IsMatch(name))
+            || names.Any(name => OpensACall(name) && Keyword.OfName(name) is null or { NameLike: true })
             || (shape == TableShape.Commas && names.Any(name => name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length > MostColumnNameWords))
             ? null
             : names;
@@ -1862,7 +1869,7 @@ public sealed partial class SecretScanner
 
             var attached = AttachedName(line, keyword.Index + keyword.Length);
             var next = NextWord(line, keyword.Index + keyword.Length).ToLowerInvariant();
-            var state = HasStateSegment(attached);
+            var state = NamesAState(attached);
             if (!state && !NameSuffixSet.Contains(next))
             {
                 if (keyword == first || pastState || !(char.IsLetterOrDigit(line[keyword.Index - 1]) || line[keyword.Index - 1] is '-' or '_' or '/' or '\\' or '.'))
@@ -2208,24 +2215,31 @@ public sealed partial class SecretScanner
         return at == 0 || IsSegmentStart(name, at);
     }
 
-    // Any segment, not the last: "passwordLastChangedAt" and "password_updated_at" name a state though they end in "at".
-    private static bool HasStateSegment(string name)
+    // Only the segment straight after the password word, or "last" and the one after it: "password_for_reset_page" and
+    // "passwordTimeMachine" name a password, "passwordLastChangedAt" and "password_updated_at" its state.
+    private static bool NamesAState(string name)
     {
-        var start = 0;
-        for (var at = 0; at <= name.Length; at++)
-        {
-            if (at == name.Length || !char.IsLetterOrDigit(name[at]) || (at > start && IsSegmentStart(name, at)))
-            {
-                if (at > start && StateWords.Contains(name[start..at]))
-                {
-                    return true;
-                }
+        var first = Segment(name, 0, out var end);
+        var second = Segment(name, end, out _);
+        return first.Equals("last", StringComparison.OrdinalIgnoreCase) ? StateWords.Contains(second)
+            : StateWords.Contains(first) && (second.Length == 0 ? !AmbiguousStateWords.Contains(first) : StateTimeWords.Contains(second));
+    }
 
-                start = at < name.Length && !char.IsLetterOrDigit(name[at]) ? at + 1 : at;
-            }
+    private static string Segment(string name, int from, out int end)
+    {
+        var start = from;
+        while (start < name.Length && !char.IsLetterOrDigit(name[start]))
+        {
+            start++;
         }
 
-        return false;
+        end = start;
+        while (end < name.Length && char.IsLetterOrDigit(name[end]) && (end == start || !IsSegmentStart(name, end)))
+        {
+            end++;
+        }
+
+        return name[start..end];
     }
 
     private static bool IsNameSeparator(char character) => character is '_' or '-' or '.';

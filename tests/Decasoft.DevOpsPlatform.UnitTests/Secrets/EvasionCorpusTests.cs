@@ -963,6 +963,44 @@ public sealed class EvasionCorpusTests
         ["r20 pass label after both, a passphrase led by a number", "root and admin, both pass: ", "7 blue ocean " + "tango", ""],
         ["r20 pass label after all, a passphrase led by a number", "all pass: ", "7 blue ocean " + "tango", ""],
         ["r20 pass label after they, a passphrase led by a number", "they pass: ", "42 correct horse " + "battery", ""],
+
+        // DOP-124 round 2: only the word straight after the password word, or "last" and the word after it, names a state.
+        ["r21 label line naming a password for a date service in camel case", "passwordForDateService\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a time machine password in camel case", "passwordTimeMachine\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a password for a time machine", "password_for_time_machine\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a second time machine password", "password2_time_machine\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a version 2 time password", "password_v2_time\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a password for an age check", "password_for_age_check\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a pwd for an age database in kebab case", "pwd-for-age-db\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming an upper-case pwd for a used database", "PWD_FOR_USED_DB\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a password for a used cars database", "password_for_used_cars_db\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a password for a ttl cache", "password_for_ttl_cache\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a password for a password reset tool", "password_for_password_reset_tool\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a password for a reset page", "password_for_reset_page\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a password for a reset page, a blank line between", "password_for_reset_page\n\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming an upper-case password set for prod", "PASSWORD_SET_PROD\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming password set 2", "password_set_2\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a password to set up", "password_set_up\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a password set in pascal case", "PasswordSet\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming an admin password set", "admin_password_set\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a contraseña set for prod in camel case", "contraseñaSetProd\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming an updated database password", "db_password_updated\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming an updated database password in camel case", "dbPasswordUpdated\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a modified password", "password_modified\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a rotated password", "password_rotated\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming an age check password in camel case", "passwordAgeCheck\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a set password", "password_set\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming an updated pwd", "pwd_updated\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming an updated contraseña in camel case", "contraseñaUpdated\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a clave set for prod", "clave_set_prod\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a pass for an age database", "pass_for_age_db\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a password for set up in camel case", "passwordForSetUp\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a rotated password, a code fence between", "password_rotated\n```\n", "Xk9!mP2vLq", ""],
+
+        // A header cell naming a password keeps its column though it opens a paren it does not close.
+        ["r21 markdown table whose password header opens a paren", "| user | password(prod |\n|---|---|\n| admin | ", "Xk9!mP2vLq", " |"],
+        ["r21 markdown table whose third header, a password, opens a paren", "| user | host | password(prod |\n|---|---|---|\n| admin | db1 | ", "Xk9!mP2vLq", " |"],
+        ["r21 tab-separated table whose password header opens a paren", "user\tpassword(prod\nadmin\t", "Xk9!mP2vLq", ""],
     ];
 
     // Technical lines the scanner does not catch yet, listed in docs/23 §9 "Known gaps". A row moves to Rows when its gap is
@@ -979,6 +1017,7 @@ public sealed class EvasionCorpusTests
         ["gap-invisible-and-article: r14 narrow env table row whose name holds a zero-width space and a lower-case article, one blank before a word", NarrowEnvTable + "the Admin\u200B Password ", "sunshine", ""],
         ["gap-invisible-in-kebab-name: r15 narrow env table row whose kebab-case name holds a zero-width space, two blanks before a word", NarrowEnvTable + "db-admin\u200B-password  ", "sunshine", ""],
         ["gap-tests-pass-count: r19 pass label after a word that passes, a passphrase led by a number", "tests pass: ", "7 blue ocean " + "tango", ""],
+        ["gap-state-name-above-token: r21 a token alone under a name for when a password was last set", "pwd_last_set\n", "Xk9!mP2vLq", ""],
     ];
 
     [TestMethod]
@@ -1006,7 +1045,7 @@ public sealed class EvasionCorpusTests
     [TestMethod]
     public void TheCorpusHasEveryRow()
     {
-        Assert.IsGreaterThanOrEqualTo(797, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
+        Assert.IsGreaterThanOrEqualTo(831, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
     }
 
     [TestMethod]

@@ -221,6 +221,11 @@ public sealed class NoiseCorpusTests
         ["r19 a count after pass used as a verb, after builds", "the builds pass: 42 green on Linux runs"],
         ["r20 csv header naming a password's last change time in camel case, then its row", "name,passwordLastChangedAt,owner\nkv-billing,2026-11-02,team-billing"],
         ["r20 csv header naming a password's update time, then its row", "name,password_updated_at,owner\nkv-billing,2026-11-02,team-billing"],
+        ["r21 csv header naming when a password was set, then its row", "name,password_set_at,owner\nkv-billing,2026-11-02,team-billing"],
+        ["r21 csv header naming when a password was last set in camel case, then its row", "name,passwordLastSetAt,owner\nkv-billing,2026-11-02,team-billing"],
+        ["r21 csv header naming a password's last rotation, then its row", "name,password_last_rotation,owner\nkv-billing,2026-11-02,team-billing"],
+        ["r21 csv header naming a password's rotation time, then its row", "name,password_rotated_at,owner\nkv-billing,2026-11-02,team-billing"],
+        ["r21 csv header naming a password's modification date, then its row", "name,password_modified_date,owner\nkv-billing,2026-11-02,team-billing"],
         ["r19 a windows path to a password file, then a token on the next line", "see C:\\secrets\\password.txt for details\nXk9!mP2vLq"],
         ["r19 a relative windows path to a password file, then a token on the next line", "see secrets\\password.txt\nXk9!mP2vLq"],
         ["r19 a json line with a password profile and a password flag, then a json line", "{\"passwordProfile\":{\"forceChangePasswordNextSignIn\":true},\"accountEnabled\":true}\n{\"tokenType\":\"Bearer\",\"expiresOn\":\"2026-12-06T11:15:22Z\",\"tenant\":\"00000000-0000-0000-0000-000000000000\"}"],
@@ -234,6 +239,7 @@ public sealed class NoiseCorpusTests
         ["fp-key-before-drive-path: r16 a shell variable named key before a drive path", "  $PY -I $TOOLS/train.py $key C:/Users/dev/DevopsApp-ml/data D:/DevopsApp-ml/models/$key > D:/DevopsApp-ml/logs/$key-train.log 2>&1 || { echo \"$key train failed\"; exit 1; }"],
         ["fp-terraform-sensitive-outputs: r16 terraform outputs marked sensitive, read together", "Outputs:\ndb_password = <sensitive>\nstorage_key = <sensitive>"],
         ["fp-pronoun-pass-count: r20 a count after pass used as a verb after a pronoun", "If both pass: 42 green on Linux runs"],
+        ["fp-state-word-alone: r21 csv header naming a rotated password, then its row", "name,password_rotated,owner\nkv-billing,2026-11-02,team-billing"],
         ["fp-key-before-drive-path-and-variable: r16 a shell variable named key before a drive path and a variable", "  $PY -I $TOOLS/export_onnx.py $key D:/DevopsApp-ml/models/$key C:/Users/dev/DevopsApp-ml/data > D:/DevopsApp-ml/logs/$key-export.log 2>&1"],
     ];
 

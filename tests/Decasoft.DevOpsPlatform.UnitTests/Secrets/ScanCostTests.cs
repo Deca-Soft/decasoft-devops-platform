@@ -97,7 +97,7 @@ public sealed class ScanCostTests
         Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
     }
 
-    // A tag judged by the line around it must not cost the square of a quarter-megabyte line of them.
+    // Terraform's "<sensitive>" is read as an HTML tag: a quarter-megabyte line of them is one tagged run laid out as text.
     [TestMethod]
     [DataRow("<sensitive>")]
     [DataRow("x = <sensitive> ")]
