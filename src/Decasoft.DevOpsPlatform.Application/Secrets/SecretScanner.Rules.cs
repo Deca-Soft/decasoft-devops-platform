@@ -299,6 +299,8 @@ public sealed partial class SecretScanner
         "tu", "su", "nuestra", "nuestro",
     };
 
+    private static readonly HashSet<string> ValueNouns = new(StringComparer.OrdinalIgnoreCase) { "value", "string", "phrase" };
+
     private static readonly System.Buffers.SearchValues<char> TableSeparators = System.Buffers.SearchValues.Create("|\t;,");
 
     private static readonly SearchValues<char> CodeMarks = SearchValues.Create("([?|&;),}]-");
@@ -378,6 +380,8 @@ public sealed partial class SecretScanner
         NextLine = 4,
         Pipe = 8,
         Bare = 16,
+        CompoundBeforeVerb = 32,
+        AfterPass = 64,
     }
 
     private enum TableShape
@@ -571,7 +575,9 @@ public sealed partial class SecretScanner
             | (match.Groups["explicit"].Success ? ValueContext.Explicit : ValueContext.None)
             | (match.Groups["next"].Success ? ValueContext.NextLine : ValueContext.None)
             | (pipe ? ValueContext.Pipe : ValueContext.None)
-            | (match.Groups["explicit"].Success && !match.Groups["word"].Success ? ValueContext.Bare : ValueContext.None);
+            | (match.Groups["explicit"].Success && !match.Groups["word"].Success ? ValueContext.Bare : ValueContext.None)
+            | (match.Groups["verb"].Success && match.Groups["word"].Captures.Count > 0 && StartsCompound(match.Groups["word"].Captures[0].Value) ? ValueContext.CompoundBeforeVerb : ValueContext.None)
+            | (match.Groups["pw"].Value.Equals("pass", StringComparison.OrdinalIgnoreCase) ? ValueContext.AfterPass : ValueContext.None);
         var keyword = Keyword.Of(match);
         var verb = match.Groups["verb"];
         var value = match.Groups["value"];
@@ -650,14 +656,19 @@ public sealed partial class SecretScanner
     private static (int Start, int Length)? JudgeValue(Group quoted, Group value, Keyword keyword, ValueContext context)
     {
         var explicitly = context.HasFlag(ValueContext.Explicit);
-        if (quoted.Success && keyword.TakesPasswords && explicitly && context.HasFlag(ValueContext.Bare) && IsPassphrase(quoted.Value))
+        if (quoted.Success && keyword.TakesPasswords && explicitly && context.HasFlag(ValueContext.Bare) && IsPassphrase(quoted.Value, context))
         {
             return (quoted.Index, quoted.Length);
         }
 
+        // "the token ids differ \u2026 is `r3 esc ( B inside a token`": when the keyword modifies another noun, quoted words name something else.
         if (quoted.Success)
         {
-            return quoted.Length > 0 && (keyword.Accepts(quoted.Value) || (explicitly && keyword.AcceptsWord(quoted.Value))) ? (quoted.Index, quoted.Length) : null;
+            return quoted.Length > 0
+                && !(context.HasFlag(ValueContext.CompoundBeforeVerb) && !keyword.TakesPasswords && quoted.Value.Any(char.IsWhiteSpace))
+                && (keyword.Accepts(quoted.Value) || (explicitly && keyword.AcceptsWord(quoted.Value)))
+                ? (quoted.Index, quoted.Length)
+                : null;
         }
 
         if (!value.Success)
@@ -697,7 +708,7 @@ public sealed partial class SecretScanner
     private static (int Start, int Length)? JudgeRest(string rest, Group value, Keyword keyword, ValueContext context)
     {
         var explicitly = context.HasFlag(ValueContext.Explicit);
-        if (keyword.TakesPasswords && explicitly && context.HasFlag(ValueContext.Bare) && IsPassphrase(rest))
+        if (keyword.TakesPasswords && explicitly && context.HasFlag(ValueContext.Bare) && IsPassphrase(rest, context))
         {
             return (value.Index, rest.Length);
         }
@@ -719,7 +730,7 @@ public sealed partial class SecretScanner
         foreach (var candidate in candidates)
         {
             // A value with a blank in it is a passphrase or nothing ("pending rotation", "3 pods pending").
-            if (candidate.Length > 0 && (!candidate.Any(char.IsWhiteSpace) || (keyword.TakesPasswords ? IsPassphrase(candidate) : !WordsOnly().IsMatch(candidate)))
+            if (candidate.Length > 0 && (!candidate.Any(char.IsWhiteSpace) || (keyword.TakesPasswords ? IsPassphrase(candidate, context) : !WordsOnly().IsMatch(candidate)))
                 && keyword.Accepts(candidate))
             {
                 return (value.Index, candidate.Length);
@@ -753,6 +764,24 @@ public sealed partial class SecretScanner
         }
 
         return null;
+    }
+
+    // "the rules pass: 123 asks on harmless text": "pass" is also a verb, and the words after it, led by a number, a count.
+    private static bool IsPassphrase(string value, ValueContext context) =>
+        !(context.HasFlag(ValueContext.AfterPass) && StartsWithNumber(value)) && IsPassphrase(value);
+
+    private static bool StartsWithNumber(string value)
+    {
+        var first = value.TrimStart().Split([' ', '\t'], 2)[0];
+        return first.Length > 0 && char.IsAsciiDigit(first[0]) && first.All(character => char.IsAsciiDigit(character) || character is ',' or '.');
+    }
+
+    // "token ids differ", "secret rotation": a noun after the keyword makes a compound; "the secret for prod is", "the token we
+    // use is" and "the token value is" still name the secret.
+    private static bool StartsCompound(string word)
+    {
+        word = word.Trim('(', ')', '`', '.');
+        return !ProseWords.Contains(word) && !ValueNouns.Contains(word) && !word.Equals("used", StringComparison.OrdinalIgnoreCase);
     }
 
     // "password: correct horse battery 42 staple": three to eight words standing alone after an explicit password label, one
@@ -1255,7 +1284,8 @@ public sealed partial class SecretScanner
     private static List<string>? HeaderNames(string text, List<(int Start, int Length)> cells, TableShape shape)
     {
         var names = cells.ConvertAll(cell => CellText(text, cell).Trim('*', '`', '"', '?', ':').Trim());
-        return names.Count < 2 || !names.All(name => name.Length == 0 || name == "#" || ColumnName().IsMatch(name))
+        // "getConnection(url, user, password)" is a call's arguments split at its commas: no column name leaves a bracket open.
+        return names.Count < 2 || !names.All(name => name.Length == 0 || name == "#" || (ColumnName().IsMatch(name) && name.Count(character => character == '(') == name.Count(character => character == ')')))
             || (shape == TableShape.Commas && names.Any(name => name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length > MostColumnNameWords))
             ? null
             : names;
@@ -1546,7 +1576,7 @@ public sealed partial class SecretScanner
             || (value.Any(char.IsAsciiLetterUpper) && value.Any(char.IsAsciiLetterLower) && Entropy(value) >= MinimumStrongEntropy && !PascalCaseName().IsMatch(value)));
 
     // With no separator after "token" or "key", only what a machine makes: long, mixed and random, not an id, a name, a
-    // fingerprint ("SHA256:\u2026") or a short hexadecimal digest.
+    // fingerprint ("SHA256:\u2026"), a short hexadecimal digest or a path ("$key D:/models/\u2026" in a shell loop).
     private static bool IsMachineToken(string value)
     {
         value = value.TrimEnd('.', ',', ';', ':');
@@ -1559,7 +1589,8 @@ public sealed partial class SecretScanner
             && !value.StartsWith("SHA256:", StringComparison.OrdinalIgnoreCase)
             && !(value.Length < MinimumHexKeyLength && value.All(char.IsAsciiHexDigit))
             && !value.Contains("://", StringComparison.Ordinal)
-            && !value.Contains('\\', StringComparison.Ordinal);
+            && !value.Contains('\\', StringComparison.Ordinal)
+            && !(value.Length > 2 && char.IsAsciiLetter(value[0]) && value[1] == ':' && value[2] == '/');
     }
 
     // "idempotency key \u2026", "host key SHA256:\u2026": a database, cache or SSH key is named by the word before it.
@@ -1780,8 +1811,20 @@ public sealed partial class SecretScanner
 
         var keyword = KeywordInNameMatch(line);
         return keyword.Success && keyword.Groups["pw"].Success
+            && !IsNameSuffix(AttachedName(line, keyword.Index + keyword.Length))
             && !NameSuffixSet.Contains(NextWord(line, keyword.Index + keyword.Length).ToLowerInvariant())
             && !words.Any(IsStrictToken);
+    }
+
+    private static string AttachedName(string text, int at)
+    {
+        var end = at;
+        while (end < text.Length && (char.IsAsciiLetterOrDigit(text[end]) || text[end] is '_' or '-' or '.'))
+        {
+            end++;
+        }
+
+        return text[at..end];
     }
 
     private static bool IsBlankOrFence(string line) => line.Trim().Length == 0 || CodeFence().IsMatch(line);

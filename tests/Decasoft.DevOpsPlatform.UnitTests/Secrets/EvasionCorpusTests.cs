@@ -756,6 +756,36 @@ public sealed class EvasionCorpusTests
         ["r14 narrow env table row whose name starts with ES and holds a zero-width space, two blanks before a word", NarrowEnvTable + "ES Admin\u200B Password  ", "sunshine", ""],
         ["r13 env table row whose name holds an article and fills its column, past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\nThe SQL Admin Password for DBs ", "sunshine", ""],
         ["r13 narrow env table row whose name holds a zero-width space and an article, one blank before a word", NarrowEnvTable + "The Admin\u200B Password ", "sunshine", ""],
+
+        // DOP-114: a real password column beside one named for a password's state, and the shapes the noise fixes sit next to.
+        ["r16 csv with a password column", "name,password,owner\nsql-prod,", Plain, ",team-data"],
+        ["r16 csv with a password column holding a word", "name,password\nsql-prod,", "sunshine", ""],
+        ["r16 csv with a password column beside one named for its last change", "name,password_last_changed,password\nsql-prod,2026-11-02,", Plain, ""],
+        ["r16 csv with a password column holding a word beside one named for its last change", "name,password_last_changed,password\nsql-prod,2026-11-02,", "sunshine", ""],
+        ["r16 csv with a db_password column holding a word", "user,db_password\nadmin,", "sunshine", ""],
+        ["r16 csv of names and values naming db_password, holding a word", "name,value\ndb_password,", "sunshine", ""],
+        ["r16 csv of names and values naming db_password, holding a password", "name,value\ndb_password,", Plain, ""],
+        ["r16 pass label before a passphrase", "pass: ", "correct horse " + "battery 42 staple", ""],
+        ["r16 password label before a passphrase led by a number", "password: ", "42 correct horse " + "battery staple", ""],
+        ["r16 pass label before a pin", "pass: ", "4821", ""],
+        ["r16 token named in a sentence before a quoted token", "The token the build agent uses is `", Token, "`"],
+        ["r16 password changed for an account, in a sentence", "the password changed for the sa account to ", Plain, ""],
+        ["r16 password reset for a user, then a label", "Password reset for admin: ", Plain, ""],
+        ["r16 shell variable named key before a token", "$key ", Token, ""],
+        ["r16 key vault read printing the value with a switch set to true", "Get-AzKeyVaultSecret -VaultName kv -Name db -AsPlainText:$true\n", Plain, ""],
+        ["r16 csv with a password column named with a qualifier in brackets", "name,password (prod)\nsql-prod,", Plain, ""],
+        ["r16 html table after a placeholder assignment", "db_password = <sensitive>\n<tr><th>Password</th><td>", Plain, "</td></tr>"],
+        ["r16 password label before a value in a code tag", "Password: <code>", Plain, "</code>"],
+        ["r16 client secret named in a sentence, quoted with a blank", "the client secret is '", "Ab1!Cd2@ " + "Ef3#Gh4$", "'"],
+        ["r16 api key named in a sentence, double-quoted with a blank", "the api key is \"", "Ab1!Cd2@ " + "Ef3#Gh4$Ij5%", "\""],
+        ["r16 shared secret named in a sentence, a quoted passphrase", "the shared secret is '", "correct horse " + "42 battery", "'"],
+        ["r16 secret named in a sentence, a double-quoted passphrase", "the secret is \"", "blue ocean " + "7 tango", "\""],
+        ["r16 token named in a sentence, two words in backticks", "the token is `", "abcd1234 " + "efgh5678", "`"],
+        ["r16 token value named in a sentence, a quoted value with a word after it", "the token value is '", "Xk9mP2vLq7 " + "tail", "'"],
+        ["r16 secret for an environment named in a sentence, a quoted passphrase", "the secret for prod is '", "correct horse " + "42 battery", "'"],
+        ["r16 api key for an agent named in a sentence, quoted with a blank", "the api key for the build agent is '", "Ab1!Cd2@ " + "Ef3#Gh4$", "'"],
+        ["r16 token we use named in a sentence, two words in backticks", "the token we use is `", "abcd1234 " + "efgh5678", "`"],
+        ["r16 secret on a host named in a sentence, a double-quoted passphrase", "the secret on the vpn was \"", "blue ocean " + "7 tango", "\""],
     ];
 
     // Technical lines the scanner does not catch yet, listed in docs/23 §9 "Known gaps". A row moves to Rows when its gap is
@@ -771,6 +801,9 @@ public sealed class EvasionCorpusTests
         ["r14 env table row whose name holds a lower-case article and fills its column, past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\nSQL Admin Password for the DBs ", "sunshine", ""],
         ["r14 narrow env table row whose name holds a zero-width space and a lower-case article, one blank before a word", NarrowEnvTable + "the Admin\u200B Password ", "sunshine", ""],
         ["r15 narrow env table row whose kebab-case name holds a zero-width space, two blanks before a word", NarrowEnvTable + "db-admin\u200B-password  ", "sunshine", ""],
+        ["r16 secret then a noun in a sentence, a quoted passphrase: the same shape as token ids differ", "the secret rotation job for prod is '", "correct horse " + "42 battery", "'"],
+        ["r16 api key then a noun in a sentence, quoted with a blank: the same shape as token ids differ", "the api key prod value is '", "Ab1!Cd2@ " + "Ef3#Gh4$", "'"],
+        ["r16 secret then a noun in a sentence, a quoted passphrase after a verb: the same shape as token ids differ", "the secret staging uses is '", "correct horse " + "42 battery", "'"],
     ];
 
     [TestMethod]
@@ -798,13 +831,13 @@ public sealed class EvasionCorpusTests
     [TestMethod]
     public void TheCorpusHasEveryRow()
     {
-        Assert.IsGreaterThanOrEqualTo(626, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
+        Assert.IsGreaterThanOrEqualTo(654, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
     }
 
     [TestMethod]
     public void TheKnownGapsAreTheOnesDocs23Lists()
     {
-        Assert.HasCount(9, KnownGaps);
+        Assert.HasCount(12, KnownGaps);
     }
 
     private static SecretScanner Scanner() => new(CanarySet.None, new FakeTimeProvider());

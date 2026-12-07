@@ -703,7 +703,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             var end = text.IndexOf('\n', start);
             end = end < 0 ? text.Length : end;
             var line = text.AsSpan(start, end - start);
-            var tagged = line.Contains('<') && HtmlTag().Match(text, start, end - start).Success;
+            var tagged = line.Contains('<') && HoldsMarkup(text, start, end);
             if (tagged)
             {
                 if (clock.Spend())
@@ -729,6 +729,23 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         }
 
         return blocks;
+    }
+
+    // Terraform prints "db_password = <sensitive>": a bare tag ending an assignment is a placeholder, and a block laid out as
+    // HTML would join it to the next assignment ("db_password = storage_key =").
+    private static bool HoldsMarkup(string text, int start, int end)
+    {
+        for (var tag = HtmlTag().Match(text, start, end - start); tag.Success; tag = tag.NextMatch())
+        {
+            var bare = tag.Length == tag.Groups["name"].Length + 2 && !tag.Groups["name"].Value.StartsWith('/');
+            if (!(bare && text.AsSpan(tag.Index + tag.Length, end - tag.Index - tag.Length).IsWhiteSpace()
+                && text.AsSpan(start, tag.Index - start).TrimEnd() is [.., '=' or ':']))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static void LayOutHtml(string text, int start, int end, MappedText into, CopyClock clock)
