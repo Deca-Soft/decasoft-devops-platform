@@ -42,8 +42,9 @@ behaviour it renames or removes) is a finding too.
 
 ## Verification
 
-You may run the build and test commands in `CLAUDE.md`, exactly as written there. Report the real
-numbers. A search is not a verification; do not list one as though it were. Never set the live-test
+You may run the build and test commands in `CLAUDE.md`, exactly as written there. Run full suites and
+clean-archive gates through `tools/heavy-run/heavy-run.ps1`, using the main checkout's copy (see
+`CLAUDE.md`, "Build and test"). Report the real numbers. A search is not a verification; do not list one as though it were. Never set the live-test
 environment variables.
 
 ## What you must not do

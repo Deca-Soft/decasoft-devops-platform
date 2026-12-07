@@ -33,6 +33,9 @@ public sealed class JsonContextTests
         ["r5 arm securestring default value", "{\"admin\":{\"type\":\"securestring\",\"defaultValue\":\"" + Pw + "\"}}", 4],
         ["r5 arm password default value", "{\"adminPassword\":{\"type\":\"string\",\"defaultValue\":\"" + Pw + "\"}}", 4],
         ["r5 functions default key", "{\"functionKeys\":{\"default\":\"" + Chars(Base64Url, 54, "json-function") + "==\"}}", 2],
+        ["r7 a single word in an array named passwords", "{\"passwords\":[\"sunshine\"]}", 1],
+        ["r7 a single word as the default under passwords", "{\"passwords\":{\"default\":\"sunshine\"}}", 2],
+        ["r7 a name written with the Kelvin sign", "{\"api\u212Aey\":\"" + Chars(Alphanumeric, 40, "json-kelvin") + "\"}", 1],
     ];
 
     [TestMethod]
@@ -41,6 +44,19 @@ public sealed class JsonContextTests
         using var document = JsonDocument.Parse("{\"secrets\":{\"owner\":\"team-billing-01\",\"expires\":\"2027-01-01\"},\"credentials\":[\"kv-billing-01\"],\"tokenSettings\":{\"data\":\"lifetime-60m\"},\"passwordPolicy\":{\"value\":\"Complexity3\"}}");
 
         Assert.IsFalse(Scanner().ScanJson(document.RootElement).Found);
+    }
+
+    [TestMethod]
+    [DataRow("{\"secrets\":{\"region\":{\"value\":\"westeurope2\"}}}")]
+    [DataRow("{\"passwords\":{\"policy\":{\"value\":\"Complex\"}}}")]
+    [DataRow("{\"tokens\":{\"model\":{\"value\":\"claude-opus-4\"}}}")]
+    public void AWordUnderANameUnderASecretParentIsNotASecret(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+
+        var scan = Scanner().ScanJson(document.RootElement);
+
+        Assert.IsEmpty(scan.Hits, string.Join(", ", scan.Hits));
     }
 
     [TestMethod]
