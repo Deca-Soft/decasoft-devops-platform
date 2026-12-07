@@ -10,6 +10,7 @@ public static class ProjectErrorCodes
 {
     public const string VersionConflict = "projects.version_conflict";
     public const string CreationKeyRequired = "projects.creation_key_required";
+    public const string CreationKeyInUse = "projects.creation_key_in_use";
     public const string KeyInvalid = "projects.key_invalid";
     public const string NameInvalid = "projects.name_invalid";
     public const string EnvironmentNameInvalid = "projects.environment_name_invalid";

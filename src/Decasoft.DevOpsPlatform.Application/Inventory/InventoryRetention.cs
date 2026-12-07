@@ -40,6 +40,7 @@ public sealed class InventoryRetention(IInventoryScanRepository scans, IInventor
         {
             var deleted = await deleteBatch(BatchSize, cancellationToken).ConfigureAwait(false);
             total += deleted;
+            // A batch whose answer was lost runs again, finds nothing and reports 0: this pass ends early, the next goes on.
             if (deleted < BatchSize)
             {
                 break;

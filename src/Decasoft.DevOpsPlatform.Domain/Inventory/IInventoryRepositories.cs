@@ -90,6 +90,9 @@ public interface IInventoryScanRepository
     /// </summary>
     Task<IReadOnlyList<TResult>> ListLatestRemovalRunAsync<TResult>(Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken);
 
+    /// <summary>The removal records of run <paramref name="inventoryRunId"/>, in Id order; at most <see cref="InventoryItem.GroupsMaxCount"/>.</summary>
+    Task<IReadOnlyList<TResult>> ListRemovalsInRunAsync<TResult>(int inventoryRunId, Expression<Func<InventoryScan, TResult>> selector, CancellationToken cancellationToken);
+
     /// <summary>The newest record of each of the groups that has one; at most <see cref="InventoryScan.LatestPerGroupMaxCount"/> groups.</summary>
     Task<IReadOnlyList<TResult>> ListLatestInGroupsAsync<TResult>(
         IReadOnlyCollection<InventoryGroupKey> groups,

@@ -30,16 +30,18 @@ public sealed class InventoryRuns(IInventoryRunRepository runs, IUnitOfWork unit
             : new InventoryRunStarted(run.Id, run.Version);
     }
 
-    public async Task FinishAsync(int inventoryRunId, int expectedVersion, CancellationToken cancellationToken)
-    {
-        var run = await runs.GetForUpdateAsync(inventoryRunId, cancellationToken).ConfigureAwait(false)
-            ?? throw new DomainException("inventory.run_not_found", DomainErrorKind.NotFound, "The inventory run doesn't exist.");
-        if (run.FinishedAtUtc is not null)
-        {
-            return;
-        }
+    public Task FinishAsync(int inventoryRunId, int expectedVersion, CancellationToken cancellationToken) =>
+        unitOfWork.ExecuteInTransactionAsync(
+            async ct =>
+            {
+                var run = await runs.GetForUpdateAsync(inventoryRunId, ct).ConfigureAwait(false)
+                    ?? throw new DomainException("inventory.run_not_found", DomainErrorKind.NotFound, "The inventory run doesn't exist.");
+                if (run.FinishedAtUtc is not null)
+                {
+                    return;
+                }
 
-        run.Finish(expectedVersion, time.GetUtcNow());
-        await unitOfWork.SaveAsync(cancellationToken).ConfigureAwait(false);
-    }
+                run.Finish(expectedVersion, time.GetUtcNow());
+            },
+            cancellationToken);
 }

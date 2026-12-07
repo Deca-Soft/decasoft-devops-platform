@@ -62,6 +62,26 @@ public sealed class UnconfiguredGroupRemovalTests
     }
 
     [TestMethod]
+    public async Task TheRemovalRepeatedInTheSameRunRemovesNothingMoreAndReturnsWhatTheRunRemoved()
+    {
+        var store = new FakeInventoryStore();
+        await RunAsync(store, Azure(("rg-a", 2), ("rg-b", 2)), [GroupA, GroupB]);
+        var time = new FakeTimeProvider(Now);
+        var sync = new InventorySync(store, store, store, store, store, store, time);
+        var runId = (await new InventoryRuns(store, store, time).StartAsync(Guid.NewGuid(), CancellationToken.None)).InventoryRunId;
+        var first = await sync.RemoveUnconfiguredGroupsAsync([GroupA], runId, CancellationToken.None);
+
+        var again = await sync.RemoveUnconfiguredGroupsAsync([GroupA], runId, CancellationToken.None);
+
+        Assert.AreEqual("rg-b:2", Describe(first));
+        Assert.AreEqual("rg-b:2", Describe(again), "A retry after a lost commit answer reports what the run removed, so the coordinator still logs it.");
+        Assert.AreEqual(1, store.Scans.Count(s => s.Kind == InventoryScanKind.Removal), "No second removal record.");
+        Assert.HasCount(2, store.Items);
+
+        static string Describe(IReadOnlyList<UnconfiguredGroupRemoval> removals) => string.Join(';', removals.Select(r => $"{r.ResourceGroup}:{r.ItemsRemoved}"));
+    }
+
+    [TestMethod]
     public async Task AGroupWithOnlyAFailedScanStopsShowingItsLine()
     {
         var store = new FakeInventoryStore();
