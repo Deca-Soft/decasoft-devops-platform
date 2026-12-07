@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 using Microsoft.EntityFrameworkCore;
 
@@ -17,13 +18,16 @@ internal sealed class ChangeRequestRepository(PlatformDbContext db) : IChangeReq
     public Task<ChangeRequest?> GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) =>
         db.Set<ChangeRequest>().AsTracking().FirstOrDefaultAsync(r => r.CreationKey == creationKey, cancellationToken);
 
-    public Task<TResult?> GetAsync<TResult>(int changeRequestId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken)
+    public Task<TResult?> GetAsync<TResult>(int changeRequestId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+        GetVisibleAsync(changeRequestId, RequestScope.All, selector, cancellationToken);
+
+    public Task<TResult?> GetVisibleAsync<TResult>(int changeRequestId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken)
     {
         ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
 
         // In one query a request's versions and decisions multiply each other's rows. The split reads are not one snapshot;
         // a command made from a stale read fails on its expected version.
-        return db.Set<ChangeRequest>()
+        return Visible(scope)
             .AsSplitQuery()
             .Where(r => r.Id == changeRequestId)
             .Select(selector)
@@ -36,6 +40,10 @@ internal sealed class ChangeRequestRepository(PlatformDbContext db) : IChangeReq
     public Task<bool> AnyOpenInEnvironmentAsync(int environmentId, CancellationToken cancellationToken) =>
         db.Set<ChangeRequest>().AnyAsync(r => r.EnvironmentId == environmentId && ChangeRequest.OpenStatuses.Contains(r.Status), cancellationToken);
 
+    public Task<bool> AnyOpenOnStackAsync(int environmentId, string stackKey, CancellationToken cancellationToken) =>
+        db.Set<ChangeRequest>().AnyAsync(
+            r => r.EnvironmentId == environmentId && r.StackKey == stackKey && ChangeRequest.OpenStatuses.Contains(r.Status), cancellationToken);
+
     public async Task<IReadOnlyList<TResult>> ListByProjectAsync<TResult>(int projectId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken)
     {
         ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
@@ -46,5 +54,44 @@ internal sealed class ChangeRequestRepository(PlatformDbContext db) : IChangeReq
             .Select(selector)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<TResult>> ListRequestedByAsync<TResult>(int requesterUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        return await Visible(scope)
+            .Where(r => r.RequesterUserId == requesterUserId)
+            .OrderByDescending(r => r.Id)
+            .Take(ChangeRequest.ListMaxCount + 1)
+            .Select(selector)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<TResult>> ListAwaitingDecisionAsync<TResult>(int approverUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        return await Visible(scope)
+            .Where(r => r.Status == ChangeRequestStatus.Submitted
+                && r.RequesterUserId != approverUserId
+                && (r.FirstApproverUserId == null || r.FirstApproverUserId != approverUserId))
+            .OrderBy(r => r.Id)
+            .Take(ChangeRequest.ListMaxCount + 1)
+            .Select(selector)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private IQueryable<ChangeRequest> Visible(RequestScope scope)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        var requests = db.Set<ChangeRequest>();
+        var members = db.Set<ProjectMember>();
+        return scope switch
+        {
+            { Kind: RequestScopeKind.All } => requests,
+            { Kind: RequestScopeKind.Member, MemberObjectId: { } objectId } => requests.Where(r => members.Any(m => m.ProjectId == r.ProjectId && m.MemberObjectId == objectId)),
+            _ => requests.Where(_ => false),
+        };
     }
 }

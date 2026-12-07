@@ -101,6 +101,17 @@ Proposed details (not confirmed):
 - The edited version is validated and reviewed again before it can be approved.
 - Production still needs its two approvals; the second approver sees the diff.
 
+### Approving a request (built in DOP-100)
+
+Decided by Sebs on DOP-100, and built in `ChangeRequestApprovals` (the transitions are in [18](18-architecture-gaps.md) #12):
+
+- Approver, BackupApprover and Admin approve or reject (`ApproveRequest`). The requester never decides on their own request, even when they also hold Approver: refused with `change_requests.approver_is_requester`, and a check constraint refuses the row too.
+- A decision carries the request version the approver read and the bundle hash they saw. A newer version or a different hash is refused as a conflict; the approver reads the request again.
+- **Production takes two approvals.** When the environment is production at the moment of the decision, the latest version needs two approvals from two different approvers, neither of them the requester, both on that version's bundle hash. The first leaves the request submitted and waiting; the second approves it. A new version drops a waiting first approval: it was for another bundle. Each decision records whether the production rule applied. In the database an approver decides at most once per version.
+- Approving rebuilds the version's bundle from its latest preview with today's script generator; if the hash is no longer the one the approver saw, the approval is refused (`change_requests.scripts_changed`) and the request needs a new version.
+- A request made on the form has no conversation, so no AI check ran on it; its origin is stored and read with the request, so the approver's page (DOP-101) shows "Created from the form: no AI check".
+- The approver edit above is not built yet: only the requester adds versions to their request.
+
 ## Related
 
 [05-what-if-noise.md](05-what-if-noise.md) · [08-review.md](08-review.md) · [08-feasibility-validation.md](08-feasibility-validation.md)

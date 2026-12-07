@@ -178,9 +178,9 @@ public sealed class ProjectPersistenceTests
         var environmentId = await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), projectId, 0, "Production", Subscription, "rg-pay", EnvironmentKind.Prod, true), ct));
         await AdminAsync((s, ct) => s.RemoveEnvironmentAsync(new RemoveEnvironmentCommand(Guid.NewGuid(), environmentId, 0), ct));
 
-        var error = await Assert.ThrowsExactlyAsync<DbUpdateException>(() => CreateRequestAsync(projectId, environmentId));
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => CreateRequestAsync(projectId, environmentId));
 
-        Assert.AreEqual(547, Assert.IsInstanceOfType<SqlException>(error.InnerException).Number);
+        Assert.AreEqual($"{ChangeRequestErrorCodes.EnvironmentNotFound}|{DomainErrorKind.NotFound}", $"{error.Code}|{error.Kind}");
     }
 
     [TestMethod]
@@ -1072,6 +1072,17 @@ public sealed class ProjectPersistenceTests
 
         public Task<TResult?> GetAsync<TResult>(int changeRequestId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
             inner.GetAsync(changeRequestId, selector, cancellationToken);
+
+        public Task<TResult?> GetVisibleAsync<TResult>(int changeRequestId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+            inner.GetVisibleAsync(changeRequestId, scope, selector, cancellationToken);
+
+        public Task<IReadOnlyList<TResult>> ListRequestedByAsync<TResult>(int requesterUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+            inner.ListRequestedByAsync(requesterUserId, scope, selector, cancellationToken);
+
+        public Task<IReadOnlyList<TResult>> ListAwaitingDecisionAsync<TResult>(int approverUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+            inner.ListAwaitingDecisionAsync(approverUserId, scope, selector, cancellationToken);
+
+        public Task<bool> AnyOpenOnStackAsync(int environmentId, string stackKey, CancellationToken cancellationToken) => inner.AnyOpenOnStackAsync(environmentId, stackKey, cancellationToken);
 
         public Task<IReadOnlyList<TResult>> ListByProjectAsync<TResult>(int projectId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
             inner.ListByProjectAsync(projectId, selector, cancellationToken);

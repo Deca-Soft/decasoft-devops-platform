@@ -228,6 +228,12 @@ public sealed class ProjectEnvironment : AuditableEntity
         }
     }
 
+    /// <summary>
+    /// Raises <see cref="AuditableEntity.Version"/> in the transaction that opens a change request here, so an edit that checked
+    /// for open requests before that commit fails on its version instead of moving the environment under the new request.
+    /// </summary>
+    public void HoldForNewChangeRequest() => Touch();
+
     /// <summary>Change request rows are never deleted and their foreign key to the environment restricts, so an environment that has any is kept.</summary>
     public void ConfirmRemove(int expectedVersion, bool hasChangeRequests)
     {

@@ -25,13 +25,13 @@ public sealed class ChangeRequestDomainTests
         seen.Add($"AddVersion {request.Version}");
         request.Submit(request.Version);
         seen.Add($"Submit {request.Version}");
-        request.Approve(request.Version, Guid.NewGuid(), Approver, HashA, At);
+        request.Approve(request.Version, Guid.NewGuid(), Approver, HashA, isProduction: false, At);
         seen.Add($"Approve {request.Version}");
         request.AddVersion(request.Version, Guid.NewGuid(), Requester, HashB, Parameters, At);
         seen.Add($"AddVersion {request.Version}");
         request.Submit(request.Version);
         seen.Add($"Submit {request.Version}");
-        request.Reject(request.Version, Guid.NewGuid(), Approver, HashB, At);
+        request.Reject(request.Version, Guid.NewGuid(), Approver, HashB, isProduction: false, At);
         seen.Add($"Reject {request.Version}");
 
         var cancelled = NewRequest();
@@ -57,8 +57,8 @@ public sealed class ChangeRequestDomainTests
             Code(() => draft.AddVersion(0, Guid.NewGuid(), Requester, HashB, Parameters, At)),
             Code(() => draft.Submit(0)),
             Code(() => draft.Cancel(0)),
-            Code(() => submitted.Approve(1, Guid.NewGuid(), Approver, HashA, At)),
-            Code(() => submitted.Reject(1, Guid.NewGuid(), Approver, HashA, At)),
+            Code(() => submitted.Approve(1, Guid.NewGuid(), Approver, HashA, isProduction: false, At)),
+            Code(() => submitted.Reject(1, Guid.NewGuid(), Approver, HashA, isProduction: false, At)),
             Code(() => approved.MarkRun(2)),
         };
 
@@ -72,8 +72,8 @@ public sealed class ChangeRequestDomainTests
     {
         var request = Submitted();
 
-        var approve = Assert.ThrowsExactly<DomainException>(() => request.Approve(request.Version, Guid.NewGuid(), Requester, HashA, At));
-        var reject = Assert.ThrowsExactly<DomainException>(() => request.Reject(request.Version, Guid.NewGuid(), Requester, HashA, At));
+        var approve = Assert.ThrowsExactly<DomainException>(() => request.Approve(request.Version, Guid.NewGuid(), Requester, HashA, isProduction: false, At));
+        var reject = Assert.ThrowsExactly<DomainException>(() => request.Reject(request.Version, Guid.NewGuid(), Requester, HashA, isProduction: false, At));
 
         Assert.AreEqual($"{ChangeRequestErrorCodes.ApproverIsRequester}|{DomainErrorKind.Forbidden}", $"{approve.Code}|{approve.Kind}");
         Assert.AreEqual(ChangeRequestErrorCodes.ApproverIsRequester, reject.Code);
@@ -85,8 +85,8 @@ public sealed class ChangeRequestDomainTests
     {
         var request = Submitted();
 
-        var approve = Assert.ThrowsExactly<DomainException>(() => request.Approve(request.Version, Guid.NewGuid(), Approver, HashB, At));
-        var reject = Assert.ThrowsExactly<DomainException>(() => request.Reject(request.Version, Guid.NewGuid(), Approver, HashB, At));
+        var approve = Assert.ThrowsExactly<DomainException>(() => request.Approve(request.Version, Guid.NewGuid(), Approver, HashB, isProduction: false, At));
+        var reject = Assert.ThrowsExactly<DomainException>(() => request.Reject(request.Version, Guid.NewGuid(), Approver, HashB, isProduction: false, At));
 
         Assert.AreEqual($"{ChangeRequestErrorCodes.BundleChanged}|{ChangeRequestErrorCodes.BundleChanged}", $"{approve.Code}|{reject.Code}");
         Assert.AreEqual(ChangeRequestStatus.Submitted, request.Status);
@@ -98,7 +98,7 @@ public sealed class ChangeRequestDomainTests
         var request = Submitted();
         var key = Guid.NewGuid();
 
-        var decision = request.Approve(request.Version, key, Approver, HashA, At.ToOffset(TimeSpan.FromHours(2)));
+        var decision = request.Approve(request.Version, key, Approver, HashA, isProduction: false, At.ToOffset(TimeSpan.FromHours(2)));
 
         Assert.AreEqual(
             $"{key}|Approved|1|{HashA}|{Approver}|{Requester}|{At}",
@@ -112,7 +112,7 @@ public sealed class ChangeRequestDomainTests
     public void ANewVersionOfAnApprovedRequestSupersedesTheApprovalAndNeedsSubmittingAgain()
     {
         var request = Submitted();
-        request.Approve(request.Version, Guid.NewGuid(), Approver, HashA, At);
+        request.Approve(request.Version, Guid.NewGuid(), Approver, HashA, isProduction: false, At);
         var later = At.AddHours(1);
 
         var second = request.AddVersion(request.Version, Guid.NewGuid(), Requester, HashB, Parameters, later);
@@ -120,7 +120,7 @@ public sealed class ChangeRequestDomainTests
         var first = request.Versions.Single(v => v.Number == 1);
         Assert.AreEqual($"{later}|", $"{first.SupersededAtUtc}|{second.SupersededAtUtc}");
         Assert.AreEqual($"Draft|2|{HashB}|1", $"{request.Status}|{request.VersionCount}|{request.LatestBundleHash}|{request.Decisions.Count}");
-        Assert.AreEqual(ChangeRequestErrorCodes.NotAllowedInStatus, Code(() => request.Approve(request.Version, Guid.NewGuid(), Approver, HashB, At)));
+        Assert.AreEqual(ChangeRequestErrorCodes.NotAllowedInStatus, Code(() => request.Approve(request.Version, Guid.NewGuid(), Approver, HashB, isProduction: false, At)));
     }
 
     [TestMethod]
@@ -163,8 +163,8 @@ public sealed class ChangeRequestDomainTests
         draft.AddVersion(0, Guid.NewGuid(), Requester, HashA, Parameters, At);
         var submitted = Submitted();
 
-        Assert.AreEqual(ChangeRequestErrorCodes.NotAllowedInStatus, Code(() => draft.Approve(draft.Version, Guid.NewGuid(), Approver, HashA, At)));
-        Assert.AreEqual(ChangeRequestErrorCodes.NotAllowedInStatus, Code(() => draft.Reject(draft.Version, Guid.NewGuid(), Approver, HashA, At)));
+        Assert.AreEqual(ChangeRequestErrorCodes.NotAllowedInStatus, Code(() => draft.Approve(draft.Version, Guid.NewGuid(), Approver, HashA, isProduction: false, At)));
+        Assert.AreEqual(ChangeRequestErrorCodes.NotAllowedInStatus, Code(() => draft.Reject(draft.Version, Guid.NewGuid(), Approver, HashA, isProduction: false, At)));
         Assert.AreEqual(ChangeRequestErrorCodes.NotAllowedInStatus, Code(() => submitted.Submit(submitted.Version)));
     }
 
@@ -172,6 +172,8 @@ public sealed class ChangeRequestDomainTests
     [DataRow(ChangeRequestStatus.Rejected)]
     [DataRow(ChangeRequestStatus.Cancelled)]
     [DataRow(ChangeRequestStatus.Run)]
+    [DataRow(ChangeRequestStatus.Verified)]
+    [DataRow(ChangeRequestStatus.Failed)]
     public void AClosedRequestRefusesEveryChange(ChangeRequestStatus closed)
     {
         var request = InStatus(closed);
@@ -181,11 +183,17 @@ public sealed class ChangeRequestDomainTests
         {
             Code(() => request.AddVersion(version, Guid.NewGuid(), Requester, HashB, Parameters, At)),
             Code(() => request.Submit(version)),
-            Code(() => request.Approve(version, Guid.NewGuid(), Approver, HashA, At)),
-            Code(() => request.Reject(version, Guid.NewGuid(), Approver, HashA, At)),
+            Code(() => request.Approve(version, Guid.NewGuid(), Approver, HashA, isProduction: false, At)),
+            Code(() => request.Reject(version, Guid.NewGuid(), Approver, HashA, isProduction: false, At)),
             Code(() => request.Cancel(version)),
             Code(() => request.MarkRun(version)),
         };
+
+        // A run request is closed to the request's own changes; only its check, verified or failed, follows (DOP-100).
+        if (closed != ChangeRequestStatus.Run)
+        {
+            codes = [.. codes, Code(() => request.MarkVerified(version)), Code(() => request.MarkFailed(version))];
+        }
 
         Assert.IsTrue(codes.All(code => code == ChangeRequestErrorCodes.NotAllowedInStatus), string.Join(", ", codes));
         Assert.AreEqual($"{closed}|{version}", $"{request.Status}|{request.Version}");
@@ -297,8 +305,8 @@ public sealed class ChangeRequestDomainTests
         {
             Code(() => ChangeRequest.Create(Guid.Empty, SavedProject(1, "payments"), 2, "storage", "data01", Requester)),
             Code(() => NewRequest().AddVersion(0, Guid.Empty, Requester, HashA, Parameters, At)),
-            Code(() => submitted.Approve(submitted.Version, Guid.Empty, Approver, HashA, At)),
-            Code(() => submitted.Reject(submitted.Version, Guid.Empty, Approver, HashA, At)),
+            Code(() => submitted.Approve(submitted.Version, Guid.Empty, Approver, HashA, isProduction: false, At)),
+            Code(() => submitted.Reject(submitted.Version, Guid.Empty, Approver, HashA, isProduction: false, At)),
         };
 
         Assert.IsTrue(codes.All(code => code == ChangeRequestErrorCodes.CreationKeyRequired), string.Join(", ", codes));
@@ -364,7 +372,7 @@ public sealed class ChangeRequestDomainTests
     private static ChangeRequest Approved()
     {
         var request = Submitted();
-        request.Approve(request.Version, Guid.NewGuid(), Approver, HashA, At);
+        request.Approve(request.Version, Guid.NewGuid(), Approver, HashA, isProduction: false, At);
         return request;
     }
 
@@ -382,7 +390,7 @@ public sealed class ChangeRequestDomainTests
                 return Approved();
             case ChangeRequestStatus.Rejected:
                 var rejected = Submitted();
-                rejected.Reject(rejected.Version, Guid.NewGuid(), Approver, HashA, At);
+                rejected.Reject(rejected.Version, Guid.NewGuid(), Approver, HashA, isProduction: false, At);
                 return rejected;
             case ChangeRequestStatus.Cancelled:
                 var cancelled = Submitted();
@@ -392,6 +400,14 @@ public sealed class ChangeRequestDomainTests
                 var run = Approved();
                 run.MarkRun(run.Version);
                 return run;
+            case ChangeRequestStatus.Verified:
+                var verified = InStatus(ChangeRequestStatus.Run);
+                verified.MarkVerified(verified.Version);
+                return verified;
+            case ChangeRequestStatus.Failed:
+                var failed = InStatus(ChangeRequestStatus.Run);
+                failed.MarkFailed(failed.Version);
+                return failed;
             default:
                 throw new ArgumentOutOfRangeException(nameof(status), status, "No path reaches it yet.");
         }

@@ -15,6 +15,14 @@ public enum AppAction
 
     /// <summary>Read the previews of a request the user didn't make.</summary>
     ReadAnyRequestPreview = 10,
+
+    /// <summary>Create a change request, add its versions, submit it or cancel it.</summary>
+    DraftRequest = 11,
+
+    /// <summary>Approve or reject a change request.</summary>
+    ApproveRequest = 12,
+
+    ReadRequests = 13,
 }
 
 /// <summary>Decides for the operation's current user. Deny by default: an action with no row, or a user with no listed role, is refused.</summary>

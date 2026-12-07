@@ -19,17 +19,23 @@ internal sealed class ChangeRequestConfiguration : IEntityTypeConfiguration<Chan
             table.HasCheckConstraint("CK_ChangeRequests_RequesterIsCreator", "[RequesterUserId] = [CreatedByUserId]");
             table.HasCheckConstraint("CK_ChangeRequests_LatestBundleHash", BundleHashColumn.IsLowerHex("LatestBundleHash"));
             table.HasCheckConstraint("CK_ChangeRequests_Status", EnumColumn.IsOneOf<ChangeRequestStatus>("Status"));
+            table.HasCheckConstraint("CK_ChangeRequests_Origin", EnumColumn.IsOneOf<ChangeRequestOrigin>("Origin"));
+            table.HasCheckConstraint("CK_ChangeRequests_FirstApproverIsNotRequester", "[FirstApproverUserId] <> [RequesterUserId]");
+            table.HasCheckConstraint("CK_ChangeRequests_FirstApproverOnlyWhileSubmitted", "[FirstApproverUserId] IS NULL OR [Status] = N'Submitted'");
         });
         builder.HasKey(r => r.Id);
 
         builder.Property(r => r.StackName).HasMaxLength(Domain.Deployments.StackName.MaxLength).IsRequired();
         builder.Property(r => r.StackKey).HasMaxLength(Domain.Deployments.StackName.MaxLength).UseCollation(Collations.Binary).IsRequired();
         builder.Property(r => r.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(r => r.Origin).HasConversion<string>().HasMaxLength(16).IsRequired();
         builder.Property(r => r.LatestBundleHash).HasMaxLength(ChangeRequestVersion.BundleHashLength).IsFixedLength().IsUnicode(false);
         builder.Property(r => r.Version).IsConcurrencyToken();
 
         builder.HasIndex(r => r.CreationKey).IsUnique().HasDatabaseName("UX_ChangeRequests_CreationKey");
         builder.HasIndex(r => new { r.ProjectId, r.Id }).HasDatabaseName("IX_ChangeRequests_ProjectId_Id");
+        builder.HasIndex(r => new { r.Status, r.Id }).HasDatabaseName("IX_ChangeRequests_Status_Id");
+        builder.HasIndex(r => new { r.RequesterUserId, r.Id }).HasDatabaseName("IX_ChangeRequests_RequesterUserId_Id");
 
         // The open-stack index below is filtered, so it serves neither the environment's foreign key nor a check across statuses.
         builder.HasIndex(r => new { r.EnvironmentId, r.ProjectId }).HasDatabaseName("IX_ChangeRequests_EnvironmentId_ProjectId");
@@ -59,6 +65,7 @@ internal sealed class ChangeRequestConfiguration : IEntityTypeConfiguration<Chan
             .HasConstraintName(EnvironmentForeignKey)
             .OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<User>().WithMany().HasForeignKey(r => r.RequesterUserId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<User>().WithMany().HasForeignKey(r => r.FirstApproverUserId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<User>().WithMany().HasForeignKey(r => r.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<User>().WithMany().HasForeignKey(r => r.ModifiedByUserId).OnDelete(DeleteBehavior.Restrict);
     }
@@ -118,6 +125,9 @@ internal sealed class ChangeRequestDecisionConfiguration : IEntityTypeConfigurat
         builder.Property(d => d.BundleHash).HasMaxLength(ChangeRequestVersion.BundleHashLength).IsFixedLength().IsUnicode(false).IsRequired();
 
         builder.HasIndex(d => d.CreationKey).IsUnique().HasDatabaseName("UX_ChangeRequestDecisions_CreationKey");
+
+        // An approver decides once per version, so two production approvals are two people (docs/08-review X2).
+        builder.HasIndex(d => new { d.ChangeRequestId, d.VersionNumber, d.ApproverUserId }).IsUnique().HasDatabaseName("UX_ChangeRequestDecisions_ChangeRequestId_VersionNumber_ApproverUserId");
 
         builder.HasOne<ChangeRequestVersion>().WithMany()
             .HasForeignKey(d => new { d.ChangeRequestId, d.VersionNumber, d.BundleHash })

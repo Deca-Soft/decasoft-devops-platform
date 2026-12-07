@@ -970,6 +970,9 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.Property<int>("EnvironmentId")
                         .HasColumnType("int");
 
+                    b.Property<int?>("FirstApproverUserId")
+                        .HasColumnType("int");
+
                     b.Property<string>("LatestBundleHash")
                         .HasMaxLength(64)
                         .IsUnicode(false)
@@ -981,6 +984,11 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                     b.Property<int?>("ModifiedByUserId")
                         .HasColumnType("int");
+
+                    b.Property<string>("Origin")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
 
                     b.Property<DateTime>("PeriodEnd")
                         .ValueGeneratedOnAddOrUpdate()
@@ -1032,9 +1040,9 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("UX_ChangeRequests_CreationKey");
 
-                    b.HasIndex("ModifiedByUserId");
+                    b.HasIndex("FirstApproverUserId");
 
-                    b.HasIndex("RequesterUserId");
+                    b.HasIndex("ModifiedByUserId");
 
                     b.HasIndex("EnvironmentId", "ProjectId")
                         .HasDatabaseName("IX_ChangeRequests_EnvironmentId_ProjectId");
@@ -1047,13 +1055,25 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.HasIndex("ProjectId", "Id")
                         .HasDatabaseName("IX_ChangeRequests_ProjectId_Id");
 
+                    b.HasIndex("RequesterUserId", "Id")
+                        .HasDatabaseName("IX_ChangeRequests_RequesterUserId_Id");
+
+                    b.HasIndex("Status", "Id")
+                        .HasDatabaseName("IX_ChangeRequests_Status_Id");
+
                     b.ToTable("ChangeRequests", null, t =>
                         {
+                            t.HasCheckConstraint("CK_ChangeRequests_FirstApproverIsNotRequester", "[FirstApproverUserId] <> [RequesterUserId]");
+
+                            t.HasCheckConstraint("CK_ChangeRequests_FirstApproverOnlyWhileSubmitted", "[FirstApproverUserId] IS NULL OR [Status] = N'Submitted'");
+
                             t.HasCheckConstraint("CK_ChangeRequests_LatestBundleHash", "[LatestBundleHash] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
+
+                            t.HasCheckConstraint("CK_ChangeRequests_Origin", "[Origin] COLLATE Latin1_General_100_BIN2 IN (N'Form')");
 
                             t.HasCheckConstraint("CK_ChangeRequests_RequesterIsCreator", "[RequesterUserId] = [CreatedByUserId]");
 
-                            t.HasCheckConstraint("CK_ChangeRequests_Status", "[Status] COLLATE Latin1_General_100_BIN2 IN (N'Draft', N'Submitted', N'Approved', N'Rejected', N'Cancelled', N'Run', N'Verified')");
+                            t.HasCheckConstraint("CK_ChangeRequests_Status", "[Status] COLLATE Latin1_General_100_BIN2 IN (N'Draft', N'Submitted', N'Approved', N'Rejected', N'Cancelled', N'Run', N'Verified', N'Failed')");
                         });
 
                     b.ToTable(tb => tb.IsTemporal(ttb =>
@@ -1100,6 +1120,9 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .HasMaxLength(16)
                         .HasColumnType("nvarchar(16)");
 
+                    b.Property<bool?>("ProductionRuleApplied")
+                        .HasColumnType("bit");
+
                     b.Property<int>("RequesterUserId")
                         .HasColumnType("int");
 
@@ -1115,6 +1138,10 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("UX_ChangeRequestDecisions_CreationKey");
 
                     b.HasIndex("ChangeRequestId", "RequesterUserId");
+
+                    b.HasIndex("ChangeRequestId", "VersionNumber", "ApproverUserId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ChangeRequestDecisions_ChangeRequestId_VersionNumber_ApproverUserId");
 
                     b.HasIndex("ChangeRequestId", "VersionNumber", "BundleHash");
 
@@ -1356,6 +1383,11 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .HasForeignKey("CreatedByUserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Users.User", null)
+                        .WithMany()
+                        .HasForeignKey("FirstApproverUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("Decasoft.DevOpsPlatform.Domain.Users.User", null)
                         .WithMany()

@@ -44,13 +44,17 @@ public sealed class AuditEntry
 
     public const string ChangeRequestMarkedRun = "change_request.marked_run";
 
+    public const string ChangeRequestVerified = "change_request.verified";
+
+    public const string ChangeRequestFailed = "change_request.failed";
+
     public const string ChangeRequestPreviewQueued = "change_request.preview_queued";
 
     private static readonly HashSet<string> ProjectActions =
         [ProjectCreated, ProjectRenamed, ProjectDeleted, EnvironmentAdded, EnvironmentChanged, EnvironmentRemoved, MemberAdded, MemberRemoved];
 
     private static readonly HashSet<string> ChangeRequestActions =
-        [ChangeRequestCreated, ChangeRequestVersionAdded, ChangeRequestSubmitted, ChangeRequestApproved, ChangeRequestRejected, ChangeRequestCancelled, ChangeRequestMarkedRun, ChangeRequestPreviewQueued];
+        [ChangeRequestCreated, ChangeRequestVersionAdded, ChangeRequestSubmitted, ChangeRequestApproved, ChangeRequestRejected, ChangeRequestCancelled, ChangeRequestMarkedRun, ChangeRequestVerified, ChangeRequestFailed, ChangeRequestPreviewQueued];
 
     private AuditEntry()
     {
@@ -115,6 +119,12 @@ public sealed class AuditEntry
 
     public static AuditEntry RequestMarkedRun(Guid creationKey, int actorUserId, ChangeRequest request, DateTimeOffset occurredAtUtc) =>
         Request(creationKey, ChangeRequestMarkedRun, actorUserId, request, occurredAtUtc);
+
+    public static AuditEntry RequestVerified(Guid creationKey, int actorUserId, ChangeRequest request, DateTimeOffset occurredAtUtc) =>
+        Request(creationKey, ChangeRequestVerified, actorUserId, request, occurredAtUtc);
+
+    public static AuditEntry RequestFailed(Guid creationKey, int actorUserId, ChangeRequest request, DateTimeOffset occurredAtUtc) =>
+        Request(creationKey, ChangeRequestFailed, actorUserId, request, occurredAtUtc);
 
     public static AuditEntry RequestApproved(Guid creationKey, ChangeRequestDecision decision, DateTimeOffset occurredAtUtc) =>
         Decision(creationKey, ChangeRequestApproved, ChangeRequestOutcome.Approved, decision, occurredAtUtc);

@@ -43,8 +43,8 @@ public sealed class GeneratedDeployment
 public sealed partial class DeploymentScriptGenerator(ISecretScanner secrets)
 {
     /// <summary>
-    /// Part of the bundle. Stays 1 until the first approval is stored (DOP-100); from then on, every change to what the
-    /// scripts do raises it, so a stored approval never covers scripts it did not see.
+    /// Part of the bundle, and so of every stored approval (DOP-100): every change to what the scripts do raises it. Approving
+    /// rebuilds the bundle with it and refuses a hash that no longer matches, so an approval never covers scripts it did not see.
     /// </summary>
     public const int Version = 1;
 

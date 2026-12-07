@@ -1,0 +1,148 @@
+using Decasoft.DevOpsPlatform.Application.Blueprints;
+using Decasoft.DevOpsPlatform.Application.Deployments;
+using Decasoft.DevOpsPlatform.Application.Previews;
+using Decasoft.DevOpsPlatform.Application.Security;
+using Decasoft.DevOpsPlatform.Domain.Abstractions;
+using Decasoft.DevOpsPlatform.Domain.Audit;
+using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Previews;
+using Decasoft.DevOpsPlatform.Domain.Projects;
+using Decasoft.DevOpsPlatform.Domain.Requests;
+
+namespace Decasoft.DevOpsPlatform.Application.Requests;
+
+/// <param name="CreationKey">Created by the page once per click: a repeated decision is recorded once.</param>
+/// <param name="BundleHash">The bundle hash the approver was shown.</param>
+public sealed record DecideRequestCommand(Guid CreationKey, int ChangeRequestId, int ExpectedVersion, string BundleHash);
+
+/// <summary>
+/// The approver's side: the requests waiting for a decision, and the decision itself. A decision is demanded through the
+/// Entra check, is bound to the version and the bundle hash the approver saw, is never the requester's, and writes its one
+/// audit entry in its own transaction. Production takes two approvals from two approvers (docs/08-review X2).
+/// </summary>
+public sealed class ChangeRequestApprovals(
+    IChangeRequestRepository requests,
+    IProjectEnvironmentRepository environments,
+    IPreviewRunRepository previews,
+    IAuditEntryRepository audit,
+    IUnitOfWork unitOfWork,
+    TemplateGate gate,
+    IAuthorizer authorizer,
+    IActionGuard guard,
+    IVisibleScopeResolver visibility,
+    ICurrentUser user,
+    TimeProvider time)
+{
+    /// <summary>
+    /// Approves the latest version. When its environment is production now, the first approval leaves the request submitted
+    /// and a second approver's approves it.
+    /// </summary>
+    /// <exception cref="DomainException">
+    /// <see cref="ChangeRequestErrorCodes.NotFound"/>; <see cref="ChangeRequestErrorCodes.ApproverIsRequester"/> and
+    /// <see cref="ChangeRequestErrorCodes.ApproverAlreadyDecided"/> (Forbidden); <see cref="ChangeRequestErrorCodes.VersionConflict"/>
+    /// and <see cref="ChangeRequestErrorCodes.BundleChanged"/> (Conflict) when the request changed after it was read;
+    /// <see cref="ChangeRequestErrorCodes.PreviewRequired"/>; <see cref="ChangeRequestErrorCodes.ScriptsChanged"/> (Conflict)
+    /// when the bundle rebuilt with today's script generator no longer has the approved hash.
+    /// </exception>
+    public async Task ApproveAsync(DecideRequestCommand command, CancellationToken cancellationToken)
+    {
+        await guard.DemandAsync(AppAction.ApproveRequest, cancellationToken).ConfigureAwait(false);
+        ArgumentNullException.ThrowIfNull(command);
+        await DecideAsync(
+            command,
+            async (request, isProduction, ct) =>
+            {
+                var decision = request.Approve(command.ExpectedVersion, command.CreationKey, user.UserId, command.BundleHash, isProduction, time.GetUtcNow());
+                await RequireSameBundleTodayAsync(request, command.BundleHash, ct).ConfigureAwait(false);
+                return AuditEntry.RequestApproved(command.CreationKey, decision, time.GetUtcNow());
+            },
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <exception cref="DomainException">As <see cref="ApproveAsync"/>, without the preview and script checks.</exception>
+    public async Task RejectAsync(DecideRequestCommand command, CancellationToken cancellationToken)
+    {
+        await guard.DemandAsync(AppAction.ApproveRequest, cancellationToken).ConfigureAwait(false);
+        ArgumentNullException.ThrowIfNull(command);
+        await DecideAsync(
+            command,
+            (request, isProduction, _) =>
+            {
+                var decision = request.Reject(command.ExpectedVersion, command.CreationKey, user.UserId, command.BundleHash, isProduction, time.GetUtcNow());
+                return Task.FromResult(AuditEntry.RequestRejected(command.CreationKey, decision, time.GetUtcNow()));
+            },
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The submitted requests the approver may still decide on: not their own, and not one whose latest version they already
+    /// approved. Oldest first.
+    /// </summary>
+    /// <exception cref="DomainException">Forbidden for a user who may not decide on requests.</exception>
+    public async Task<ChangeRequestListDto> ListAwaitingDecisionAsync(CancellationToken cancellationToken)
+    {
+        authorizer.Demand(AppAction.ReadRequests);
+        if (!authorizer.IsAllowed(AppAction.ApproveRequest))
+        {
+            throw RoleAuthorizer.Forbidden();
+        }
+
+        var listed = await requests.ListAwaitingDecisionAsync(user.UserId, visibility.ResolveRequests(), ChangeRequestProjections.Summary, cancellationToken).ConfigureAwait(false);
+        return new ChangeRequestListDto([.. listed.Take(ChangeRequest.ListMaxCount)], listed.Count > ChangeRequest.ListMaxCount);
+    }
+
+    private async Task DecideAsync(DecideRequestCommand command, Func<ChangeRequest, bool, CancellationToken, Task<AuditEntry>> decide, CancellationToken cancellationToken)
+    {
+        var scope = visibility.ResolveRequests();
+        try
+        {
+            await unitOfWork.ExecuteInTransactionAsync(
+                async ct =>
+                {
+                    if (await audit.ExistsAsync(command.CreationKey, ct).ConfigureAwait(false))
+                    {
+                        return;
+                    }
+
+                    if (await requests.GetVisibleAsync(command.ChangeRequestId, scope, ChangeRequestProjections.Facts, ct).ConfigureAwait(false) is null)
+                    {
+                        throw ChangeRequest.NotFoundError();
+                    }
+
+                    var request = await requests.GetForUpdateAsync(command.ChangeRequestId, ct).ConfigureAwait(false) ?? throw ChangeRequest.NotFoundError();
+                    var environment = await environments.GetForUpdateAsync(request.EnvironmentId, ct).ConfigureAwait(false) ?? throw ChangeRequest.EnvironmentNotFoundError();
+                    audit.Add(await decide(request, environment.IsProduction, ct).ConfigureAwait(false));
+                },
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (DomainException error) when (error.Code is PersistenceErrorCodes.DuplicateKey or PersistenceErrorCodes.ConcurrencyConflict)
+        {
+            // Only a decision with this command's key is done: one taken by another approver meanwhile is a conflict.
+            if (!await audit.ExistsAsync(command.CreationKey, cancellationToken).ConfigureAwait(false))
+            {
+                throw;
+            }
+        }
+    }
+
+    // The approval pins DeploymentScriptGenerator.Version: the version's bundle, rebuilt now from what its preview ran, must
+    // still hash to what the approver saw, or a stored approval would cover scripts nobody approved.
+    private async Task RequireSameBundleTodayAsync(ChangeRequest request, string bundleHash, CancellationToken cancellationToken)
+    {
+        var preview = await previews.GetLatestForVersionAsync(request.Id, request.VersionCount, RequestPreviewProjections.Deployment, cancellationToken).ConfigureAwait(false);
+        if (preview is null
+            || PreviewRun.StatusAt(preview.Status, preview.ExpiresAtUtc, time.GetUtcNow()) != PreviewRunStatus.Succeeded
+            || !string.Equals(preview.BundleHash, bundleHash, StringComparison.Ordinal))
+        {
+            throw new DomainException(ChangeRequestErrorCodes.PreviewRequired, DomainErrorKind.Rule, "A version is approved once its latest preview has succeeded (docs/23 §4.4).");
+        }
+
+        var (inputs, settings) = PreviewDeployment.Read(preview.Deployment);
+        var today = ApprovalBundle.Create(PreparedDeployment.Prepare(gate, inputs), settings, DeploymentScriptGenerator.Version).Sha256;
+        if (!string.Equals(today, bundleHash, StringComparison.Ordinal))
+        {
+            throw new DomainException(
+                ChangeRequestErrorCodes.ScriptsChanged, DomainErrorKind.Conflict, "The deployment scripts changed since this version was made; it needs a new version and preview.");
+        }
+    }
+}

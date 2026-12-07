@@ -486,6 +486,8 @@ public sealed class ReadSelectorGuardTests
     private sealed class FixedScope(InventoryScope scope) : IVisibleScopeResolver
     {
         public InventoryScope Resolve() => scope;
+
+        public RequestScope ResolveRequests() => throw new NotSupportedException("These tests read the inventory only.");
     }
 
     private sealed class NoUser : ICurrentUser

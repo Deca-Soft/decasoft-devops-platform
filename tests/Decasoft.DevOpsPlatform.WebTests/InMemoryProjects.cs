@@ -266,6 +266,9 @@ internal sealed class InMemoryProjects : IProjectRepository, IProjectEnvironment
     Task<ProjectMember?> IProjectMemberRepository.GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) =>
         Task.FromResult(Locked(() => _members.FirstOrDefault(m => m.CreationKey == creationKey)));
 
+    public Task<bool> IsMemberAsync(int projectId, Guid memberObjectId, CancellationToken cancellationToken) =>
+        Task.FromResult(Locked(() => _members.Any(m => m.ProjectId == projectId && m.MemberObjectId == memberObjectId)));
+
     Task<int> IProjectMemberRepository.CountInProjectAsync(int projectId, CancellationToken cancellationToken) =>
         Task.FromResult(Locked(() => _members.Count(m => m.ProjectId == projectId)));
 
@@ -310,6 +313,17 @@ internal sealed class InMemoryProjects : IProjectRepository, IProjectEnvironment
 
         public Task<TResult?> GetAsync<TResult>(int changeRequestId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
             Unsupported<Task<TResult?>>();
+
+        public Task<TResult?> GetVisibleAsync<TResult>(int changeRequestId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+            Unsupported<Task<TResult?>>();
+
+        public Task<IReadOnlyList<TResult>> ListRequestedByAsync<TResult>(int requesterUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+            Unsupported<Task<IReadOnlyList<TResult>>>();
+
+        public Task<IReadOnlyList<TResult>> ListAwaitingDecisionAsync<TResult>(int approverUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+            Unsupported<Task<IReadOnlyList<TResult>>>();
+
+        public Task<bool> AnyOpenOnStackAsync(int environmentId, string stackKey, CancellationToken cancellationToken) => Unsupported<Task<bool>>();
 
         public Task<IReadOnlyList<TResult>> ListByProjectAsync<TResult>(int projectId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
             Unsupported<Task<IReadOnlyList<TResult>>>();

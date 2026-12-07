@@ -1,0 +1,315 @@
+using Decasoft.DevOpsPlatform.Application.Blueprints;
+using Decasoft.DevOpsPlatform.Application.Deployments;
+using Decasoft.DevOpsPlatform.Application.Security;
+using Decasoft.DevOpsPlatform.Domain.Abstractions;
+using Decasoft.DevOpsPlatform.Domain.Audit;
+using Decasoft.DevOpsPlatform.Domain.Blueprints;
+using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Deployments;
+using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Domain.Previews;
+using Decasoft.DevOpsPlatform.Domain.Projects;
+using Decasoft.DevOpsPlatform.Domain.Requests;
+
+namespace Decasoft.DevOpsPlatform.Application.Requests;
+
+/// <param name="CreationKey">Created by the page once per click: a retried command finds the request its first attempt made.</param>
+public sealed record CreateChangeRequestCommand(Guid CreationKey, int EnvironmentId, string BlueprintKey, string InstanceName);
+
+/// <param name="CreationKey">Created by the page once per click: a retried command finds the version its first attempt added.</param>
+public sealed record AddRequestVersionCommand(Guid CreationKey, int ChangeRequestId, int ExpectedVersion);
+
+/// <param name="CommandKey">Created by the page once per click: a repeated command changes nothing again.</param>
+public sealed record ChangeRequestStepCommand(Guid CommandKey, int ChangeRequestId, int ExpectedVersion);
+
+/// <summary>
+/// The requester's side of a change request made on the form: create it, add its versions, submit it, cancel it, and read
+/// it. Every change is demanded through the Entra check, carries the version it was read at, writes its one audit entry in
+/// its own transaction, and does nothing a second time when repeated with its key. A request outside the caller's request
+/// scope reads as not found.
+/// </summary>
+public sealed class ChangeRequestDrafts(
+    IChangeRequestRepository requests,
+    IProjectRepository projects,
+    IProjectEnvironmentRepository environments,
+    IProjectMemberRepository members,
+    IPreviewRunRepository previews,
+    IAuditEntryRepository audit,
+    IUnitOfWork unitOfWork,
+    TemplateGate gate,
+    IAuthorizer authorizer,
+    IActionGuard guard,
+    IVisibleScopeResolver visibility,
+    ICurrentUser user,
+    TimeProvider time)
+{
+    /// <returns>The request's id; the same id for a command repeated with its key.</returns>
+    /// <exception cref="DomainException">
+    /// <see cref="ChangeRequestErrorCodes.EnvironmentNotFound"/> also for an environment of a project the user isn't a member
+    /// of; <see cref="DeploymentErrorCodes.BlueprintUnknown"/>; <see cref="ChangeRequestErrorCodes.StackHasOpenRequest"/>;
+    /// <see cref="ChangeRequestErrorCodes.CreationKeyInUse"/>; a stack name Azure would refuse.
+    /// </exception>
+    public async Task<int> CreateAsync(CreateChangeRequestCommand command, CancellationToken cancellationToken)
+    {
+        await guard.DemandAsync(AppAction.DraftRequest, cancellationToken).ConfigureAwait(false);
+        ArgumentNullException.ThrowIfNull(command);
+        if (!BlueprintRegistry.All.Any(blueprint => string.Equals(blueprint.Key, command.BlueprintKey, StringComparison.Ordinal)))
+        {
+            throw new DomainException(DeploymentErrorCodes.BlueprintUnknown, DomainErrorKind.NotFound, "No blueprint has that key.");
+        }
+
+        var scope = visibility.ResolveRequests();
+        var actor = user.UserId;
+        var requestId = 0;
+        string? stackKey = null;
+        try
+        {
+            await unitOfWork.ExecuteInTransactionAsync(
+                async ct =>
+                {
+                    // A retry after a commit whose answer was lost finds the request the first attempt made.
+                    if (await requests.GetForUpdateByCreationKeyAsync(command.CreationKey, ct).ConfigureAwait(false) is { } existing)
+                    {
+                        requestId = SameRequester(existing, actor).Id;
+                        return;
+                    }
+
+                    var environment = await environments.GetForUpdateAsync(command.EnvironmentId, ct).ConfigureAwait(false);
+                    if (environment is null || !await SeesProjectAsync(environment.ProjectId, scope, ct).ConfigureAwait(false))
+                    {
+                        throw ChangeRequest.EnvironmentNotFoundError();
+                    }
+
+                    var project = await projects.GetForUpdateAsync(environment.ProjectId, ct).ConfigureAwait(false) ?? throw ChangeRequest.EnvironmentNotFoundError();
+                    var request = ChangeRequest.Create(command.CreationKey, project, environment.Id, command.BlueprintKey, command.InstanceName, actor);
+                    stackKey = request.StackKey;
+                    if (await requests.AnyOpenOnStackAsync(environment.Id, request.StackKey, ct).ConfigureAwait(false))
+                    {
+                        throw StackHasOpenRequest();
+                    }
+
+                    environment.HoldForNewChangeRequest();
+                    requests.Add(request);
+                    await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
+                    audit.Add(AuditEntry.RequestCreated(command.CreationKey, actor, request, time.GetUtcNow()));
+                    requestId = request.Id;
+                },
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (DomainException error) when (error.Code is PersistenceErrorCodes.DuplicateKey or PersistenceErrorCodes.ConcurrencyConflict)
+        {
+            // Only this command's own key counts as done; another request taking the stack meanwhile is a refusal.
+            if (await requests.GetForUpdateByCreationKeyAsync(command.CreationKey, cancellationToken).ConfigureAwait(false) is { } made)
+            {
+                return SameRequester(made, actor).Id;
+            }
+
+            if (stackKey is not null && await requests.AnyOpenOnStackAsync(command.EnvironmentId, stackKey, cancellationToken).ConfigureAwait(false))
+            {
+                throw StackHasOpenRequest();
+            }
+
+            throw;
+        }
+
+        return requestId;
+    }
+
+    /// <param name="inputs">What the version deploys; the platform hashes its approval bundle, with the script generator's version.</param>
+    /// <returns>The new version's number; the same number for a command repeated with its key.</returns>
+    /// <exception cref="DomainException">
+    /// <see cref="ChangeRequestErrorCodes.NotFound"/>; <see cref="ChangeRequestErrorCodes.NotRequester"/>;
+    /// <see cref="ChangeRequestErrorCodes.ReferenceInvalid"/> for inputs of another request;
+    /// <see cref="ChangeRequestErrorCodes.DeploymentMismatch"/> for inputs of another stack, environment or group;
+    /// <see cref="ChangeRequestErrorCodes.VersionConflict"/>, also when another version was added meanwhile; a refusal of the
+    /// gate or the parameters.
+    /// </exception>
+    public async Task<int> AddVersionAsync(AddRequestVersionCommand command, DeploymentInputs inputs, StackSettings settings, CancellationToken cancellationToken)
+    {
+        await guard.DemandAsync(AppAction.DraftRequest, cancellationToken).ConfigureAwait(false);
+        ArgumentNullException.ThrowIfNull(command);
+        ArgumentNullException.ThrowIfNull(inputs);
+        ArgumentNullException.ThrowIfNull(settings);
+        if (inputs.RequestId != command.ChangeRequestId)
+        {
+            throw new DomainException(ChangeRequestErrorCodes.ReferenceInvalid, DomainErrorKind.Validation, "The deployment is for another request.");
+        }
+
+        var prepared = PreparedDeployment.Prepare(gate, inputs);
+        var bundleHash = ApprovalBundle.Create(prepared, settings, DeploymentScriptGenerator.Version).Sha256;
+        IReadOnlyList<ParameterSource> parameters = [.. prepared.Blueprint.Fields.Select(field => new ParameterSource(field.Name, ParameterProvenance.Person))];
+        var scope = visibility.ResolveRequests();
+        var actor = user.UserId;
+        var number = 0;
+        try
+        {
+            await unitOfWork.ExecuteInTransactionAsync(
+                async ct =>
+                {
+                    if (await audit.ExistsAsync(command.CreationKey, ct).ConfigureAwait(false))
+                    {
+                        number = await AddedVersionAsync(command, scope, ct).ConfigureAwait(false);
+                        return;
+                    }
+
+                    var facts = await requests.GetVisibleAsync(command.ChangeRequestId, scope, ChangeRequestProjections.Facts, ct).ConfigureAwait(false)
+                        ?? throw ChangeRequest.NotFoundError();
+                    RequireRequester(facts, actor);
+                    var request = await requests.GetForUpdateWithVersionsAsync(command.ChangeRequestId, ct).ConfigureAwait(false) ?? throw ChangeRequest.NotFoundError();
+                    var environment = await environments.GetForUpdateAsync(request.EnvironmentId, ct).ConfigureAwait(false) ?? throw ChangeRequest.EnvironmentNotFoundError();
+                    if (!IsFor(prepared, request, environment))
+                    {
+                        throw new DomainException(
+                            ChangeRequestErrorCodes.DeploymentMismatch, DomainErrorKind.Conflict, "The deployment is not for the request's stack, environment and resource group as they are now.");
+                    }
+
+                    var version = request.AddVersion(command.ExpectedVersion, command.CreationKey, actor, bundleHash, parameters, time.GetUtcNow());
+                    audit.Add(AuditEntry.RequestVersionAdded(command.CreationKey, actor, request, time.GetUtcNow()));
+                    number = version.Number;
+                },
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (DomainException error) when (error.Code is PersistenceErrorCodes.DuplicateKey or PersistenceErrorCodes.ConcurrencyConflict)
+        {
+            // Two adds that read the same version both take the next number; only a version with this command's key is done.
+            if (await requests.GetVisibleAsync(command.ChangeRequestId, scope, ChangeRequestProjections.VersionWithKey(command.CreationKey), cancellationToken).ConfigureAwait(false)
+                is { Number: { } added })
+            {
+                return added;
+            }
+
+            throw VersionConflict();
+        }
+
+        return number;
+    }
+
+    /// <exception cref="DomainException">
+    /// <see cref="ChangeRequestErrorCodes.NotFound"/>; <see cref="ChangeRequestErrorCodes.NotRequester"/>;
+    /// <see cref="ChangeRequestErrorCodes.PreviewRequired"/> unless the latest preview of the current version succeeded.
+    /// </exception>
+    public async Task SubmitAsync(ChangeRequestStepCommand command, CancellationToken cancellationToken)
+    {
+        await guard.DemandAsync(AppAction.DraftRequest, cancellationToken).ConfigureAwait(false);
+        ArgumentNullException.ThrowIfNull(command);
+        await StepAsync(
+            command,
+            async (request, ct) =>
+            {
+                request.Submit(command.ExpectedVersion);
+                var preview = await previews.GetLatestForVersionAsync(request.Id, request.VersionCount, RequestPreviewProjections.Outcome, ct).ConfigureAwait(false);
+                if (preview is null
+                    || PreviewRun.StatusAt(preview.Status, preview.ExpiresAtUtc, time.GetUtcNow()) != PreviewRunStatus.Succeeded
+                    || !string.Equals(preview.BundleHash, request.LatestBundleHash, StringComparison.Ordinal))
+                {
+                    throw new DomainException(
+                        ChangeRequestErrorCodes.PreviewRequired, DomainErrorKind.Rule, "A version is submitted once its latest preview has succeeded (docs/23 §4.4).");
+                }
+
+                return AuditEntry.RequestSubmitted(command.CommandKey, user.UserId, request, time.GetUtcNow());
+            },
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <exception cref="DomainException"><see cref="ChangeRequestErrorCodes.NotFound"/>; <see cref="ChangeRequestErrorCodes.NotRequester"/>.</exception>
+    public async Task CancelAsync(ChangeRequestStepCommand command, CancellationToken cancellationToken)
+    {
+        await guard.DemandAsync(AppAction.DraftRequest, cancellationToken).ConfigureAwait(false);
+        ArgumentNullException.ThrowIfNull(command);
+        await StepAsync(
+            command,
+            (request, _) =>
+            {
+                request.Cancel(command.ExpectedVersion);
+                return Task.FromResult(AuditEntry.RequestCancelled(command.CommandKey, user.UserId, request, time.GetUtcNow()));
+            },
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>The requests the user made that their request scope still sees, newest first.</summary>
+    public async Task<ChangeRequestListDto> ListMineAsync(CancellationToken cancellationToken)
+    {
+        authorizer.Demand(AppAction.ReadRequests);
+        var listed = await requests.ListRequestedByAsync(user.UserId, visibility.ResolveRequests(), ChangeRequestProjections.Summary, cancellationToken).ConfigureAwait(false);
+        return new ChangeRequestListDto([.. listed.Take(ChangeRequest.ListMaxCount)], listed.Count > ChangeRequest.ListMaxCount);
+    }
+
+    /// <exception cref="DomainException"><see cref="ChangeRequestErrorCodes.NotFound"/> for a missing request and a hidden one alike.</exception>
+    public async Task<ChangeRequestDetailDto> GetAsync(int changeRequestId, CancellationToken cancellationToken)
+    {
+        authorizer.Demand(AppAction.ReadRequests);
+        return await requests.GetVisibleAsync(changeRequestId, visibility.ResolveRequests(), ChangeRequestProjections.Detail, cancellationToken).ConfigureAwait(false)
+            ?? throw ChangeRequest.NotFoundError();
+    }
+
+    // A step on the requester's own request: looked up by its key first, so a repeated command changes nothing again.
+    private async Task StepAsync(ChangeRequestStepCommand command, Func<ChangeRequest, CancellationToken, Task<AuditEntry>> step, CancellationToken cancellationToken)
+    {
+        var scope = visibility.ResolveRequests();
+        var actor = user.UserId;
+        try
+        {
+            await unitOfWork.ExecuteInTransactionAsync(
+                async ct =>
+                {
+                    if (await audit.ExistsAsync(command.CommandKey, ct).ConfigureAwait(false))
+                    {
+                        return;
+                    }
+
+                    var facts = await requests.GetVisibleAsync(command.ChangeRequestId, scope, ChangeRequestProjections.Facts, ct).ConfigureAwait(false)
+                        ?? throw ChangeRequest.NotFoundError();
+                    RequireRequester(facts, actor);
+                    var request = await requests.GetForUpdateAsync(command.ChangeRequestId, ct).ConfigureAwait(false) ?? throw ChangeRequest.NotFoundError();
+                    audit.Add(await step(request, ct).ConfigureAwait(false));
+                },
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (DomainException error) when (error.Code is PersistenceErrorCodes.DuplicateKey or PersistenceErrorCodes.ConcurrencyConflict)
+        {
+            if (!await audit.ExistsAsync(command.CommandKey, cancellationToken).ConfigureAwait(false))
+            {
+                throw;
+            }
+        }
+    }
+
+    private async Task<int> AddedVersionAsync(AddRequestVersionCommand command, RequestScope scope, CancellationToken cancellationToken) =>
+        (await requests.GetVisibleAsync(command.ChangeRequestId, scope, ChangeRequestProjections.VersionWithKey(command.CreationKey), cancellationToken).ConfigureAwait(false))?.Number
+            ?? throw new DomainException(ChangeRequestErrorCodes.CreationKeyInUse, DomainErrorKind.Conflict, "That creation key was used for another change.");
+
+    private async Task<bool> SeesProjectAsync(int projectId, RequestScope scope, CancellationToken cancellationToken) =>
+        scope.Kind switch
+        {
+            RequestScopeKind.All => true,
+            RequestScopeKind.Member => await members.IsMemberAsync(projectId, scope.MemberObjectId!.Value, cancellationToken).ConfigureAwait(false),
+            _ => false,
+        };
+
+    // A version's hash alone can't tell: the inputs must name the request's own stack and its environment's group as it is now.
+    private static bool IsFor(PreparedDeployment prepared, ChangeRequest request, ProjectEnvironment environment) =>
+        prepared.EnvironmentId == request.EnvironmentId
+        && environment.ProjectId == request.ProjectId
+        && string.Equals(prepared.StackName.Value, request.StackName, StringComparison.Ordinal)
+        && prepared.Scope.SubscriptionId == environment.SubscriptionId
+        && ResourceGroupNames.Same(prepared.Scope.ResourceGroupName, environment.ResourceGroup);
+
+    private static void RequireRequester(RequestFacts facts, int actor)
+    {
+        if (facts.RequesterUserId != actor)
+        {
+            throw new DomainException(ChangeRequestErrorCodes.NotRequester, DomainErrorKind.Forbidden, "Only the person who made a request changes it.");
+        }
+    }
+
+    private static ChangeRequest SameRequester(ChangeRequest request, int actor) =>
+        request.RequesterUserId == actor
+            ? request
+            : throw new DomainException(ChangeRequestErrorCodes.CreationKeyInUse, DomainErrorKind.Conflict, "That creation key was used for another change.");
+
+    private static DomainException StackHasOpenRequest() =>
+        new(ChangeRequestErrorCodes.StackHasOpenRequest, DomainErrorKind.Conflict, "Another open request already changes this stack.");
+
+    private static DomainException VersionConflict() =>
+        new(ChangeRequestErrorCodes.VersionConflict, DomainErrorKind.Conflict, "The change request changed after it was read.");
+}

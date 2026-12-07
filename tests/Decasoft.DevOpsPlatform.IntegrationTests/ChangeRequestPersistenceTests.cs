@@ -104,7 +104,7 @@ public sealed class ChangeRequestPersistenceTests
         await using var approving = _services!.CreateAsyncScope();
         approving.ServiceProvider.GetRequiredService<ScopeUser>().SignIn(_approverId);
         var stale = (await approving.ServiceProvider.GetRequiredService<IChangeRequestRepository>().GetForUpdateAsync(requestId, TestContext.CancellationToken))!;
-        stale.Approve(stale.Version, Guid.NewGuid(), _approverId, HashA, At);
+        stale.Approve(stale.Version, Guid.NewGuid(), _approverId, HashA, isProduction: false, At);
 
         await AsAsync(_requesterId, async scope =>
         {
@@ -186,15 +186,13 @@ public sealed class ChangeRequestPersistenceTests
             await scope.GetRequiredService<IUnitOfWork>().SaveAsync(TestContext.CancellationToken);
         });
 
-        var error = await Assert.ThrowsExactlyAsync<DbUpdateException>(() => AsAsync(_requesterId, scope =>
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => AsAsync(_requesterId, scope =>
         {
             scope.GetRequiredService<IChangeRequestRepository>().Add(ChangeRequest.Create(Guid.NewGuid(), other!, _environmentId, "storage", "data01", _requesterId));
             return scope.GetRequiredService<IUnitOfWork>().SaveAsync(TestContext.CancellationToken);
         }));
 
-        var refused = Assert.IsInstanceOfType<SqlException>(error.InnerException);
-        Assert.AreEqual(ConstraintViolation, refused.Number);
-        Assert.Contains("FK_ChangeRequests_Environments_EnvironmentId_ProjectId", refused.Message);
+        Assert.AreEqual($"{ChangeRequestErrorCodes.EnvironmentNotFound}|{DomainErrorKind.NotFound}", $"{error.Code}|{error.Kind}", "The foreign key refused it and the refusal reads as not found (DOP-100).");
         Assert.AreEqual(0, await CountAsync<ChangeRequest>());
     }
 
@@ -247,6 +245,8 @@ public sealed class ChangeRequestPersistenceTests
             ("CK_ChangeRequestParameters_Provenance", await Assert.ThrowsExactlyAsync<SqlException>(() => SqlAsync($"INSERT INTO [ChangeRequestParameters] ([ChangeRequestVersionId], [Name], [Provenance]) VALUES ({versionId}, N'location', N'Guess');"))),
             ("CK_ChangeRequestParameters_Provenance", await Assert.ThrowsExactlyAsync<SqlException>(() => SqlAsync($"INSERT INTO [ChangeRequestParameters] ([ChangeRequestVersionId], [Name], [Provenance]) VALUES ({versionId}, N'location', N'person');"))),
         ];
+        var secondApproverId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), TestContext.CancellationToken));
+        var approvers = new Queue<int>([_approverId, secondApproverId]);
         foreach (var status in Enum.GetNames<ChangeRequestStatus>())
         {
             await SqlAsync($"UPDATE [ChangeRequests] SET [Status] = N'{status}' WHERE [Id] = {requestId};");
@@ -254,7 +254,7 @@ public sealed class ChangeRequestPersistenceTests
 
         foreach (var outcome in Enum.GetNames<ChangeRequestOutcome>())
         {
-            await InsertDecisionAsync(requestId, _approverId, _requesterId, outcome: outcome);
+            await InsertDecisionAsync(requestId, approvers.Dequeue(), _requesterId, outcome: outcome);
         }
 
         await SqlAsync($"INSERT INTO [ChangeRequestParameters] ([ChangeRequestVersionId], [Name], [Provenance]) VALUES ({versionId}, N'location', N'{nameof(ParameterProvenance.Person)}');");
@@ -266,7 +266,7 @@ public sealed class ChangeRequestPersistenceTests
         }
 
         Assert.AreEqual(
-            $"{nameof(ChangeRequestStatus.Verified)}|{Enum.GetNames<ChangeRequestOutcome>().Length}",
+            $"{Enum.GetNames<ChangeRequestStatus>()[^1]}|{Enum.GetNames<ChangeRequestOutcome>().Length}",
             $"{await ScalarAsync<string>($"SELECT [Status] AS [Value] FROM [ChangeRequests] WHERE [Id] = {requestId}")}|{await CountAsync<ChangeRequestDecision>()}",
             "Every name the domain has is accepted.");
     }
@@ -278,20 +278,27 @@ public sealed class ChangeRequestPersistenceTests
     [DataRow(ChangeRequestStatus.Rejected, false)]
     [DataRow(ChangeRequestStatus.Cancelled, false)]
     [DataRow(ChangeRequestStatus.Run, false)]
+    [DataRow(ChangeRequestStatus.Verified, false)]
+    [DataRow(ChangeRequestStatus.Failed, false)]
     public async Task OnlyARequestInAnOpenStatusHoldsItsEnvironment(ChangeRequestStatus status, bool open)
     {
         var requestId = await CreateAsync(submit: status is not (ChangeRequestStatus.Draft or ChangeRequestStatus.Cancelled));
         switch (status)
         {
             case ChangeRequestStatus.Approved:
-                await ChangeAsync(requestId, _approverId, (r, _) => r.Approve(r.Version, Guid.NewGuid(), _approverId, HashA, At));
+                await ChangeAsync(requestId, _approverId, (r, _) => r.Approve(r.Version, Guid.NewGuid(), _approverId, HashA, isProduction: false, At));
                 break;
             case ChangeRequestStatus.Run:
-                await ChangeAsync(requestId, _approverId, (r, _) => r.Approve(r.Version, Guid.NewGuid(), _approverId, HashA, At));
+                await ChangeAsync(requestId, _approverId, (r, _) => r.Approve(r.Version, Guid.NewGuid(), _approverId, HashA, isProduction: false, At));
                 await ChangeAsync(requestId, _requesterId, (r, _) => r.MarkRun(r.Version));
                 break;
+            case ChangeRequestStatus.Verified or ChangeRequestStatus.Failed:
+                await ChangeAsync(requestId, _approverId, (r, _) => r.Approve(r.Version, Guid.NewGuid(), _approverId, HashA, isProduction: false, At));
+                await ChangeAsync(requestId, _requesterId, (r, _) => r.MarkRun(r.Version));
+                await ChangeAsync(requestId, _requesterId, (r, _) => (status == ChangeRequestStatus.Verified ? (Action<int>)r.MarkVerified : r.MarkFailed)(r.Version));
+                break;
             case ChangeRequestStatus.Rejected:
-                await ChangeAsync(requestId, _approverId, (r, _) => r.Reject(r.Version, Guid.NewGuid(), _approverId, HashA, At));
+                await ChangeAsync(requestId, _approverId, (r, _) => r.Reject(r.Version, Guid.NewGuid(), _approverId, HashA, isProduction: false, At));
                 break;
             case ChangeRequestStatus.Cancelled:
                 await ChangeAsync(requestId, _requesterId, (r, _) => r.Cancel(r.Version));
@@ -308,13 +315,13 @@ public sealed class ChangeRequestPersistenceTests
     public async Task TheDetailReadsEachChildRowOnce()
     {
         var requestId = await CreateAsync(submit: true);
-        await ChangeAsync(requestId, _approverId, (r, _) => r.Approve(r.Version, Guid.NewGuid(), _approverId, HashA, At));
+        await ChangeAsync(requestId, _approverId, (r, _) => r.Approve(r.Version, Guid.NewGuid(), _approverId, HashA, isProduction: false, At));
         await ChangeAsync(requestId, _requesterId, (r, _) => r.AddVersion(r.Version, Guid.NewGuid(), _requesterId, HashB, Parameters, At), withVersions: true);
         await ChangeAsync(requestId, _requesterId, (r, _) => r.Submit(r.Version));
-        await ChangeAsync(requestId, _approverId, (r, _) => r.Approve(r.Version, Guid.NewGuid(), _approverId, HashB, At));
+        await ChangeAsync(requestId, _approverId, (r, _) => r.Approve(r.Version, Guid.NewGuid(), _approverId, HashB, isProduction: false, At));
         await ChangeAsync(requestId, _requesterId, (r, _) => r.AddVersion(r.Version, Guid.NewGuid(), _requesterId, HashC, Parameters, At), withVersions: true);
         await ChangeAsync(requestId, _requesterId, (r, _) => r.Submit(r.Version));
-        await ChangeAsync(requestId, _approverId, (r, _) => r.Reject(r.Version, Guid.NewGuid(), _approverId, HashC, At));
+        await ChangeAsync(requestId, _approverId, (r, _) => r.Reject(r.Version, Guid.NewGuid(), _approverId, HashC, isProduction: false, At));
         await using var scope = _services!.CreateAsyncScope();
         var connection = (SqlConnection)scope.ServiceProvider.GetRequiredService<PlatformDbContext>().Database.GetDbConnection();
         connection.StatisticsEnabled = true;
@@ -331,10 +338,17 @@ public sealed class ChangeRequestPersistenceTests
     {
         var requestId = await CreateAsync(submit: true);
         var count = ChangeRequest.MaxVersions + 1;
+        // One approver decides once per version (DOP-100), so the decisions are spread over versions the domain's cap wouldn't allow.
+        await InScopeAsync<PlatformDbContext>(db => db.Database.ExecuteSqlInterpolatedAsync(
+            $"""
+            INSERT INTO [ChangeRequestVersions] ([ChangeRequestId], [CreationKey], [Number], [BundleHash], [AuthorUserId], [CreatedAtUtc])
+            SELECT TOP ({count - 1}) {requestId}, NEWID(), 1 + ROW_NUMBER() OVER (ORDER BY [object_id]), {HashA}, {_requesterId}, {At} FROM sys.all_objects;
+            """,
+            TestContext.CancellationToken));
         await InScopeAsync<PlatformDbContext>(db => db.Database.ExecuteSqlInterpolatedAsync(
             $"""
             INSERT INTO [ChangeRequestDecisions] ([CreationKey], [ChangeRequestId], [Outcome], [VersionNumber], [BundleHash], [ApproverUserId], [RequesterUserId], [DecidedAtUtc])
-            SELECT TOP ({count}) NEWID(), {requestId}, N'Approved', 1, {HashA}, {_approverId}, {_requesterId}, {At} FROM sys.all_objects;
+            SELECT NEWID(), {requestId}, N'Approved', [Number], {HashA}, {_approverId}, {_requesterId}, {At} FROM [ChangeRequestVersions] WHERE [ChangeRequestId] = {requestId};
             """,
             TestContext.CancellationToken));
 
@@ -364,7 +378,7 @@ public sealed class ChangeRequestPersistenceTests
         var first = await CreateAsync(submit: true);
         if (holding == ChangeRequestStatus.Approved)
         {
-            await ChangeAsync(first, _approverId, (r, _) => r.Approve(r.Version, Guid.NewGuid(), _approverId, HashA, At));
+            await ChangeAsync(first, _approverId, (r, _) => r.Approve(r.Version, Guid.NewGuid(), _approverId, HashA, isProduction: false, At));
         }
 
         var second = await Assert.ThrowsExactlyAsync<DomainException>(() => CreateAsync());
@@ -377,7 +391,7 @@ public sealed class ChangeRequestPersistenceTests
     public async Task TheMigrationComesDownWithADecisionRecordedAndGoesUpAgain()
     {
         var requestId = await CreateAsync(submit: true);
-        await ChangeAsync(requestId, _approverId, (r, _) => r.Approve(r.Version, Guid.NewGuid(), _approverId, HashA, At));
+        await ChangeAsync(requestId, _approverId, (r, _) => r.Approve(r.Version, Guid.NewGuid(), _approverId, HashA, isProduction: false, At));
 
         await InScopeAsync<PlatformDbContext>(db => db.Database.MigrateAsync("20261207031430_SharedGroups", TestContext.CancellationToken));
         var tablesDown = await ScalarAsync<int>(
@@ -422,7 +436,7 @@ public sealed class ChangeRequestPersistenceTests
         var first = await CreateAsync(submit: true);
         if (closed == ChangeRequestStatus.Run)
         {
-            await ChangeAsync(first, _approverId, (r, _) => r.Approve(r.Version, Guid.NewGuid(), _approverId, HashA, At));
+            await ChangeAsync(first, _approverId, (r, _) => r.Approve(r.Version, Guid.NewGuid(), _approverId, HashA, isProduction: false, At));
         }
 
         await AsAsync(closed == ChangeRequestStatus.Rejected ? _approverId : _requesterId, async scope =>
@@ -431,7 +445,7 @@ public sealed class ChangeRequestPersistenceTests
             switch (closed)
             {
                 case ChangeRequestStatus.Rejected:
-                    request.Reject(request.Version, Guid.NewGuid(), _approverId, HashA, At);
+                    request.Reject(request.Version, Guid.NewGuid(), _approverId, HashA, isProduction: false, At);
                     break;
                 case ChangeRequestStatus.Run:
                     request.MarkRun(request.Version);
@@ -479,8 +493,8 @@ public sealed class ChangeRequestPersistenceTests
         var version = await Assert.ThrowsExactlyAsync<DomainException>(() => ChangeAsync(second, _requesterId, (r, _) => r.AddVersion(r.Version, versionKey, _requesterId, HashB, Parameters, At)));
         var third = await CreateAsync(instance: "data03", submit: true);
         var decisionKey = Guid.NewGuid();
-        await ChangeAsync(second, _approverId, (r, _) => r.Approve(r.Version, decisionKey, _approverId, HashA, At));
-        var decision = await Assert.ThrowsExactlyAsync<DomainException>(() => ChangeAsync(third, _approverId, (r, _) => r.Approve(r.Version, decisionKey, _approverId, HashA, At)));
+        await ChangeAsync(second, _approverId, (r, _) => r.Approve(r.Version, decisionKey, _approverId, HashA, isProduction: false, At));
+        var decision = await Assert.ThrowsExactlyAsync<DomainException>(() => ChangeAsync(third, _approverId, (r, _) => r.Approve(r.Version, decisionKey, _approverId, HashA, isProduction: false, At)));
 
         Assert.AreEqual(
             $"{PersistenceErrorCodes.DuplicateKey}|{PersistenceErrorCodes.DuplicateKey}|{PersistenceErrorCodes.DuplicateKey}",
@@ -492,7 +506,7 @@ public sealed class ChangeRequestPersistenceTests
     public async Task EachProjectionTranslatesToSql()
     {
         var requestId = await CreateAsync(submit: true);
-        await ChangeAsync(requestId, _approverId, (r, _) => r.Approve(r.Version, Guid.NewGuid(), _approverId, HashA, At));
+        await ChangeAsync(requestId, _approverId, (r, _) => r.Approve(r.Version, Guid.NewGuid(), _approverId, HashA, isProduction: false, At));
         await ChangeAsync(requestId, _requesterId, (r, _) => r.AddVersion(r.Version, Guid.NewGuid(), _requesterId, HashB, [new ParameterSource("skuName", ParameterProvenance.Person)], At.AddHours(1)), withVersions: true);
         var other = await CreateAsync(instance: "data02");
 
@@ -517,7 +531,7 @@ public sealed class ChangeRequestPersistenceTests
     public async Task ANewVersionOfAnApprovedRequestMarksTheApprovedVersionSupersededOnlyWithEveryVersionLoaded()
     {
         var requestId = await CreateAsync(submit: true);
-        await ChangeAsync(requestId, _approverId, (r, _) => r.Approve(r.Version, Guid.NewGuid(), _approverId, HashA, At));
+        await ChangeAsync(requestId, _approverId, (r, _) => r.Approve(r.Version, Guid.NewGuid(), _approverId, HashA, isProduction: false, At));
 
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
             ChangeAsync(requestId, _requesterId, (r, _) => r.AddVersion(r.Version, Guid.NewGuid(), _requesterId, HashB, Parameters, At.AddHours(1))));
@@ -536,7 +550,7 @@ public sealed class ChangeRequestPersistenceTests
             async ct =>
             {
                 var request = (await scope.GetRequiredService<IChangeRequestRepository>().GetForUpdateAsync(requestId, ct))!;
-                var decision = request.Approve(request.Version, Guid.NewGuid(), _approverId, HashA, At);
+                var decision = request.Approve(request.Version, Guid.NewGuid(), _approverId, HashA, isProduction: false, At);
                 await scope.GetRequiredService<IUnitOfWork>().SaveAsync(ct);
                 scope.GetRequiredService<IAuditEntryRepository>().Add(AuditEntry.RequestApproved(Guid.NewGuid(), decision, At));
             },

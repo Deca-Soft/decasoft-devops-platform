@@ -49,6 +49,9 @@ public static class DependencyInjection
         // Singleton: stateless; it opens a scope per step through the IBackgroundOperationRunner (itself a Singleton).
         services.AddSingleton<Previews.PreviewWorker>();
 
+        services.AddScoped<Requests.ChangeRequestDrafts>();
+        services.AddScoped<Requests.ChangeRequestApprovals>();
+
         return services;
     }
 }
