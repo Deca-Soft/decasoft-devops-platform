@@ -18,6 +18,7 @@ namespace Decasoft.DevOpsPlatform.WebTests;
 public sealed class ProjectsPageTests
 {
     private static readonly Guid Member = Guid.Parse("00000000-0000-0000-0000-0000000000d1");
+    private static readonly string[] SharingKeys = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf"];
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -60,6 +61,47 @@ public sealed class ProjectsPageTests
         Assert.Contains("title=\"Also used by payments\"", html);
         Assert.Contains("title=\"Shares resource groups with billing\"", html);
         Assert.Contains("title=\"Shares resource groups with payments\"", html);
+    }
+
+    [TestMethod]
+    public async Task AProjectWithoutMembersThatSharesAGroupSaysTheOtherProjectsMembersSeeThatGroup()
+    {
+        var inventory = new InMemoryInventory().WithProject("payments", ["rg-test"]).WithProject("billing", ["RG-TEST"]).WithProject("audit", ["rg-audit"]);
+        using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
+        await using var factory = Factory(entra, inventory);
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+
+        await using var page = await RenderedPage.RenderAsync<Projects>(circuit, "/projects");
+        var html = WebUtility.HtmlDecode(await page.HtmlAsync());
+
+        Assert.AreEqual(2, CountOf(html, "No members yet: only approvers and Admins see this project's resources, and members of the projects it shares groups with see those groups."), "Payments and billing.");
+        Assert.AreEqual(1, CountOf(html, "No members yet: only approvers and Admins see this project's resources.</p>"), "Audit shares nothing.");
+    }
+
+    [TestMethod]
+    [DataRow(6, "alpha", "bravo;charlie;delta;echo;foxtrot", false, DisplayName = "Six projects, the environment's first")]
+    [DataRow(6, "foxtrot", "alpha;bravo;charlie;delta;echo", false, DisplayName = "Six projects, the environment's last")]
+    [DataRow(7, "alpha", "bravo;charlie;delta;echo;foxtrot", true, DisplayName = "Seven projects, the environment's first")]
+    [DataRow(7, "golf", "alpha;bravo;charlie;delta;echo", true, DisplayName = "Seven projects, the environment's last")]
+    public async Task AnEnvironmentNamesUpToFiveOtherProjectsAndSaysOthersOnlyWhenMoreExist(int projects, string own, string names, bool more)
+    {
+        var inventory = new InMemoryInventory();
+        foreach (var key in SharingKeys.Take(projects).Reverse())
+        {
+            inventory.WithProject(key, ["rg-test"]);
+        }
+
+        using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
+        await using var factory = Factory(entra, inventory);
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+
+        var overview = await circuit.Runner.RunAsync<ProjectAdministration, ProjectsOverviewDto>((s, ct) => s.ListAsync(ct), TestContext.CancellationToken);
+
+        var ownId = overview.Projects.Single(p => p.Name == own).ProjectId;
+        var sharing = overview.Environments.Single(e => e.ProjectId == ownId).Sharing;
+        Assert.IsNotNull(sharing);
+        Assert.AreEqual(names, string.Join(';', sharing.ProjectNames));
+        Assert.AreEqual(more, sharing.MoreProjects);
     }
 
     [TestMethod]

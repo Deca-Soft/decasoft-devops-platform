@@ -216,8 +216,8 @@ internal sealed class InMemoryProjects : IProjectRepository, IProjectEnvironment
                 .Where(g => g.Projects.Count > 1)
                 .Select(g => new SharedGroup(
                     g.Group,
-                    [.. g.Projects.Take(SharedGroup.ProjectsMaxCount).Select(p => new SharingProject(p.Id, p.Name))],
-                    MoreProjects: g.Projects.Count > SharedGroup.ProjectsMaxCount)),
+                    [.. g.Projects.Take(SharedGroup.ListedMaxCount).Select(p => new SharingProject(p.Id, p.Name))],
+                    MoreProjects: g.Projects.Count > SharedGroup.ListedMaxCount)),
         ]));
     }
 

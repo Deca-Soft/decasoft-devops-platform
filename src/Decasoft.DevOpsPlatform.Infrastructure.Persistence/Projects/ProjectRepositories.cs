@@ -100,8 +100,8 @@ internal sealed class ProjectEnvironmentRepository(PlatformDbContext db) : IProj
         ArgumentNullException.ThrowIfNull(groups);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(groups.Count, InventoryScan.LatestPerGroupMaxCount, nameof(groups));
 
-        // Per pair, the first projects by name plus one to tell "more" apart, so the outer cap can never cut a pair short.
-        const int perGroup = SharedGroup.ProjectsMaxCount + 1;
+        // Per pair, the projects listed plus one to tell "more" apart, so the outer cap can never cut a pair short.
+        const int perGroup = SharedGroup.ListedMaxCount + 1;
         var environments = db.Set<ProjectEnvironment>();
         var projects = db.Set<Project>();
         IQueryable<SharingRow>? rows = null;
@@ -133,8 +133,8 @@ internal sealed class ProjectEnvironmentRepository(PlatformDbContext db) : IProj
                 .Where(g => g.Projects.Count > 1)
                 .Select(g => new SharedGroup(
                     g.Group,
-                    [.. g.Projects.Take(SharedGroup.ProjectsMaxCount).Select(r => new SharingProject(r.ProjectId, r.ProjectName))],
-                    MoreProjects: g.Projects.Count > SharedGroup.ProjectsMaxCount)),
+                    [.. g.Projects.Take(SharedGroup.ListedMaxCount).Select(r => new SharingProject(r.ProjectId, r.ProjectName))],
+                    MoreProjects: g.Projects.Count > SharedGroup.ListedMaxCount)),
         ];
     }
 

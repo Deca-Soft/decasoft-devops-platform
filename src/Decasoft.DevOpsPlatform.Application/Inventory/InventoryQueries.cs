@@ -112,7 +112,7 @@ public sealed class InventoryQueries(
         return
         [
             .. rows.Select(r => shared.TryGetValue(new InventoryGroupKey(r.SubscriptionId, r.ResourceGroup), out var group)
-                ? r with { Sharing = withNames ? new SharedGroupDto([.. group.Projects.Select(p => p.Name)], group.MoreProjects) : SharedGroupDto.Unnamed }
+                ? r with { Sharing = withNames ? SharedGroupNames.All(group) : SharedGroupDto.Unnamed }
                 : r),
         ];
     }

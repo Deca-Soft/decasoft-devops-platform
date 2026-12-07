@@ -150,6 +150,22 @@ public sealed class ScopeTests : BrowserTest
         await Expect(platformShared).ToHaveAttributeAsync("title", "Also used by billing");
         await Expect(EnvironmentRow(billing, "rg-test").GetByTestId(TestIds.ProjectSharedGroup)).ToHaveAttributeAsync("title", "Also used by platform");
         await Expect(EnvironmentRow(billing, "rg-billing").GetByTestId(TestIds.ProjectSharedGroup)).ToHaveCountAsync(0);
+        await Expect(billing).ToContainTextAsync("No members yet: only approvers and Admins see this project's resources, and members of the projects it shares groups with see those groups.");
+    }
+
+    [TestMethod]
+    public async Task RemovingAMemberOfAProjectThatSharesAGroupSaysTheyMayStillSeeThatGroup()
+    {
+        var page = await OpenScreenAsync(Screen.Projects, DesktopWidth);
+        var member = ProjectCard(page, "platform").GetByTestId(TestIds.ProjectMember).Filter(new() { HasText = ViewerObjectId.ToString("D") });
+
+        await member.Locator("fluent-button").Filter(new() { HasText = "Remove" }).ClickAsync();
+
+        var dialog = ProjectsDialog(page);
+        await Expect(dialog).ToContainTextAsync(
+            $"{ViewerObjectId:D} stops being a member of platform (key platform) and stops seeing its resources, except those in groups it shares with another project they're a member of.");
+        await FooterButton(dialog, "Cancel").ClickAsync();
+        await Expect(dialog).ToHaveCountAsync(0);
     }
 
     [TestMethod]

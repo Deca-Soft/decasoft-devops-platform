@@ -121,8 +121,8 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
                 .Where(g => g.Projects.Count > 1)
                 .Select(g => new SharedGroup(
                     g.Group,
-                    [.. g.Projects.Take(SharedGroup.ProjectsMaxCount).Select(id => new SharingProject(id, id.ToString(System.Globalization.CultureInfo.InvariantCulture)))],
-                    MoreProjects: g.Projects.Count > SharedGroup.ProjectsMaxCount)),
+                    [.. g.Projects.Take(SharedGroup.ListedMaxCount).Select(id => new SharingProject(id, id.ToString(System.Globalization.CultureInfo.InvariantCulture)))],
+                    MoreProjects: g.Projects.Count > SharedGroup.ListedMaxCount)),
         ]);
     }
 

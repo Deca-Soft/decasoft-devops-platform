@@ -53,11 +53,17 @@ public interface IProjectEnvironmentRepository
 }
 
 /// <summary>A resource group that environments of more than one project map (DOP-85).</summary>
-/// <param name="Projects">The first <see cref="ProjectsMaxCount"/> of those projects by name.</param>
+/// <param name="Projects">
+/// The first <see cref="ListedMaxCount"/> of those projects by name: one more than is ever named, so leaving out the project
+/// being viewed still leaves <see cref="ProjectsMaxCount"/> to name.
+/// </param>
 /// <param name="MoreProjects">More projects map the group than are listed.</param>
 public sealed record SharedGroup(InventoryGroupKey Group, IReadOnlyList<SharingProject> Projects, bool MoreProjects)
 {
+    /// <summary>The most project names a reader is shown.</summary>
     public const int ProjectsMaxCount = 5;
+
+    public const int ListedMaxCount = ProjectsMaxCount + 1;
 }
 
 public sealed record SharingProject(int ProjectId, string Name);

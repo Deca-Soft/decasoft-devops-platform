@@ -27,6 +27,7 @@ public sealed class ProjectPersistenceTests
     private static readonly Guid PaymentsMember = Guid.Parse("11111111-0000-0000-0000-000000000001");
     private static readonly Guid BillingMember = Guid.Parse("11111111-0000-0000-0000-000000000002");
     private static readonly Guid AuditMember = Guid.Parse("11111111-0000-0000-0000-000000000003");
+    private static readonly string[] SharingNames = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf"];
 
     private ServiceProvider? _services;
     private int _adminId;
@@ -408,19 +409,54 @@ public sealed class ProjectPersistenceTests
     }
 
     [TestMethod]
-    public async Task ASharedGroupListsItsFirstProjectsByNameAndSaysThereAreMore()
+    [DataRow(6, "Alpha;Bravo;Charlie;Delta;Echo;Foxtrot", false)]
+    [DataRow(7, "Alpha;Bravo;Charlie;Delta;Echo;Foxtrot", true)]
+    public async Task ASharedGroupListsOneProjectMoreThanItNamesByNameAndSaysThereAreMore(int projects, string listed, bool more)
     {
-        var group = new InventoryGroupKey(Subscription, "Deca");
-        foreach (var name in new[] { "Golf", "Alpha", "Foxtrot", "Charlie", "Echo", "Bravo", "Delta" })
-        {
-            var project = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), name.ToLowerInvariant(), name), ct));
-            await SeedEnvironmentsAsync(project, [group]);
-        }
+        var group = await SeedSharedByAsync(projects);
 
         var shared = Assert.ContainsSingle(await InScopeAsync<IProjectEnvironmentRepository, IReadOnlyList<SharedGroup>>(r => r.ListSharedAmongAsync([group], TestContext.CancellationToken)));
 
-        Assert.AreEqual("Alpha;Bravo;Charlie;Delta;Echo", string.Join(';', shared.Projects.Select(p => p.Name)));
-        Assert.IsTrue(shared.MoreProjects);
+        Assert.AreEqual(listed, string.Join(';', shared.Projects.Select(p => p.Name)));
+        Assert.AreEqual(more, shared.MoreProjects);
+    }
+
+    [TestMethod]
+    [DataRow(6, "Alpha", "Bravo;Charlie;Delta;Echo;Foxtrot", false, DisplayName = "Six projects, the environment's first")]
+    [DataRow(6, "Foxtrot", "Alpha;Bravo;Charlie;Delta;Echo", false, DisplayName = "Six projects, the environment's last")]
+    [DataRow(7, "Alpha", "Bravo;Charlie;Delta;Echo;Foxtrot", true, DisplayName = "Seven projects, the environment's first")]
+    [DataRow(7, "Golf", "Alpha;Bravo;Charlie;Delta;Echo", true, DisplayName = "Seven projects, the environment's last")]
+    public async Task AnEnvironmentNamesUpToFiveOtherProjectsAndSaysOthersOnlyWhenMoreExist(int projects, string own, string names, bool more)
+    {
+        await SeedSharedByAsync(projects);
+
+        var overview = await AdminAsync((s, ct) => s.ListAsync(ct));
+
+        var ownId = overview.Projects.Single(p => p.Name == own).ProjectId;
+        var sharing = overview.Environments.Single(e => e.ProjectId == ownId).Sharing;
+        Assert.IsNotNull(sharing);
+        Assert.AreEqual(names, string.Join(';', sharing.ProjectNames));
+        Assert.AreEqual(more, sharing.MoreProjects);
+    }
+
+    [TestMethod]
+    [DataRow(5, false)]
+    [DataRow(6, true)]
+    [DataRow(7, true)]
+    public async Task AnInventoryRowNamesUpToFiveProjectsAndSaysOthersOnlyWhenMoreExist(int projects, bool more)
+    {
+        await SeedSharedByAsync(projects);
+        await InScopeAsync<PlatformDbContext>(async db =>
+        {
+            db.Add(InventoryItem.Create($"/subscriptions/{Subscription}/resourceGroups/Deca/providers/Microsoft.Web/sites/app-deca", Subscription, "Deca", "app-deca", "Microsoft.Web/sites", "westeurope", "{}", scanId: 1, new DateTimeOffset(2026, 12, 6, 8, 0, 0, TimeSpan.Zero)));
+            await db.SaveChangesAsync(TestContext.CancellationToken);
+        });
+
+        var row = Assert.ContainsSingle(await ReadAsync(AppRoles.Admin, Guid.NewGuid(), q => q.ListPageAsync(new InventoryItemFilter(), new PageRequest<InventoryItemSort>(0, 50, InventoryItemSort.Name, false), TestContext.CancellationToken)));
+
+        Assert.IsNotNull(row.Sharing);
+        Assert.AreEqual("Alpha;Bravo;Charlie;Delta;Echo", string.Join(';', row.Sharing.ProjectNames));
+        Assert.AreEqual(more, row.Sharing.MoreProjects);
     }
 
     [TestMethod]
@@ -704,6 +740,19 @@ public sealed class ProjectPersistenceTests
 
             await db.SaveChangesAsync(TestContext.CancellationToken);
         });
+    }
+
+    // The first projects of Alpha to Golf, created last to first, each mapping Deca.
+    private async Task<InventoryGroupKey> SeedSharedByAsync(int projects)
+    {
+        var group = new InventoryGroupKey(Subscription, "Deca");
+        foreach (var name in SharingNames.Take(projects).Reverse())
+        {
+            var project = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), name.ToLowerInvariant(), name), ct));
+            await SeedEnvironmentsAsync(project, [group]);
+        }
+
+        return group;
     }
 
     // Straight through the repositories: the service would take one transaction and one Entra check per environment.

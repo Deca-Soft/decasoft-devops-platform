@@ -88,7 +88,7 @@ public sealed class ProjectAdministration(
             [.. shownEnvironments.Select(e => e with
             {
                 Inventoried = configuredSet.Contains(new InventoryGroupKey(e.SubscriptionId, e.ResourceGroup)),
-                Sharing = shared.TryGetValue(new InventoryGroupKey(e.SubscriptionId, e.ResourceGroup), out var group) ? OtherThan(e.ProjectId, group) : null,
+                Sharing = shared.TryGetValue(new InventoryGroupKey(e.SubscriptionId, e.ResourceGroup), out var group) ? SharedGroupNames.OtherThan(e.ProjectId, group) : null,
             })],
             [.. listedMembers.Take(ProjectMember.ListMaxCount)],
             unmapped,
@@ -353,9 +353,6 @@ public sealed class ProjectAdministration(
 
         return shared;
     }
-
-    private static SharedGroupDto OtherThan(int projectId, SharedGroup group) =>
-        new([.. group.Projects.Where(p => p.ProjectId != projectId).Select(p => p.Name)], group.MoreProjects);
 
     private static object Values(Project project) => new { project.Key, project.Name };
 
