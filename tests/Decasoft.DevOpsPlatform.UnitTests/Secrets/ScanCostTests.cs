@@ -74,6 +74,29 @@ public sealed class ScanCostTests
         Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
     }
 
+    // "contra" is judged by the lines around it: one quarter-megabyte line full of it must not cost the square of its length.
+    [TestMethod]
+    public void AQuarterMegabyteLineOfContraFinishesWithinTheBudgetOfAClockRunningTwiceAsFast()
+    {
+        const string sentence = "El script corre contra el servidor de pruebas. ";
+        var line = string.Concat(Enumerable.Repeat(sentence, 250 * 1024 / sentence.Length));
+
+        var scan = new SecretScanner(CanarySet.None, new ScaledTimeProvider(2)).Scan(line);
+
+        Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
+    }
+
+    [TestMethod]
+    public void AQuarterMegabyteLineOfContraBeforeValuesFinishesWithinTheBudgetOfAClockRunningTwiceAsFast()
+    {
+        var sentence = "Pros: rapido. Contra: " + Chars(Alphanumeric, 10, "contra") + "#7 ";
+        var line = string.Concat(Enumerable.Repeat(sentence, 250 * 1024 / sentence.Length));
+
+        var scan = new SecretScanner(CanarySet.None, new ScaledTimeProvider(2)).Scan(line);
+
+        Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
+    }
+
     // Building the copies counts against the budget too: a quarter megabyte of code fences must not stall them.
     [TestMethod]
     public void AQuarterMegabyteOfCodeFencesFinishesWithinTheBudgetOfAClockRunningTwiceAsFast()

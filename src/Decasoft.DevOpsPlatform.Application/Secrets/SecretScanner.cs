@@ -738,6 +738,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
     private static MappedText? KeywordSpellings(string text, CopyClock clock)
     {
         var edits = new List<(int Start, int End, string Replacement)>();
+        var prosAndCons = new ProsAndConsLines();
         foreach (Match spelling in KeywordSpelling().Matches(text))
         {
             if (clock.Spend())
@@ -748,7 +749,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             var end = spelling.Index + spelling.Length;
             var spaced = spelling.Groups["spaced"].Success;
             var word = spaced ? spelling.Value.Replace(" ", string.Empty, StringComparison.Ordinal) : spelling.Value;
-            var rewritten = SpelledKeyword(text, word, spelling.Index, end, spaced);
+            var rewritten = SpelledKeyword(text, word, spelling.Index, end, spaced, prosAndCons);
             if (rewritten is not null)
             {
                 edits.Add((spelling.Index, end, rewritten));
@@ -819,7 +820,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         return at < text.Length && text[at] is '.' or '\u2026';
     }
 
-    private static string? SpelledKeyword(string text, string word, int start, int end, bool spaced)
+    private static string? SpelledKeyword(string text, string word, int start, int end, bool spaced, ProsAndConsLines prosAndCons)
     {
         var lower = word.ToLowerInvariant();
         var plain = Unleet(lower);
@@ -835,9 +836,9 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             var before = Math.Max(0, start - ContraContext);
             var lineStart = text.LastIndexOf('\n', Math.Max(0, start - 1), start - before) + 1;
             return !ContraOpponent().IsMatch(text[Math.Max(before, lineStart)..start]) && !ContraPhrase().IsMatch(text, end)
-                && !InProsAndCons(text, start)
                 && ContraFollower().Match(text, end) is { Success: true } follower
                 && IsPassword(ValueToken(text, follower.Index + follower.Length))
+                && !prosAndCons.Holds(text, start)
                 ? "password"
                 : null;
         }
@@ -849,17 +850,35 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             : null;
     }
 
-    private static bool InProsAndCons(string text, int at)
+    /// <summary>
+    /// Whether a line, with the three lines before it, reads as a list of pros and cons. Worked out once per line: a long
+    /// line holding "contra" many times would otherwise be searched again for each one.
+    /// </summary>
+    private sealed class ProsAndConsLines
     {
-        var from = at;
-        for (var line = 0; line <= LinesBeforeContra && from > 0; line++)
-        {
-            from = text.LastIndexOf('\n', from - 1);
-            from = from < 0 ? 0 : from;
-        }
+        private int _lineStart = -1;
+        private int _lineEnd = -1;
+        private bool _holds;
 
-        var lineEnd = text.IndexOf('\n', at);
-        return ProsAndCons().IsMatch(text[from..(lineEnd < 0 ? text.Length : lineEnd)]);
+        public bool Holds(string text, int at)
+        {
+            if (at < _lineStart || at > _lineEnd)
+            {
+                var lineEnd = text.IndexOf('\n', at);
+                _lineEnd = lineEnd < 0 ? text.Length : lineEnd;
+                _lineStart = at == 0 ? 0 : text.LastIndexOf('\n', at - 1) + 1;
+                var from = _lineStart == 0 ? 0 : _lineStart - 1;
+                for (var line = 1; line <= LinesBeforeContra && from > 0; line++)
+                {
+                    from = text.LastIndexOf('\n', from - 1);
+                    from = from < 0 ? 0 : from;
+                }
+
+                _holds = ProsAndCons().IsMatch(text.AsSpan(from, _lineEnd - from));
+            }
+
+            return _holds;
+        }
     }
 
     private static string ValueToken(string text, int at) => NextToken(text, at).Trim('"', '\'', '`', ',', '}', ')', ']', ';');
