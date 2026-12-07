@@ -56,7 +56,7 @@ public sealed class ScanCostTests
         ["code fences", CodeFences(), true],
         ["mixed lines with one tag", MixedLines(), true],
         ["name and value table rows with an invisible character in each name", NameValueRows(), false],
-        ["name and value tables past a line of dots, six-word names holding an invisible character", NamesFillingTheirColumn(), false],
+        ["name and value tables past a PATH row and a line of dots, six-word names holding an invisible character", NamesFillingTheirColumn(5_150), false],
     ];
 
     // A quarter megabyte of an IIS log, read with a clock that runs twice as fast as the real one.
@@ -219,18 +219,20 @@ public sealed class ScanCostTests
         return builder.ToString();
     }
 
-    // Every name fills its column to one blank, by its readable or its written characters, so each row is judged as a name.
-    private static string NamesFillingTheirColumn()
+    // Past a PATH row and a line of dots, even rows fill the name column by their readable characters and odd ones by their written
+    // ones, so each is judged as a name, odd ones by scanned columns too; each table's first two name a password.
+    internal static string NamesFillingTheirColumn(int rows)
     {
         var builder = new System.Text.StringBuilder();
-        for (var row = 0; builder.Length < 250 * 1024; row++)
+        for (var row = 0; row < rows; row++)
         {
-            if (row % 900 == 0)
+            if (row % 500 == 0)
             {
-                builder.Append("Name                           Value\n----                           -----\n...\n");
+                builder.Append("Name                           Value\n----                           -----\nPATH                           /usr/bin\n...\n");
             }
 
-            var name = row % 2 == 0 ? $"Azure SQL\u200B Admin Pass For Prod{row % 10}" : "Azure SQL\u200B Admin Pass For Prod";
+            var stem = row % 500 < 2 ? "Azure SQL\u200B Admin Pass For Prod" : "Azure SQL\u200B Admin Port For Prod";
+            var name = row % 2 == 0 ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{stem}{row % 10}") : stem;
             builder.Append(System.Globalization.CultureInfo.InvariantCulture, $"{name} C:\\Windows\\x{row}\n");
         }
 

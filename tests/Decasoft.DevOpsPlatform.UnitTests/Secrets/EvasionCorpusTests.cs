@@ -770,6 +770,7 @@ public sealed class EvasionCorpusTests
         ["r13 env table row whose lower-case name fills its column, past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\nsql admin password for prod db ", "sunshine", ""],
         ["r14 env table row whose name holds a lower-case article and fills its column, past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\nSQL Admin Password for the DBs ", "sunshine", ""],
         ["r14 narrow env table row whose name holds a zero-width space and a lower-case article, one blank before a word", NarrowEnvTable + "the Admin\u200B Password ", "sunshine", ""],
+        ["r15 narrow env table row whose kebab-case name holds a zero-width space, two blanks before a word", NarrowEnvTable + "db-admin\u200B-password  ", "sunshine", ""],
     ];
 
     [TestMethod]
@@ -803,7 +804,7 @@ public sealed class EvasionCorpusTests
     [TestMethod]
     public void TheKnownGapsAreTheOnesDocs23Lists()
     {
-        Assert.HasCount(8, KnownGaps);
+        Assert.HasCount(9, KnownGaps);
     }
 
     private static SecretScanner Scanner() => new(CanarySet.None, new FakeTimeProvider());
