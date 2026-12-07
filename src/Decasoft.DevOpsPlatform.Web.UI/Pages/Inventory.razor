@@ -147,7 +147,7 @@ else
                     <span title="@context.Type">@ResourceTypeLooks.Of(context.Type).FriendlyName</span>
                 </Microsoft.AspNetCore.Components.QuickGrid.TemplateColumn>
                 <Microsoft.AspNetCore.Components.QuickGrid.TemplateColumn @ref="resourceGroupColumn" Title="Resource group" SortBy="ByResourceGroup" Sortable="true">
-                    <span class="group-cell">@context.ResourceGroup@UnmappedChip(context)</span>
+                    <span class="group-cell">@context.ResourceGroup@UnmappedChip(context)@SharedChip(context)</span>
                 </Microsoft.AspNetCore.Components.QuickGrid.TemplateColumn>
                 <Microsoft.AspNetCore.Components.QuickGrid.PropertyColumn Title="Location" Property="r => r.Location" Sortable="false" />
                 <Microsoft.AspNetCore.Components.QuickGrid.TemplateColumn @ref="lastSeenColumn" Title="Last seen" SortBy="ByLastSeen" Sortable="true">
@@ -162,9 +162,9 @@ else
                     <span class="name-cell">@TypeChip(row.Type)<span class="card-name" title="@row.Name">@row.Name</span></span>
                     <span class="card-meta" title="@row.Type">@ResourceTypeLooks.Of(row.Type).FriendlyName</span>
                     <span class="card-meta">@row.ResourceGroup · @row.Location · <LocalTime Value="row.LastSeen" /></span>
-                    @if (row.Unmapped)
+                    @if (row.Unmapped || row.SharedTitle is not null)
                     {
-                        <span class="card-chip">@UnmappedChip(row)</span>
+                        <span class="card-chip">@UnmappedChip(row)@SharedChip(row)</span>
                     }
                 </li>
             }
@@ -198,6 +198,10 @@ else
 
     private static RenderFragment UnmappedChip(InventoryRowViewModel row) => row.Unmapped
         ? @<FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Informative" Content="Unmapped" Class="unmapped" data-testid="@TestIds.InventoryUnmapped" />
+        : @<text></text>;
+
+    private static RenderFragment SharedChip(InventoryRowViewModel row) => row.SharedTitle is { } title
+        ? @<FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Informative" Content="Shared group" title="@title" data-testid="@TestIds.InventoryShared" />
         : @<text></text>;
 
     private IReadOnlyList<ResourceTypeOptionGroup> typeGroups = [];

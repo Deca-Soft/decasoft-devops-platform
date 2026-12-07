@@ -40,8 +40,12 @@ internal sealed class ProjectEnvironmentConfiguration : IEntityTypeConfiguration
 
         builder.HasIndex(e => e.CreationKey).IsUnique().HasDatabaseName("UX_Environments_CreationKey");
 
-        // One environment per group by the normalized key; also the seek of every inventory visibility check.
-        builder.HasIndex(e => new { e.SubscriptionId, e.ResourceGroupKey }).IsUnique().HasDatabaseName("UX_Environments_SubscriptionId_ResourceGroupKey");
+        // A group may be shared by several projects (DOP-85), once per project by the normalized key.
+        builder.HasIndex(e => new { e.ProjectId, e.SubscriptionId, e.ResourceGroupKey }).IsUnique().HasDatabaseName("UX_Environments_ProjectId_SubscriptionId_ResourceGroupKey");
+        // The seek of every inventory visibility check.
+        builder.HasIndex(e => new { e.SubscriptionId, e.ResourceGroupKey }).HasDatabaseName("IX_Environments_SubscriptionId_ResourceGroupKey");
+        // Kept on purpose (DOP-85): EF would otherwise drop the foreign key's own index, covered by the unique one above.
+        builder.HasIndex(e => e.ProjectId).HasDatabaseName("IX_Environments_ProjectId");
 
         builder.HasOne<Project>().WithMany().HasForeignKey(e => e.ProjectId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<User>().WithMany().HasForeignKey(e => e.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);

@@ -110,6 +110,22 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
         return Task.FromResult<IReadOnlyList<InventoryGroupKey>>([.. groups.Where(g => Sees(scope, g.SubscriptionId, g.ResourceGroup))]);
     }
 
+    // This store keeps no project names; a project is named by its id.
+    public Task<IReadOnlyList<SharedGroup>> ListSharedAmongAsync(IReadOnlyCollection<InventoryGroupKey> groups, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(groups.Count, InventoryScan.LatestPerGroupMaxCount);
+        return Task.FromResult<IReadOnlyList<SharedGroup>>(
+        [
+            .. groups
+                .Select(g => (Group: g, Projects: Environments.Where(e => SameGroup(e.Group, g.SubscriptionId, g.ResourceGroup)).Select(e => e.ProjectId).Distinct().Order().ToList()))
+                .Where(g => g.Projects.Count > 1)
+                .Select(g => new SharedGroup(
+                    g.Group,
+                    [.. g.Projects.Take(SharedGroup.ListedMaxCount).Select(id => new SharingProject(id, id.ToString(System.Globalization.CultureInfo.InvariantCulture)))],
+                    MoreProjects: g.Projects.Count > SharedGroup.ListedMaxCount)),
+        ]);
+    }
+
     public Task<bool> AnyVisibleAsync(InventoryScope scope, CancellationToken cancellationToken) => Task.FromResult(scope.Kind switch
     {
         InventoryScopeKind.All or InventoryScopeKind.Mapped => Environments.Count > 0,

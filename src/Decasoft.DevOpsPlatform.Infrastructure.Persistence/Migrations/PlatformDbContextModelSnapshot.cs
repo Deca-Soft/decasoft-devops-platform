@@ -638,11 +638,15 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("ModifiedByUserId");
 
-                    b.HasIndex("ProjectId");
+                    b.HasIndex("ProjectId")
+                        .HasDatabaseName("IX_Environments_ProjectId");
 
                     b.HasIndex("SubscriptionId", "ResourceGroupKey")
+                        .HasDatabaseName("IX_Environments_SubscriptionId_ResourceGroupKey");
+
+                    b.HasIndex("ProjectId", "SubscriptionId", "ResourceGroupKey")
                         .IsUnique()
-                        .HasDatabaseName("UX_Environments_SubscriptionId_ResourceGroupKey");
+                        .HasDatabaseName("UX_Environments_ProjectId_SubscriptionId_ResourceGroupKey");
 
                     b.ToTable("Environments", (string)null);
 

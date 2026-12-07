@@ -21,7 +21,7 @@ public enum Screen
     AccessDenied,
     SignedOut,
 
-    /// <summary>With a second project nobody signed in belongs to, and an unmapped group (<see cref="BrowserTest.SeedScope"/>).</summary>
+    /// <summary>With a second project nobody signed in belongs to, sharing the first one's group, and an unmapped group (<see cref="BrowserTest.SeedScope"/>).</summary>
     InventoryScopeAdmin,
     InventoryScopeApprover,
     InventoryScopeRequester,
@@ -256,12 +256,15 @@ public abstract partial class BrowserTest : IAsyncDisposable
 
     internal static bool IsPhone(IPage page) => page.ViewportSize is { Width: < ShellBreakpoint };
 
-    /// <summary>A resource in a second project's group, nobody signed in a member of it, and one in a group no project maps.</summary>
-    internal void SeedScope() =>
+    /// <summary>
+    /// A resource in a second project's group, nobody signed in a member of it, and one in a group no project maps. With
+    /// <paramref name="shared"/>, the second project also maps the seeded resources' group, so that group is shared.
+    /// </summary>
+    internal void SeedScope(bool shared = true) =>
         Inventory
             .WithResource(OtherProjectResource, "Microsoft.Web/sites", "rg-billing")
             .WithResource(UnmappedResource, "Microsoft.Storage/storageAccounts", "rg-sandbox")
-            .WithProject("billing", ["rg-billing"]);
+            .WithProject("billing", shared ? ["rg-billing", InMemoryInventory.DefaultGroup] : ["rg-billing"]);
 
     internal static async Task WaitForInventoryRowsAsync(IPage page, int? resources = null)
     {
@@ -383,7 +386,8 @@ public abstract partial class BrowserTest : IAsyncDisposable
                 await Assertions.Expect(ProjectsDialog(page).GetByTestId(TestIds.ProjectsDialog)).ToBeVisibleAsync();
                 break;
             case Screen.ProjectsMemberSearch:
-                SeedScope();
+                // No shared badges behind the dialog: axe-core 4.14 doesn't model the top layer, and its overlap check looks through the modal.
+                SeedScope(shared: false);
                 await SignInAsync(page, "admin");
                 await WaitForInventoryRowsAsync(page, SeededResources.Length + 2);
                 await page.GotoAsync(new Uri(Host.Root, "projects").AbsoluteUri);

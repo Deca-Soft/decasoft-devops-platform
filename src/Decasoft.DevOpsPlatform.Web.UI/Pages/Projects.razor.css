@@ -139,6 +139,11 @@
     overflow-wrap: anywhere;
 }
 
+.title-badge {
+    display: flex;
+    margin-top: var(--spacingVerticalXS);
+}
+
 .section-head h3 {
     margin: 0;
 }
