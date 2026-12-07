@@ -168,6 +168,9 @@ else
 }
 
 @code {
+    // app.css pins these dialogs' top edge: their lists and messages grow them downward instead of re-centring them.
+    private const string PinnedTop = "pinned-top";
+
     private ProjectsViewModel view = ProjectsViewModel.Empty;
     private bool loaded;
     private string? error;
@@ -326,6 +329,7 @@ else
         Dialogs.ShowDialogAsync<AddMemberDialog>(options =>
         {
             options.Modal = true;
+            options.Class = PinnedTop;
             options.Parameters.Add(nameof(AddMemberDialog.Form), new MemberPickerForm
             {
                 Title = $"Add a member to {project.Name}",
@@ -421,6 +425,7 @@ else
         Dialogs.ShowDialogAsync<ProjectsDialog>(options =>
         {
             options.Modal = true;
+            options.Class = PinnedTop;
             options.Parameters.Add(nameof(ProjectsDialog.Form), form);
             options.Footer.PrimaryAction.Label = primary;
             options.Footer.PrimaryAction.Visible = primary is not null;

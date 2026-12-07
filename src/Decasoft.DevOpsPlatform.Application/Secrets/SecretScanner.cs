@@ -306,12 +306,12 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
     {
         var whole = (int _, int _) => (0, text.Length);
         var readable = ReadableText.From(text);
-        copies.Add(new Copy(readable.Text, readable.Original, DetectorSet.All));
+        copies.Add(new Copy(readable.Text, readable.Original, DetectorSet.All, Readable: readable));
 
         var stripped = text.AsSpan().IndexOfAny(ControlCharacters) >= 0 ? ReadableText.From(text, parseEscapes: false) : null;
         if (stripped is not null)
         {
-            copies.Add(new Copy(stripped.Text, stripped.Original, DetectorSet.All));
+            copies.Add(new Copy(stripped.Text, stripped.Original, DetectorSet.All, Readable: stripped));
         }
 
         var decoded = Decodings(text, clock);
@@ -1111,7 +1111,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         {
             foreach (var copy in copies)
             {
-                var copyText = new CopyText(copy.Text);
+                var copyText = new CopyText(copy.Text, copy.Readable);
                 var needles = new Needles(copy.Text);
                 if (copy.BasicCredential && copy.Text.IndexOf(':', StringComparison.Ordinal) is var colon and >= 0
                     && Keyword.Password.Accepts(copy.Text[(colon + 1)..]))
@@ -1163,7 +1163,8 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         All,
     }
 
-    private sealed record Copy(string Text, Func<int, int, (int Start, int Length)> ToOriginal, DetectorSet Detectors, bool BasicCredential = false)
+    private sealed record Copy(
+        string Text, Func<int, int, (int Start, int Length)> ToOriginal, DetectorSet Detectors, bool BasicCredential = false, ReadableText? Readable = null)
     {
         public SecretHit Hit(SecretKind kind, int start, int length)
         {

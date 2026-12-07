@@ -115,11 +115,7 @@ public sealed class ProjectPickerTests : BrowserTest
         await Expect(dialog.GetByTestId(TestIds.ScopesUnavailable)).ToContainTextAsync(ProjectsViewModelMapper.ScopesUnavailable);
         await Expect(FieldInput(dialog, ProjectField.Subscription)).Not.ToHaveAttributeAsync("role", "combobox");
         await Expect(FieldInput(dialog, ProjectField.ResourceGroup)).Not.ToHaveAttributeAsync("role", "combobox");
-        // axe-core 4.14 doesn't model the top layer: the bar's text partly overlapping a card row behind the modal leaves its
-        // contrast undecided, so the cards are hidden for the check (the screen's own axe run covers them).
-        var covered = await page.AddStyleTagAsync(new() { Content = $"[data-testid=\"{TestIds.ProjectCard}\"] {{ visibility: hidden; }}" });
         var problems = await ScreenChecks.AccessibilityProblemsAsync(page);
-        await covered.EvaluateAsync("style => style.remove()");
         await FillAsync(dialog, ProjectField.Name, "sandbox");
         await FillAsync(dialog, ProjectField.Subscription, WebTests.InMemoryInventory.Subscription.ToString("D"));
         await FillAsync(dialog, ProjectField.ResourceGroup, "rg-sandbox");
@@ -147,6 +143,116 @@ public sealed class ProjectPickerTests : BrowserTest
         await Expect(note).ToHaveTextAsync(ProjectsViewModelMapper.NotListed);
         await Expect(group).ToHaveAttributeAsync("aria-describedby", (await note.GetAttributeAsync("id"))!);
         await Expect(FieldInput(dialog, ProjectField.Subscription)).Not.ToHaveAttributeAsync("aria-describedby", new Regex("."));
+    }
+
+    [TestMethod]
+    [DataRow(DesktopWidth)]
+    [DataRow(PhoneWidth)]
+    public async Task TheDialogStaysPutWhileItsListsLoadOpenAndClose(int width)
+    {
+        var page = await OpenScreenAsync(Screen.Projects, width);
+        Host.Scopes.Hold();
+        await ChooseProjectActionAsync(page, ProjectCard(page, "billing"), "Add environment");
+        var dialog = ProjectsDialog(page);
+        var group = FieldInput(dialog, ProjectField.ResourceGroup);
+        var options = dialog.GetByTestId(TestIds.FieldOptions).GetByRole(AriaRole.Option);
+        await Expect(dialog.GetByTestId(TestIds.ScopesLoading)).ToHaveTextAsync("Loading the lists…");
+        var loading = await DialogTopAsync(dialog);
+
+        Host.Scopes.Release();
+        await WaitForScopeListsAsync(dialog);
+        var loaded = await DialogTopAsync(dialog);
+        await group.ClickAsync();
+        await Expect(options).ToHaveCountAsync(4);
+        var open = await DialogTopAsync(dialog);
+        for (var i = 0; i < 4; i++)
+        {
+            await group.PressAsync("ArrowDown");
+        }
+
+        await Expect(options.Last).ToHaveAttributeAsync("aria-selected", "true");
+        await Expect(options.Last).ToBeInViewportAsync(new() { Ratio = 1 });
+        await group.PressAsync("Escape");
+        await Expect(options).ToHaveCountAsync(0);
+        var closed = await DialogTopAsync(dialog);
+
+        Assert.AreEqual(loading, loaded, 0.5, "The dialog moved when the lists finished loading.");
+        Assert.AreEqual(loaded, open, 0.5, "The dialog moved when the list opened.");
+        Assert.AreEqual(open, closed, 0.5, "The dialog moved when the list closed.");
+    }
+
+    [TestMethod]
+    [DataRow("listed")]
+    [DataRow("cut short")]
+    [DataRow("unreadable")]
+    public async Task TheFieldsStayPutWhenTheListsFinishLoadingAndSitEvenlyApart(string answer)
+    {
+        var page = await OpenScreenAsync(Screen.Projects, DesktopWidth);
+        Host.Scopes.Hold();
+        Host.Scopes.Capped = answer == "cut short";
+        Host.Scopes.Unavailable = answer == "unreadable";
+        await ChooseProjectActionAsync(page, ProjectCard(page, "billing"), "Add environment");
+        var dialog = ProjectsDialog(page);
+        await Expect(dialog.GetByTestId(TestIds.ScopesLoading)).ToBeVisibleAsync();
+        var loading = await FieldTopsAsync(dialog);
+
+        Host.Scopes.Release();
+        await WaitForScopeListsAsync(dialog);
+        await Expect(dialog.GetByTestId(TestIds.ScopesCapped)).ToHaveCountAsync(answer == "cut short" ? 1 : 0);
+        await Expect(dialog.GetByTestId(TestIds.ScopesUnavailable)).ToHaveCountAsync(answer == "unreadable" ? 1 : 0);
+        var loaded = await FieldTopsAsync(dialog);
+
+        for (var i = 0; i < loading.Length; i++)
+        {
+            Assert.AreEqual(loading[i], loaded[i], 0.5, $"Field {i + 1} moved when the lists finished loading.");
+        }
+
+        Assert.AreEqual(loaded[1] - loaded[0], loaded[2] - loaded[1], 0.5, "The fields are not evenly spaced.");
+    }
+
+    [TestMethod]
+    [DataRow(DesktopWidth, 800, true)]
+    [DataRow(DesktopWidth, ShortHeight, false)]
+    [DataRow(844, 390, false)]
+    public async Task TheDialogOpensBelowTheHeaderOnlyWhereTheWindowIsTallEnough(int width, int height, bool belowHeader)
+    {
+        var page = await OpenScreenAsync(Screen.Projects, width);
+        await page.SetViewportSizeAsync(width, height);
+        await ChooseProjectActionAsync(page, ProjectCard(page, "billing"), "Add environment");
+        var dialog = ProjectsDialog(page);
+        await WaitForScopeListsAsync(dialog);
+
+        var header = await page.Locator(".app-header").First.BoundingBoxAsync() ?? throw new InvalidOperationException("No app header.");
+        var top = await DialogTopAsync(dialog);
+
+        Assert.AreEqual(belowHeader, top >= header.Y + header.Height, $"The dialog starts at {top} px; the header ends at {header.Y + header.Height} px.");
+    }
+
+    [TestMethod]
+    [DataRow(DesktopWidth, ShortHeight, false)]
+    [DataRow(DesktopWidth, ShortHeight, true)]
+    [DataRow(844, 390, false)]
+    public async Task ArrowingToTheLastOfManyGroupsBringsItIntoView(int width, int height, bool capped)
+    {
+        var page = await OpenScreenAsync(Screen.Projects, width);
+        await page.SetViewportSizeAsync(width, height);
+        Host.Scopes.Crowded = true;
+        Host.Scopes.Capped = capped;
+        await ChooseProjectActionAsync(page, ProjectCard(page, "billing"), "Add environment");
+        var dialog = ProjectsDialog(page);
+        await WaitForScopeListsAsync(dialog);
+        var group = FieldInput(dialog, ProjectField.ResourceGroup);
+        var options = dialog.GetByTestId(TestIds.FieldOptions).GetByRole(AriaRole.Option);
+        await group.ClickAsync();
+        await Expect(options).ToHaveCountAsync(14);
+
+        for (var i = 0; i < 14; i++)
+        {
+            await group.PressAsync("ArrowDown");
+        }
+
+        await Expect(options.Last).ToHaveAttributeAsync("aria-selected", "true");
+        await Expect(options.Last).ToBeInViewportAsync(new() { Ratio = 1 });
     }
 
     [TestMethod]
@@ -197,8 +303,6 @@ public sealed class ProjectPickerTests : BrowserTest
         await Expect(dialog.GetByTestId(TestIds.ScopesCapped)).ToHaveTextAsync(ProjectsViewModelMapper.ScopesCapped);
         await Expect(dialog.GetByTestId(TestIds.ScopesUnavailable)).ToHaveCountAsync(0);
         await Expect(FieldInput(dialog, ProjectField.ResourceGroup)).ToHaveAttributeAsync("role", "combobox");
-        // As in the unavailable lists' check: axe-core 4.14 doesn't model the top layer, so the cards behind the modal are hidden.
-        await page.AddStyleTagAsync(new() { Content = $"[data-testid=\"{TestIds.ProjectCard}\"] {{ visibility: hidden; }}" });
         var problems = await ScreenChecks.AccessibilityProblemsAsync(page);
 
         Assert.IsEmpty(problems, string.Join(Environment.NewLine, problems));
@@ -234,6 +338,14 @@ public sealed class ProjectPickerTests : BrowserTest
         await FieldInput(dialog, ProjectField.ResourceGroup).PressSequentiallyAsync("rg-app");
         await Expect(dialog.GetByTestId(TestIds.FieldOptions).GetByRole(AriaRole.Option)).ToHaveCountAsync(2);
     }
+
+    // Each field's drawn box, not FieldInput: the Fluent text input's own input sits a border's width inside it.
+    private static async Task<double[]> FieldTopsAsync(ILocator dialog) =>
+    [
+        await TopAsync(dialog.Locator($"[data-field='{ProjectField.Name}']")),
+        await TopAsync(dialog.Locator($"[data-field='{ProjectField.Subscription}']")),
+        await TopAsync(dialog.Locator($"[data-field='{ProjectField.ResourceGroup}']")),
+    ];
 
     private static ILocator FooterButton(ILocator dialog, string text) =>
         dialog.Locator("fluent-button").Filter(new() { HasTextRegex = new Regex($@"^\s*{Regex.Escape(text)}\s*$") });

@@ -697,6 +697,39 @@ public sealed class EvasionCorpusTests
         ["r9 env table row whose name is cut, after a row", EnvTable + "PATH                           C:\\Windows\nAzure SQL Admin Password for \u2026 ", Plain, ""],
         ["r9 env table row whose name is cut, a word, after a row", EnvTable + "PATH                           C:\\Windows\nAzure SQL Admin Password for \u2026 ", "sunshine", ""],
         ["r9 base64 inside a terminal title", "data \u001B]0;", Base64Of("password: " + Pw), "\u0007 end"],
+
+        // DOP-108: Format-Table pads a name by its characters as written, before the readable copy folds or drops some.
+        ["r10 env table row whose name holds a trademark sign", EnvTable + "Contoso\u2122 SQL Admin Password    ", "sunshine", ""],
+        ["r10 env table row whose name holds a ligature", EnvTable + "Con\uFB01g SQL Admin Password       ", "sunshine", ""],
+        ["r10 env table row whose name holds a zero-width space", EnvTable + "Azure SQL\u200B Admin Password      ", "sunshine", ""],
+        ["r10 env table row whose name holds a soft hyphen", EnvTable + "Azure SQL Ad\u00ADmin Password      ", "sunshine", ""],
+        ["r10 env table row whose name holds a decomposed letter", EnvTable + "Espan\u0303ol SQL Admin Password    ", "sunshine", ""],
+        ["r10 env table under a coloured header", "\u001B[32;1mName                           Value\u001B[0m\n\u001B[32;1m----                           -----\u001B[0m\nAzure SQL Admin Password       ", "sunshine", ""],
+
+        // DOP-108 round 1: an invisible character in the dashed rule, or in a name padded to its visible width.
+        ["r11 env table under a rule led by a zero-width space", "Name                           Value\n\u200B----                           -----\nSQL_ADMIN_PASSWORD             ", Plain, ""],
+        ["r11 env table under a rule led by a left-to-right mark", "Name                           Value\n\u200E----                           -----\nAPI_TOKEN                      ", Token, ""],
+        ["r11 env table under a rule led by a soft hyphen", "Name                           Value\n\u00AD----                           -----\nAdmin Password                 ", "sunshine", ""],
+        ["r11 env table under a rule whose dashes carry a combining mark", "Name                           Value\n----\u0301                           -----\nSQL_ADMIN_PASSWORD             ", Plain, ""],
+        ["r11 env table under a zero-width space between the rule's dashes", "Name                           Value\n----                    \u200B       -----\nAdmin Password                 ", "sunshine", ""],
+        ["r11 user and password table under a rule led by a zero-width space", "User      Password\n\u200B----      --------\nadmin     ", "sunshine", ""],
+        ["r11 key name and value table under a rule led by a zero-width space", "KeyName    Permissions    Value\n\u200B---------  -------------  -----\nkey1       FULL           ", Token, ""],
+        ["r11 env table row whose long name holds a zero-width space, padded to its visible width", EnvTable + "Azure SQL\u200B Admin Password       ", "sunshine", ""],
+        ["r11 env table row whose long name starts with a zero-width space, padded to its visible width", EnvTable + "\u200BAzure SQL Admin Password       ", "sunshine", ""],
+
+        // DOP-108 round 1: a row named by many words past a line with no blank, padded or cut to its column.
+        ["r11 env table row named by four words past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\nAzure SQL Admin Password       ", "sunshine", ""],
+        ["r11 env table row named by four words past a bare word", EnvTable + "PATH                           C:\\Windows\nEMPTY\nAzure SQL Admin Password       ", "sunshine", ""],
+        ["r11 env table row named by four words past a lone ellipsis", EnvTable + "PATH                           C:\\Windows\n\u2026\nAzure SQL Admin Password       ", "sunshine", ""],
+        ["r11 env table row named by four words past a closing fence", "```\n" + EnvTable + "PATH                           C:\\Windows\n```\nAzure SQL Admin Password       ", "sunshine", ""],
+        ["r11 env table row whose name is cut, past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\nAzure SQL Admin Password for \u2026 ", "sunshine", ""],
+        ["r11 env table row whose name is cut, past a lone ellipsis", EnvTable + "PATH                           C:\\Windows\n\u2026\nAzure SQL Admin Password for \u2026 ", "sunshine", ""],
+        ["r11 env table row whose name is cut, past a closing fence", "```\n" + EnvTable + "PATH                           C:\\Windows\n```\nAzure SQL Admin Password for \u2026 ", "sunshine", ""],
+
+        // DOP-108 round 2: a cut name holding two invisible characters, padded to its visible width, past a line with no blank.
+        ["r12 env table row whose cut name holds two zero-width spaces, past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\n\u200B\u200BAzure SQL Admin Password for \u2026 ", "sunshine", ""],
+        ["r12 env table row whose cut name holds two soft hyphens, past a closing fence", "```\n" + EnvTable + "PATH                           C:\\Windows\n```\n\u00AD\u00ADAzure SQL Admin Password for \u2026 ", "sunshine", ""],
+        ["r12 env table row whose cut name holds two left-to-right marks, past a bare word", EnvTable + "PATH                           C:\\Windows\nEMPTY\n\u200E\u200EAzure SQL Admin Password for \u2026 ", "sunshine", ""],
     ];
 
     // Technical lines the scanner does not catch yet, listed in docs/23 §9 "Known gaps". A row moves to Rows when its gap is
@@ -706,6 +739,8 @@ public sealed class EvasionCorpusTests
         ["r5 pgpass", "db.fake.invalid:5432:app:admin:", Plain, ""],
         ["r5 postfix sasl", "[smtp.fake.invalid]:587 user@fake.invalid:", Plain, ""],
         ["r7 a single word in an array named passwords, as text", "{\"passwords\":[\"", "sunshine", "\"]}"],
+        ["r10 name, type and value table with an empty type", "Name                           Type   Value\n----                           ----   -----\nAzure SQL Admin Password              ", "sunshine", ""],
+        ["r11 env table row whose name fills its column, past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\nSQL Admin Password for Prod DB ", "sunshine", ""],
     ];
 
     [TestMethod]
@@ -733,13 +768,13 @@ public sealed class EvasionCorpusTests
     [TestMethod]
     public void TheCorpusHasEveryRow()
     {
-        Assert.IsGreaterThanOrEqualTo(582, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
+        Assert.IsGreaterThanOrEqualTo(607, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
     }
 
     [TestMethod]
     public void TheKnownGapsAreTheOnesDocs23Lists()
     {
-        Assert.HasCount(3, KnownGaps);
+        Assert.HasCount(5, KnownGaps);
     }
 
     private static SecretScanner Scanner() => new(CanarySet.None, new FakeTimeProvider());
