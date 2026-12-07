@@ -16,9 +16,8 @@ using Microsoft.Extensions.Logging;
 
 namespace Decasoft.DevOpsPlatform.WebTests;
 
-// What an Admin types is personal data: the real adapter, Program.cs's HttpClient pipeline (logging, resilience, OpenTelemetry)
-// and every log category at Trace. Graph is a TLS server on loopback behind a real SocketsHttpHandler, so the runtime's own
-// HTTP diagnostics (logs, events, the client activity) run as they do in Azure.
+// What an Admin types is personal data. Graph is a loopback TLS server behind a real SocketsHttpHandler, so the runtime's own
+// HTTP logs, events and client activity run as in Azure, with every log category at Trace.
 [TestClass]
 public sealed class PeopleSearchLogTests
 {

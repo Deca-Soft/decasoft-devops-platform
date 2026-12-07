@@ -12,19 +12,46 @@ internal sealed class DirectoryPeople : IEntraPeopleSearch
 
     private static readonly EntraPerson[] People = [AnaTorres, AnahiRuiz, BrunoDiaz];
 
+    private volatile TaskCompletionSource? _hold;
+    private int _answered;
+
     public ConcurrentQueue<string> Terms { get; } = new();
 
     public bool Unavailable { get; set; }
 
-    public Task<IReadOnlyList<EntraPerson>> SearchAsync(string term, CancellationToken cancellationToken)
+    /// <summary>Searches finished, answered or cancelled.</summary>
+    public int Answered => Volatile.Read(ref _answered);
+
+    /// <summary>Every search from now on waits for <see cref="ReleaseAnswers"/>, as a slow directory would.</summary>
+    public void HoldAnswers() => _hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public void ReleaseAnswers()
+    {
+        _hold?.TrySetResult();
+        _hold = null;
+    }
+
+    public async Task<IReadOnlyList<EntraPerson>> SearchAsync(string term, CancellationToken cancellationToken)
     {
         Terms.Enqueue(term);
-        if (Unavailable)
+        try
         {
-            return Task.FromException<IReadOnlyList<EntraPerson>>(new EntraDirectoryException(EntraDirectoryFailure.ErrorStatus, 503));
-        }
+            if (_hold is { } hold)
+            {
+                await hold.Task.WaitAsync(cancellationToken);
+            }
 
-        return Task.FromResult<IReadOnlyList<EntraPerson>>([.. People.Where(person =>
-            new[] { person.DisplayName, person.Mail, person.UserPrincipalName }.Any(text => text?.Contains(term, StringComparison.OrdinalIgnoreCase) == true))]);
+            if (Unavailable)
+            {
+                throw new EntraDirectoryException(EntraDirectoryFailure.ErrorStatus, 503);
+            }
+
+            return [.. People.Where(person =>
+                new[] { person.DisplayName, person.Mail, person.UserPrincipalName }.Any(text => text?.Contains(term, StringComparison.OrdinalIgnoreCase) == true))];
+        }
+        finally
+        {
+            Interlocked.Increment(ref _answered);
+        }
     }
 }

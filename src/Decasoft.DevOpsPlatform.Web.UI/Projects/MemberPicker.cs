@@ -44,16 +44,18 @@ public sealed class PeopleSearchBox(Func<string, CancellationToken, Task<IReadOn
 
     public bool IsCapped => Options.Count >= IEntraPeopleSearch.MaxResults;
 
+    public PersonOption? ActiveOption => Active >= 0 && Active < Options.Count ? Options[Active] : null;
+
     /// <returns>When the answer for <paramref name="text"/> is shown, or a later keystroke has taken over.</returns>
     public async Task TypeAsync(string? text, CancellationToken cancellationToken)
     {
         var typed = Interlocked.Increment(ref _typed);
         Text = text ?? string.Empty;
         Active = -1;
+        Options = [];
         var term = Text.Trim();
         if (term.Length < ProjectMemberSearch.MinTermLength)
         {
-            Options = [];
             Status = PeopleSearchStatus.Idle;
             return;
         }
@@ -93,23 +95,23 @@ public sealed class PeopleSearchBox(Func<string, CancellationToken, Task<IReadOn
 
     public void MovePrevious() => Active = IsOpen ? (Active <= 0 ? Options.Count : Active) - 1 : -1;
 
-    /// <summary>Closes the list; a search still running for an earlier term is ignored when it answers.</summary>
-    public PersonOption? Pick(int index)
+    /// <returns>Null, picking nobody, when the person isn't in the list shown now.</returns>
+    public PersonOption? Pick(PersonOption? person)
     {
-        if (index < 0 || index >= Options.Count)
+        if (person is null || !Options.Contains(person))
         {
             return null;
         }
 
-        var picked = Options[index];
-        Interlocked.Increment(ref _typed);
-        Text = picked.Name;
+        Text = person.Name;
         Close();
-        return picked;
+        return person;
     }
 
+    /// <summary>A search still running for an earlier term is ignored when it answers.</summary>
     public void Close()
     {
+        Interlocked.Increment(ref _typed);
         Options = [];
         Active = -1;
         Status = PeopleSearchStatus.Idle;
@@ -138,11 +140,11 @@ public sealed class MemberPickerForm
 
     public string? Error { get; private set; }
 
-    public void PickActive() => Pick(Search.Active);
+    public void PickActive() => Pick(Search.ActiveOption);
 
-    public void Pick(int index)
+    public void Pick(PersonOption? option)
     {
-        if (Search.Pick(index) is { } person)
+        if (Search.Pick(option) is { } person)
         {
             Picked = person;
             PastedObjectId = null;

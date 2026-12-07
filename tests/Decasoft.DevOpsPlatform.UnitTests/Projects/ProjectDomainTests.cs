@@ -201,7 +201,8 @@ public sealed class ProjectDomainTests
         Assert.IsNull(member.Email);
     }
 
-    // The name and email come from the directory and are shown beside the member's actions: nothing in them may reorder or hide text.
+    // The name and email come from the directory and are shown beside the member's actions: control and format characters (bidi
+    // overrides, zero-width spaces) are refused. Look-alike letters and other filler characters are not caught here.
     [TestMethod]
     [DataRow("Ana‮Torres", null, DisplayName = "Right-to-left override in the name")]
     [DataRow("Ana\u0007", null, DisplayName = "Control character in the name")]

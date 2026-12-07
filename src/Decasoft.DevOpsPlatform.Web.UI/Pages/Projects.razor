@@ -12,7 +12,6 @@
 @inject IOperationRunner Runner
 @inject IDialogService Dialogs
 @inject ILogger<Projects> Logger
-@implements IDisposable
 
 <PageTitle>Projects · Decasoft Agentic DevOps Platform</PageTitle>
 
@@ -160,7 +159,8 @@ else
     private string? error;
     private UserMessage? blocked;
 
-    // The page's, so a circuit has at most one directory search in flight whatever dialogs it opens.
+    // The page's, so a circuit has at most one directory search in flight whatever dialogs it opens. Never disposed: a search
+    // answered after the page went away still releases it, and a disposed one would throw there and end the circuit.
     private readonly SemaphoreSlim peopleSearches = new(1, 1);
 
     private sealed record RowAction(string Text, Func<Task> RunAsync);
@@ -450,6 +450,4 @@ else
         view = ProjectsViewModel.Empty;
         error = null;
     }
-
-    public void Dispose() => peopleSearches.Dispose();
 }

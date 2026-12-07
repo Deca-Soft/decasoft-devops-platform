@@ -8,6 +8,8 @@ public sealed class MemberPickerTests
 {
     private static readonly PersonOption Ana = new(Guid.Parse("0f6b2a9e-1c3d-4e5f-8a7b-9c0d1e2f3a4b"), "Ana Torres", "ana@contoso.example");
     private static readonly PersonOption Andrés = new(Guid.Parse("1f6b2a9e-1c3d-4e5f-8a7b-9c0d1e2f3a4b"), "Andrés Pérez", null);
+    private static readonly PersonOption Bruno = new(Guid.Parse("3f6b2a9e-1c3d-4e5f-8a7b-9c0d1e2f3a4b"), "Bruno Díaz", null);
+    private static readonly PersonOption Carla = new(Guid.Parse("4f6b2a9e-1c3d-4e5f-8a7b-9c0d1e2f3a4b"), "Carla Gómez", null);
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -118,6 +120,54 @@ public sealed class MemberPickerTests
         Assert.AreEqual(PeopleSearchStatus.NoMatch, box.Status);
     }
 
+    // The list shown belongs to one term: once another is typed, a highlighted or clicked person of the old list must not be added,
+    // nor the person at the same place in the new list.
+    [TestMethod]
+    public async Task TypingAnotherTermLeavesNothingOfTheOldListToPick()
+    {
+        var directory = new ScriptedDirectory(Ana, Andrés) { ByTerm = { ["bru"] = [Bruno, Carla] } };
+        var (box, time) = Box(directory);
+        var form = Form(box);
+        var first = box.TypeAsync("and", TestContext.CancellationToken);
+        time.Advance(PeopleSearchBox.Debounce);
+        await first;
+        box.MoveNext();
+        box.MoveNext();
+
+        var second = form.TypeAsync("bru", TestContext.CancellationToken);
+        var shownWhileWaiting = box.Options.Count;
+        form.PickActive();
+        form.Pick(Andrés);
+        var pickedWhileWaiting = form.Picked;
+        time.Advance(PeopleSearchBox.Debounce);
+        await second;
+        form.PickActive();
+
+        Assert.AreEqual(0, shownWhileWaiting, "The old list goes as soon as the new term is typed.");
+        Assert.IsNull(pickedWhileWaiting);
+        Assert.IsNull(form.Picked, "Enter on the new list picks nobody until an arrow key highlights someone.");
+        CollectionAssert.AreEqual(new[] { Bruno, Carla }, box.Options.ToArray());
+        Assert.IsNull(form.Search.Pick(Andrés), "A person of the old list can't be picked from the new one.");
+    }
+
+    // Escape closes the list; the answer of the search it was waiting for must not open it again.
+    [TestMethod]
+    public async Task AnAnswerArrivingAfterTheListWasClosedStaysClosed()
+    {
+        var directory = new ScriptedDirectory(Ana) { Hold = true };
+        var (box, time) = Box(directory);
+
+        var typing = box.TypeAsync("ana", TestContext.CancellationToken);
+        time.Advance(PeopleSearchBox.Debounce);
+        await directory.Started.WaitAsync(TestContext.CancellationToken);
+        box.Close();
+        directory.Release();
+        await typing;
+
+        Assert.IsFalse(box.IsOpen);
+        Assert.AreEqual(PeopleSearchStatus.Idle, box.Status);
+    }
+
     [TestMethod]
     public async Task TheArrowKeysMoveThroughTheOptionsAndWrap()
     {
@@ -156,7 +206,7 @@ public sealed class MemberPickerTests
     {
         var box = await FoundAsync(Ana);
         var form = Form(box);
-        form.Pick(0);
+        form.Pick(Ana);
 
         form.Paste(" 2f6b2a9e-1c3d-4e5f-8a7b-9c0d1e2f3a4b ");
 
@@ -169,7 +219,7 @@ public sealed class MemberPickerTests
     {
         var box = await FoundAsync(Ana);
         var form = Form(box);
-        form.Pick(0);
+        form.Pick(Ana);
 
         await form.TypeAsync("An", TestContext.CancellationToken);
 
@@ -193,7 +243,7 @@ public sealed class MemberPickerTests
     public async Task ARefusalAboutThePersonIsShownUnderTheSearchWhenPickedAndUnderTheIdWhenPasted()
     {
         var picked = Form(await FoundAsync(Ana));
-        picked.Pick(0);
+        picked.Pick(Ana);
         var pasted = Form(Box(new ScriptedDirectory()).Box);
         pasted.Paste("2f6b2a9e-1c3d-4e5f-8a7b-9c0d1e2f3a4b");
 
@@ -244,6 +294,8 @@ public sealed class MemberPickerTests
 
         public bool Unavailable { get; init; }
 
+        public Dictionary<string, PersonOption[]> ByTerm { get; } = new(StringComparer.Ordinal);
+
         public int MostInFlight => Volatile.Read(ref _mostInFlight);
 
         public TaskCompletionSource StartedSource { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -269,7 +321,7 @@ public sealed class MemberPickerTests
                     await _release.Task.WaitAsync(cancellationToken);
                 }
 
-                return Unavailable ? null : people;
+                return Unavailable ? null : ByTerm.GetValueOrDefault(term, people);
             }
             finally
             {

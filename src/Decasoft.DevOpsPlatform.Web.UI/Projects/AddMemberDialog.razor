@@ -27,7 +27,7 @@
                            aria-controls="@(Form.Search.IsOpen ? ListId : null)" aria-activedescendant="@ActiveOptionId"
                            aria-describedby="@HintId" aria-invalid="@(Form.PersonError is null ? null : "true")"
                            maxlength="@ProjectMemberSearch.MaxTermLength" placeholder="Name or email"
-                           value="@shownText" @oninput="TypeAsync" @onkeydown="Key" autofocus data-testid="@TestIds.MemberSearch" />
+                           value="@shownText" @oninput="TypeAsync" @onkeydown="Key" @onkeyup="KeyUp" autofocus data-testid="@TestIds.MemberSearch" />
                 </div>
                 <span id="@HintId" class="hint">Type at least @ProjectMemberSearch.MinTermLength characters of a name or email. Use the arrow keys and Enter to pick.</span>
                 @if (Form.Search.IsOpen)
@@ -37,8 +37,8 @@
                         {
                             var index = i;
                             var person = Form.Search.Options[index];
-                            <li id="@OptionId(index)" class="option" role="option" aria-selected="@(index == Form.Search.Active ? "true" : "false")"
-                                @onclick="() => Pick(index)" @onmousedown:preventDefault>
+                            <li @key="person.ObjectId" id="@OptionId(index)" class="option" role="option" aria-selected="@(index == Form.Search.Active ? "true" : "false")"
+                                @onclick="() => Pick(person)" @onmousedown:preventDefault>
                                 <span class="option-name">@person.Name</span>
                                 @if (person.Detail is { } detail)
                                 {
@@ -126,18 +126,24 @@
             case "ArrowUp":
                 Form.Search.MovePrevious();
                 break;
-            case "Enter" when Form.Search.Active >= 0:
-                Pick(Form.Search.Active);
-                break;
-            case "Escape":
-                Form.Search.Close();
+            case "Enter" when Form.Search.ActiveOption is { } active:
+                Pick(active);
                 break;
         }
     }
 
-    private void Pick(int index)
+    // App.razor keeps Escape's keydown from an open list, so the dialog stays; its keyup still arrives and closes the list.
+    private void KeyUp(KeyboardEventArgs key)
     {
-        Form.Pick(index);
+        if (key.Key == "Escape")
+        {
+            Form.Search.Close();
+        }
+    }
+
+    private void Pick(PersonOption person)
+    {
+        Form.Pick(person);
         shownText = Form.Search.Text;
     }
 
