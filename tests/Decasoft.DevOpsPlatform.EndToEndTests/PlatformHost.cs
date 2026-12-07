@@ -140,6 +140,13 @@ internal sealed class PlatformHost : WebApplicationFactory<Program>
         });
     }
 
+    // As in WebTests.WebHostFactory: no file watcher on appsettings, which Linux caps per user.
+    protected override IHost CreateHost(IHostBuilder builder)
+    {
+        builder.ConfigureHostConfiguration(configuration => configuration.AddInMemoryCollection([new("hostBuilder:reloadConfigOnChange", "false")]));
+        return base.CreateHost(builder);
+    }
+
     private static void RemoveInventorySyncJob(IServiceCollection services)
     {
         var job = services.Single(descriptor =>
