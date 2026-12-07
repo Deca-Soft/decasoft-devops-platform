@@ -6,7 +6,10 @@ namespace Decasoft.DevOpsPlatform.Application.Azure.Previews;
 /// </summary>
 public interface IPreviewService
 {
-    /// <param name="templateJson">Compiled ARM JSON (Bicep is compiled and checked by the template guard first).</param>
+    /// <param name="templateJson">
+    /// Compiled ARM JSON the caller has already passed through <see cref="Blueprints.TemplateGate"/>: previewing sends it to
+    /// Azure, and this port does not check it.
+    /// </param>
     /// <param name="parametersJson">The <c>parameters</c> object (<c>{"name":{"value":...}}</c>), or null.</param>
     Task<PreviewResult> PreviewAsync(ResourceGroupScope scope, string templateJson, string? parametersJson, CancellationToken cancellationToken);
 }

@@ -1,0 +1,65 @@
+using System.Security.Cryptography;
+using System.Text;
+using Decasoft.DevOpsPlatform.Domain.Projects;
+
+namespace Decasoft.DevOpsPlatform.Domain.Blueprints;
+
+public sealed record ResourceTypeVersion(string ResourceType, string ApiVersion);
+
+/// <summary>What the template gate lets one blueprint's template hold (docs/10, "Template guard allow-list").</summary>
+public sealed class TemplateAllowList(IReadOnlyList<ResourceTypeVersion> resources, IReadOnlyList<Guid> roleDefinitionIds)
+{
+    public IReadOnlyList<ResourceTypeVersion> Resources { get; } = resources ?? throw new ArgumentNullException(nameof(resources));
+
+    public IReadOnlyList<Guid> RoleDefinitionIds { get; } = roleDefinitionIds ?? throw new ArgumentNullException(nameof(roleDefinitionIds));
+}
+
+/// <summary>
+/// A golden-path template the platform fills from typed parameters. Its Bicep source and the ARM JSON compiled from it with
+/// the pinned Bicep version are embedded in this assembly; nothing is compiled at run time.
+/// </summary>
+public sealed class Blueprint
+{
+    internal const string ResourcePrefix = "Blueprints/";
+
+    public required string Key { get; init; }
+
+    public required int Version { get; init; }
+
+    public required string Title { get; init; }
+
+    public required IReadOnlyList<EnvironmentKind> EnvironmentKinds { get; init; }
+
+    /// <summary>What the requester fills; the template's other parameters are <see cref="PlatformParameters"/>.</summary>
+    public required IReadOnlyList<BlueprintField> Fields { get; init; }
+
+    public required TemplateAllowList AllowList { get; init; }
+
+    /// <summary>Lower-case hex SHA-256 of the embedded compiled template.</summary>
+    public required string TemplateSha256 { get; init; }
+
+    public string BicepResourceName => $"{ResourcePrefix}{Key}.v{Version}.bicep";
+
+    public string TemplateResourceName => $"{ResourcePrefix}{Key}.v{Version}.json";
+
+    public bool AllowsEnvironment(EnvironmentKind kind) => EnvironmentKinds.Contains(kind);
+
+    public string ReadBicep() => Encoding.UTF8.GetString(ReadResource(BicepResourceName));
+
+    public string ReadTemplateJson()
+    {
+        var bytes = ReadResource(TemplateResourceName);
+        return string.Equals(Convert.ToHexStringLower(SHA256.HashData(bytes)), TemplateSha256, StringComparison.Ordinal)
+            ? Encoding.UTF8.GetString(bytes)
+            : throw new InvalidOperationException($"The compiled template of {Key} v{Version} does not match its recorded SHA-256.");
+    }
+
+    internal static byte[] ReadResource(string resourceName)
+    {
+        using var stream = typeof(Blueprint).Assembly.GetManifestResourceStream(resourceName)
+            ?? throw new InvalidOperationException($"The embedded file {resourceName} is missing.");
+        using var copy = new MemoryStream();
+        stream.CopyTo(copy);
+        return copy.ToArray();
+    }
+}

@@ -6,6 +6,10 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Blueprints\Templates\*.bicep;Blueprints\Templates\*.json" LogicalName="Blueprints/%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <!-- Scans outside a run: written only by the Application's test seams and by tests (DOP-60). -->
   <ItemGroup>
     <InternalsVisibleTo Include="Decasoft.DevOpsPlatform.Application" />

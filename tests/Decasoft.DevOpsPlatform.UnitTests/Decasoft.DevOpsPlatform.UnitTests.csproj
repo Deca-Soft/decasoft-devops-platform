@@ -24,4 +24,8 @@
     <ProjectReference Include="..\..\src\Decasoft.DevOpsPlatform.Web.UI\Decasoft.DevOpsPlatform.Web.UI.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\Decasoft.DevOpsPlatform.IntegrationTests\CIOptInConditionAttribute.cs" Link="CIOptInConditionAttribute.cs" />
+  </ItemGroup>
+
 </Project>
