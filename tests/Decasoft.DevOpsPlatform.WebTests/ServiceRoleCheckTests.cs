@@ -332,6 +332,8 @@ public sealed class ServiceRoleCheckTests
 
         public Task<PreviewRun?> GetForUpdateByClaimKeyAsync(Guid claimKey, CancellationToken cancellationToken) => Counted<PreviewRun?>(null);
 
+        public Task<PreviewRun?> GetOpenForVersionForUpdateAsync(int changeRequestId, int versionNumber, CancellationToken cancellationToken) => Counted<PreviewRun?>(null);
+
         public Task<PreviewRun?> GetNextQueuedForUpdateAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) => Counted<PreviewRun?>(null);
 
         public Task<IReadOnlyList<PreviewRun>> ListExpiredOpenForUpdateAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) => Counted<IReadOnlyList<PreviewRun>>([]);

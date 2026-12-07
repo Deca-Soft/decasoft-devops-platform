@@ -19,6 +19,9 @@ public static class PreviewErrorCodes
     public const string EnvironmentMismatch = "previews.environment_mismatch";
     public const string CreationKeyInUse = "previews.creation_key_in_use";
     public const string TooManyOpen = "previews.too_many_open";
+
+    /// <summary>The database refused a second run waiting or running for the same version.</summary>
+    public const string OpenRunExists = "previews.open_run_exists";
 }
 
 /// <summary>Why a run failed, as stored. Azure's own error code, when there is one, is kept apart in <see cref="PreviewRun.AzureErrorCode"/>.</summary>

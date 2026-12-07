@@ -67,12 +67,10 @@ public sealed class RequestPreviews(
         var actor = user.UserId;
 
         var previewRunId = 0;
-        var wake = false;
         await unitOfWork.ExecuteInTransactionAsync(
             async ct =>
             {
-                // A retry after a commit whose answer was lost finds the run the first attempt wrote, and wakes the job the
-                // first attempt may not have reached.
+                // A retry after a commit whose answer was lost finds the run the first attempt wrote.
                 if (await runs.GetForUpdateByCreationKeyAsync(command.CreationKey, ct).ConfigureAwait(false) is { } existing)
                 {
                     if (existing.ChangeRequestId != command.ChangeRequestId || existing.VersionNumber != command.VersionNumber || existing.RequestedByUserId != actor)
@@ -81,11 +79,8 @@ public sealed class RequestPreviews(
                     }
 
                     previewRunId = existing.Id;
-                    wake = true;
                     return;
                 }
-
-                wake = false;
 
                 var target = await GetVisibleTargetAsync(command.ChangeRequestId, command.VersionNumber, scope, ct).ConfigureAwait(false);
                 var version = target.Request.Version
@@ -111,13 +106,20 @@ public sealed class RequestPreviews(
                 }
 
                 var now = time.GetUtcNow();
-                if (await runs.GetLatestForVersionAsync(command.ChangeRequestId, command.VersionNumber, PreviewRunProjections.State, ct).ConfigureAwait(false) is { } latest
-                    && PreviewRun.StatusAt(latest.Status, latest.ExpiresAtUtc, now) is PreviewRunStatus.Queued or PreviewRunStatus.Running)
+                if (await runs.GetOpenForVersionForUpdateAsync(command.ChangeRequestId, command.VersionNumber, ct).ConfigureAwait(false) is { } open)
                 {
-                    previewRunId = latest.PreviewRunId;
-                    return;
+                    if (now < open.ExpiresAtUtc)
+                    {
+                        previewRunId = open.Id;
+                        return;
+                    }
+
+                    // An expired row still holds the version's one open slot in the database's unique index.
+                    open.Fail(open.Version, PreviewFailureCodes.TimedOut, azureErrorCode: null, now);
+                    await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
                 }
 
+                // A burst across different versions can pass this count together: the cap is a fairness limit, not a guarantee.
                 if (await runs.CountOpenRequestedByAsync(actor, now, ct).ConfigureAwait(false) >= PreviewRun.MaxOpenPerUser)
                 {
                     throw new DomainException(PreviewErrorCodes.TooManyOpen, DomainErrorKind.Rule, $"At most {PreviewRun.MaxOpenPerUser} of a person's previews wait or run at once.");
@@ -125,18 +127,30 @@ public sealed class RequestPreviews(
 
                 var run = PreviewRun.Queue(command.CreationKey, command.ChangeRequestId, command.VersionNumber, bundleHash, actor, deployment, now);
                 runs.Add(run);
-                await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
+                }
+                catch (DomainException error) when (error.Code == PreviewErrorCodes.OpenRunExists)
+                {
+                    // Another queue of this version committed between the read above and this insert; its run is the answer.
+                    var winner = await runs.GetLatestForVersionAsync(command.ChangeRequestId, command.VersionNumber, PreviewRunProjections.State, ct).ConfigureAwait(false);
+                    if (winner is null)
+                    {
+                        throw;
+                    }
+
+                    previewRunId = winner.PreviewRunId;
+                    return;
+                }
+
                 audit.Add(AuditEntry.PreviewQueued(command.CreationKey, run, now));
                 previewRunId = run.Id;
-                wake = true;
             },
             cancellationToken).ConfigureAwait(false);
 
-        if (wake)
-        {
-            trigger.RequestRun();
-        }
-
+        // Every answer wakes the job, an existing run's too: the pass that should take it may have stopped.
+        trigger.RequestRun();
         return previewRunId;
     }
 

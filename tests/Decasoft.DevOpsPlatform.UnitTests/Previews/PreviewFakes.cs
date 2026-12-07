@@ -43,6 +43,9 @@ internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRe
 
     public int Commits { get; private set; }
 
+    /// <summary>Runs once, at the next save that inserts a run: another caller's commit landing between this one's read and its insert.</summary>
+    public Action? BeforeNextRunInsert { get; set; }
+
     public void Add(PreviewRun run) => _pendingRuns.Add(run);
 
     public void Add(AuditEntry entry) => _pendingAudit.Add(entry);
@@ -57,6 +60,9 @@ internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRe
 
     public Task<PreviewRun?> GetForUpdateByClaimKeyAsync(Guid claimKey, CancellationToken cancellationToken) =>
         Task.FromResult(Runs.FirstOrDefault(r => r.ClaimKey == claimKey));
+
+    public Task<PreviewRun?> GetOpenForVersionForUpdateAsync(int changeRequestId, int versionNumber, CancellationToken cancellationToken) =>
+        Task.FromResult(Runs.FirstOrDefault(r => r.ChangeRequestId == changeRequestId && r.VersionNumber == versionNumber && IsOpen(r)));
 
     public Task<PreviewRun?> GetNextQueuedForUpdateAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
         Task.FromResult(Runs.Where(r => r.Status == PreviewRunStatus.Queued && r.ExpiresAtUtc > nowUtc).OrderBy(r => r.Id).FirstOrDefault());
@@ -88,14 +94,35 @@ internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRe
     public Task<TResult?> GetAsync<TResult>(int changeRequestId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
         Task.FromResult(Requests.Where(r => r.Id == changeRequestId).AsQueryable().Select(selector).FirstOrDefault());
 
+    /// <summary>A run another caller queued and committed.</summary>
+    public int AddCommitted(PreviewRun run)
+    {
+        typeof(PreviewRun).GetProperty(nameof(PreviewRun.Id))!.SetValue(run, _nextRunId++);
+        Runs.Add(run);
+        return run.Id;
+    }
+
     public Task SaveAsync(CancellationToken cancellationToken)
     {
+        if (_pendingRuns.Count > 0 && BeforeNextRunInsert is { } competitor)
+        {
+            BeforeNextRunInsert = null;
+            competitor();
+        }
+
         foreach (var run in _pendingRuns)
         {
             if (Runs.Any(r => r.CreationKey == run.CreationKey))
             {
                 _pendingRuns.Clear();
                 throw new DomainException(PersistenceErrorCodes.DuplicateKey, DomainErrorKind.Conflict, "The row already exists.");
+            }
+
+            // The filtered unique index on a version's open rows, expired or not.
+            if (Runs.Any(r => r.ChangeRequestId == run.ChangeRequestId && r.VersionNumber == run.VersionNumber && IsOpen(r)))
+            {
+                _pendingRuns.Clear();
+                throw new DomainException(PreviewErrorCodes.OpenRunExists, DomainErrorKind.Conflict, "The version already has an open preview.");
             }
 
             typeof(PreviewRun).GetProperty(nameof(PreviewRun.Id))!.SetValue(run, _nextRunId++);
@@ -150,6 +177,8 @@ internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRe
 
         Commit();
     }
+
+    private static bool IsOpen(PreviewRun run) => run.Status is PreviewRunStatus.Queued or PreviewRunStatus.Running;
 
     private void Commit()
     {

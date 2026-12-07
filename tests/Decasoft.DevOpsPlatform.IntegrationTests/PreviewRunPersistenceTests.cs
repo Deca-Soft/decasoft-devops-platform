@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using Decasoft.DevOpsPlatform.Application;
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Previews;
@@ -33,6 +34,7 @@ public sealed class PreviewRunPersistenceTests
     private const int ConstraintViolation = 547;
 
     private const string PreviousMigration = "20261207130123_EnvironmentKinds";
+    private const string PreviewRunsMigration = "20261207142455_PreviewRuns";
 
     private static readonly Guid Subscription = Guid.Parse("55555555-5555-5555-5555-555555555555");
     private static readonly DateTimeOffset At = new(2026, 12, 7, 9, 0, 0, TimeSpan.Zero);
@@ -275,6 +277,62 @@ public sealed class PreviewRunPersistenceTests
             string.Join(';', stored.Select(r => $"{r.Id} {r.Status} {r.FailureCode}")));
     }
 
+    // Both callers have read that the version has no open run before either inserts.
+    [TestMethod]
+    public async Task TwoQueuesOfOneVersionAtOnceMakeOneRunAndBothGetItsId()
+    {
+        var meeting = new Meeting(2);
+
+        var ids = await Task.WhenAll(QueueAsync(meeting: meeting), QueueAsync(meeting: meeting));
+
+        Assert.AreEqual(ids[0], ids[1]);
+        Assert.AreEqual("1|1", $"{await CountAsync<PreviewRun>()}|{await CountAsync<AuditEntry>()}");
+    }
+
+    [TestMethod]
+    public async Task AnExpiredOpenRunDoesNotKeepItsVersionFromBeingQueuedAgain()
+    {
+        var expired = await QueueAsync();
+        _time.Advance(PreviewRun.Timeout);
+
+        var again = await QueueAsync();
+
+        var stored = await InScopeAsync<PlatformDbContext, List<PreviewRun>>(db => db.Set<PreviewRun>().OrderBy(r => r.Id).ToListAsync(TestContext.CancellationToken));
+        Assert.AreEqual(
+            $"{expired} {PreviewRunStatus.Failed} {PreviewFailureCodes.TimedOut};{again} {PreviewRunStatus.Queued} ",
+            string.Join(';', stored.Select(r => $"{r.Id} {r.Status} {r.FailureCode}")));
+        Assert.AreEqual(2, await CountAsync<AuditEntry>());
+    }
+
+    [TestMethod]
+    public async Task TheJobFinishesARunThatExpiredWhenNobodyQueuesItsVersionAgain()
+    {
+        var expired = await QueueAsync();
+        _time.Advance(PreviewRun.Timeout);
+
+        var claimed = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken));
+
+        var stored = await InScopeAsync<PlatformDbContext, PreviewRun>(db => db.Set<PreviewRun>().SingleAsync(TestContext.CancellationToken));
+        Assert.IsNull(claimed);
+        Assert.AreEqual($"{expired} {PreviewRunStatus.Failed} {PreviewFailureCodes.TimedOut}", $"{stored.Id} {stored.Status} {stored.FailureCode}");
+    }
+
+    [TestMethod]
+    public async Task TheOpenIndexMigrationComesDownWithAnOpenRunAndGoesUpAgain()
+    {
+        var first = await QueueAsync();
+
+        await InScopeAsync<PlatformDbContext>(db => db.Database.MigrateAsync(PreviewRunsMigration, TestContext.CancellationToken));
+        var down = await IndexesAsync("UX_PreviewRuns_OpenPerVersion", "IX_PreviewRuns_Open", "IX_PreviewRuns_Queued");
+        await InScopeAsync<PlatformDbContext>(db => db.Database.MigrateAsync(TestContext.CancellationToken));
+        var up = await IndexesAsync("UX_PreviewRuns_OpenPerVersion", "IX_PreviewRuns_Open", "IX_PreviewRuns_Queued");
+        var again = await QueueAsync();
+
+        Assert.AreEqual("0|0|1", down);
+        Assert.AreEqual("1|1|0", up);
+        Assert.AreEqual(first, again, "The open run survived the round trip and still answers a second queue.");
+    }
+
     // SQL Server gives a batch's IDENTITY values in no promised order, so the order the result was stored in can't be relied on.
     [TestMethod]
     public async Task DeletesAreReadFirstWhateverOrderTheirRowsWereGiven()
@@ -299,10 +357,21 @@ public sealed class PreviewRunPersistenceTests
 
     private static TemplateGate Gate() => new(Scanner());
 
-    private async Task<int> QueueAsync(Guid? key = null)
+    private async Task<int> QueueAsync(Guid? key = null, Meeting? meeting = null)
     {
         await using var scope = _services!.CreateAsyncScope();
-        return await Service(scope.ServiceProvider).QueueAsync(new QueuePreviewCommand(_requestId, 1, key ?? Guid.NewGuid()), _inputs!, StackSettings.Default, TestContext.CancellationToken);
+        return await Service(scope.ServiceProvider, meeting).QueueAsync(new QueuePreviewCommand(_requestId, 1, key ?? Guid.NewGuid()), _inputs!, StackSettings.Default, TestContext.CancellationToken);
+    }
+
+    private async Task<string> IndexesAsync(params string[] names)
+    {
+        var counts = new List<int>();
+        foreach (var name in names)
+        {
+            counts.Add(await ScalarAsync<int>($"SELECT COUNT(*) AS [Value] FROM sys.indexes WHERE [object_id] = OBJECT_ID(N'PreviewRuns') AND [name] = N'{name}'"));
+        }
+
+        return string.Join('|', counts);
     }
 
     private async Task<PreviewRunDto?> ReadAsync()
@@ -312,12 +381,13 @@ public sealed class PreviewRunPersistenceTests
     }
 
     // The service as a page would get it, with the token's roles deciding (the Entra check is the WebTests').
-    private RequestPreviews Service(IServiceProvider scope)
+    private RequestPreviews Service(IServiceProvider scope, Meeting? meeting = null)
     {
         var user = new RequesterUser(_requesterId, _requesterObjectId);
         var authorizer = new RoleAuthorizer(user);
+        var runs = scope.GetRequiredService<IPreviewRunRepository>();
         return new RequestPreviews(
-            scope.GetRequiredService<IPreviewRunRepository>(),
+            meeting is null ? runs : new MeetingRuns(runs, meeting),
             scope.GetRequiredService<IChangeRequestRepository>(),
             scope.GetRequiredService<IProjectEnvironmentRepository>(),
             scope.GetRequiredService<IAuditEntryRepository>(),
@@ -376,6 +446,53 @@ public sealed class PreviewRunPersistenceTests
     {
         public Task DemandAsync(AppAction action, CancellationToken cancellationToken) =>
             authorizer.IsAllowed(action) ? Task.CompletedTask : throw new InvalidOperationException($"{action} is not allowed.");
+    }
+
+    // Every caller waits here until all of them arrived.
+    private sealed class Meeting(int callers)
+    {
+        private readonly TaskCompletionSource _all = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _arrived;
+
+        public Task ArriveAsync(CancellationToken cancellationToken)
+        {
+            if (Interlocked.Increment(ref _arrived) == callers)
+            {
+                _all.TrySetResult();
+            }
+
+            return _all.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
+        }
+    }
+
+    // The real repository, with each caller held at the per-person count, which comes after the version's open run was read.
+    private sealed class MeetingRuns(IPreviewRunRepository inner, Meeting meeting) : IPreviewRunRepository
+    {
+        public void Add(PreviewRun run) => inner.Add(run);
+
+        public Task<PreviewRun?> GetForUpdateAsync(int previewRunId, CancellationToken cancellationToken) => inner.GetForUpdateAsync(previewRunId, cancellationToken);
+
+        public Task<PreviewRun?> GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) => inner.GetForUpdateByCreationKeyAsync(creationKey, cancellationToken);
+
+        public Task<PreviewRun?> GetForUpdateByClaimKeyAsync(Guid claimKey, CancellationToken cancellationToken) => inner.GetForUpdateByClaimKeyAsync(claimKey, cancellationToken);
+
+        public Task<PreviewRun?> GetOpenForVersionForUpdateAsync(int changeRequestId, int versionNumber, CancellationToken cancellationToken) =>
+            inner.GetOpenForVersionForUpdateAsync(changeRequestId, versionNumber, cancellationToken);
+
+        public Task<PreviewRun?> GetNextQueuedForUpdateAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) => inner.GetNextQueuedForUpdateAsync(nowUtc, cancellationToken);
+
+        public Task<IReadOnlyList<PreviewRun>> ListExpiredOpenForUpdateAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+            inner.ListExpiredOpenForUpdateAsync(nowUtc, cancellationToken);
+
+        public async Task<int> CountOpenRequestedByAsync(int requestedByUserId, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+        {
+            var count = await inner.CountOpenRequestedByAsync(requestedByUserId, nowUtc, cancellationToken);
+            await meeting.ArriveAsync(cancellationToken);
+            return count;
+        }
+
+        public Task<TResult?> GetLatestForVersionAsync<TResult>(int changeRequestId, int versionNumber, Expression<Func<PreviewRun, TResult>> selector, CancellationToken cancellationToken) =>
+            inner.GetLatestForVersionAsync(changeRequestId, versionNumber, selector, cancellationToken);
     }
 
     private sealed class NoTrigger : IPreviewQueueTrigger

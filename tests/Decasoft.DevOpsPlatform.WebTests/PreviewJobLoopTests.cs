@@ -87,7 +87,8 @@ public sealed class PreviewJobLoopTests
 
         Assert.AreEqual(PreviewJobUnderTest.Start + RenewAfter, second);
         Assert.AreEqual(PreviewJobUnderTest.Start + (2 * RenewAfter), third, "The holder released; the next retry took the lease.");
-        Assert.StartsWith("Preview job did not finish its pass (LeaseHeldElsewhere); it tries once more at ", job.Log.Lines[0]);
+        Assert.StartsWith("Preview job did not finish its pass (LeaseHeldElsewhere); it tries again at ", job.Log.Lines[0]);
+        Assert.StartsWith("Preview job did not finish its pass (LeaseHeldElsewhere); it tries again at ", job.Log.Lines[1], "A held lease is tried again each time.");
     }
 
     private sealed class PreviewJobUnderTest : IAsyncDisposable

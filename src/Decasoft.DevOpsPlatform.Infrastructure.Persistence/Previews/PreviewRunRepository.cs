@@ -17,6 +17,13 @@ internal sealed class PreviewRunRepository(PlatformDbContext db) : IPreviewRunRe
     public Task<PreviewRun?> GetForUpdateByClaimKeyAsync(Guid claimKey, CancellationToken cancellationToken) =>
         db.Set<PreviewRun>().AsTracking().FirstOrDefaultAsync(r => r.ClaimKey == claimKey, cancellationToken);
 
+    public Task<PreviewRun?> GetOpenForVersionForUpdateAsync(int changeRequestId, int versionNumber, CancellationToken cancellationToken) =>
+        db.Set<PreviewRun>()
+            .AsTracking()
+            .FirstOrDefaultAsync(
+                r => r.ChangeRequestId == changeRequestId && r.VersionNumber == versionNumber && (r.Status == PreviewRunStatus.Queued || r.Status == PreviewRunStatus.Running),
+                cancellationToken);
+
     public Task<PreviewRun?> GetNextQueuedForUpdateAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
         db.Set<PreviewRun>()
             .AsTracking()

@@ -624,6 +624,11 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("RequestedByUserId");
 
+                    b.HasIndex("ChangeRequestId", "VersionNumber")
+                        .IsUnique()
+                        .HasDatabaseName("UX_PreviewRuns_OpenPerVersion")
+                        .HasFilter("[Status] IN (N'Queued', N'Running')");
+
                     b.HasIndex("ChangeRequestId", "VersionNumber", "BundleHash");
 
                     b.HasIndex("ChangeRequestId", "VersionNumber", "Id")

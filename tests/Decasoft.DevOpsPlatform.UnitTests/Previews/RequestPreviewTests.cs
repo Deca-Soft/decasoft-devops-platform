@@ -393,6 +393,46 @@ public sealed class RequestPreviewTests
         Assert.AreEqual("2|2", $"{setup.Store.Runs.Count}|{setup.Store.Audit.Count}");
     }
 
+    // A run whose queueing process stopped before the job's pass waits for nobody else.
+    [TestMethod]
+    public async Task QueueingAVersionWhoseRunIsStillOpenWakesTheJob()
+    {
+        var setup = new Setup();
+        await setup.QueueAsync();
+
+        await setup.QueueAsync();
+
+        Assert.AreEqual(2, setup.Trigger.Requests);
+    }
+
+    [TestMethod]
+    public async Task AnExpiredOpenRunIsFinishedAsTimedOutWhenItsVersionIsQueuedAgain()
+    {
+        var setup = new Setup();
+        var expired = await setup.QueueAsync();
+        setup.Time.Advance(PreviewRun.Timeout);
+
+        var again = await setup.QueueAsync();
+
+        Assert.AreEqual(
+            $"{expired} {PreviewRunStatus.Failed} {PreviewFailureCodes.TimedOut};{again} {PreviewRunStatus.Queued} ",
+            string.Join(';', setup.Store.Runs.Select(r => $"{r.Id} {r.Status} {r.FailureCode}")));
+    }
+
+    [TestMethod]
+    public async Task AQueueThatLosesTheRaceForItsVersionAnswersWithTheWinnersRunAndWakesTheJob()
+    {
+        var setup = new Setup();
+        var winner = 0;
+        setup.Store.BeforeNextRunInsert = () => winner = setup.Store.AddCommitted(
+            PreviewRun.Queue(Guid.NewGuid(), DeploymentFixture.RequestId, 1, BundleHash, Requester, "{}", At));
+
+        var previewRunId = await setup.QueueAsync();
+
+        Assert.AreEqual(winner, previewRunId);
+        Assert.AreEqual("1|0|1", $"{setup.Store.Runs.Count}|{setup.Store.Audit.Count}|{setup.Trigger.Requests}");
+    }
+
     [TestMethod]
     public async Task APersonWithTooManyOpenPreviewsIsRefusedAnother()
     {

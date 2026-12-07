@@ -9,6 +9,10 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Previews;
 
 internal sealed class PreviewRunConfiguration : IEntityTypeConfiguration<PreviewRun>
 {
+    public const string OpenPerVersionIndex = "UX_PreviewRuns_OpenPerVersion";
+
+    private static readonly string OpenFilter = $"[Status] IN (N'{nameof(PreviewRunStatus.Queued)}', N'{nameof(PreviewRunStatus.Running)}')";
+
     public void Configure(EntityTypeBuilder<PreviewRun> builder)
     {
         builder.ToTable("PreviewRuns", table =>
@@ -37,8 +41,14 @@ internal sealed class PreviewRunConfiguration : IEntityTypeConfiguration<Preview
         // open runs never scan finished runs. Any session writing the table needs QUOTED_IDENTIFIER ON, as SqlClient sets it.
         builder.HasIndex(r => r.Id)
             .IncludeProperties(r => new { r.Status, r.ExpiresAtUtc, r.RequestedByUserId })
-            .HasFilter($"[Status] IN (N'{nameof(PreviewRunStatus.Queued)}', N'{nameof(PreviewRunStatus.Running)}')")
+            .HasFilter(OpenFilter)
             .HasDatabaseName("IX_PreviewRuns_Open");
+
+        // Expired rows count too until something finishes them: the queue command finishes its version's before inserting.
+        builder.HasIndex(r => new { r.ChangeRequestId, r.VersionNumber })
+            .IsUnique()
+            .HasFilter(OpenFilter)
+            .HasDatabaseName(OpenPerVersionIndex);
 
         // A run names a version the request has, with that version's bundle hash.
         builder.HasOne<ChangeRequestVersion>().WithMany()

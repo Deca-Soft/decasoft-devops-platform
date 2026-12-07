@@ -13,6 +13,12 @@ public interface IPreviewRunRepository
 
     Task<PreviewRun?> GetForUpdateByClaimKeyAsync(Guid claimKey, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The version's run whose row says queued or running, expired or not; the database holds at most one. Its changes are
+    /// not loaded.
+    /// </summary>
+    Task<PreviewRun?> GetOpenForVersionForUpdateAsync(int changeRequestId, int versionNumber, CancellationToken cancellationToken);
+
     /// <summary>The oldest run still queued and not expired at <paramref name="nowUtc"/>; its changes are not loaded.</summary>
     Task<PreviewRun?> GetNextQueuedForUpdateAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken);
 
