@@ -288,6 +288,8 @@ internal sealed class InMemoryProjects : IProjectRepository, IProjectEnvironment
     {
         public Task<bool> AnyInEnvironmentAsync(int environmentId, CancellationToken cancellationToken) => owner.Locked(() => Task.FromResult(false));
 
+        public Task<bool> AnyOpenInEnvironmentAsync(int environmentId, CancellationToken cancellationToken) => owner.Locked(() => Task.FromResult(false));
+
         public void Add(ChangeRequest request) => Unsupported<bool>();
 
         public Task<ChangeRequest?> GetForUpdateAsync(int changeRequestId, CancellationToken cancellationToken) => Unsupported<Task<ChangeRequest?>>();

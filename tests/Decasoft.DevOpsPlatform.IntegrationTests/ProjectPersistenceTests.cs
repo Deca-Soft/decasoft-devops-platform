@@ -26,6 +26,7 @@ namespace Decasoft.DevOpsPlatform.IntegrationTests;
 public sealed class ProjectPersistenceTests
 {
     private static readonly Guid Subscription = Guid.Parse("55555555-5555-5555-5555-555555555555");
+    private static readonly Guid OtherSubscription = Guid.Parse("55555555-5555-5555-5555-000000000002");
     private static readonly Guid PaymentsMember = Guid.Parse("11111111-0000-0000-0000-000000000001");
     private static readonly Guid BillingMember = Guid.Parse("11111111-0000-0000-0000-000000000002");
     private static readonly Guid AuditMember = Guid.Parse("11111111-0000-0000-0000-000000000003");
@@ -133,7 +134,8 @@ public sealed class ProjectPersistenceTests
         await using (var scope = _services!.CreateAsyncScope())
         {
             scope.ServiceProvider.GetRequiredService<ScopeUser>().SignIn(_adminId, AppRoles.Admin, Guid.NewGuid());
-            var request = ChangeRequest.Create(Guid.NewGuid(), projectId, "payments", environmentId, "storage-private", "data01", _adminId);
+            var project = await scope.ServiceProvider.GetRequiredService<IProjectRepository>().GetForUpdateAsync(projectId, TestContext.CancellationToken);
+            var request = ChangeRequest.Create(Guid.NewGuid(), project!, environmentId, "storage-private", "data01", _adminId);
             request.Cancel(request.Version);
             scope.ServiceProvider.GetRequiredService<IChangeRequestRepository>().Add(request);
             await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().SaveAsync(TestContext.CancellationToken);
@@ -612,6 +614,85 @@ public sealed class ProjectPersistenceTests
         Assert.IsTrue(await ScalarAsync<bool>("SELECT [IsProduction] AS [Value] FROM [Environments]"));
     }
 
+    // EF reads a kind name it doesn't know back as 0, and the default collation would take "prod" for "Prod".
+    [TestMethod]
+    public async Task TheDatabaseRefusesAnEnvironmentKindItDoesNotKnowOrInAnotherCase()
+    {
+        var projectId = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), projectId, 0, "Production", Subscription, "rg-pay", EnvironmentKind.Prod, true), ct));
+
+        var unknown = await Assert.ThrowsExactlyAsync<SqlException>(() => SqlAsync("UPDATE [Environments] SET [Kind] = N'Staging'"));
+        var otherCase = await Assert.ThrowsExactlyAsync<SqlException>(() => SqlAsync("UPDATE [Environments] SET [Kind] = N'prod', [IsProduction] = 0"));
+        foreach (var kind in Enum.GetNames<EnvironmentKind>())
+        {
+            await SqlAsync($"UPDATE [Environments] SET [Kind] = N'{kind}', [IsProduction] = 1");
+        }
+
+        Assert.AreEqual("547|547", $"{unknown.Number}|{otherCase.Number}");
+        Assert.Contains("CK_Environments_Kind", unknown.Message);
+        Assert.Contains("CK_Environments_Kind", otherCase.Message);
+        Assert.AreEqual(nameof(EnvironmentKind.Other), await ScalarAsync<string>("SELECT [Kind] AS [Value] FROM [Environments]"), "Every kind the domain has is accepted.");
+        Assert.AreEqual(2, await ScalarAsync<int>(
+            "SELECT COUNT(*) AS [Value] FROM sys.check_constraints WHERE [name] IN (N'CK_Environments_Kind', N'CK_Environments_ProdIsProduction') AND [definition] LIKE N'%Latin1_General_100_BIN2%'"),
+            "Both checks compare the kind by code point, whatever the database's collation.");
+    }
+
+    // Production changes will take two approvals (DOP-100): an edit must not take an open request's environment out of
+    // production or move its stack to another group.
+    [TestMethod]
+    public async Task AnEnvironmentWithAnOpenRequestKeepsItsProductionFlagSubscriptionAndGroup()
+    {
+        var projectId = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
+        var environmentId = await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), projectId, 0, "Production", Subscription, "rg-pay", EnvironmentKind.Prod, true), ct));
+        await CreateRequestAsync(projectId, environmentId);
+        ChangeEnvironmentCommand[] changes =
+        [
+            new(Guid.NewGuid(), environmentId, 0, "Production", Subscription, "rg-pay", EnvironmentKind.Dev, false),
+            new(Guid.NewGuid(), environmentId, 0, "Production", Subscription, "rg-pay-2", EnvironmentKind.Prod, true),
+            new(Guid.NewGuid(), environmentId, 0, "Production", OtherSubscription, "rg-pay", EnvironmentKind.Prod, true),
+        ];
+
+        var refusals = new List<string>();
+        foreach (var change in changes)
+        {
+            var refused = await Assert.ThrowsExactlyAsync<DomainException>(() => AdminAsync((s, ct) => s.ChangeEnvironmentAsync(change, ct)));
+            refusals.Add($"{refused.Code}|{refused.Kind}");
+        }
+
+        Assert.AreEqual(string.Join(';', Enumerable.Repeat($"{ProjectErrorCodes.EnvironmentHasOpenChangeRequests}|{DomainErrorKind.Rule}", changes.Length)), string.Join(';', refusals));
+        var environment = Assert.ContainsSingle((await AdminAsync((s, ct) => s.ListAsync(ct))).Environments);
+        Assert.AreEqual($"Prod|True|rg-pay|{Subscription}|0", $"{environment.Kind}|{environment.IsProduction}|{environment.ResourceGroup}|{environment.SubscriptionId}|{environment.Version}");
+        Assert.AreEqual(AuditEntry.EnvironmentAdded, (await LedgerAsync())[^1].Action, "A refused change is not audited.");
+    }
+
+    [TestMethod]
+    public async Task AnEnvironmentWithAnOpenRequestMayBeRenamedRaisedToProductionOrMovedBetweenProductionKinds()
+    {
+        var projectId = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
+        var environmentId = await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), projectId, 0, "Testing", Subscription, "rg-pay", EnvironmentKind.Test, false), ct));
+        await CreateRequestAsync(projectId, environmentId);
+
+        await AdminAsync((s, ct) => s.ChangeEnvironmentAsync(new ChangeEnvironmentCommand(Guid.NewGuid(), environmentId, 0, "Testing", Subscription, "rg-pay", EnvironmentKind.Test, true), ct));
+        await AdminAsync((s, ct) => s.ChangeEnvironmentAsync(new ChangeEnvironmentCommand(Guid.NewGuid(), environmentId, 1, "Payments", Subscription, "rg-pay", EnvironmentKind.Prod, true), ct));
+        await AdminAsync((s, ct) => s.ChangeEnvironmentAsync(new ChangeEnvironmentCommand(Guid.NewGuid(), environmentId, 2, "Payments", Subscription, "RG-PAY", EnvironmentKind.Other, true), ct));
+
+        var environment = Assert.ContainsSingle((await AdminAsync((s, ct) => s.ListAsync(ct))).Environments);
+        Assert.AreEqual("Payments|Other|True|RG-PAY|3", $"{environment.Name}|{environment.Kind}|{environment.IsProduction}|{environment.ResourceGroup}|{environment.Version}");
+    }
+
+    [TestMethod]
+    public async Task AClosedRequestLetsItsEnvironmentLeaveProductionAndMove()
+    {
+        var projectId = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
+        var environmentId = await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), projectId, 0, "Production", Subscription, "rg-pay", EnvironmentKind.Prod, true), ct));
+        await CreateRequestAsync(projectId, environmentId, cancel: true);
+
+        await AdminAsync((s, ct) => s.ChangeEnvironmentAsync(new ChangeEnvironmentCommand(Guid.NewGuid(), environmentId, 0, "Production", OtherSubscription, "rg-pay-2", EnvironmentKind.Dev, false), ct));
+
+        var environment = Assert.ContainsSingle((await AdminAsync((s, ct) => s.ListAsync(ct))).Environments);
+        Assert.AreEqual($"Dev|False|rg-pay-2|{OtherSubscription}", $"{environment.Kind}|{environment.IsProduction}|{environment.ResourceGroup}|{environment.SubscriptionId}");
+    }
+
     [TestMethod]
     public async Task TheProjectListsTranslateAndComeInTheirStatedOrder()
     {
@@ -961,11 +1042,18 @@ public sealed class ProjectPersistenceTests
         await operation(scope.ServiceProvider.GetRequiredService<TService>());
     }
 
-    private async Task CreateRequestAsync(int projectId, int environmentId)
+    private async Task CreateRequestAsync(int projectId, int environmentId, bool cancel = false)
     {
         await using var scope = _services!.CreateAsyncScope();
         scope.ServiceProvider.GetRequiredService<ScopeUser>().SignIn(_adminId, AppRoles.Admin, Guid.NewGuid());
-        scope.ServiceProvider.GetRequiredService<IChangeRequestRepository>().Add(ChangeRequest.Create(Guid.NewGuid(), projectId, "payments", environmentId, "storage-private", "data01", _adminId));
+        var project = await scope.ServiceProvider.GetRequiredService<IProjectRepository>().GetForUpdateAsync(projectId, TestContext.CancellationToken);
+        var request = ChangeRequest.Create(Guid.NewGuid(), project!, environmentId, "storage-private", "data01", _adminId);
+        if (cancel)
+        {
+            request.Cancel(request.Version);
+        }
+
+        scope.ServiceProvider.GetRequiredService<IChangeRequestRepository>().Add(request);
         await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().SaveAsync(TestContext.CancellationToken);
     }
 
@@ -987,6 +1075,8 @@ public sealed class ProjectPersistenceTests
 
         public Task<IReadOnlyList<TResult>> ListByProjectAsync<TResult>(int projectId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
             inner.ListByProjectAsync(projectId, selector, cancellationToken);
+
+        public Task<bool> AnyOpenInEnvironmentAsync(int environmentId, CancellationToken cancellationToken) => inner.AnyOpenInEnvironmentAsync(environmentId, cancellationToken);
 
         public async Task<bool> AnyInEnvironmentAsync(int environmentId, CancellationToken cancellationToken)
         {

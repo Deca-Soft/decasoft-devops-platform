@@ -33,6 +33,9 @@ internal sealed class ChangeRequestRepository(PlatformDbContext db) : IChangeReq
     public Task<bool> AnyInEnvironmentAsync(int environmentId, CancellationToken cancellationToken) =>
         db.Set<ChangeRequest>().AnyAsync(r => r.EnvironmentId == environmentId, cancellationToken);
 
+    public Task<bool> AnyOpenInEnvironmentAsync(int environmentId, CancellationToken cancellationToken) =>
+        db.Set<ChangeRequest>().AnyAsync(r => r.EnvironmentId == environmentId && ChangeRequest.OpenStatuses.Contains(r.Status), cancellationToken);
+
     public async Task<IReadOnlyList<TResult>> ListByProjectAsync<TResult>(int projectId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken)
     {
         ReadSelectorGuard.EnsureNoEntity(db.Model, selector);

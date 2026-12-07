@@ -40,7 +40,7 @@
                     <label for="@KindId">Kind</label>
                     <span class="select-wrap">
                         <select id="@KindId" class="select" value="@environment.Kind.ToString()" @onchange="change => environment.Choose(change.Value as string)"
-                                data-testid="@TestIds.EnvironmentKind">
+                                aria-describedby="@(environment.ProductionLocked ? ProductionNoteId : null)" data-testid="@TestIds.EnvironmentKind">
                             @foreach (var kind in EnvironmentKindChoice.Kinds)
                             {
                                 <option value="@kind.ToString()">@EnvironmentKindChoice.Label(kind)</option>
@@ -53,7 +53,7 @@
                    and judges its dimmed text by contrast. *@
                 if (environment.ProductionLocked)
                 {
-                    <p class="production-note" data-testid="@TestIds.EnvironmentProductionLocked">@EnvironmentKindChoice.ProductionLockedHint</p>
+                    <p id="@ProductionNoteId" class="production-note" data-testid="@TestIds.EnvironmentProductionLocked">@EnvironmentKindChoice.ProductionLockedHint</p>
                 }
                 else
                 {
@@ -139,6 +139,8 @@
     }
 
     private string KindId => $"{id}-kind";
+
+    private string ProductionNoteId => $"{id}-production-note";
 
     private string InputId(DialogField field) => $"{id}-{field.Name}";
 

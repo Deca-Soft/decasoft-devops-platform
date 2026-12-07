@@ -22,6 +22,7 @@ public static class ProjectErrorCodes
     public const string ProjectNotFound = "projects.project_not_found";
     public const string EnvironmentNotFound = "projects.environment_not_found";
     public const string EnvironmentHasChangeRequests = "projects.environment_has_change_requests";
+    public const string EnvironmentHasOpenChangeRequests = "projects.environment_has_open_change_requests";
     public const string MemberNotFound = "projects.member_not_found";
     public const string NameTaken = "projects.name_taken";
 
@@ -202,9 +203,19 @@ public sealed class ProjectEnvironment : AuditableEntity
         return environment;
     }
 
-    public void Change(int expectedVersion, string name, Guid subscriptionId, string resourceGroup, EnvironmentKind kind, bool isProduction)
+    public void Change(int expectedVersion, string name, Guid subscriptionId, string resourceGroup, EnvironmentKind kind, bool isProduction, bool hasOpenChangeRequests)
     {
         ConfirmVersion(expectedVersion);
+
+        // An open request keeps the group it was made for and, if it was made for production, its second approval (DOP-100).
+        if (hasOpenChangeRequests && ((IsProduction && !isProduction) || subscriptionId != SubscriptionId || !ResourceGroupNames.Same(resourceGroup, ResourceGroup)))
+        {
+            throw new DomainException(
+                ProjectErrorCodes.EnvironmentHasOpenChangeRequests,
+                DomainErrorKind.Rule,
+                "An environment with open change requests can't stop being production or move to another subscription or resource group.");
+        }
+
         Set(name, subscriptionId, resourceGroup, kind, isProduction);
         Touch();
     }
@@ -217,7 +228,7 @@ public sealed class ProjectEnvironment : AuditableEntity
         }
     }
 
-    /// <summary>Decided change requests are permanent ledger rows, so an environment that has any is kept.</summary>
+    /// <summary>Change request rows are never deleted and their foreign key to the environment restricts, so an environment that has any is kept.</summary>
     public void ConfirmRemove(int expectedVersion, bool hasChangeRequests)
     {
         ConfirmVersion(expectedVersion);

@@ -128,7 +128,7 @@ public sealed class ProjectDomainTests
             () => project.AddEnvironment(0, Guid.NewGuid(), "Test", Subscription, "rg-test", EnvironmentKind.Prod, true),
             () => project.AddMember(0, Guid.NewGuid(), Guid.NewGuid()),
             () => project.ConfirmDelete(0, environments: 0, members: 0),
-            () => environment.Change(1, "Other", Subscription, "rg-other", EnvironmentKind.Prod, true),
+            () => environment.Change(1, "Other", Subscription, "rg-other", EnvironmentKind.Prod, true, hasOpenChangeRequests: false),
             () => environment.ConfirmVersion(1),
             () => member.ConfirmVersion(1),
         ];
@@ -193,7 +193,7 @@ public sealed class ProjectDomainTests
 
         var added = project.AddEnvironment(0, Guid.NewGuid(), "Payments", Subscription, "rg-payments", kind, isProduction);
         var changed = project.AddEnvironment(1, Guid.NewGuid(), "Billing", Subscription, "rg-billing", EnvironmentKind.Prod, true);
-        changed.Change(0, "Billing", Subscription, "rg-billing", kind, isProduction);
+        changed.Change(0, "Billing", Subscription, "rg-billing", kind, isProduction, hasOpenChangeRequests: false);
 
         Assert.AreEqual($"{kind}|{isProduction}", $"{added.Kind}|{added.IsProduction}");
         Assert.AreEqual($"{kind}|{isProduction}|1", $"{changed.Kind}|{changed.IsProduction}|{changed.Version}");
@@ -207,11 +207,48 @@ public sealed class ProjectDomainTests
         var environment = project.AddEnvironment(0, Guid.NewGuid(), "Test", Subscription, "rg-test", EnvironmentKind.Test, false);
 
         var added = Assert.ThrowsExactly<DomainException>(() => project.AddEnvironment(1, Guid.NewGuid(), "Production", Subscription, "rg-payments", EnvironmentKind.Prod, false));
-        var changed = Assert.ThrowsExactly<DomainException>(() => environment.Change(0, "Test", Subscription, "rg-test", EnvironmentKind.Prod, false));
+        var changed = Assert.ThrowsExactly<DomainException>(() => environment.Change(0, "Test", Subscription, "rg-test", EnvironmentKind.Prod, false, hasOpenChangeRequests: false));
 
         Assert.AreEqual($"{ProjectErrorCodes.EnvironmentKindInvalid}|{DomainErrorKind.Validation}", $"{added.Code}|{added.Kind}");
         Assert.AreEqual(ProjectErrorCodes.EnvironmentKindInvalid, changed.Code);
         Assert.AreEqual($"1|{EnvironmentKind.Test}|False|0", $"{project.Version}|{environment.Kind}|{environment.IsProduction}|{environment.Version}", "A refused change leaves both as they were.");
+    }
+
+    // Otherwise an edit could take a request's environment out of production, or move its stack, after the request was made.
+    [TestMethod]
+    [DataRow(EnvironmentKind.Dev, false, "rg-payments", false, DisplayName = "Prod to Dev, not production")]
+    [DataRow(EnvironmentKind.Other, false, "rg-payments", false, DisplayName = "Prod to Other, not production")]
+    [DataRow(EnvironmentKind.Prod, true, "rg-payments-2", false, DisplayName = "Another resource group")]
+    [DataRow(EnvironmentKind.Prod, true, "rg-payments", true, DisplayName = "Another subscription")]
+    public void AnEnvironmentWithOpenChangeRequestsKeepsItsProductionFlagAndItsGroup(EnvironmentKind kind, bool isProduction, string resourceGroup, bool otherSubscription)
+    {
+        var project = Project.Create(Guid.NewGuid(), "payments", "Payments");
+        var environment = project.AddEnvironment(0, Guid.NewGuid(), "Production", Subscription, "rg-payments", EnvironmentKind.Prod, true);
+        var subscription = otherSubscription ? Guid.Parse("00000000-0000-0000-0000-0000000000b2") : Subscription;
+
+        var error = Assert.ThrowsExactly<DomainException>(() =>
+            environment.Change(0, "Production", subscription, resourceGroup, kind, isProduction, hasOpenChangeRequests: true));
+        var unchanged = $"{environment.Kind}|{environment.IsProduction}|{environment.ResourceGroup}|{environment.SubscriptionId}|{environment.Version}";
+        environment.Change(0, "Production", subscription, resourceGroup, kind, isProduction, hasOpenChangeRequests: false);
+
+        Assert.AreEqual($"{ProjectErrorCodes.EnvironmentHasOpenChangeRequests}|{DomainErrorKind.Rule}", $"{error.Code}|{error.Kind}");
+        Assert.AreEqual($"{EnvironmentKind.Prod}|True|rg-payments|{Subscription}|0", unchanged, "A refused change leaves the environment as it was.");
+        Assert.AreEqual($"{kind}|{isProduction}|{resourceGroup}|{subscription}|1", $"{environment.Kind}|{environment.IsProduction}|{environment.ResourceGroup}|{environment.SubscriptionId}|{environment.Version}",
+            "With no open request the same change is saved.");
+    }
+
+    [TestMethod]
+    public void AnEnvironmentWithOpenChangeRequestsMayBeRenamedRaisedToProductionOrMovedBetweenProductionKinds()
+    {
+        var project = Project.Create(Guid.NewGuid(), "payments", "Payments");
+        var environment = project.AddEnvironment(0, Guid.NewGuid(), "Testing", Subscription, "rg-payments", EnvironmentKind.Test, false);
+
+        environment.Change(0, "Testing", Subscription, "rg-payments", EnvironmentKind.Test, true, hasOpenChangeRequests: true);
+        environment.Change(1, "Payments", Subscription, "rg-payments", EnvironmentKind.Prod, true, hasOpenChangeRequests: true);
+        environment.Change(2, "Payments", Subscription, "RG-Payments", EnvironmentKind.Other, true, hasOpenChangeRequests: true);
+
+        Assert.AreEqual($"Payments|{EnvironmentKind.Other}|True|RG-Payments|3", $"{environment.Name}|{environment.Kind}|{environment.IsProduction}|{environment.ResourceGroup}|{environment.Version}",
+            "The group's name in another case is the same group: Azure names ignore case.");
     }
 
     [TestMethod]

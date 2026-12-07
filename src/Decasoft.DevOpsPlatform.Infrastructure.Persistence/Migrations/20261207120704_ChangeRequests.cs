@@ -105,6 +105,7 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         onDelete: ReferentialAction.Restrict);
                     table.CheckConstraint("CK_ChangeRequests_LatestBundleHash", "[LatestBundleHash] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
                     table.CheckConstraint("CK_ChangeRequests_RequesterIsCreator", "[RequesterUserId] = [CreatedByUserId]");
+                    table.CheckConstraint("CK_ChangeRequests_Status", "[Status] COLLATE Latin1_General_100_BIN2 IN (N'Draft', N'Submitted', N'Approved', N'Rejected', N'Cancelled', N'Run', N'Verified')");
                 })
                 .Annotation("SqlServer:IsTemporal", true)
                 .Annotation("SqlServer:TemporalHistoryTableName", "ChangeRequestsHistory")
@@ -161,6 +162,7 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     CONSTRAINT [PK_ChangeRequestDecisions] PRIMARY KEY ([Id]),
                     CONSTRAINT [CK_ChangeRequestDecisions_ApproverIsNotRequester] CHECK ([ApproverUserId] <> [RequesterUserId]),
                     CONSTRAINT [CK_ChangeRequestDecisions_BundleHash] CHECK ([BundleHash] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2),
+                    CONSTRAINT [CK_ChangeRequestDecisions_Outcome] CHECK ([Outcome] COLLATE Latin1_General_100_BIN2 IN (N'Approved', N'Rejected')),
                     CONSTRAINT [FK_ChangeRequestDecisions_ChangeRequests_ChangeRequestId_RequesterUserId] FOREIGN KEY ([ChangeRequestId], [RequesterUserId]) REFERENCES [ChangeRequests] ([Id], [RequesterUserId]),
                     CONSTRAINT [FK_ChangeRequestDecisions_ChangeRequestVersions_ChangeRequestId_VersionNumber_BundleHash] FOREIGN KEY ([ChangeRequestId], [VersionNumber], [BundleHash]) REFERENCES [ChangeRequestVersions] ([ChangeRequestId], [Number], [BundleHash]),
                     CONSTRAINT [FK_ChangeRequestDecisions_Users_ApproverUserId] FOREIGN KEY ([ApproverUserId]) REFERENCES [Users] ([Id])
@@ -187,6 +189,7 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         principalTable: "ChangeRequestVersions",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Restrict);
+                    table.CheckConstraint("CK_ChangeRequestParameters_Provenance", "[Provenance] COLLATE Latin1_General_100_BIN2 IN (N'Person')");
                 });
 
             migrationBuilder.CreateIndex(

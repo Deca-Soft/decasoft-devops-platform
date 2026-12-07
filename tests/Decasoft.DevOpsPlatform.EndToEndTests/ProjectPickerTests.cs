@@ -140,6 +140,9 @@ public sealed class ProjectPickerTests : BrowserTest
         await Expect(kind).ToHaveValueAsync(nameof(EnvironmentKind.Prod));
         await Expect(production).ToHaveCountAsync(0);
         await Expect(dialog.GetByTestId(TestIds.EnvironmentProductionLocked)).ToHaveTextAsync(EnvironmentKindChoice.ProductionLockedHint);
+        var noteId = await dialog.GetByTestId(TestIds.EnvironmentProductionLocked).GetAttributeAsync("id");
+        Assert.IsFalse(string.IsNullOrEmpty(noteId), "A screen reader on the Kind select reads the locked note through its id.");
+        await Expect(kind).ToHaveAttributeAsync("aria-describedby", noteId);
         var locked = await ScreenChecks.AccessibilityProblemsAsync(page);
         await FillAsync(dialog, ProjectField.Name, "shared-test");
         await FillAsync(dialog, ProjectField.Subscription, ReadableScopes.Development.ToString("D"));
@@ -152,6 +155,7 @@ public sealed class ProjectPickerTests : BrowserTest
         await Expect(kind).ToHaveValueAsync(nameof(EnvironmentKind.Test));
         await Expect(production).ToHaveJSPropertyAsync("checked", false);
         await Expect(dialog.GetByTestId(TestIds.EnvironmentProductionLocked)).ToHaveCountAsync(0);
+        await Expect(kind).Not.ToHaveAttributeAsync("aria-describedby", new Regex("."));
         await Expect(dialog).ToContainTextAsync(EnvironmentKindChoice.ProductionHint);
         await page.Keyboard.PressAsync("Tab");
         await Expect(production).ToBeFocusedAsync();

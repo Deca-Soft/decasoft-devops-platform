@@ -20,4 +20,6 @@ public interface IChangeRequestRepository
     Task<IReadOnlyList<TResult>> ListByProjectAsync<TResult>(int projectId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken);
 
     Task<bool> AnyInEnvironmentAsync(int environmentId, CancellationToken cancellationToken);
+
+    Task<bool> AnyOpenInEnvironmentAsync(int environmentId, CancellationToken cancellationToken);
 }

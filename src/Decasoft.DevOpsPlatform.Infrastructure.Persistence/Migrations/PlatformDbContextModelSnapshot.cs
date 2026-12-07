@@ -680,7 +680,9 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                     b.ToTable("Environments", null, t =>
                         {
-                            t.HasCheckConstraint("CK_Environments_ProdIsProduction", "[Kind] <> N'Prod' OR [IsProduction] = 1");
+                            t.HasCheckConstraint("CK_Environments_Kind", "[Kind] COLLATE Latin1_General_100_BIN2 IN (N'Dev', N'Test', N'Prod', N'Other')");
+
+                            t.HasCheckConstraint("CK_Environments_ProdIsProduction", "[Kind] COLLATE Latin1_General_100_BIN2 <> N'Prod' OR [IsProduction] = 1");
                         });
 
                     b.ToTable(tb => tb.IsTemporal(ttb =>
@@ -876,6 +878,8 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("CK_ChangeRequests_LatestBundleHash", "[LatestBundleHash] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
 
                             t.HasCheckConstraint("CK_ChangeRequests_RequesterIsCreator", "[RequesterUserId] = [CreatedByUserId]");
+
+                            t.HasCheckConstraint("CK_ChangeRequests_Status", "[Status] COLLATE Latin1_General_100_BIN2 IN (N'Draft', N'Submitted', N'Approved', N'Rejected', N'Cancelled', N'Run', N'Verified')");
                         });
 
                     b.ToTable(tb => tb.IsTemporal(ttb =>
@@ -945,6 +949,8 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("CK_ChangeRequestDecisions_ApproverIsNotRequester", "[ApproverUserId] <> [RequesterUserId]");
 
                             t.HasCheckConstraint("CK_ChangeRequestDecisions_BundleHash", "[BundleHash] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
+
+                            t.HasCheckConstraint("CK_ChangeRequestDecisions_Outcome", "[Outcome] COLLATE Latin1_General_100_BIN2 IN (N'Approved', N'Rejected')");
                         });
                 });
 
@@ -976,7 +982,10 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("UX_ChangeRequestParameters_ChangeRequestVersionId_Name");
 
-                    b.ToTable("ChangeRequestParameters", (string)null);
+                    b.ToTable("ChangeRequestParameters", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ChangeRequestParameters_Provenance", "[Provenance] COLLATE Latin1_General_100_BIN2 IN (N'Person')");
+                        });
                 });
 
             modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Requests.ChangeRequestVersion", b =>

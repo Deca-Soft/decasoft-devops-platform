@@ -1,5 +1,6 @@
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Requests;
@@ -63,7 +64,7 @@ public sealed class ChangeRequestAuditTests
     [TestMethod]
     public void AnEntryNeedsACreationKeyAndASavedRequest()
     {
-        var unsaved = ChangeRequest.Create(Guid.NewGuid(), 1, "payments", 2, "storage", "data01", Requester);
+        var unsaved = ChangeRequest.Create(Guid.NewGuid(), Payments(), 2, "storage", "data01", Requester);
 
         Assert.AreEqual("audit.creation_key_required", Assert.ThrowsExactly<DomainException>(() => AuditEntry.RequestCreated(Guid.Empty, Requester, Saved(42), At)).Code);
         Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => AuditEntry.RequestCreated(Guid.NewGuid(), Requester, unsaved, At));
@@ -72,8 +73,15 @@ public sealed class ChangeRequestAuditTests
     // The id comes from SQL Server on save; these tests set it the way the save does.
     private static ChangeRequest Saved(int changeRequestId)
     {
-        var request = ChangeRequest.Create(Guid.NewGuid(), 1, "payments", 2, "storage", $"data{changeRequestId}", Requester);
+        var request = ChangeRequest.Create(Guid.NewGuid(), Payments(), 2, "storage", $"data{changeRequestId}", Requester);
         typeof(AuditableEntity).GetProperty(nameof(AuditableEntity.Id))!.SetValue(request, changeRequestId);
         return request;
+    }
+
+    private static Project Payments()
+    {
+        var project = Project.Create(Guid.NewGuid(), "payments", "Payments");
+        typeof(AuditableEntity).GetProperty(nameof(AuditableEntity.Id))!.SetValue(project, 1);
+        return project;
     }
 }

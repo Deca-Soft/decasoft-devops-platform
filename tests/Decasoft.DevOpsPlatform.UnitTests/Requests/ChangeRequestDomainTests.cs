@@ -1,5 +1,6 @@
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Deployments;
+using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Requests;
@@ -294,7 +295,7 @@ public sealed class ChangeRequestDomainTests
 
         var codes = new[]
         {
-            Code(() => ChangeRequest.Create(Guid.Empty, 1, "payments", 2, "storage", "data01", Requester)),
+            Code(() => ChangeRequest.Create(Guid.Empty, SavedProject(1, "payments"), 2, "storage", "data01", Requester)),
             Code(() => NewRequest().AddVersion(0, Guid.Empty, Requester, HashA, Parameters, At)),
             Code(() => submitted.Approve(submitted.Version, Guid.Empty, Approver, HashA, At)),
             Code(() => submitted.Reject(submitted.Version, Guid.Empty, Approver, HashA, At)),
@@ -308,14 +309,14 @@ public sealed class ChangeRequestDomainTests
     [DataRow(1, 0, Requester, DisplayName = "No environment")]
     [DataRow(1, 2, 0, DisplayName = "No requester")]
     public void ARequestNeedsAProjectAnEnvironmentAndARequester(int projectId, int environmentId, int requesterUserId) =>
-        Assert.AreEqual(ChangeRequestErrorCodes.ReferenceInvalid, Code(() => ChangeRequest.Create(Guid.NewGuid(), projectId, "payments", environmentId, "storage", "data01", requesterUserId)));
+        Assert.AreEqual(ChangeRequestErrorCodes.ReferenceInvalid, Code(() => ChangeRequest.Create(Guid.NewGuid(), SavedProject(projectId, "payments"), environmentId, "storage", "data01", requesterUserId)));
 
     [TestMethod]
     public void ANewRequestIsADraftOfTheStackItNamesFromItsEnvironmentKeyedIgnoringCase()
     {
         var key = Guid.NewGuid();
 
-        var request = ChangeRequest.Create(key, projectId: 1, projectKey: "payments", environmentId: 2, blueprintKey: "storage", instanceName: "Data01", Requester);
+        var request = ChangeRequest.Create(key, SavedProject(1, "payments"), environmentId: 2, blueprintKey: "storage", instanceName: "Data01", Requester);
 
         Assert.AreEqual(
             $"{key}|1|2|stack-payments.e2.storage.Data01|STACK-PAYMENTS.E2.STORAGE.DATA01|{Requester}|Draft|0|",
@@ -323,14 +324,34 @@ public sealed class ChangeRequestDomainTests
         Assert.AreEqual(StackName.For("payments", 2, "storage", "Data01").Value, request.StackName);
     }
 
+    // The project and the key come from one row: a caller can't name one project's stack under another project.
     [TestMethod]
-    [DataRow("pay.ments", "storage", "data01", DisplayName = "Dot in the project key")]
-    [DataRow("payments", "storage-", "data01", DisplayName = "Trailing hyphen in the blueprint key")]
-    [DataRow("payments", "storage", "data 01", DisplayName = "Space in the instance")]
-    public void ARequestForAStackThatCannotBeNamedIsRefused(string projectKey, string blueprintKey, string instanceName) =>
-        Assert.AreEqual(DeploymentErrorCodes.StackNameInvalid, Code(() => ChangeRequest.Create(Guid.NewGuid(), 1, projectKey, 2, blueprintKey, instanceName, Requester)));
+    public void ARequestTakesItsProjectAndTheStacksProjectSegmentFromTheSameProject()
+    {
+        var billing = SavedProject(5, "billing");
 
-    private static ChangeRequest NewRequest() => ChangeRequest.Create(Guid.NewGuid(), 1, "payments", 2, "storage", "data01", Requester);
+        var request = ChangeRequest.Create(Guid.NewGuid(), billing, environmentId: 2, blueprintKey: "storage", instanceName: "data01", Requester);
+
+        Assert.AreEqual("5|stack-billing.e2.storage.data01", $"{request.ProjectId}|{request.StackName}");
+        Assert.AreEqual(ChangeRequestErrorCodes.ReferenceInvalid, Code(() => ChangeRequest.Create(Guid.NewGuid(), Project.Create(Guid.NewGuid(), "billing", "Billing"), 2, "storage", "data01", Requester)),
+            "A project that was never saved has no id to bind the request to.");
+    }
+
+    [TestMethod]
+    [DataRow("storage", "data.01", DisplayName = "Dot in the instance")]
+    [DataRow("storage-", "data01", DisplayName = "Trailing hyphen in the blueprint key")]
+    [DataRow("storage", "data 01", DisplayName = "Space in the instance")]
+    public void ARequestForAStackThatCannotBeNamedIsRefused(string blueprintKey, string instanceName) =>
+        Assert.AreEqual(DeploymentErrorCodes.StackNameInvalid, Code(() => ChangeRequest.Create(Guid.NewGuid(), SavedProject(1, "payments"), 2, blueprintKey, instanceName, Requester)));
+
+    private static ChangeRequest NewRequest() => ChangeRequest.Create(Guid.NewGuid(), SavedProject(1, "payments"), 2, "storage", "data01", Requester);
+
+    private static Project SavedProject(int projectId, string key)
+    {
+        var project = Project.Create(Guid.NewGuid(), key, key);
+        typeof(AuditableEntity).GetProperty(nameof(AuditableEntity.Id))!.SetValue(project, projectId);
+        return project;
+    }
 
     private static ChangeRequest Submitted()
     {

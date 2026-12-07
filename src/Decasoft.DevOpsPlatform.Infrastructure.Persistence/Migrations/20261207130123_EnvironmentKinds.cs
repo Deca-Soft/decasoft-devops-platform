@@ -27,14 +27,23 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                 defaultValue: "Prod");
 
             migrationBuilder.AddCheckConstraint(
+                name: "CK_Environments_Kind",
+                table: "Environments",
+                sql: "[Kind] COLLATE Latin1_General_100_BIN2 IN (N'Dev', N'Test', N'Prod', N'Other')");
+
+            migrationBuilder.AddCheckConstraint(
                 name: "CK_Environments_ProdIsProduction",
                 table: "Environments",
-                sql: "[Kind] <> N'Prod' OR [IsProduction] = 1");
+                sql: "[Kind] COLLATE Latin1_General_100_BIN2 <> N'Prod' OR [IsProduction] = 1");
         }
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.DropCheckConstraint(
+                name: "CK_Environments_Kind",
+                table: "Environments");
+
             migrationBuilder.DropCheckConstraint(
                 name: "CK_Environments_ProdIsProduction",
                 table: "Environments");

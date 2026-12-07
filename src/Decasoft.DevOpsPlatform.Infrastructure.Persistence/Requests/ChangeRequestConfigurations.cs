@@ -12,12 +12,13 @@ internal sealed class ChangeRequestConfiguration : IEntityTypeConfiguration<Chan
 
     public void Configure(EntityTypeBuilder<ChangeRequest> builder)
     {
-        // Otherwise a creator could name someone else as the requester and then approve their own request.
         builder.ToTable("ChangeRequests", table =>
         {
             table.IsTemporal(history => history.UseHistoryTable("ChangeRequestsHistory"));
+            // Otherwise a creator could name someone else as the requester and then approve their own request.
             table.HasCheckConstraint("CK_ChangeRequests_RequesterIsCreator", "[RequesterUserId] = [CreatedByUserId]");
             table.HasCheckConstraint("CK_ChangeRequests_LatestBundleHash", BundleHashColumn.IsLowerHex("LatestBundleHash"));
+            table.HasCheckConstraint("CK_ChangeRequests_Status", EnumColumn.IsOneOf<ChangeRequestStatus>("Status"));
         });
         builder.HasKey(r => r.Id);
 
@@ -89,7 +90,7 @@ internal sealed class ChangeRequestParameterConfiguration : IEntityTypeConfigura
 {
     public void Configure(EntityTypeBuilder<ChangeRequestParameter> builder)
     {
-        builder.ToTable("ChangeRequestParameters");
+        builder.ToTable("ChangeRequestParameters", table => table.HasCheckConstraint("CK_ChangeRequestParameters_Provenance", EnumColumn.IsOneOf<ParameterProvenance>("Provenance")));
         builder.HasKey(p => p.Id);
 
         builder.Property(p => p.Name).HasMaxLength(ChangeRequestParameter.NameMaxLength).UseCollation(Collations.Binary).IsRequired();
@@ -104,11 +105,12 @@ internal sealed class ChangeRequestDecisionConfiguration : IEntityTypeConfigurat
 {
     public void Configure(EntityTypeBuilder<ChangeRequestDecision> builder)
     {
-        // The requester never decides on their own request, whatever wrote the row (docs/18 #14): a constraint, not a trigger.
         builder.ToTable("ChangeRequestDecisions", table =>
         {
+            // The requester never decides on their own request, whatever wrote the row (docs/18 #14): a constraint, not a trigger.
             table.HasCheckConstraint("CK_ChangeRequestDecisions_ApproverIsNotRequester", "[ApproverUserId] <> [RequesterUserId]");
             table.HasCheckConstraint("CK_ChangeRequestDecisions_BundleHash", BundleHashColumn.IsLowerHex("BundleHash"));
+            table.HasCheckConstraint("CK_ChangeRequestDecisions_Outcome", EnumColumn.IsOneOf<ChangeRequestOutcome>("Outcome"));
         });
         builder.HasKey(d => d.Id);
 

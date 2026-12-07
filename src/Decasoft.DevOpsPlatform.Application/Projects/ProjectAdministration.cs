@@ -226,7 +226,8 @@ public sealed class ProjectAdministration(
 
                 var environment = await environments.GetForUpdateAsync(command.EnvironmentId, ct).ConfigureAwait(false) ?? throw EnvironmentNotFound();
                 var before = Values(environment);
-                environment.Change(command.ExpectedVersion, command.Name, group.SubscriptionId, group.ResourceGroupName, command.Kind, command.IsProduction);
+                var hasOpenChangeRequests = await changeRequests.AnyOpenInEnvironmentAsync(environment.Id, ct).ConfigureAwait(false);
+                environment.Change(command.ExpectedVersion, command.Name, group.SubscriptionId, group.ResourceGroupName, command.Kind, command.IsProduction, hasOpenChangeRequests);
                 Audit(command.CommandKey, AuditEntry.EnvironmentChanged, actor, AuditSubject.Environment, environment.Id, before, Values(environment));
             },
             cancellationToken).ConfigureAwait(false);

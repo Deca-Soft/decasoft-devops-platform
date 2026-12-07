@@ -33,8 +33,9 @@ internal sealed class ProjectEnvironmentConfiguration : IEntityTypeConfiguration
         builder.ToTable("Environments", table =>
         {
             table.IsTemporal(history => history.UseHistoryTable("EnvironmentsHistory"));
+            table.HasCheckConstraint("CK_Environments_Kind", EnumColumn.IsOneOf<EnvironmentKind>("Kind"));
             // A Prod environment is production whatever wrote the row (docs/23 §5).
-            table.HasCheckConstraint("CK_Environments_ProdIsProduction", "[Kind] <> N'Prod' OR [IsProduction] = 1");
+            table.HasCheckConstraint("CK_Environments_ProdIsProduction", $"[Kind] COLLATE {Collations.Binary} <> N'{EnvironmentKind.Prod}' OR [IsProduction] = 1");
         });
         builder.HasKey(e => e.Id);
 

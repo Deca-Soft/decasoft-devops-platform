@@ -366,6 +366,8 @@ public static class ProjectsViewModelMapper
             PersistenceErrorCodes.DuplicateKey => duplicate,
             ProjectErrorCodes.ProjectNotEmpty => "Remove the project's environments and members before you delete it.",
             ProjectErrorCodes.EnvironmentHasChangeRequests => "This environment has change requests, which are kept for the record, so it can't be removed.",
+            ProjectErrorCodes.EnvironmentHasOpenChangeRequests =>
+                "This environment has open change requests, so until they are closed it can't stop being production or move to another subscription or resource group. Nothing was saved.",
             ProjectErrorCodes.ProjectNotFound or ProjectErrorCodes.EnvironmentNotFound or ProjectErrorCodes.MemberNotFound =>
                 "It was deleted after the page loaded it. The page now shows what is left.",
             ProjectErrorCodes.KeyInvalid => KeyInvalid,

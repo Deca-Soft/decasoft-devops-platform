@@ -97,6 +97,19 @@ public sealed class ProjectsDialogFormTests
     }
 
     [TestMethod]
+    public void AnEnvironmentHeldByOpenChangeRequestsSaysWhatItKeeps()
+    {
+        var refused = new DomainException(ProjectErrorCodes.EnvironmentHasOpenChangeRequests, DomainErrorKind.Rule, "Refused.");
+
+        var message = ProjectsViewModelMapper.Describe(refused, duplicate: "Duplicate.");
+
+        Assert.AreEqual(
+            "This environment has open change requests, so until they are closed it can't stop being production or move to another subscription or resource group. Nothing was saved.",
+            message);
+        Assert.IsNull(ProjectsViewModelMapper.FieldOf(refused.Code), "The refusal is about the change as a whole, not one field.");
+    }
+
+    [TestMethod]
     public void ANewEnvironmentStartsAsProductionWithTheBoxLocked()
     {
         var choice = EnvironmentKindChoice.ForNew();

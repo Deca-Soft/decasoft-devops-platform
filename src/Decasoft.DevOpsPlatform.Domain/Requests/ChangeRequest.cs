@@ -1,5 +1,6 @@
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Deployments;
+using Decasoft.DevOpsPlatform.Domain.Projects;
 
 namespace Decasoft.DevOpsPlatform.Domain.Requests;
 
@@ -84,19 +85,21 @@ public sealed class ChangeRequest : AuditableEntity
         return stackName.Value.ToUpperInvariant();
     }
 
-    public static ChangeRequest Create(Guid creationKey, int projectId, string projectKey, int environmentId, string blueprintKey, string instanceName, int requesterUserId)
+    /// <param name="project">The saved project: its id and its key, which names the stack (docs/06), come from the one row.</param>
+    public static ChangeRequest Create(Guid creationKey, Project project, int environmentId, string blueprintKey, string instanceName, int requesterUserId)
     {
+        ArgumentNullException.ThrowIfNull(project);
         RequireKey(creationKey);
-        if (projectId < 1 || environmentId < 1 || requesterUserId < 1)
+        if (project.Id < 1 || environmentId < 1 || requesterUserId < 1)
         {
             throw new DomainException(ChangeRequestErrorCodes.ReferenceInvalid, DomainErrorKind.Validation, "A change request needs a project, an environment and a requester.");
         }
 
-        var stackName = Deployments.StackName.For(projectKey, environmentId, blueprintKey, instanceName);
+        var stackName = Deployments.StackName.For(project.Key, environmentId, blueprintKey, instanceName);
         return new ChangeRequest
         {
             CreationKey = creationKey,
-            ProjectId = projectId,
+            ProjectId = project.Id,
             EnvironmentId = environmentId,
             StackName = stackName.Value,
             StackKey = StackKeyOf(stackName),
