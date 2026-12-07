@@ -20,6 +20,7 @@ public static class TestIds
     public const string InventoryApproveRemoval = "inventory-approve-removal";
     public const string InventoryEmpty = "inventory-empty";
     public const string InventoryUnmapped = "inventory-unmapped";
+    public const string InventoryShared = "inventory-shared";
     public const string ProjectsTitle = "projects-title";
     public const string ProjectsError = "projects-error";
     public const string ProjectsNew = "projects-new";
@@ -31,6 +32,8 @@ public static class TestIds
     public const string ProjectAddEnvironment = "project-add-environment";
     public const string ProjectAddMember = "project-add-member";
     public const string ProjectNotInventoried = "project-not-inventoried";
+    public const string ProjectSharedGroup = "project-shared-group";
+    public const string ProjectHasSharedGroups = "project-has-shared-groups";
     public const string ProjectsUnmappedGroups = "projects-unmapped-groups";
     public const string ProjectsEmpty = "projects-empty";
     public const string ProjectsCapped = "projects-capped";

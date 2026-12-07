@@ -1,3 +1,4 @@
+using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Projects;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Common;
@@ -6,7 +7,8 @@ using Decasoft.DevOpsPlatform.Domain.Projects;
 
 namespace Decasoft.DevOpsPlatform.Web.UI.Projects;
 
-public sealed record EnvironmentViewModel(int EnvironmentId, int Version, string Name, string SubscriptionId, string ResourceGroup, bool Inventoried);
+/// <param name="SharedTitle">Null unless other projects map the same group.</param>
+public sealed record EnvironmentViewModel(int EnvironmentId, int Version, string Name, string SubscriptionId, string ResourceGroup, bool Inventoried, string? SharedTitle = null);
 
 public sealed record MemberViewModel(int ProjectMemberId, int Version, string ObjectId, string? DisplayName = null, string? Email = null)
 {
@@ -17,13 +19,15 @@ public sealed record MemberViewModel(int ProjectMemberId, int Version, string Ob
     public bool IsNamed => Name != ObjectId;
 }
 
+/// <param name="SharedTitle">Null unless one of the project's groups is also another project's.</param>
 public sealed record ProjectViewModel(
     int ProjectId,
     int Version,
     string Key,
     string Name,
     IReadOnlyList<EnvironmentViewModel> Environments,
-    IReadOnlyList<MemberViewModel> Members)
+    IReadOnlyList<MemberViewModel> Members,
+    string? SharedTitle = null)
 {
     /// <summary>Null when the key only repeats the name.</summary>
     public string? KeyCaption => string.Equals(Key, Name, StringComparison.OrdinalIgnoreCase) ? null : $"Key: {Key}";
@@ -153,8 +157,13 @@ public static class ProjectsViewModelMapper
                 p.Version,
                 p.Key,
                 p.Name,
-                [.. environments[p.ProjectId].Select(e => new EnvironmentViewModel(e.EnvironmentId, e.Version, e.Name, e.SubscriptionId.ToString("D"), e.ResourceGroup, e.Inventoried))],
-                [.. members[p.ProjectId].Select(m => new MemberViewModel(m.ProjectMemberId, m.Version, m.MemberObjectId.ToString("D"), m.DisplayName, m.Email))]))],
+                [.. environments[p.ProjectId].Select(e => new EnvironmentViewModel(
+                    e.EnvironmentId, e.Version, e.Name, e.SubscriptionId.ToString("D"), e.ResourceGroup, e.Inventoried,
+                    e.Sharing is { } sharing ? SharedGroupText.ForEnvironment(sharing) : null))],
+                [.. members[p.ProjectId].Select(m => new MemberViewModel(m.ProjectMemberId, m.Version, m.MemberObjectId.ToString("D"), m.DisplayName, m.Email))],
+                environments[p.ProjectId].Select(e => e.Sharing).OfType<SharedGroupDto>().ToList() is { Count: > 0 } shared
+                    ? SharedGroupText.ForProject(shared)
+                    : null))],
             [.. dto.UnmappedGroups.Select(g => repeated.Contains(g.ResourceGroup) ? $"{g.ResourceGroup} (subscription {g.SubscriptionId:D})" : g.ResourceGroup)],
             dto.MoreThanListed,
             dto.MoreUnmappedThanListed);
