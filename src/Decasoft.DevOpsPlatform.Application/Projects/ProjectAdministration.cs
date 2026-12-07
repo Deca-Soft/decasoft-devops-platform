@@ -123,10 +123,12 @@ public sealed class ProjectAdministration(
                 // A retry after a commit whose answer was lost finds the project the first attempt wrote.
                 if (await projects.GetForUpdateByCreationKeyAsync(command.CommandKey, ct).ConfigureAwait(false) is { } existing)
                 {
-                    projectId = existing.Id;
+                    projectId = await CreatedBeforeAsync(
+                        command.CommandKey, AuditEntry.ProjectCreated, AuditSubject.Project, existing.Id, string.Equals(existing.Key, command.Key, StringComparison.Ordinal), actor, ct).ConfigureAwait(false);
                     return;
                 }
 
+                await RequireUnusedKeyAsync(command.CommandKey, ct).ConfigureAwait(false);
                 var project = Project.Create(command.CommandKey, command.Key, command.Name);
                 await RequireUnusedNameAsync(project, ct).ConfigureAwait(false);
                 projects.Add(project);
@@ -146,7 +148,7 @@ public sealed class ProjectAdministration(
         await WithNameRefusalAsync(command.Name, command.ProjectId, () => unitOfWork.ExecuteInTransactionAsync(
             async ct =>
             {
-                if (await audit.ExistsAsync(command.CommandKey, ct).ConfigureAwait(false))
+                if (await RanBeforeAsync(command.CommandKey, AuditEntry.ProjectRenamed, AuditSubject.Project, command.ProjectId, actor, ct).ConfigureAwait(false))
                 {
                     return;
                 }
@@ -168,7 +170,7 @@ public sealed class ProjectAdministration(
         await unitOfWork.ExecuteInTransactionAsync(
             async ct =>
             {
-                if (await audit.ExistsAsync(command.CommandKey, ct).ConfigureAwait(false))
+                if (await RanBeforeAsync(command.CommandKey, AuditEntry.ProjectDeleted, AuditSubject.Project, command.ProjectId, actor, ct).ConfigureAwait(false))
                 {
                     return;
                 }
@@ -195,10 +197,12 @@ public sealed class ProjectAdministration(
             {
                 if (await environments.GetForUpdateByCreationKeyAsync(command.CommandKey, ct).ConfigureAwait(false) is { } existing)
                 {
-                    environmentId = existing.Id;
+                    environmentId = await CreatedBeforeAsync(
+                        command.CommandKey, AuditEntry.EnvironmentAdded, AuditSubject.Environment, existing.Id, existing.ProjectId == command.ProjectId, actor, ct).ConfigureAwait(false);
                     return;
                 }
 
+                await RequireUnusedKeyAsync(command.CommandKey, ct).ConfigureAwait(false);
                 var project = await projects.GetForUpdateAsync(command.ProjectId, ct).ConfigureAwait(false) ?? throw ProjectNotFound();
                 var environment = project.AddEnvironment(command.ExpectedProjectVersion, command.CommandKey, command.Name, group.SubscriptionId, group.ResourceGroupName, command.Kind, command.IsProduction);
                 environments.Add(environment);
@@ -219,7 +223,7 @@ public sealed class ProjectAdministration(
         await unitOfWork.ExecuteInTransactionAsync(
             async ct =>
             {
-                if (await audit.ExistsAsync(command.CommandKey, ct).ConfigureAwait(false))
+                if (await RanBeforeAsync(command.CommandKey, AuditEntry.EnvironmentChanged, AuditSubject.Environment, command.EnvironmentId, actor, ct).ConfigureAwait(false))
                 {
                     return;
                 }
@@ -241,7 +245,7 @@ public sealed class ProjectAdministration(
         await unitOfWork.ExecuteInTransactionAsync(
             async ct =>
             {
-                if (await audit.ExistsAsync(command.CommandKey, ct).ConfigureAwait(false))
+                if (await RanBeforeAsync(command.CommandKey, AuditEntry.EnvironmentRemoved, AuditSubject.Environment, command.EnvironmentId, actor, ct).ConfigureAwait(false))
                 {
                     return;
                 }
@@ -266,10 +270,13 @@ public sealed class ProjectAdministration(
             {
                 if (await members.GetForUpdateByCreationKeyAsync(command.CommandKey, ct).ConfigureAwait(false) is { } existing)
                 {
-                    memberId = existing.Id;
+                    memberId = await CreatedBeforeAsync(
+                        command.CommandKey, AuditEntry.MemberAdded, AuditSubject.Member, existing.Id,
+                        existing.ProjectId == command.ProjectId && existing.MemberObjectId == command.MemberObjectId, actor, ct).ConfigureAwait(false);
                     return;
                 }
 
+                await RequireUnusedKeyAsync(command.CommandKey, ct).ConfigureAwait(false);
                 var project = await projects.GetForUpdateAsync(command.ProjectId, ct).ConfigureAwait(false) ?? throw ProjectNotFound();
                 var member = project.AddMember(command.ExpectedProjectVersion, command.CommandKey, command.MemberObjectId, command.DisplayName, command.Email);
                 members.Add(member);
@@ -289,7 +296,7 @@ public sealed class ProjectAdministration(
         await unitOfWork.ExecuteInTransactionAsync(
             async ct =>
             {
-                if (await audit.ExistsAsync(command.CommandKey, ct).ConfigureAwait(false))
+                if (await RanBeforeAsync(command.CommandKey, AuditEntry.MemberRemoved, AuditSubject.Member, command.ProjectMemberId, actor, ct).ConfigureAwait(false))
                 {
                     return;
                 }
@@ -309,6 +316,37 @@ public sealed class ProjectAdministration(
             throw NameTaken();
         }
     }
+
+    /// <returns>Whether this same command (action, subject and Admin) already ran with <paramref name="commandKey"/>.</returns>
+    /// <exception cref="DomainException"><see cref="ProjectErrorCodes.CreationKeyInUse"/> when another command used the key.</exception>
+    private async Task<bool> RanBeforeAsync(Guid commandKey, string action, AuditSubject subject, int subjectId, int actor, CancellationToken cancellationToken)
+    {
+        var used = await audit.GetByCreationKeyAsync(commandKey, ProjectProjections.KeyUse, cancellationToken).ConfigureAwait(false);
+        if (used is null)
+        {
+            return false;
+        }
+
+        return string.Equals(used.Action, action, StringComparison.Ordinal) && used.Subject == subject && used.SubjectId == subjectId && used.ActorUserId == actor
+            ? true
+            : throw KeyInUse();
+    }
+
+    private async Task<int> CreatedBeforeAsync(Guid commandKey, string action, AuditSubject subject, int createdId, bool sameValues, int actor, CancellationToken cancellationToken) =>
+        sameValues && await RanBeforeAsync(commandKey, action, subject, createdId, actor, cancellationToken).ConfigureAwait(false)
+            ? createdId
+            : throw KeyInUse();
+
+    private async Task RequireUnusedKeyAsync(Guid commandKey, CancellationToken cancellationToken)
+    {
+        if (await audit.ExistsAsync(commandKey, cancellationToken).ConfigureAwait(false))
+        {
+            throw KeyInUse();
+        }
+    }
+
+    private static DomainException KeyInUse() =>
+        new(ProjectErrorCodes.CreationKeyInUse, DomainErrorKind.Conflict, "That command key was used for another change.");
 
     // Two saves can both pass the name check; the unique index then refuses the second. Whether the name or another key
     // collided is asked again afterwards, so the refusal names what was taken.
@@ -406,4 +444,8 @@ internal static class ProjectProjections
         new ProjectEnvironmentDto(e.Id, e.Version, e.ProjectId, e.Name, e.SubscriptionId, e.ResourceGroup, e.Kind, e.IsProduction, false, null);
 
     public static readonly Expression<Func<ProjectMember, ProjectMemberDto>> Member = m => new ProjectMemberDto(m.Id, m.Version, m.ProjectId, m.MemberObjectId, m.DisplayName, m.Email);
+
+    public static readonly Expression<Func<AuditEntry, ProjectKeyUse>> KeyUse = a => new ProjectKeyUse(a.Action, a.Subject, a.SubjectId, a.ActorUserId);
 }
+
+internal sealed record ProjectKeyUse(string Action, AuditSubject? Subject, int? SubjectId, int? ActorUserId);

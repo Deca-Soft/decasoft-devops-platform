@@ -358,6 +358,85 @@ public sealed class ProjectsPageTests
         Assert.ContainsSingle(inventory.Audit);
     }
 
+    [TestMethod]
+    [DataRow("rename another project")]
+    [DataRow("delete the project")]
+    [DataRow("create a project")]
+    [DataRow("add an environment")]
+    [DataRow("change an environment")]
+    [DataRow("remove an environment")]
+    [DataRow("add a member")]
+    [DataRow("remove a member")]
+    public async Task ARenamesKeyReusedForAnotherChangeIsRefusedAndChangesNothing(string reuse)
+    {
+        var inventory = new InMemoryInventory().WithProject("payments", ["rg-test"], Member).WithProject("billing", []);
+        using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
+        await using var factory = Factory(entra, inventory);
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+        var payments = inventory.Projects.Projects.Single(p => p.Key == "payments");
+        var billing = inventory.Projects.Projects.Single(p => p.Key == "billing");
+        var environment = inventory.Projects.Environments.Single();
+        var member = inventory.Projects.Members.Single();
+        var key = Guid.NewGuid();
+        await RunAsync(circuit, (s, ct) => s.RenameProjectAsync(new RenameProjectCommand(key, payments.Id, payments.Version, "Payments team"), ct));
+        var before = Describe(inventory);
+
+        Func<ProjectAdministration, CancellationToken, Task> change = reuse switch
+        {
+            "rename another project" => (s, ct) => s.RenameProjectAsync(new RenameProjectCommand(key, billing.Id, billing.Version, "Billing team"), ct),
+            "delete the project" => (s, ct) => s.DeleteProjectAsync(new DeleteProjectCommand(key, payments.Id, payments.Version), ct),
+            "create a project" => (s, ct) => s.CreateProjectAsync(new CreateProjectCommand(key, "audit", "Audit"), ct),
+            "add an environment" => (s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(key, billing.Id, billing.Version, "Dev", InMemoryInventory.Subscription, "rg-billing", EnvironmentKind.Dev, false), ct),
+            "change an environment" => (s, ct) => s.ChangeEnvironmentAsync(new ChangeEnvironmentCommand(key, environment.Id, environment.Version, "Renamed", environment.SubscriptionId, environment.ResourceGroup, environment.Kind, environment.IsProduction), ct),
+            "remove an environment" => (s, ct) => s.RemoveEnvironmentAsync(new RemoveEnvironmentCommand(key, environment.Id, environment.Version), ct),
+            "add a member" => (s, ct) => s.AddMemberAsync(new AddMemberCommand(key, billing.Id, billing.Version, Member), ct),
+            "remove a member" => (s, ct) => s.RemoveMemberAsync(new RemoveMemberCommand(key, member.Id, member.Version), ct),
+            _ => throw new ArgumentOutOfRangeException(nameof(reuse), reuse, "Unknown change."),
+        };
+        var refused = await Assert.ThrowsExactlyAsync<DomainException>(() => circuit.Runner.RunAsync(change, TestContext.CancellationToken));
+
+        Assert.AreEqual(ProjectErrorCodes.CreationKeyInUse, refused.Code);
+        Assert.AreEqual(before, Describe(inventory), "Nothing changed.");
+        Assert.AreEqual(AuditEntry.ProjectRenamed, Assert.ContainsSingle(inventory.Audit).Action);
+    }
+
+    [TestMethod]
+    [DataRow("a project with another key")]
+    [DataRow("an environment of another project")]
+    [DataRow("another person as member")]
+    public async Task AnAddsKeyReusedForAnotherAddIsRefusedAndChangesNothing(string reuse)
+    {
+        var inventory = new InMemoryInventory().WithProject("payments", []).WithProject("billing", []);
+        using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
+        await using var factory = Factory(entra, inventory);
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+        var payments = inventory.Projects.Projects.Single(p => p.Key == "payments");
+        var billing = inventory.Projects.Projects.Single(p => p.Key == "billing");
+        var key = Guid.NewGuid();
+        var other = Guid.Parse("00000000-0000-0000-0000-0000000000d2");
+        (Func<ProjectAdministration, CancellationToken, Task<int>> First, Func<ProjectAdministration, CancellationToken, Task<int>> Again) adds = reuse switch
+        {
+            "a project with another key" => (
+                (s, ct) => s.CreateProjectAsync(new CreateProjectCommand(key, "audit", "Audit"), ct),
+                (s, ct) => s.CreateProjectAsync(new CreateProjectCommand(key, "audit-two", "Audit two"), ct)),
+            "an environment of another project" => (
+                (s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(key, payments.Id, payments.Version, "Dev", InMemoryInventory.Subscription, "rg-pay", EnvironmentKind.Dev, false), ct),
+                (s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(key, billing.Id, billing.Version, "Dev", InMemoryInventory.Subscription, "rg-pay", EnvironmentKind.Dev, false), ct)),
+            "another person as member" => (
+                (s, ct) => s.AddMemberAsync(new AddMemberCommand(key, payments.Id, payments.Version, Member), ct),
+                (s, ct) => s.AddMemberAsync(new AddMemberCommand(key, payments.Id, payments.Version, other), ct)),
+            _ => throw new ArgumentOutOfRangeException(nameof(reuse), reuse, "Unknown change."),
+        };
+        await RunAsync(circuit, adds.First);
+        var before = Describe(inventory);
+
+        var refused = await Assert.ThrowsExactlyAsync<DomainException>(() => RunAsync(circuit, adds.Again));
+
+        Assert.AreEqual(ProjectErrorCodes.CreationKeyInUse, refused.Code);
+        Assert.AreEqual(before, Describe(inventory), "Nothing changed.");
+        Assert.ContainsSingle(inventory.Audit);
+    }
+
     private static string Describe(InMemoryInventory inventory) =>
         string.Join(';',
             inventory.Projects.Projects.Select(p => $"P{p.Id}:{p.Key}:{p.Name}:{p.Version}")

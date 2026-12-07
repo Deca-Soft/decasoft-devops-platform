@@ -1,4 +1,7 @@
+using Decasoft.DevOpsPlatform.Application.Azure;
+using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Inventory;
 
@@ -36,6 +39,38 @@ public sealed class FakeInventoryStoreTests
 
         Assert.AreEqual("rg-b", Assert.ContainsSingle(run));
     }
+
+    [TestMethod]
+    public async Task AFailureCancelledAtItsSaveLeavesTheScanRunningAsTheRolledBackTransactionDoes()
+    {
+        using var cancel = new CancellationTokenSource();
+        var store = new FakeInventoryStore { OnScanLoaded = cancel.Cancel };
+        await SaveAsync(store, InventoryScan.Start(Subscription, "rg-a", Start));
+        var scanId = store.Scans.Single().Id;
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => Sync(store).FailAsync(scanId, 0, InventoryScan.ScanErrorCode, cancel.Token));
+
+        Assert.AreEqual(InventoryScanStatus.Running, store.Scans.Single().Status);
+    }
+
+    [TestMethod]
+    public async Task AStartCancelledAtItsSaveLeavesNoScanForALaterSave()
+    {
+        using var cancel = new CancellationTokenSource();
+        var store = new FakeInventoryStore();
+        store.BetweenReads = () =>
+        {
+            cancel.Cancel();
+            return Task.CompletedTask;
+        };
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => Sync(store).StartAsync(ResourceGroupScope.Create(Subscription, "rg-a"), inventoryRunId: 1, cancel.Token));
+        await store.SaveAsync(TestContext.CancellationToken);
+
+        Assert.IsEmpty(store.Scans);
+    }
+
+    private static InventorySync Sync(FakeInventoryStore store) => new(store, store, store, store, store, store, new FakeTimeProvider(Start));
 
     private static InventoryScan Completed(string group, DateTimeOffset at)
     {

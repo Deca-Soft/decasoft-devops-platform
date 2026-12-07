@@ -50,10 +50,14 @@ runs is the whole boundary gone. `PlatformDbContext` is `internal`; the compiler
   as the concurrency token; commands carry `ExpectedVersion` and the entity compares it. A plain
   `RowVersion` is not enough: adding a child does not touch the root row.
 - Repositories add and remove but never save; the Application service owns the unit of work.
-- Inserts that a retried commit could duplicate go through
-  `strategy.ExecuteInTransactionAsync(..., verifySucceeded: ...)` checking a client-created
-  `CreationKey` with a unique index, never the IDENTITY `Id`; a unique violation on that key during a
-  retry counts as success.
+- Inserts that a retried commit could duplicate go through `IUnitOfWork.ExecuteInTransactionAsync`,
+  which runs the whole operation again after a lost commit (no `verifySucceeded`). The operation first
+  looks up its client-created key (unique index, never the IDENTITY `Id`) or returns from a state it
+  already reached; the key counts as done only for the same command (same action, subject and person, and a
+  row found by its key matching the command), and another command's key is refused. A lone `SaveAsync` or
+  bulk statement (`ExecuteUpdate`, `ExecuteDelete`) is run again on its own by the execution strategy, so it
+  stays only where that repeat is harmless (or in a test seam the job never calls), on the closed list in
+  docs/17 "Idempotency everywhere" that `LoneWriteTests` checks.
 - Async EF methods only, `CancellationToken` passed down. `SaveChanges` (sync) throws by design.
 
 ### Modelling

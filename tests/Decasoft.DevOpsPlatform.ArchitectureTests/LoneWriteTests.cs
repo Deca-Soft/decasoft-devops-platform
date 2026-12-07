@@ -1,0 +1,107 @@
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+namespace Decasoft.DevOpsPlatform.ArchitectureTests;
+
+/// <summary>
+/// Over the syntax of the production sources: a save or bulk statement outside an operation passed to
+/// <c>ExecuteInTransactionAsync</c> is retried on its own after a lost commit answer, so each one is reviewed and listed
+/// here with why its repeat is harmless (docs/17 "Idempotency everywhere"). A call through a helper is found where the
+/// helper makes it; the list names that helper.
+/// </summary>
+[TestClass]
+public sealed class LoneWriteTests
+{
+    private static readonly string[] WriteMethods =
+        ["SaveAsync", "SaveChangesAsync", "ExecuteUpdateAsync", "ExecuteDeleteAsync", "ExecuteSqlRawAsync", "ExecuteSqlInterpolatedAsync", "ExecuteSqlAsync"];
+
+    private static readonly Dictionary<string, string> Reviewed = new(StringComparer.Ordinal)
+    {
+        ["EfUnitOfWork.cs:ExecuteInTransactionAsync"] = "The operation's own save, inside its transaction and the execution strategy.",
+        ["EfUnitOfWork.cs:SaveAsync"] = "The unit of work's save itself.",
+        ["InventorySync.cs:PassesGuardAsync"] = "Called only inside the operations of CompleteAsync and RemoveUnconfiguredGroupsAsync: the ledger row is saved before the delete, in the same transaction.",
+        ["InventorySync.cs:AddAsync"] = "Test seam, never called by the job: a scan outside a run, inserted on every call.",
+        ["InventoryRepositories.cs:DeleteNotSeenAsync"] = "Called only inside the operation of InventorySync.CompleteAsync.",
+        ["InventoryRepositories.cs:DeleteGroupAsync"] = "Called only inside the operation of InventorySync.RemoveUnconfiguredGroupsAsync.",
+        ["InventoryRepositories.cs:DeleteExpiredAsync"] = "Retention, scans and runs: a repeat finds nothing more to delete and reports 0.",
+        ["JobLeaseRepository.cs:TryTakeAsync"] = "Conditional UPDATE: a repeat matches the same owner and sets the same expiry.",
+        ["JobLeaseRepository.cs:TryExtendAsync"] = "Conditional UPDATE: a repeat matches the same owner and sets the same expiry.",
+        ["JobLeases.cs:TryAcquireAsync"] = "Insert on the natural key JobLeases.Name: the repeat's DuplicateKey takes the lease again as the same owner.",
+        ["UserRegistration.cs:RegisterAsync"] = "Insert on the natural key Users.ObjectId: the repeat's DuplicateKey re-reads the row.",
+        ["UserSessions.cs:RevokeOnceAsync"] = "A stamp: the repeat's stale Version is a conflict, and RevokeAllAsync reads the user again and stamps a time never earlier.",
+        ["ChangeFeedIngestion.cs:RecordAsync"] = "Insert on the event's source and id: the repeat's DuplicateKey counts as already recorded.",
+    };
+
+    [TestMethod]
+    public void EveryWriteOutsideAnOperationIsReviewedAndListed()
+    {
+        var sources = ProductionSources();
+
+        var found = sources.SelectMany(file => LoneWrites(file.Key, file.Value)).ToHashSet(StringComparer.Ordinal);
+
+        Assert.IsTrue(sources.Any(file => file.Key == "EfUnitOfWork.cs"), "The production sources were not found.");
+        string[] unreviewed = [.. found.Where(write => !Reviewed.ContainsKey(write)).Order(StringComparer.Ordinal)];
+        string[] stale = [.. Reviewed.Keys.Where(write => !found.Contains(write)).Order(StringComparer.Ordinal)];
+        Assert.IsEmpty(unreviewed, $"A save or bulk statement outside ExecuteInTransactionAsync is retried alone; review it and list why its repeat is harmless: {string.Join("; ", unreviewed)}.");
+        Assert.IsEmpty(stale, $"Listed but no longer found: {string.Join("; ", stale)}.");
+    }
+
+    [TestMethod]
+    [DataRow("public Task RunAsync() => unitOfWork.ExecuteInTransactionAsync(async ct => { repository.Add(row); await unitOfWork.SaveAsync(ct); }, default);")]
+    [DataRow("public Task RunAsync() => Refused(() => unitOfWork.ExecuteInTransactionAsync(async ct => await db.Set<R>().ExecuteDeleteAsync(ct), default));")]
+    [DataRow("public Task SaveChangesAsync(bool accept) => base.SaveChangesAsync(accept);")]
+    public void TheCheckAcceptsAWriteInsideAnOperation(string members) =>
+        Assert.IsEmpty(LoneWrites("Service.cs", InClass(members)).ToArray());
+
+    [TestMethod]
+    [DataRow("public async Task AddAsync() { repository.Add(row); await unitOfWork.SaveAsync(default); }", "Service.cs:AddAsync")]
+    [DataRow("public Task<int> DeleteAsync() => db.Set<R>().Where(r => r.Old).ExecuteDeleteAsync(default);", "Service.cs:DeleteAsync")]
+    [DataRow("public Task RunAsync() => strategy.ExecuteAsync(async ct => await unitOfWork.SaveAsync(ct));", "Service.cs:RunAsync")]
+    [DataRow("public async Task RunAsync() { async Task Lone() => await db.Database.ExecuteSqlRawAsync(\"DELETE\"); await Lone(); }", "Service.cs:Lone")]
+    public void TheCheckFindsAWriteOutsideAnOperation(string members, string expected) =>
+        Assert.AreEqual(expected, string.Join("; ", LoneWrites("Service.cs", InClass(members))));
+
+    private static IEnumerable<string> LoneWrites(string file, string source) =>
+        CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()
+            .Where(call => CalledName(call) is { } name && WriteMethods.Contains(name, StringComparer.Ordinal))
+            .Where(call => call.Expression is not MemberAccessExpressionSyntax { Expression: BaseExpressionSyntax })
+            .Where(call => !call.Ancestors().OfType<AnonymousFunctionExpressionSyntax>().Any(IsOperationOfATransaction))
+            .Select(call => $"{file}:{MemberOf(call)}")
+            .Distinct(StringComparer.Ordinal);
+
+    private static bool IsOperationOfATransaction(AnonymousFunctionExpressionSyntax function) =>
+        function.Parent is ArgumentSyntax { Parent: ArgumentListSyntax { Parent: InvocationExpressionSyntax invocation } }
+        && CalledName(invocation) == "ExecuteInTransactionAsync";
+
+    private static string MemberOf(InvocationExpressionSyntax call) =>
+        call.Ancestors().Select(node => node switch
+        {
+            LocalFunctionStatementSyntax local => local.Identifier.ValueText,
+            MethodDeclarationSyntax method => method.Identifier.ValueText,
+            PropertyDeclarationSyntax property => property.Identifier.ValueText,
+            ConstructorDeclarationSyntax constructor => constructor.Identifier.ValueText,
+            _ => null,
+        }).FirstOrDefault(name => name is not null) ?? "(no member)";
+
+    private static string? CalledName(InvocationExpressionSyntax call) => call.Expression switch
+    {
+        MemberAccessExpressionSyntax member => member.Name.Identifier.ValueText,
+        IdentifierNameSyntax name => name.Identifier.ValueText,
+        GenericNameSyntax generic => generic.Identifier.ValueText,
+        _ => null,
+    };
+
+    private static string InClass(string members) => $"internal sealed class Service {{ {members} }}";
+
+    private static List<KeyValuePair<string, string>> ProductionSources()
+    {
+        var root = UiSources.RepositoryRoot();
+        var separator = Path.DirectorySeparatorChar;
+        return [.. ((string[])["src", "hosts"])
+            .SelectMany(folder => Directory.EnumerateFiles(Path.Combine(root, folder), "*.cs", SearchOption.AllDirectories))
+            .Where(path => !path.Contains($"{separator}obj{separator}", StringComparison.Ordinal)
+                && !path.Contains($"{separator}bin{separator}", StringComparison.Ordinal)
+                && !path.Contains($"{separator}Migrations{separator}", StringComparison.Ordinal))
+            .Select(path => KeyValuePair.Create(Path.GetFileName(path), File.ReadAllText(path)))];
+    }
+}
