@@ -16,8 +16,9 @@ Later levels (bUnit components, Claude in Chrome charters) are described in
 - A test that needs a person, a real browser session or real credentials is **local-only**: it carries
   `[TestCategory("LocalOnly")]` and, on the class itself (condition attributes are not inherited),
   `[CICondition(ConditionMode.Exclude)]` (live Azure and Claude) or `[CIOptInCondition(<variable>)]` (SQL and
-  E2E and the scanner's timing tests, which the nightly runs, and the Bicep recompile, which PR CI runs), and it is reported inconclusive (`Assert.Inconclusive`, as in
-  `AzureTests/LiveAzure.cs`) unless its environment variable is set.
+  E2E and the scanner's timing tests, which the nightly runs, and the Bicep recompile, which PR CI runs). In CI the condition skips it unless its variable is set; locally, a test that needs
+  something the machine may lack reports itself inconclusive (`Assert.Inconclusive`, as in
+  `AzureTests/LiveAzure.cs`), while the scanner's timing tests simply run.
 - Seeds and fixtures use fake data only, dates relative to a fixed `FakeTimeProvider` instant, and a
   throwaway database per test class (ledger tables can't be cleaned with DELETE).
 - Selectors in UI tests use the shared `TestIds` class, never text or CSS.
