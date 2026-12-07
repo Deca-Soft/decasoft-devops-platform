@@ -75,14 +75,14 @@ else
         <div class="inbox-detail">
             @if (Shown is { } shown)
             {
-                <RequestDetail ChangeRequestId="shown" Standalone="false" Changed="ReadAgainAsync" />
+                <RequestDetail ChangeRequestId="shown" Standalone="false" Changed="reads.Queue" />
             }
         </div>
     </div>
 }
 
 @code {
-    private readonly CoalescedReads reads = new();
+    private readonly CoalescedReads reads;
     private IReadOnlyList<RequestListItem> items = [];
     private Dictionary<int, int> listedVersions = [];
     private IDisposable? eventSubscription;
@@ -92,6 +92,8 @@ else
     private string? error;
     private UserMessage? blocked;
     private int? opened;
+
+    public Approvals() => reads = new CoalescedReads(LoadAndRenderAsync);
 
     [SupplyParameterFromQuery(Name = "request")]
     public int? RequestId { get; set; }
@@ -104,7 +106,7 @@ else
     // Before the first load: a request submitted while it reads is read again.
     protected override void OnInitialized() => eventSubscription = RequestEvents.Subscribe(OnRequestEvent);
 
-    protected override Task OnInitializedAsync() => reads.ReadAsync(LoadAsync);
+    protected override Task OnInitializedAsync() => reads.ReadAsync();
 
     // Everything loaded so far was mapped in UTC.
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -134,10 +136,10 @@ else
     }
 
     // Called on the publisher's thread: it must neither wait for this circuit nor touch the page's state there.
-    private void OnRequestEvent(RequestEvent requestEvent) => _ = InvokeAsync(() => HearAsync(requestEvent));
+    private void OnRequestEvent(RequestEvent requestEvent) => _ = InvokeAsync(() => Hear(requestEvent));
 
     // Any committed change may have made a request one this approver decides; only a version already listed changes nothing.
-    private async Task HearAsync(RequestEvent requestEvent)
+    private void Hear(RequestEvent requestEvent)
     {
         if (disposed || blocked is not null || requestEvent is not { Kind: RequestEventKind.RequestChanged, Version: { } version }
             || (listedVersions.TryGetValue(requestEvent.ChangeRequestId, out var listed) && version <= listed))
@@ -145,12 +147,13 @@ else
             return;
         }
 
-        await ReadAgainAsync();
+        reads.Queue();
     }
 
-    private async Task ReadAgainAsync()
+    // Shown after each read: a steady stream of events must not hold back what was already read.
+    private async Task LoadAndRenderAsync()
     {
-        await reads.ReadAsync(LoadAsync);
+        await LoadAsync();
         if (!disposed)
         {
             StateHasChanged();

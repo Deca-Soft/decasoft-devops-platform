@@ -72,25 +72,22 @@ else
 }
 
 @code {
-    private readonly CoalescedReads reads = new();
+    private readonly CoalescedReads reads;
     private IReadOnlyList<RequestListItem> items = [];
     private Dictionary<int, int> listedVersions = [];
     private IDisposable? eventSubscription;
     private bool disposed;
-    private bool firstReadDone;
     private bool loaded;
     private bool moreThanListed;
     private string? error;
     private UserMessage? blocked;
 
+    public MyRequests() => reads = new CoalescedReads(LoadAndRenderAsync);
+
     // Before the first load: a change committed while it reads is read again.
     protected override void OnInitialized() => eventSubscription = RequestEvents.Subscribe(OnRequestEvent);
 
-    protected override async Task OnInitializedAsync()
-    {
-        await reads.ReadAsync(LoadAsync);
-        firstReadDone = true;
-    }
+    protected override Task OnInitializedAsync() => reads.ReadAsync();
 
     public void Dispose()
     {
@@ -100,18 +97,25 @@ else
     }
 
     // Called on the publisher's thread: it must neither wait for this circuit nor touch the page's state there.
-    private void OnRequestEvent(RequestEvent requestEvent) => _ = InvokeAsync(() => HearAsync(requestEvent));
+    private void OnRequestEvent(RequestEvent requestEvent) => _ = InvokeAsync(() => Hear(requestEvent));
 
-    // Another person changes only a request already listed here, and the list shows no preview.
-    private async Task HearAsync(RequestEvent requestEvent)
+    // The list is its reader's newest requests by id, so another person's change never brings one into it, and it shows no
+    // preview. Until a load succeeds the page can't tell what it lists, so any change reads.
+    private void Hear(RequestEvent requestEvent)
     {
         if (disposed || blocked is not null || requestEvent is not { Kind: RequestEventKind.RequestChanged, Version: { } version }
-            || (firstReadDone && !(listedVersions.TryGetValue(requestEvent.ChangeRequestId, out var listed) && version > listed)))
+            || (loaded && !(listedVersions.TryGetValue(requestEvent.ChangeRequestId, out var listed) && version > listed)))
         {
             return;
         }
 
-        await reads.ReadAsync(LoadAsync);
+        reads.Queue();
+    }
+
+    // Shown after each read: a steady stream of events must not hold back what was already read.
+    private async Task LoadAndRenderAsync()
+    {
+        await LoadAsync();
         if (!disposed)
         {
             StateHasChanged();

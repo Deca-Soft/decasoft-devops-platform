@@ -4,9 +4,9 @@ using Microsoft.Extensions.Logging;
 namespace Decasoft.DevOpsPlatform.Application.Requests;
 
 /// <summary>
-/// The request services and the preview job publish here; each open request page of this process subscribes through
-/// <see cref="Events"/>. Publishing calls the handlers in turn and never waits for a circuit, and a handler that throws neither
-/// fails the command nor keeps the others from hearing it.
+/// The request services and the preview job publish here; each open request page and request list of this process subscribes
+/// through <see cref="Events"/>. Publishing calls the handlers in turn and never waits for a circuit, and a handler that throws
+/// neither fails the command nor keeps the others from hearing it.
 /// </summary>
 public sealed partial class RequestEventNotifier : IRequestEventPublisher
 {
@@ -97,6 +97,6 @@ public sealed partial class RequestEventNotifier : IRequestEventPublisher
     }
 
     // The type only: the message could carry what the page was reading.
-    [LoggerMessage(Level = LogLevel.Warning, Message = "A request page's event handler failed with {ErrorType}; the command and the other pages are unaffected.")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A request page's or request list's event handler failed with {ErrorType}; the command and the other pages are unaffected.")]
     private static partial void LogHandlerFailed(ILogger logger, string errorType);
 }

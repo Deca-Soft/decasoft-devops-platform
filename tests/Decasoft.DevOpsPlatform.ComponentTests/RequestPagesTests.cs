@@ -418,7 +418,7 @@ public sealed class RequestPagesTests : ComponentTest
         Assert.HasCount(2, Runner.CallsTo<ChangeRequestDrafts, ChangeRequestListDto>());
     }
 
-    // The list shows no preview, and holds every request of its reader that another person can change.
+    // The list is its reader's newest requests by id, so another person's change never brings one into it; and it shows no preview.
     [TestMethod]
     public void MyRequestsReadsNothingForAnotherRequestAVersionItShowsOrAFinishedPreview()
     {
@@ -549,6 +549,129 @@ public sealed class RequestPagesTests : ComponentTest
         {
             Assert.AreEqual(1, mostAtOnce);
         }
+    }
+
+    // Before its first load answers, My requests can't tell which requests it lists: a change heard meanwhile is read after it.
+    [TestMethod]
+    public void AChangeHeardWhileMyRequestsFirstLoadsIsReadOnceThatLoadEnds()
+    {
+        var held = new HeldListReads();
+        Runner.AnswerWith<ChangeRequestDrafts, ChangeRequestListDto>(held.ReadAsync);
+        Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
+        using var context = CreateContext();
+        var page = context.Render<MyRequests>();
+
+        RequestEvents.PublishRequestChanged(RequestId + 1, 1);
+        held.Answer(0, Listing());
+        page.WaitForState(() => held.Count == 2);
+        held.Answer(1, Listing());
+
+        page.WaitForAssertion(() => Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.RequestListItem}]")));
+        Assert.AreEqual(2, held.Count);
+        Assert.AreEqual(1, held.MostAtOnce, "The read the change asked for waits for the first load.");
+    }
+
+    [TestMethod]
+    public void AChangeHeardWhileTheInboxFirstLoadsIsReadOnceThatLoadEnds()
+    {
+        var held = new HeldListReads();
+        Runner.AnswerWith<ChangeRequestApprovals, ChangeRequestListDto>(held.ReadAsync);
+        Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
+        using var context = CreateContext();
+        var page = context.Render<Approvals>();
+
+        RequestEvents.PublishRequestChanged(RequestId + 1, 1);
+        held.Answer(0, Listing(listed: false));
+        page.WaitForState(() => held.Count == 2);
+        held.Answer(1, Listing(listed: false));
+
+        page.WaitForAssertion(() => Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.ApprovalsEmpty}]")));
+        Assert.AreEqual(2, held.Count);
+        Assert.AreEqual(1, held.MostAtOnce, "The read the change asked for waits for the first load.");
+    }
+
+    [TestMethod]
+    public void MyRequestsWhoseFirstLoadFailedShowsTheListOnTheNextChangeItHears()
+    {
+        Runner.Fail<ChangeRequestDrafts, ChangeRequestListDto>(new TimeoutException("Server=sql-test"));
+        using var context = CreateContext();
+        var page = context.Render<MyRequests>();
+        Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.MyRequestsError}]"), "Arranged: the first load failed.");
+        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(Listing());
+        Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
+
+        RequestEvents.PublishRequestChanged(RequestId, RequestVersion + 1);
+
+        page.WaitForAssertion(() => Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.RequestListItem}]")));
+        Assert.IsEmpty(page.FindAll($"[data-testid={TestIds.MyRequestsError}]"));
+    }
+
+    // The command's own read of the list and a read an event asked for go through one queue.
+    [TestMethod]
+    public void TheInboxReadsAfterADecisionBesideItQueueBehindAReadAnEventStarted()
+    {
+        var held = new HeldListReads();
+        using var context = CreateContext();
+        var page = RenderInboxWithItsRequestOpen(context, held);
+        RequestEvents.PublishRequestChanged(RequestId + 1, 1);
+        Assert.AreEqual(2, held.Count, "Arranged: the event's read is held.");
+
+        page.Find($"[data-testid={TestIds.RequestApprove}]").Click();
+        FooterButton(page, "Approve v1").Click();
+        page.WaitForAssertion(() => Assert.ContainsSingle(Runner.CommandsRunOn<ChangeRequestApprovals>()));
+        var whileHeld = held.Count;
+        held.Answer(1, Listing());
+        page.WaitForState(() => held.Count == 3);
+        held.Answer(2, Listing());
+
+        Assert.AreEqual(2, whileHeld, "The decision's read waits for the event's.");
+        page.WaitForAssertion(() => Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.RequestListItem}]")));
+        Assert.AreEqual(3, held.Count);
+        Assert.AreEqual(1, held.MostAtOnce);
+    }
+
+    // The approver may act again at once: reading the list after the decision is not part of the decision. While a command
+    // runs, its dialog stays open and the page's buttons do nothing.
+    [TestMethod]
+    public void TheRequestBesideTheInboxIsReadyAgainWhileTheListIsStillBeingRead()
+    {
+        var held = new HeldListReads();
+        using var context = CreateContext();
+        var page = RenderInboxWithItsRequestOpen(context, held);
+        page.Find($"[data-testid={TestIds.RequestApprove}]").Click();
+        FooterButton(page, "Approve v1").Click();
+        page.WaitForState(() => held.Count == 2);
+
+        page.WaitForAssertion(() => Assert.IsEmpty(page.FindAll(Dialogs)), TimeSpan.FromSeconds(2));
+        page.Find($"[data-testid={TestIds.RequestReject}]").Click();
+
+        page.WaitForAssertion(() => Assert.HasCount(1, page.FindAll(Dialogs)));
+        Assert.AreEqual(2, held.Count, "Arranged: the list read the decision asked for is still held.");
+        held.Answer(1, Listing());
+    }
+
+    // Under a steady stream of events each read is shown as it lands, not only when the stream stops.
+    [TestMethod]
+    public void EachInboxReadIsShownBeforeTheNextOneEnds()
+    {
+        Decides(true);
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page());
+        var held = new HeldListReads();
+        Runner.AnswerWith<ChangeRequestApprovals, ChangeRequestListDto>(held.ReadAsync);
+        Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
+        using var context = CreateContext();
+        var page = context.Render<Approvals>();
+        held.Answer(0, Listing(listed: false));
+        page.WaitForAssertion(() => Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.ApprovalsEmpty}]")));
+
+        RequestEvents.PublishRequestChanged(RequestId, RequestVersion);
+        RequestEvents.PublishRequestChanged(RequestId + 1, 1);
+        held.Answer(1, Listing());
+        page.WaitForState(() => held.Count == 3);
+
+        page.WaitForAssertion(() => Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.RequestListItem}]")));
+        held.Answer(2, Listing());
+        Assert.AreEqual(1, held.MostAtOnce);
     }
 
     [TestMethod]
@@ -700,6 +823,29 @@ public sealed class RequestPagesTests : ComponentTest
 
     private void Decides(bool decides) => Runner.Answer<ChangeRequestApprovals, bool>(decides);
 
+    private static ChangeRequestListDto Listing(bool listed = true) => new(listed ? [Page().Request.Summary] : [], MoreThanListed: false);
+
+    // The inbox with the request open beside it, its first list read answered and every later one held.
+    private IRenderedComponent<ContainerFragment> RenderInboxWithItsRequestOpen(BunitContext context, HeldListReads held)
+    {
+        Decides(true);
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page());
+        Runner.Complete<ChangeRequestApprovals>();
+        Runner.AnswerWith<ChangeRequestApprovals, ChangeRequestListDto>(held.ReadAsync);
+        Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
+        context.JSInterop.Setup<bool>("Microsoft.FluentUI.Blazor.Components.Dialog.ShouldHandleShortcut", _ => true).SetResult(true);
+        var page = context.Render(builder =>
+        {
+            builder.OpenComponent<FluentDialogProvider>(0);
+            builder.CloseComponent();
+            builder.OpenComponent<Approvals>(1);
+            builder.CloseComponent();
+        });
+        held.Answer(0, Listing());
+        page.WaitForAssertion(() => Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.RequestApprove}]")));
+        return page;
+    }
+
     private static IRenderedComponent<ContainerFragment> RenderDetail(BunitContext context)
     {
         // In a browser Fluent's script answers whether the key press belongs to the dialog; Loose mode would answer false.
@@ -775,5 +921,69 @@ public sealed class RequestPagesTests : ComponentTest
                 : null,
             [new RequestHistoryEntryDto(AuditEntry.ChangeRequestCreated, isMine ? RequestActor.You : RequestActor.Requester, Now, null, null)],
             MoreHistoryThanListed: false);
+    }
+
+    // Each list read waits until the test answers it by its number, so a test sees which reads overlap.
+    private sealed class HeldListReads
+    {
+        private readonly Lock gate = new();
+        private readonly List<TaskCompletionSource<ChangeRequestListDto>> reads = [];
+        private int inFlight;
+        private int mostAtOnce;
+
+        public int Count
+        {
+            get
+            {
+                lock (gate)
+                {
+                    return reads.Count;
+                }
+            }
+        }
+
+        public int MostAtOnce
+        {
+            get
+            {
+                lock (gate)
+                {
+                    return mostAtOnce;
+                }
+            }
+        }
+
+        public async Task<ChangeRequestListDto> ReadAsync()
+        {
+            var read = new TaskCompletionSource<ChangeRequestListDto>(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (gate)
+            {
+                reads.Add(read);
+                mostAtOnce = Math.Max(mostAtOnce, ++inFlight);
+            }
+
+            try
+            {
+                return await read.Task;
+            }
+            finally
+            {
+                lock (gate)
+                {
+                    inFlight--;
+                }
+            }
+        }
+
+        public void Answer(int number, ChangeRequestListDto listing)
+        {
+            TaskCompletionSource<ChangeRequestListDto> read;
+            lock (gate)
+            {
+                read = reads[number];
+            }
+
+            read.SetResult(listing);
+        }
     }
 }
