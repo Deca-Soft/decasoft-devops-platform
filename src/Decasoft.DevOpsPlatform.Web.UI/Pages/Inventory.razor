@@ -11,6 +11,8 @@
 @using QuickGrids = Microsoft.AspNetCore.Components.QuickGrid
 @inject IOperationRunner Runner
 @inject IUserTimeZone TimeZone
+@inject IInventoryRunEvents RunEvents
+@inject TimeProvider Time
 @inject ILogger<Inventory> Logger
 @implements IDisposable
 
@@ -256,6 +258,25 @@ else
                 || !string.IsNullOrWhiteSpace(appliedFilter.Type) || !string.IsNullOrWhiteSpace(appliedFilter.NameContains), hiddenRows)
             : null;
 
+    private static readonly TimeSpan PendingScanCheckInterval = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan PendingScanCheckLimit = TimeSpan.FromMinutes(3);
+    private IDisposable? runEndSubscription;
+    private long lastRunEnd;
+    private int loadGeneration;
+    private ITimer? pendingScanCheck;
+    private int pendingScanWait;
+    private DateTimeOffset pendingScanSince;
+    private int? latestRunBeforeRequest;
+    private bool timerCheckRunning;
+    private bool lastCheckFailed;
+
+    // Before the first load: a run that ends while it reads is reloaded, and the load-generation guard drops the older answer.
+    protected override void OnInitialized()
+    {
+        lastRunEnd = RunEvents.LatestRunEnd;
+        runEndSubscription = RunEvents.Subscribe(OnRunEnded);
+    }
+
     protected override async Task OnInitializedAsync()
     {
         gridSource = new InventoryGridSource(Runner, Logger);
@@ -298,7 +319,201 @@ else
         StateHasChanged();
     }
 
-    public void Dispose() => disposed = true;
+    public void Dispose()
+    {
+        disposed = true;
+        runEndSubscription?.Dispose();
+        pendingScanCheck?.Dispose();
+    }
+
+    // Called on the job's thread: it must neither wait for this circuit nor touch the page's state there.
+    private void OnRunEnded(InventoryRunEnded runEnd) => _ = InvokeAsync(() => ReloadForRunEndAsync(runEnd));
+
+    private async Task ReloadForRunEndAsync(InventoryRunEnded runEnd)
+    {
+        if (disposed || blocked is not null || runEnd.Number <= lastRunEnd)
+        {
+            return;
+        }
+
+        lastRunEnd = runEnd.Number;
+        // Every run end of the process arrives here, also one of a run that started before the click: only the progress
+        // check can tell that the requested scan finished.
+        if (scanRequested && latestRunBeforeRequest is not null)
+        {
+            await CheckPendingScanAsync(pendingScanWait, runEnd.Kind);
+            return;
+        }
+
+        var gaveUp = scanRequested && runEnd.Kind == InventoryRunEndKind.CouldNotRun;
+        await ReloadAfterRunEndAsync(endWait: true);
+        if (gaveUp)
+        {
+            ShowScanGivenUp();
+        }
+    }
+
+    // As Refresh does, but the grid stays on the page the user was reading.
+    private async Task ReloadAfterRunEndAsync(bool endWait)
+    {
+        try
+        {
+            if (endWait)
+            {
+                EndPendingScan();
+            }
+
+            gridSource.ForgetCount();
+            await LoadScanLineAsync();
+            if (blocked is null && grid is not null)
+            {
+                await grid.RefreshDataAsync();
+            }
+
+            if (!disposed)
+            {
+                StateHasChanged();
+            }
+        }
+#pragma warning disable CA1031 // Nobody awaits this work: an exception escaping it would go unobserved, or end the circuit.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            InventoryLog.ReloadFailed(Logger, exception.GetType().Name);
+        }
+    }
+
+    private void ShowScanGivenUp()
+    {
+        if (!disposed && blocked is null)
+        {
+            scanLine = TimedText.FromText("The scan couldn't run now because another instance is scanning. Press Scan now again later.");
+            StateHasChanged();
+        }
+    }
+
+    // Without a baseline nothing tells a later run from an earlier one, so only a run end of this process ends the wait.
+    private void StartPendingScanCheck(int? latestRunBefore)
+    {
+        // Closed while the request was on its way: a timer started now would hold the page after Dispose.
+        if (disposed)
+        {
+            return;
+        }
+
+        StopPendingScanCheck();
+        latestRunBeforeRequest = latestRunBefore;
+        lastCheckFailed = false;
+        if (latestRunBefore is null)
+        {
+            return;
+        }
+
+        var wait = pendingScanWait;
+        pendingScanSince = Time.GetUtcNow();
+        pendingScanCheck = Time.CreateTimer(_ => InvokeAsync(() => CheckPendingScanAsync(wait, runEnd: null)), null, PendingScanCheckInterval, PendingScanCheckInterval);
+    }
+
+    private void EndPendingScan()
+    {
+        scanRequested = false;
+        StopPendingScanCheck();
+    }
+
+    private void StopPendingScanCheck()
+    {
+        pendingScanWait++;
+        pendingScanCheck?.Dispose();
+        pendingScanCheck = null;
+    }
+
+    // The timer's fallback for a run end this process never publishes (a run in another process), and the judge of every run
+    // end that arrives while the scan is pending (runEnd set).
+    private async Task CheckPendingScanAsync(int wait, InventoryRunEndKind? runEnd)
+    {
+        var fromTimer = runEnd is null;
+        if (disposed || blocked is not null || wait != pendingScanWait || latestRunBeforeRequest is not { } latestRunBefore || (fromTimer && timerCheckRunning))
+        {
+            return;
+        }
+
+        timerCheckRunning |= fromTimer;
+        try
+        {
+            var progress = await ReadPendingScanAsync(latestRunBefore);
+            // Refused (the page is blocked), or a newer run end, Refresh or closing the page ended the wait while this read.
+            if (progress is not { } state || disposed || wait != pendingScanWait)
+            {
+                return;
+            }
+
+            if (state == PendingScan.Finished)
+            {
+                await ReloadAfterRunEndAsync(endWait: true);
+                return;
+            }
+
+            lastCheckFailed = state == PendingScan.Unreadable;
+            if (runEnd == InventoryRunEndKind.CouldNotRun)
+            {
+                await ReloadAfterRunEndAsync(endWait: true);
+                ShowScanGivenUp();
+                return;
+            }
+
+            if (runEnd is not null)
+            {
+                await ReloadAfterRunEndAsync(endWait: false);
+            }
+            else if (Time.GetUtcNow() - pendingScanSince >= PendingScanCheckLimit)
+            {
+                StopPendingScanCheck();
+                scanLine = TimedText.FromText(lastCheckFailed ? "The scan status couldn't be loaded." : "The scan is taking longer than usual. Press Refresh to check again.");
+                StateHasChanged();
+            }
+        }
+        finally
+        {
+            if (fromTimer)
+            {
+                timerCheckRunning = false;
+            }
+        }
+    }
+
+    private enum PendingScan
+    {
+        Unfinished,
+        Finished,
+        Unreadable,
+    }
+
+    // Finished means every group's newest record is from a run after the request and no longer Running (Completed or Failed);
+    // a group with no record yet is not finished. Null when the read was refused: the page is blocked.
+    private async Task<PendingScan?> ReadPendingScanAsync(int latestRunBefore)
+    {
+        try
+        {
+            var progress = await Runner.RunAsync<InventoryScanRequests, InventoryScanProgressDto>((s, ct) => s.GetScanProgressAsync(ct), CancellationToken.None);
+            return progress.Groups.All(g => g.InventoryRunId > latestRunBefore && g.Status is { } status && status != InventoryScanStatus.Running)
+                ? PendingScan.Finished
+                : PendingScan.Unfinished;
+        }
+        catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
+        {
+            InventoryLog.Refused(Logger, exception.Code);
+            Block(message);
+            StateHasChanged();
+            return null;
+        }
+#pragma warning disable CA1031 // Same reason as the grid provider: never end the circuit over a check; the next one tries again.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            InventoryLog.LoadFailed(Logger, exception.GetType().Name);
+            return PendingScan.Unreadable;
+        }
+    }
 
     private async ValueTask<QuickGrids.GridItemsProviderResult<InventoryRowViewModel>> LoadPageAsync(QuickGrids.GridItemsProviderRequest<InventoryRowViewModel> request)
     {
@@ -344,6 +559,7 @@ else
     // Nothing read before the refusal stays on screen.
     private void Block(UserMessage message)
     {
+        StopPendingScanCheck();
         blocked = message;
         status = null;
         scanLine = null;
@@ -454,7 +670,7 @@ else
         try
         {
             gridSource.ForgetCount();
-            scanRequested = false;
+            EndPendingScan();
             await LoadScanLineAsync();
             if (blocked is null)
             {
@@ -471,9 +687,11 @@ else
     {
         try
         {
+            var before = await ReadLatestRunIdAsync();
             await Runner.RunAsync<InventoryScanRequests>((s, ct) => s.RequestScanAsync(ct), CancellationToken.None);
             scanRequested = true;
-            scanLine = TimedText.FromText("Scan requested. Press Refresh in a minute to see the result.");
+            scanLine = TimedText.FromText("Scanning… the list updates when it finishes.");
+            StartPendingScanCheck(before);
         }
         catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
         {
@@ -489,6 +707,23 @@ else
         }
     }
 
+    // Read before asking: the run that answers the request gets a later id, whichever process runs it. A failed read must not
+    // stop the request; null leaves the wait to this process's run end.
+    private async Task<int?> ReadLatestRunIdAsync()
+    {
+        try
+        {
+            return await Runner.RunAsync<InventoryScanRequests, int>((s, ct) => s.GetLatestRunIdAsync(ct), CancellationToken.None);
+        }
+#pragma warning disable CA1031 // A refusal still reaches the caller; any other failure only costs the fallback.
+        catch (Exception exception) when (exception is not DomainException)
+#pragma warning restore CA1031
+        {
+            InventoryLog.ScanBaselineFailed(Logger, exception.GetType().Name);
+            return null;
+        }
+    }
+
     private async Task ReloadGridAsync()
     {
         await pagination.SetCurrentPageIndexAsync(0);
@@ -500,6 +735,7 @@ else
 
     private async Task LoadScanLineAsync()
     {
+        var generation = ++loadGeneration;
         try
         {
             var seen = await Runner.RunAsync<InventoryQueries, InventoryVisibilityDto>((q, ct) => q.GetVisibilityAsync(ct), CancellationToken.None);
@@ -511,12 +747,18 @@ else
             var includeHidden = showHidden;
             var types = await Runner.RunAsync<InventoryQueries, IReadOnlyList<string>>((q, ct) => q.ListTypesAsync(includeHidden, ct), CancellationToken.None);
             var open = await Runner.RunAsync<InventoryRemovalApprovals, InventoryRemovalRefusalsDto>((s, ct) => s.ListOpenAsync(ct), CancellationToken.None);
+            // A load started later, after a run end say, has the newer answer even when this one finishes last.
+            if (generation != loadGeneration)
+            {
+                return;
+            }
+
             access = scanAccess;
             ShowTypes(includeHidden, types);
             accessLoaded = true;
             visibility = seen;
             status = new LoadedStatus(seen, scanAccess.IsConfigured, scan, failed, removalRun, unscanned, open);
-            ShowStatus(status, keepScanLine: false);
+            ShowStatus(status, keepScanLine: scanRequested);
             DescribeEmpty();
         }
         catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
@@ -529,6 +771,11 @@ else
 #pragma warning restore CA1031
         {
             InventoryLog.LoadFailed(Logger, exception.GetType().Name);
+            if (generation != loadGeneration)
+            {
+                return;
+            }
+
             status = null;
             scanLine = TimedText.FromText("The scan status couldn't be loaded.");
             groupLines = [];
@@ -546,7 +793,8 @@ else
         InventoryUnscannedGroupsDto Unscanned,
         InventoryRemovalRefusalsDto Open);
 
-    // A re-map keeps "Scan requested": the user is told the scan was taken until they press Refresh.
+    // While a requested scan is pending, every load and re-map keeps its line ("Scanning…", or why the wait stopped) until
+    // the wait ends or the user presses Refresh.
     private void ShowStatus(LoadedStatus loaded, bool keepScanLine)
     {
         var timeZoneId = TimeZone.TimeZoneId;

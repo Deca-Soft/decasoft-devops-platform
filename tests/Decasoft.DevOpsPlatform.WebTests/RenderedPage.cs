@@ -32,21 +32,43 @@ internal sealed class RenderedPage : IAsyncDisposable
         return (page, component ?? throw new InvalidOperationException($"{typeof(TComponent).Name} was not rendered."));
     }
 
+    /// <summary>
+    /// Returns after the first render, while the component may still be loading, so a test can act during its first load;
+    /// <c>Loaded</c> completes when everything it started has finished.
+    /// </summary>
+    public static async Task<(RenderedPage Page, Task Loaded)> StartRenderAsync<TComponent>(TestCircuit circuit, string path)
+        where TComponent : IComponent
+    {
+        var page = Create(circuit, path);
+        page._root = await page._renderer.Dispatcher.InvokeAsync(() => page._renderer.BeginRenderingComponent<TComponent>(ParameterView.Empty));
+        return (page, page._root.QuiescenceTask);
+    }
+
     public Task<string> HtmlAsync() => _renderer.Dispatcher.InvokeAsync(() => _root.ToHtmlString());
+
+    /// <summary>
+    /// Waits for the work already queued on the renderer's dispatcher, such as a handler that marshalled onto the circuit.
+    /// Enough only because the in-memory reads answer at once, so that work never yields the dispatcher midway.
+    /// </summary>
+    public Task SettleAsync() => _renderer.Dispatcher.InvokeAsync(() => { });
 
     /// <summary>Runs on the renderer's dispatcher, as an event handler would.</summary>
     public Task InvokeAsync(Func<Task> work) => _renderer.Dispatcher.InvokeAsync(work);
 
     public ValueTask DisposeAsync() => _renderer.DisposeAsync();
 
-    private static async Task<RenderedPage> RenderAsync<TComponent>(TestCircuit circuit, string path, ParameterView parameters)
-        where TComponent : IComponent
+    private static RenderedPage Create(TestCircuit circuit, string path)
     {
         ArgumentNullException.ThrowIfNull(circuit);
         var navigation = (IHostEnvironmentNavigationManager)circuit.Services.GetRequiredService<NavigationManager>();
         navigation.Initialize("https://localhost/", "https://localhost" + path);
+        return new RenderedPage(new HtmlRenderer(circuit.Services, circuit.Services.GetRequiredService<ILoggerFactory>()));
+    }
 
-        var page = new RenderedPage(new HtmlRenderer(circuit.Services, circuit.Services.GetRequiredService<ILoggerFactory>()));
+    private static async Task<RenderedPage> RenderAsync<TComponent>(TestCircuit circuit, string path, ParameterView parameters)
+        where TComponent : IComponent
+    {
+        var page = Create(circuit, path);
         await page._renderer.Dispatcher.InvokeAsync(async () =>
         {
             page._root = await page._renderer.RenderComponentAsync<TComponent>(parameters);
