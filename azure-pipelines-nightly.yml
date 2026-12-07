@@ -1,5 +1,5 @@
-# Runs what PR CI skips (SQL tests on a container, end-to-end browser tests) only on schedule or by hand, because it
-# shares CI's 1,800 free hosted minutes a month. Live Azure and Claude tests never run here.
+# Runs what PR CI skips (SQL tests on a container, the secret scanner's timing tests, end-to-end browser tests) only on
+# schedule or by hand, because it shares CI's 1,800 free hosted minutes a month. Live Azure and Claude tests never run here.
 trigger: none
 pr: none
 
@@ -42,6 +42,13 @@ jobs:
         env:
           DEVOPSAPP_SQL_TESTS: 1
           DEVOPSAPP_SQL_CONTAINER: 1
+
+      # Wall-clock bounds on the secret scanner, which a busy PR agent would fail.
+      - script: dotnet test --project tests/Decasoft.DevOpsPlatform.UnitTests -c $(configuration) --no-build --filter "TestCategory=LocalOnly" --report-trx --results-directory $(testResults)/timing
+        displayName: Secret scanner timing tests
+        condition: and(succeededOrFailed(), eq(variables.built, 'true'))
+        env:
+          DEVOPSAPP_TIMING_TESTS: 1
 
       # The E2E lock file pins the Playwright version, and with it the Chromium build it needs.
       - task: Cache@2

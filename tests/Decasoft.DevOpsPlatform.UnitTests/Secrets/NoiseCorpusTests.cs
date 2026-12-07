@@ -185,6 +185,8 @@ public sealed class NoiseCorpusTests
         ["r6 printed resource group", "$ terraform output -raw resource_group_name\nrg-billing-prod-01"],
         ["r6 pgpass outside a pgpass file", "inet6 fe80:1234:5678:9abc:def0:abcd\nroute 2001:5432:app:admin:" + Chars(Alphanumeric, 12, "ipv6") + " metric 5"],
         ["r6 sql second row of names", "INSERT INTO Users (Name, Role) VALUES ('a', 'Owner'), ('b', 'Reader2026');"],
+        ["r7 prose after a name and value table", "Name                           Value\n----                           -----\nPATH                           C:\\Windows\nLa contrase\u00F1a se cambia cada trimestre\n"],
+        ["r7 yarn lock hash holding psk", "\"left-pad@^1.3.0\":\n  version \"1.3.0\"\n  integrity sha512-" + Chars(Base64, 40, "yarn-psk") + "/pSK" + Chars(Base64, 42, "yarn-psk-tail") + "==\n  dependencies:\n"],
     ];
 
     // Ordinary lines of the kinds the chat carries, every one of which must stay clean (round 3 false-positive sample).

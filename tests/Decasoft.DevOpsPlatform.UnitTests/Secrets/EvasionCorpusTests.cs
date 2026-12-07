@@ -655,7 +655,20 @@ public sealed class EvasionCorpusTests
         ["r6 left arrow separator", "password <- ", Plain, ""],
         ["r6 brackets inside a qualifier", "Password for the [elastic] user: ", Plain, ""],
         ["r6 pgpass under its file name", "# ~/.pgpass\ndb.fake.invalid:5432:app:admin:", Plain, ""],
-        ["r6 postfix sasl_passwd under its file name", "/etc/postfix/sasl_passwd:\n[smtp.fake.invalid]:587 user@fake.invalid:", Plain, ""],    ];
+        ["r6 postfix sasl_passwd under its file name", "/etc/postfix/sasl_passwd:\n[smtp.fake.invalid]:587 user@fake.invalid:", Plain, ""],
+
+        // DOP-89.
+        ["r7 base64 of a look-alike keyword", "data ", Base64Of("pаssword: " + Pw), " end"],
+        ["r7 nested credentials as text", "{\"credentials\":{\"prod\":{\"value\":\"", Pw, "\"}}}"],
+    ];
+
+    // Technical lines the scanner does not catch yet, listed in docs/23 §9 "Known gaps". A row moves to Rows when its gap is
+    // closed; it is never deleted.
+    public static IEnumerable<object[]> KnownGaps =>
+    [
+        ["r5 pgpass", "db.fake.invalid:5432:app:admin:", Plain, ""],
+        ["r5 postfix sasl", "[smtp.fake.invalid]:587 user@fake.invalid:", Plain, ""],
+    ];
 
     [TestMethod]
     [DynamicData(nameof(Rows))]
@@ -663,10 +676,21 @@ public sealed class EvasionCorpusTests
     {
         var scan = Scanner().Scan(before + secret + after);
 
-        var covering = scan.Hits.Where(hit => hit.Kind is not (SecretKind.ScanIncomplete or SecretKind.CanarySearchIncomplete)
-            && hit.Start <= before.Length && hit.Start + hit.Length >= before.Length + secret.Length);
-        Assert.IsTrue(covering.Any(), $"{label}: {string.Join(", ", scan.Hits)}");
+        Assert.IsTrue(Covers(scan, before, secret), $"{label}: {string.Join(", ", scan.Hits)}");
     }
+
+    [TestMethod]
+    [DynamicData(nameof(KnownGaps))]
+    public void EachKnownGapIsStillOpen(string label, string before, string secret, string after)
+    {
+        var scan = Scanner().Scan(before + secret + after);
+
+        Assert.IsFalse(Covers(scan, before, secret), $"{label} is caught now: move it to Rows and out of docs/23 §9 \"Known gaps\".");
+    }
+
+    private static bool Covers(SecretScan scan, string before, string secret) =>
+        scan.Hits.Any(hit => hit.Kind is not (SecretKind.ScanIncomplete or SecretKind.CanarySearchIncomplete)
+            && hit.Start <= before.Length && hit.Start + hit.Length >= before.Length + secret.Length);
 
     [TestMethod]
     public void TheCorpusHasEveryRow()

@@ -680,9 +680,9 @@ public sealed partial class SecretScanner
     private static partial Regex DockerfileEnv();
 
     // Network gear and Wi-Fi: wpa_supplicant's psk, IPsec pre-shared keys, Cisco "password 0|7 X", "crypto isakmp key X",
-    // RADIUS and TACACS keys and SNMP communities.
+    // RADIUS and TACACS keys and SNMP communities. A separator is required after "psk": a base64 hash can hold "/psk" and go on.
     [GeneratedRegex(
-        @"\G(?:(?<![\w-])(?:psk|wpa_passphrase|pre-?shared-?key(?:[ \t]+(?:local|remote|ascii-text|ascii|hex|address[ \t]+\S+|[067]))*)[ \t]*[=:]?[ \t]*(?:" + ArgumentValue + ")"
+        @"\G(?:(?<![\w-])(?:psk|wpa_passphrase|pre-?shared-?key(?:[ \t]+(?:local|remote|ascii-text|ascii|hex|address[ \t]+\S+|[067]))*)(?:[ \t]*[=:][ \t]*|[ \t]+)(?:" + ArgumentValue + ")"
         + @"|(?<![\w-])(?:password|secret|key)[ \t]+[07][ \t]+(?<value>\S+)"
         + @"|\bcrypto[ \t]+isakmp[ \t]+key[ \t]+(?:[067][ \t]+)?(?<value>\S+)"
         + @"|\b(?:radius|tacacs)-server[ \t]+(?:host[ \t]+\S+[ \t]+(?:(?:auth-port|acct-port|port|timeout)[ \t]+\d+[ \t]+)*)?key[ \t]+(?:[067][ \t]+)?(?<value>\S+)"

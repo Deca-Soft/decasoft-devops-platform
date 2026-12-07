@@ -33,6 +33,7 @@ public sealed class JsonContextTests
         ["r5 arm securestring default value", "{\"admin\":{\"type\":\"securestring\",\"defaultValue\":\"" + Pw + "\"}}", 4],
         ["r5 arm password default value", "{\"adminPassword\":{\"type\":\"string\",\"defaultValue\":\"" + Pw + "\"}}", 4],
         ["r5 functions default key", "{\"functionKeys\":{\"default\":\"" + Chars(Base64Url, 54, "json-function") + "==\"}}", 2],
+        ["r7 a name written with the Kelvin sign", "{\"apiKey\":\"" + Chars(Alphanumeric, 40, "json-kelvin") + "\"}", 1],
     ];
 
     [TestMethod]

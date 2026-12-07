@@ -165,6 +165,18 @@ public sealed class SecretDetectorTests
     }
 
     [TestMethod]
+    public void ARegexTimeoutWhileTheCopiesAreBuiltFailsClosedInsteadOfThrowing()
+    {
+        var text = string.Concat(Enumerable.Repeat("GET /search q=storage%20account&amp;page=2\n", 600));
+        var scanner = new SecretScanner(CanarySet.FromValues([Canary("regex")]), new TimingOutTimeProvider(answeredReadings: [1, 3]));
+
+        var scan = scanner.Scan(text);
+
+        Assert.Contains(new SecretHit(SecretKind.ScanIncomplete, 0, text.Length), scan.Hits);
+        Assert.Contains(new SecretHit(SecretKind.CanarySearchIncomplete, 0, text.Length), scan.Hits);
+    }
+
+    [TestMethod]
     public void AScanWithinItsTimeBudgetIsNotAHit()
     {
         var scanner = new SecretScanner(CanarySet.FromValues([Canary("still")]), new FakeTimeProvider());
@@ -182,4 +194,20 @@ public sealed class SecretDetectorTests
         Convert.ToBase64String(Encoding.UTF8.GetBytes(user + ":" + password));
 
     private static SecretScanner Scanner() => new(CanarySet.None, new FakeTimeProvider());
+
+    /// <summary>
+    /// Throws what a pattern past its timeout throws, from every reading of the clock but the ones listed: the first reading
+    /// of each attempt answers, the readings taken while its copies are built throw.
+    /// </summary>
+    private sealed class TimingOutTimeProvider(int[] answeredReadings) : TimeProvider
+    {
+        private int _readings;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() =>
+            answeredReadings.Contains(Interlocked.Increment(ref _readings))
+                ? 0
+                : throw new System.Text.RegularExpressions.RegexMatchTimeoutException("text", "pattern", TimeSpan.FromMilliseconds(200));
+    }
 }

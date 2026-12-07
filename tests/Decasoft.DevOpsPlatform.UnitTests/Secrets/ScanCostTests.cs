@@ -1,13 +1,19 @@
 using Decasoft.DevOpsPlatform.Application.Secrets;
+using Decasoft.DevOpsPlatform.IntegrationTests;
 using static Decasoft.DevOpsPlatform.UnitTests.Secrets.FakeSecrets;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Secrets;
 
-// Timed: other tests in this process running beside these would measure the machine, not the scan.
+// Timed by the wall clock, so a busy machine fails them: they run in the nightly pipeline and on demand, not in PR CI. Other
+// tests in this process running beside these would measure the machine, not the scan.
 [TestClass]
+[TestCategory("LocalOnly")]
+[CIOptInCondition(EnabledVariable)]
 [DoNotParallelize]
 public sealed class ScanCostTests
 {
+    public const string EnabledVariable = "DEVOPSAPP_TIMING_TESTS";
+
     // mysql's line was quadratic in round 2, so it keeps the 50 ms the round set; the others must stay well under the budget.
     public static IEnumerable<object[]> Repetitions =>
     [
@@ -119,17 +125,6 @@ public sealed class ScanCostTests
         Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
     }
 
-    // A pause while the copies are built counts against the budget, and a scan past it fails closed.
-    [TestMethod]
-    public void AScanWhoseCopiesOutlastTheBudgetFailsClosed()
-    {
-        var text = string.Concat(Enumerable.Repeat("password: x\n", 2_000));
-
-        var scan = new SecretScanner(CanarySet.None, new SteppingTimeProvider(SecretScanner.TimeBudget * 2)).Scan(text);
-
-        Assert.Contains(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
-    }
-
     // One tag in a quarter megabyte of mixed lines must not make every line pay for an HTML copy.
     [TestMethod]
     public void AQuarterMegabyteOfMixedLinesWithOneTagFinishesWithinTheBudgetOfAClockRunningTwiceAsFast()
@@ -169,17 +164,6 @@ public sealed class ScanCostTests
 
         Assert.IsEmpty(scan.Hits);
         Assert.IsLessThan(SecretScanner.TimeBudget / 2, elapsed, $"took {elapsed.TotalMilliseconds} ms");
-    }
-
-    [TestMethod]
-    public void APauseOnlyInTheFirstAttemptDoesNotFailTheScan()
-    {
-        var token = "ghp_" + Chars(Alphanumeric, 36, "pause");
-
-        var scan = new SecretScanner(CanarySet.None, new PausingTimeProvider(SecretScanner.TimeBudget * 2, pausedReadings: 3)).Scan("use " + token);
-
-        Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
-        Assert.Contains(new SecretHit(SecretKind.GitHubToken, 4, token.Length), scan.Hits);
     }
 
     private static string MixedLines()
@@ -228,17 +212,5 @@ public sealed class ScanCostTests
         public override long TimestampFrequency => System.TimestampFrequency;
 
         public override long GetTimestamp() => System.GetTimestamp() * factor;
-    }
-
-    /// <summary>The first readings each jump the clock, as a pause would; after them the clock stands still.</summary>
-    private sealed class PausingTimeProvider(TimeSpan jump, int pausedReadings) : TimeProvider
-    {
-        private long _ticks;
-        private int _readings;
-
-        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-
-        public override long GetTimestamp() =>
-            Interlocked.Increment(ref _readings) <= pausedReadings ? Interlocked.Add(ref _ticks, jump.Ticks) : Interlocked.Read(ref _ticks);
     }
 }

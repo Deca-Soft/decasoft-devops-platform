@@ -1,0 +1,68 @@
+using Decasoft.DevOpsPlatform.Application.Secrets;
+using static Decasoft.DevOpsPlatform.UnitTests.Secrets.FakeSecrets;
+
+namespace Decasoft.DevOpsPlatform.UnitTests.Secrets;
+
+// The time budget read from clocks a busy machine does not move: scripted ones, and this process's processor time, which
+// other tests in this process running beside these would move.
+[TestClass]
+[DoNotParallelize]
+public sealed class ScanBudgetTests
+{
+    // Every part of the scan reads the clock and the scan is retried once at most, so it stops within two budgets of its own
+    // work: here a line whose rewritten keyword copy no detector gets through in time. The third budget is margin for the
+    // stretches between two readings, which a busy processor core lengthens.
+    [TestMethod]
+    public void AScanStopsWithinTwoBudgetsOfItsOwnWork()
+    {
+        var text = string.Concat(Enumerable.Repeat("p@ssw0rd ", 250 * 1024 / 9));
+        var scanner = new SecretScanner(CanarySet.None, new ProcessorTimeProvider());
+        var started = Environment.CpuUsage.TotalTime;
+
+        scanner.Scan(text);
+
+        var spent = Environment.CpuUsage.TotalTime - started;
+        Assert.IsLessThan(SecretScanner.TimeBudget * 3, spent, $"took {spent.TotalMilliseconds} ms");
+    }
+
+    // A pause while the copies are built counts against the budget, and a scan past it fails closed.
+    [TestMethod]
+    public void AScanWhoseCopiesOutlastTheBudgetFailsClosed()
+    {
+        var text = string.Concat(Enumerable.Repeat("password: x\n", 2_000));
+
+        var scan = new SecretScanner(CanarySet.None, new SteppingTimeProvider(SecretScanner.TimeBudget * 2)).Scan(text);
+
+        Assert.Contains(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
+    }
+
+    [TestMethod]
+    public void APauseOnlyInTheFirstAttemptDoesNotFailTheScan()
+    {
+        var token = "ghp_" + Chars(Alphanumeric, 36, "pause");
+
+        var scan = new SecretScanner(CanarySet.None, new PausingTimeProvider(SecretScanner.TimeBudget * 2, pausedReadings: 3)).Scan("use " + token);
+
+        Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
+        Assert.Contains(new SecretHit(SecretKind.GitHubToken, 4, token.Length), scan.Hits);
+    }
+
+    private sealed class ProcessorTimeProvider : TimeProvider
+    {
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => Environment.CpuUsage.TotalTime.Ticks;
+    }
+
+    /// <summary>The first readings each jump the clock, as a pause would; after them the clock stands still.</summary>
+    private sealed class PausingTimeProvider(TimeSpan jump, int pausedReadings) : TimeProvider
+    {
+        private long _ticks;
+        private int _readings;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() =>
+            Interlocked.Increment(ref _readings) <= pausedReadings ? Interlocked.Add(ref _ticks, jump.Ticks) : Interlocked.Read(ref _ticks);
+    }
+}

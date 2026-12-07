@@ -48,12 +48,14 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         }
 
         // The budget covers the whole scan: building the copies, the canary search and the detectors. Wall-clock time also
-        // counts a pause the scan did not cause (a GC, a busy machine), so the copies and the detectors are each retried once
-        // before failing closed.
+        // counts a pause the scan did not cause (a GC, a busy machine), so the scan is retried once, on a fresh budget, before
+        // failing closed: the copies when they ran out, otherwise the detectors. A retry with only what is left of the first
+        // budget would fail closed on every such pause.
         var started = timeProvider.GetTimestamp();
         var clock = new CopyClock(() => OutOfTime(started));
         var copies = Copies(text, clock);
-        if (clock.Stopped)
+        var retried = clock.Stopped;
+        if (retried)
         {
             started = timeProvider.GetTimestamp();
             clock = new CopyClock(() => OutOfTime(started));
@@ -73,7 +75,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         else
         {
             var found = new List<SecretHit>();
-            if (!RunDetectors(copies, found, started) && !RunDetectors(copies, found = [], timeProvider.GetTimestamp()))
+            if (!RunDetectors(copies, found, started) && (retried || !RunDetectors(copies, found = [], timeProvider.GetTimestamp())))
             {
                 found.Add(new SecretHit(SecretKind.ScanIncomplete, 0, text.Length));
             }
@@ -289,9 +291,24 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
     /// <summary>The readings of the text the detectors and the canary search read, each knowing how to place a hit in the text.</summary>
     private static List<Copy> Copies(string text, CopyClock clock)
     {
+        var copies = new List<Copy>();
+        try
+        {
+            AddCopies(text, clock, copies);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            clock.Stop();
+        }
+
+        return copies;
+    }
+
+    private static void AddCopies(string text, CopyClock clock, List<Copy> copies)
+    {
         var whole = (int _, int _) => (0, text.Length);
         var readable = ReadableText.From(text);
-        var copies = new List<Copy> { new(readable.Text, readable.Original, DetectorSet.All) };
+        copies.Add(new Copy(readable.Text, readable.Original, DetectorSet.All));
 
         if (text.AsSpan().IndexOfAny(ControlCharacters) >= 0)
         {
@@ -317,7 +334,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
 
         if (clock.Stopped)
         {
-            return copies;
+            return;
         }
 
         var joined = Joined().Replace(readable.Text, string.Empty);
@@ -336,14 +353,19 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         foreach (var basic in BasicCredential().Matches(readable.Text).Take(MostBasicCredentials))
         {
             var value = basic.Groups["value"];
+            if (clock.Spend(Work(value.Length)))
+            {
+                return;
+            }
+
             if (Base64Text(value.Value) is { } credential)
             {
                 copies.Add(new Copy(credential, (_, _) => readable.Original(value.Index, value.Length), DetectorSet.All, BasicCredential: true));
             }
         }
-
-        return copies;
     }
+
+    private static int Work(int characters) => 1 + (characters / CharactersPerWork);
 
     /// <summary>
     /// Each line holding an escape, URL- and HTML-decoded up to twice and string-unescaped, each reading placed on its own
@@ -358,7 +380,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             end = end < 0 ? text.Length : end;
             if (text.AsSpan(start, end - start).IndexOfAny('%', '&', '\\') >= 0)
             {
-                if (clock.Spend())
+                if (clock.Spend(Work(end - start)))
                 {
                     break;
                 }
@@ -417,7 +439,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
     }
 
     // Base64 runs (the first 400 characters of a longer one), short base64 values under a name, and lists of character codes,
-    // decoded; what they decode to is unpacked once more (.dockerconfigjson holds "auth" fields).
+    // decoded and made readable; what they decode to is unpacked once more (.dockerconfigjson holds "auth" fields).
     private static void Unpack(string text, Func<int, int, (int Start, int Length)> toOriginal, Segments into, int depth, CopyClock clock)
     {
         var found = new List<(string Text, (int Start, int Length) Original)>();
@@ -444,11 +466,21 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
 
         foreach (Match escapes in EscapeRun().Matches(text))
         {
+            if (clock.Spend(Work(escapes.Length)))
+            {
+                return;
+            }
+
             found.Add((StringEscape().Replace(escapes.Value, Unescape), toOriginal(escapes.Index, escapes.Length)));
         }
 
         foreach (var codes in CharacterCodeLists(text))
         {
+            if (clock.Spend(Work(codes.Length)))
+            {
+                return;
+            }
+
             if (CharacterCodesText(codes.Value) is { } decoded)
             {
                 found.Add((decoded, toOriginal(codes.Index, codes.Length)));
@@ -457,10 +489,16 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
 
         foreach (var (decoded, original) in found)
         {
-            into.Add(decoded, original);
+            if (clock.Spend(Work(decoded.Length)))
+            {
+                return;
+            }
+
+            var readable = ReadableText.From(decoded).Text;
+            into.Add(readable, original);
             if (depth + 1 < UnpackDepth)
             {
-                Unpack(decoded, (_, _) => original, into, depth + 1, clock);
+                Unpack(readable, (_, _) => original, into, depth + 1, clock);
             }
         }
     }
@@ -665,7 +703,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             }
             else if (blockStart >= 0 && !line.IsWhiteSpace())
             {
-                LayOutHtml(text, blockStart, blockEnd, blocks ??= new MappedText());
+                LayOutHtml(text, blockStart, blockEnd, blocks ??= new MappedText(), clock);
                 blockStart = -1;
             }
 
@@ -674,13 +712,13 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
 
         if (blockStart >= 0)
         {
-            LayOutHtml(text, blockStart, blockEnd, blocks ??= new MappedText());
+            LayOutHtml(text, blockStart, blockEnd, blocks ??= new MappedText(), clock);
         }
 
         return blocks;
     }
 
-    private static void LayOutHtml(string text, int start, int end, MappedText into)
+    private static void LayOutHtml(string text, int start, int end, MappedText into, CopyClock clock)
     {
         var at = start;
         foreach (Match tag in HtmlTag().Matches(text, start))
@@ -688,6 +726,11 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             if (tag.Index >= end)
             {
                 break;
+            }
+
+            if (clock.Spend(Work(tag.Index - at)))
+            {
+                return;
             }
 
             AppendContent(text, at, tag.Index, into);
@@ -767,7 +810,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             AddFencesUnderLabels(text, edits);
         }
 
-        return edits.Count == 0 ? null : RewrittenLines(text, edits);
+        return edits.Count == 0 ? null : RewrittenLines(text, edits, clock);
     }
 
     // A code fence right under a label ("Password:") is dropped, so the value inside it is the label's next line.
@@ -934,7 +977,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
     }
 
     /// <summary>Each line holding an edit and the lines after it, with the edits applied and every character knowing its origin.</summary>
-    private static MappedText RewrittenLines(string text, List<(int Start, int End, string Replacement)> edits)
+    private static MappedText RewrittenLines(string text, List<(int Start, int End, string Replacement)> edits, CopyClock clock)
     {
         edits.Sort((first, second) => first.Start.CompareTo(second.Start));
         var rewritten = new MappedText();
@@ -948,6 +991,11 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             {
                 var lineEnd = text.IndexOf('\n', to);
                 to = lineEnd < 0 ? text.Length : lineEnd + 1;
+            }
+
+            if (clock.Spend(Work(to - from)))
+            {
+                break;
             }
 
             if (to <= copiedTo)
@@ -1112,8 +1160,8 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
     }
 
     /// <summary>
-    /// The scan's clock while the copies are built: read once per <see cref="WorkPerClockReading"/> pieces of work, and
-    /// stopped for good once the budget has passed.
+    /// The scan's clock while the copies are built: read once per <see cref="WorkPerClockReading"/> pieces of work (a piece
+    /// being a match, a line or <see cref="CharactersPerWork"/> characters), and stopped for good once the budget has passed.
     /// </summary>
     private sealed class CopyClock(Func<bool> outOfTime)
     {
@@ -1121,9 +1169,10 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
 
         public bool Stopped { get; private set; }
 
-        public bool Spend()
+        public bool Spend(int work = 1)
         {
-            if (++_work >= WorkPerClockReading)
+            _work += work;
+            if (_work >= WorkPerClockReading)
             {
                 _work = 0;
                 Stopped |= outOfTime();
@@ -1131,6 +1180,8 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
 
             return Stopped;
         }
+
+        public void Stop() => Stopped = true;
     }
 
     /// <summary>A text built from pieces of another, each character knowing the stretch of the other it stands for.</summary>
