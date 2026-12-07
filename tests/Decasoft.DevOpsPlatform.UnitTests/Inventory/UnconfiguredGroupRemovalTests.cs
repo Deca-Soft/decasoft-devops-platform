@@ -248,7 +248,7 @@ public sealed class UnconfiguredGroupRemovalTests
     {
         var queries = InventoryReads.Queries(store, AppRoles.Admin);
         var perGroup = await queries.ListLatestFailedScanPerGroupAsync(CancellationToken.None);
-        var failed = InventoryViewModelMapper.DescribeOtherFailedGroups(latest: null, perGroup, isConfigured: true);
+        var failed = InventoryViewModelMapper.DescribeOtherFailedGroups(latest: null, perGroup, isConfigured: true, timeZoneId: null);
         return failed;
     }
 

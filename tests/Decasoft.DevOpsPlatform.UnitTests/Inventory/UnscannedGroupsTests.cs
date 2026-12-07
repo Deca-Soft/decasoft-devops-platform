@@ -314,8 +314,8 @@ public sealed class UnscannedGroupsTests
         var latest = await queries.GetLatestScanAsync(CancellationToken.None);
         var failed = await queries.ListLatestFailedScanPerGroupAsync(CancellationToken.None);
         var unscanned = await requests.ListUnscannedGroupsAsync(CancellationToken.None);
-        return (InventoryViewModelMapper.DescribeScan(latest, unscanned, isConfigured: true),
-            InventoryViewModelMapper.DescribeOtherFailedGroups(latest, failed, unscanned, isConfigured: true));
+        return (InventoryViewModelMapper.DescribeScan(latest, unscanned, isConfigured: true, timeZoneId: null).Plain,
+            InventoryViewModelMapper.DescribeOtherFailedGroups(latest, failed, unscanned, isConfigured: true, timeZoneId: null));
     }
 
     private sealed class ConfiguredTrigger(IReadOnlyList<ResourceGroupScope> configured) : IInventorySyncTrigger

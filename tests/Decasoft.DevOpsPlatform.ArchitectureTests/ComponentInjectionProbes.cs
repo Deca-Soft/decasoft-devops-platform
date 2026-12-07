@@ -63,6 +63,9 @@ public sealed class AllowedInjectionProbe : ComponentBase
 
     [Inject]
     public ILogger<AllowedInjectionProbe> Logger { get; set; } = default!;
+
+    [Inject]
+    public Web.UI.Time.IUserTimeZone TimeZone { get; set; } = default!;
 }
 
 public sealed class FluentServicesProbe : ComponentBase

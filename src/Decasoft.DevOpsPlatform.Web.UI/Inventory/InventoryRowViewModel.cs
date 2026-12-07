@@ -1,6 +1,6 @@
-using System.Globalization;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Web.UI.Time;
 
 namespace Decasoft.DevOpsPlatform.Web.UI.Inventory;
 
@@ -10,7 +10,7 @@ public sealed record InventoryRowViewModel(
     string Type,
     string ResourceGroup,
     string Location,
-    string LastSeen,
+    DisplayTime LastSeen,
     bool Unmapped = false);
 
 /// <summary>In the order the page stacks them: failures first, information last.</summary>
@@ -22,7 +22,7 @@ public enum InventoryStatusKind
     Information,
 }
 
-public sealed record InventoryStatusLine(string Text, InventoryStatusKind Kind);
+public sealed record InventoryStatusLine(TimedText Text, InventoryStatusKind Kind);
 
 public sealed record InventoryEmptyState(string Title, string Text, bool OffersClear);
 
@@ -30,7 +30,7 @@ public static class InventoryViewModelMapper
 {
     private const int RemovedGroupsNamedMax = 5;
 
-    public static InventoryRowViewModel ToViewModel(this InventoryItemDto dto)
+    public static InventoryRowViewModel ToViewModel(this InventoryItemDto dto, string? timeZoneId)
     {
         ArgumentNullException.ThrowIfNull(dto);
         return new InventoryRowViewModel(
@@ -39,7 +39,7 @@ public static class InventoryViewModelMapper
             dto.Type,
             dto.ResourceGroup,
             string.IsNullOrEmpty(dto.Location) ? "—" : dto.Location,
-            FormatUtc(dto.LastSeenAtUtc),
+            LocalTimeFormatter.Format(dto.LastSeenAtUtc, timeZoneId),
             dto.Unmapped);
     }
 
@@ -64,63 +64,69 @@ public static class InventoryViewModelMapper
             : new("No resources yet", "The list fills in after the next scan of your projects' resource groups.", OffersClear: false);
     }
 
-    public static string DescribeScan(InventoryScanDto? scan, bool isConfigured)
+    public static TimedText DescribeScan(InventoryScanDto? scan, bool isConfigured, string? timeZoneId)
     {
         if (!isConfigured)
         {
-            return "No resource group is configured for the inventory yet (Inventory:ResourceGroups).";
+            return TimedText.FromText("No resource group is configured for the inventory yet (Inventory:ResourceGroups).");
         }
 
         if (scan is null)
         {
-            return "Not scanned yet. The first scan starts with the app.";
+            return TimedText.FromText("Not scanned yet. The first scan starts with the app.");
         }
 
-        return Describe(scan, scan.ResourceGroup);
+        return Describe(scan, scan.ResourceGroup, timeZoneId);
     }
 
-    public static string DescribeScan(InventoryScanDto? scan, InventoryUnscannedGroupsDto unscanned, bool isConfigured)
+    public static TimedText DescribeScan(InventoryScanDto? scan, InventoryUnscannedGroupsDto unscanned, bool isConfigured, string? timeZoneId)
     {
         ArgumentNullException.ThrowIfNull(unscanned);
 
         // Only a Running scan of a finished run is listed as unscanned, so this one stopped and was never marked Failed.
         return isConfigured && scan is { Status: InventoryScanStatus.Running } && unscanned.Groups.Any(g => IsGroupOf(g, scan))
-            ? $"The last scan of {scan.ResourceGroup} started at {FormatUtc(scan.StartedAtUtc)} and never finished; the list shows its data from then or earlier."
-            : DescribeScan(scan, isConfigured);
+            ? TimedText.Of($"The last scan of {scan.ResourceGroup} started at {LocalTimeFormatter.Format(scan.StartedAtUtc, timeZoneId)} and never finished; the list shows its data from then or earlier.")
+            : DescribeScan(scan, isConfigured, timeZoneId);
     }
 
     private static bool IsGroupOf(InventoryUnscannedGroupDto group, InventoryScanDto scan) =>
         group.SubscriptionId == scan.SubscriptionId && ResourceGroupNames.Same(group.ResourceGroup, scan.ResourceGroup);
 
-    private static string Describe(InventoryScanDto scan, string group) =>
-        scan.Status switch
+    private static TimedText Describe(InventoryScanDto scan, string group, string? timeZoneId)
+    {
+        var started = LocalTimeFormatter.Format(scan.StartedAtUtc, timeZoneId);
+        var ended = LocalTimeFormatter.Format(scan.FinishedAtUtc ?? scan.StartedAtUtc, timeZoneId);
+        return scan.Status switch
         {
-            InventoryScanStatus.Running => $"Scanning {group} since {FormatUtc(scan.StartedAtUtc)}…",
+            InventoryScanStatus.Running => TimedText.Of($"Scanning {group} since {started}…"),
             // The latest scan covers one resource group only, so its counts would mislead next to the whole list.
-            InventoryScanStatus.Completed => $"Read from Azure Resource Graph · last scan {FormatUtc(scan.FinishedAtUtc ?? scan.StartedAtUtc)}",
+            InventoryScanStatus.Completed => TimedText.Of($"Read from Azure Resource Graph · last scan {ended}"),
             InventoryScanStatus.Failed when scan.FailureCode == InventoryScan.RemovalImplausibleCode =>
-                $"The last scan of {group} stopped at {FormatUtc(scan.FinishedAtUtc ?? scan.StartedAtUtc)}: it would have removed most or all of the group's resources, which usually means lost read access. Nothing was deleted.",
+                TimedText.Of($"The last scan of {group} stopped at {ended}: it would have removed most or all of the group's resources, which usually means lost read access. Nothing was deleted."),
             InventoryScanStatus.Failed when scan.FailureCode == InventoryScan.ScanIdNotNewerCode =>
-                $"The last scan of {group} stopped at {FormatUtc(scan.FinishedAtUtc ?? scan.StartedAtUtc)}: the inventory's scan id counter went back, so a scan can't tell which resources are gone. Nothing was deleted; an administrator must fix the scan id counter (see docs/17, \"Database\").",
-            _ => $"The last scan of {group} failed at {FormatUtc(scan.FinishedAtUtc ?? scan.StartedAtUtc)}; the list shows the previous data.",
+                TimedText.Of($"The last scan of {group} stopped at {ended}: the inventory's scan id counter went back, so a scan can't tell which resources are gone. Nothing was deleted; an administrator must fix the scan id counter (see docs/17, \"Database\")."),
+            _ => TimedText.Of($"The last scan of {group} failed at {ended}; the list shows the previous data."),
         };
+    }
 
-    public static IReadOnlyList<string> DescribeOtherFailedGroups(InventoryScanDto? latest, IReadOnlyList<InventoryScanDto> failedPerGroup, bool isConfigured) =>
-        DescribeOtherFailedGroups(latest, failedPerGroup, InventoryUnscannedGroupsDto.None, isConfigured);
+    public static IReadOnlyList<string> DescribeOtherFailedGroups(InventoryScanDto? latest, IReadOnlyList<InventoryScanDto> failedPerGroup, bool isConfigured, string? timeZoneId) =>
+        DescribeOtherFailedGroups(latest, failedPerGroup, InventoryUnscannedGroupsDto.None, isConfigured, timeZoneId);
 
     public static IReadOnlyList<string> DescribeOtherFailedGroups(
         InventoryScanDto? latest,
         IReadOnlyList<InventoryScanDto> failedPerGroup,
         InventoryUnscannedGroupsDto unscanned,
-        bool isConfigured) =>
-        [.. DescribeOtherGroups(latest, failedPerGroup, unscanned, isConfigured).Select(line => line.Text)];
+        bool isConfigured,
+        string? timeZoneId) =>
+        [.. DescribeOtherGroups(latest, failedPerGroup, unscanned, isConfigured, timeZoneId).Select(line => line.Text.Plain)];
 
     /// <summary>The unscanned lines judge the latest finished run only, so a scan in progress shows as "Scanning" instead.</summary>
     public static IReadOnlyList<InventoryStatusLine> DescribeOtherGroups(
         InventoryScanDto? latest,
         IReadOnlyList<InventoryScanDto> failedPerGroup,
         InventoryUnscannedGroupsDto unscanned,
-        bool isConfigured)
+        bool isConfigured,
+        string? timeZoneId)
     {
         ArgumentNullException.ThrowIfNull(failedPerGroup);
         ArgumentNullException.ThrowIfNull(unscanned);
@@ -140,34 +146,34 @@ public static class InventoryViewModelMapper
         // The latest scan's line, shown on the same page, names its group too (unless it completed).
         IEnumerable<InventoryScanDto> named = latest is { Status: not InventoryScanStatus.Completed } ? [.. shown, latest] : shown;
         var repeated = RepeatedNames([.. named.Select(s => s.ResourceGroup), .. unscannedShown.Select(g => g.ResourceGroup)]);
-        List<InventoryStatusLine> lines = [.. shown.Select(s => new InventoryStatusLine(Describe(s, Label(s.SubscriptionId, s.ResourceGroup, repeated)), InventoryStatusKind.Failed))];
+        List<InventoryStatusLine> lines = [.. shown.Select(s => new InventoryStatusLine(Describe(s, Label(s.SubscriptionId, s.ResourceGroup, repeated), timeZoneId), InventoryStatusKind.Failed))];
         if (failedPerGroup.Count > InventoryScan.LatestPerGroupMaxCount)
         {
-            lines.Add(new($"Only the first {InventoryScan.LatestPerGroupMaxCount} failed resource groups are listed; more have failed.", InventoryStatusKind.Failed));
+            lines.Add(new(TimedText.FromText($"Only the first {InventoryScan.LatestPerGroupMaxCount} failed resource groups are listed; more have failed."), InventoryStatusKind.Failed));
         }
 
-        lines.AddRange(unscannedShown.Select(g => DescribeUnscanned(g, Label(g.SubscriptionId, g.ResourceGroup, repeated))));
+        lines.AddRange(unscannedShown.Select(g => DescribeUnscanned(g, Label(g.SubscriptionId, g.ResourceGroup, repeated), timeZoneId)));
         if (unscanned.MoreConfiguredThanChecked)
         {
-            lines.Add(new($"Only the first {InventoryScan.LatestPerGroupMaxCount} configured resource groups are checked for a scan the latest run missed.", InventoryStatusKind.Information));
+            lines.Add(new(TimedText.FromText($"Only the first {InventoryScan.LatestPerGroupMaxCount} configured resource groups are checked for a scan the latest run missed."), InventoryStatusKind.Information));
         }
 
         return lines;
     }
 
-    private static InventoryStatusLine DescribeUnscanned(InventoryUnscannedGroupDto group, string label) =>
+    private static InventoryStatusLine DescribeUnscanned(InventoryUnscannedGroupDto group, string label, string? timeZoneId) =>
         group.LatestScan switch
         {
-            null => new($"{label} hasn't been scanned yet; the list has no data for it.", InventoryStatusKind.NotScannedYet),
+            null => new(TimedText.FromText($"{label} hasn't been scanned yet; the list has no data for it."), InventoryStatusKind.NotScannedYet),
             { Status: InventoryScanStatus.Running } scan => new(
-                $"{label} couldn't be scanned: its scan started at {FormatUtc(scan.StartedAtUtc)} never finished; the list shows its data from then or earlier.",
+                TimedText.Of($"{label} couldn't be scanned: its scan started at {LocalTimeFormatter.Format(scan.StartedAtUtc, timeZoneId)} never finished; the list shows its data from then or earlier."),
                 InventoryStatusKind.Missed),
             var scan => new(
-                $"{label} couldn't be scanned in the latest run; the list shows its data from {FormatUtc(scan.FinishedAtUtc ?? scan.StartedAtUtc)}.",
+                TimedText.Of($"{label} couldn't be scanned in the latest run; the list shows its data from {LocalTimeFormatter.Format(scan.FinishedAtUtc ?? scan.StartedAtUtc, timeZoneId)}."),
                 InventoryStatusKind.Missed),
         };
 
-    public static string? DescribeLatestRemoval(IReadOnlyList<InventoryScanDto> latestRemovalRun, bool isConfigured)
+    public static TimedText? DescribeLatestRemoval(IReadOnlyList<InventoryScanDto> latestRemovalRun, bool isConfigured, string? timeZoneId)
     {
         ArgumentNullException.ThrowIfNull(latestRemovalRun);
         if (!isConfigured)
@@ -194,7 +200,7 @@ public static class InventoryViewModelMapper
             names += $" and {atLeast}{run.Count - RemovedGroupsNamedMax} more";
         }
 
-        return $"Removed {atLeast}{run.Sum(s => s.ItemsRemoved)} resources of {names} at {FormatUtc(at)} (no longer configured in Inventory:ResourceGroups).";
+        return TimedText.Of($"Removed {atLeast}{run.Sum(s => s.ItemsRemoved)} resources of {names} at {LocalTimeFormatter.Format(at, timeZoneId)} (no longer configured in Inventory:ResourceGroups).");
     }
 
     // "rg-a" and "RG-A" in two subscriptions are the same name twice, so each is labelled with its subscription.
@@ -204,8 +210,4 @@ public static class InventoryViewModelMapper
 
     private static string Label(Guid subscriptionId, string resourceGroup, HashSet<string> repeated) =>
         repeated.Contains(resourceGroup) ? $"{resourceGroup} (subscription {subscriptionId})" : resourceGroup;
-
-    // The server doesn't know the viewer's time zone yet, so times are shown in UTC and say so.
-    private static string FormatUtc(DateTimeOffset value) =>
-        value.UtcDateTime.ToString("MMM d, HH:mm 'UTC'", CultureInfo.InvariantCulture);
 }
