@@ -7,6 +7,7 @@ using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.UnitTests.Inventory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -22,7 +23,8 @@ namespace Decasoft.DevOpsPlatform.WebTests;
 public sealed class InventorySyncJobLoopTests
 {
     private const string Finished = "Inventory sync finished: 1 of 1 resource groups scanned.";
-    private const string HeldAndRetrying = "Inventory sync did not run (LeaseHeldElsewhere); it tries once more at ";
+    private const string NothingToScan = "Inventory sync found nothing to scan: no project has an environment and Inventory:ResourceGroups lists no resource group.";
+    private const string HeldAndRetrying ="Inventory sync did not run (LeaseHeldElsewhere); it tries once more at ";
     private static readonly TimeSpan Interval = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan LeaseExpiry = TimeSpan.FromMinutes(5);
     private const int TestTimeout = 60_000;
@@ -62,6 +64,31 @@ public sealed class InventorySyncJobLoopTests
         await job.StopAsync(ct);
 
         Assert.AreEqual(1, job.Runner.Runs);
+    }
+
+    [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
+    public async Task WithNothingToScanScanNowRecordsNothingAndAnEnvironmentAddedLaterIsScannedWithoutARestart()
+    {
+        var ct = TestContext.CancellationToken;
+        await using var job = new JobUnderTest(scanOnStart: false, configured: false);
+        await job.StartAsync(ct);
+
+        job.Trigger.RequestScan();
+        await job.Log.WaitForLinesAsync(1, ct);
+        var leaseOfTheEmptyRun = job.Leases.Row(InventorySyncCoordinator.LeaseName);
+        var runsOfTheEmptyRun = job.Store.Runs.Count;
+        job.Store.Environments.Add((1, new InventoryGroupKey(JobUnderTest.Subscription, "rg-a")));
+        job.Trigger.RequestScan();
+        await job.Log.WaitForLinesAsync(2, ct);
+        await job.StopAsync(ct);
+
+        Assert.AreEqual(NothingToScan, job.Log.Lines[0]);
+        Assert.IsNull(leaseOfTheEmptyRun, "A run with nothing to scan doesn't take the job lease.");
+        Assert.AreEqual(0, runsOfTheEmptyRun, "A run with nothing to scan records no run.");
+        Assert.AreEqual(Finished, job.Log.Lines[1]);
+        Assert.AreEqual("rg-a|Completed", string.Join(';', job.Store.Scans.Select(s => $"{s.ResourceGroup}|{s.Status}")));
+        Assert.HasCount(2, job.Store.Items);
     }
 
     [TestMethod]
@@ -224,25 +251,33 @@ public sealed class InventorySyncJobLoopTests
 
     private sealed class JobUnderTest : IAsyncDisposable
     {
-        private const string Subscription = "00000000-0000-0000-0000-0000000000a1";
+        public static readonly Guid Subscription = Guid.Parse("00000000-0000-0000-0000-0000000000a1");
 
         private readonly WebHostFactory _factory;
 
-        public JobUnderTest(bool scanOnStart)
+        /// <param name="configured">Whether Inventory:ResourceGroups lists rg-a; without it, only the store's environments are scanned.</param>
+        public JobUnderTest(bool scanOnStart, bool configured = true)
         {
             Runner = new ScriptedRunner(Time);
             var azure = new FakeGroupsInventoryReader(new Dictionary<string, int> { ["rg-a"] = 2 });
+            var settings = new Dictionary<string, string>
+            {
+                ["Inventory:Interval"] = Interval.ToString("c", CultureInfo.InvariantCulture),
+                ["Inventory:ScanOnStart"] = scanOnStart ? "true" : "false",
+            };
+            if (configured)
+            {
+                settings["Inventory:ResourceGroups:0:SubscriptionId"] = Subscription.ToString("D");
+                settings["Inventory:ResourceGroups:0:ResourceGroup"] = "rg-a";
+            }
+
             _factory = new WebHostFactory(
                 timeProvider: Time,
-                settings: new Dictionary<string, string>
-                {
-                    ["Inventory:ResourceGroups:0:SubscriptionId"] = Subscription,
-                    ["Inventory:ResourceGroups:0:ResourceGroup"] = "rg-a",
-                    ["Inventory:Interval"] = Interval.ToString("c", CultureInfo.InvariantCulture),
-                    ["Inventory:ScanOnStart"] = scanOnStart ? "true" : "false",
-                },
+                settings: settings,
                 configureServices: services =>
                 {
+                    services.RemoveAll<IProjectEnvironmentRepository>();
+                    services.AddSingleton<IProjectEnvironmentRepository>(Store);
                     services.RemoveAll<IInventoryItemRepository>();
                     services.RemoveAll<IInventoryScanRepository>();
                     services.RemoveAll<IInventoryRunRepository>();

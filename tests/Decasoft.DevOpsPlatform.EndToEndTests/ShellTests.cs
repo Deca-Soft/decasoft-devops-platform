@@ -256,7 +256,7 @@ public sealed class ShellTests : BrowserTest
     [DataRow("light", "rgb(209, 52, 56)")]
     public async Task TheNeedsAttentionBadgeKeepsTheWarningColourAndPaintsOnlyItsIconRed(string theme, string iconFill)
     {
-        var page = await OpenScreenAsync(Screen.InventoryAdmin, DesktopWidth);
+        var page = await OpenScreenAsync(Screen.InventoryNotConfigured, DesktopWidth);
         await page.EvaluateAsync("theme => { localStorage.setItem('devopsapp:theme', theme); }", theme);
         await page.ReloadAsync();
         await WaitForInventoryRowsAsync(page);
@@ -274,7 +274,7 @@ public sealed class ShellTests : BrowserTest
     [DataRow("dark-ds", "rgb(58, 46, 33)", "rgb(224, 146, 71)", "rgb(133, 90, 47)")]
     public async Task TheWarningBadgeTakesTheMockupsWarningTokensAndTheEnvironmentBadgeKeepsItsYellow(string theme, string background, string text, string border)
     {
-        var page = await OpenScreenAsync(Screen.InventoryAdmin, DesktopWidth);
+        var page = await OpenScreenAsync(Screen.InventoryNotConfigured, DesktopWidth);
         await page.EvaluateAsync("theme => { localStorage.setItem('devopsapp:theme', theme); }", theme);
         await page.ReloadAsync();
         await WaitForInventoryRowsAsync(page);

@@ -58,6 +58,9 @@ public sealed class ServiceRoleCheckTests
     // that same user, and the clock.
     private static readonly HashSet<Type> AmbientConstructorParameters = [typeof(ICurrentUser), typeof(IVisibleScopeResolver), typeof(TimeProvider)];
 
+    // Reach data only through a port counted above: InventoryGroups reads environments through IProjectEnvironmentRepository.
+    private static readonly HashSet<Type> CountedThroughTheirPorts = [typeof(InventoryGroups)];
+
     public TestContext TestContext { get; set; } = null!;
 
     public static IEnumerable<object[]> ServiceMethods =>
@@ -145,7 +148,7 @@ public sealed class ServiceRoleCheckTests
         var uncounted = service.GetConstructors()
             .SelectMany(constructor => constructor.GetParameters())
             .Select(parameter => parameter.ParameterType)
-            .Where(type => !CountedConstructorParameters.Contains(type) && !AmbientConstructorParameters.Contains(type))
+            .Where(type => !CountedConstructorParameters.Contains(type) && !AmbientConstructorParameters.Contains(type) && !CountedThroughTheirPorts.Contains(type))
             .Select(TypeName)
             .Distinct(StringComparer.Ordinal)
             .ToList();
@@ -234,24 +237,6 @@ public sealed class ServiceRoleCheckTests
         private int _touches;
 
         public int Touches => Volatile.Read(ref _touches);
-
-        public bool IsConfigured
-        {
-            get
-            {
-                Interlocked.Increment(ref _touches);
-                return true;
-            }
-        }
-
-        public IReadOnlyList<ResourceGroupScope> ConfiguredGroups
-        {
-            get
-            {
-                Interlocked.Increment(ref _touches);
-                return [ResourceGroupScope.Create(Guid.Parse("00000000-0000-0000-0000-0000000000a1"), "rg-test")];
-            }
-        }
 
         public void RequestScan() => Interlocked.Increment(ref _touches);
 

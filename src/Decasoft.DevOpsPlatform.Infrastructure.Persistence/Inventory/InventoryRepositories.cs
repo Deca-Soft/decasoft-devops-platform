@@ -227,6 +227,38 @@ internal sealed class InventoryScanRepository(PlatformDbContext db) : IInventory
             .ConfigureAwait(false);
     }
 
+    public async Task<IReadOnlyList<InventoryGroupKey>> ListScannedAmongAsync(IReadOnlyCollection<InventoryGroupKey> groups, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(groups);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(groups.Count, InventoryScan.LatestPerGroupMaxCount, nameof(groups));
+
+        // One TOP(1) seek per pair, as ListLatestInGroupsAsync does.
+        var scans = db.Set<InventoryScan>();
+        IQueryable<InventoryScan>? newestCompleted = null;
+        foreach (var group in groups)
+        {
+            var subscriptionId = group.SubscriptionId;
+            var key = ResourceGroupNames.KeyOf(group.ResourceGroup);
+            var one = scans.Where(s => s.SubscriptionId == subscriptionId && s.ResourceGroupKey == key && s.Status == InventoryScanStatus.Completed)
+                .OrderByDescending(s => s.Id).Take(1);
+            newestCompleted = newestCompleted is null ? one : newestCompleted.Concat(one);
+        }
+
+        if (newestCompleted is null)
+        {
+            return [];
+        }
+
+        var found = await newestCompleted
+            .Where(s => s.Kind == InventoryScanKind.Scan)
+            .Select(s => new { s.SubscriptionId, s.ResourceGroupKey })
+            .OrderBy(s => s.ResourceGroupKey).ThenBy(s => s.SubscriptionId)
+            .Take(InventoryScan.LatestPerGroupMaxCount)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        return [.. groups.Where(g => found.Any(f => f.SubscriptionId == g.SubscriptionId && f.ResourceGroupKey == ResourceGroupNames.KeyOf(g.ResourceGroup)))];
+    }
+
     public async Task<int> DeleteExpiredAsync(DateTimeOffset startedBeforeUtc, int? latestFinishedRunId, int maxCount, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCount);

@@ -10,7 +10,7 @@ namespace Decasoft.DevOpsPlatform.Application.Inventory;
 
 /// <summary>
 /// <see cref="ApplyBatchAsync"/> and <see cref="CompleteAsync"/> are safe to repeat: rows are upserted by resource ID
-/// hash, and deletions happen only when a scan completes or a group leaves the configuration. <see cref="StartAsync"/> is
+/// hash, and deletions happen only when a scan completes or a group leaves what the sync scans. <see cref="StartAsync"/> is
 /// not: each call inserts a scan.
 /// </summary>
 public sealed class InventorySync(

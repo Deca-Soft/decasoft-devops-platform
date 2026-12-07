@@ -71,12 +71,12 @@ public sealed class RemovalRefusalViewModelTests
         var model = refusal.ToViewModel(canApprove: false, RefusedAt, timeZoneId: null);
 
         Assert.AreEqual(
-            "Removing the resource groups no longer configured in Inventory:ResourceGroups (rg-b) was refused at Dec 6, 08:00 UTC: it would delete 10 of 11 resources, which looks like a configuration mistake. Nothing was deleted.",
+            "Removing the resource groups that are no longer a project environment or in Inventory:ResourceGroups (rg-b) was refused at Dec 6, 08:00 UTC: it would delete 10 of 11 resources, which looks like a mistake in the environments or the configuration. Nothing was deleted.",
             model.Text.Plain);
     }
 
     [TestMethod]
-    [DataRow(InventoryRemovalRefusalReason.NoGroupConfigured, "no resource group is configured in Inventory:ResourceGroups.")]
+    [DataRow(InventoryRemovalRefusalReason.NoGroupConfigured, "no project has an environment and Inventory:ResourceGroups lists no resource group.")]
     [DataRow(InventoryRemovalRefusalReason.TooManyGroups, "there are too many resource groups to judge it.")]
     public void AnUnconfiguredRefusalThatCantBeApprovedSaysWhyAndOffersNoButton(InventoryRemovalRefusalReason reason, string why)
     {
@@ -84,7 +84,7 @@ public sealed class RemovalRefusalViewModelTests
 
         var model = refusal.ToViewModel(canApprove: true, RefusedAt, timeZoneId: null);
 
-        Assert.AreEqual($"Removing the resource groups no longer configured was refused at Dec 6, 08:00 UTC: {why} Nothing was deleted.", model.Text.Plain);
+        Assert.AreEqual($"Removing the resource groups no longer inventoried was refused at Dec 6, 08:00 UTC: {why} Nothing was deleted.", model.Text.Plain);
         Assert.IsFalse(model.CanApprove);
     }
 

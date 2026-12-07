@@ -5,6 +5,7 @@ using Decasoft.DevOpsPlatform.Application.Jobs;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.UnitTests.Inventory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -46,6 +47,8 @@ public sealed class InventorySyncJobTests
             },
             configureServices: services =>
             {
+                services.RemoveAll<IProjectEnvironmentRepository>();
+                services.AddSingleton<IProjectEnvironmentRepository>(store);
                 services.RemoveAll<IInventoryItemRepository>();
                 services.RemoveAll<IInventoryScanRepository>();
                 services.RemoveAll<IInventoryRunRepository>();

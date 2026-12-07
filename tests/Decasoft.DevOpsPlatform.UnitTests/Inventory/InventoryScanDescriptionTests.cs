@@ -64,7 +64,7 @@ public sealed class InventoryScanDescriptionTests
 
         var line = InventoryViewModelMapper.DescribeLatestRemoval(latestPerGroup, isConfigured: true, timeZoneId: null)?.Plain;
 
-        Assert.AreEqual("Removed 12 resources of rg-a, rg-b at Dec 5, 09:00 UTC (no longer configured in Inventory:ResourceGroups).", line);
+        Assert.AreEqual("Removed 12 resources of rg-a, rg-b at Dec 5, 09:00 UTC (no longer a project environment or in Inventory:ResourceGroups).", line);
     }
 
     [TestMethod]
@@ -74,7 +74,7 @@ public sealed class InventoryScanDescriptionTests
 
         var line = InventoryViewModelMapper.DescribeLatestRemoval(latestPerGroup, isConfigured: true, timeZoneId: null)?.Plain;
 
-        Assert.AreEqual("Removed 7 resources of rg-1, rg-2, rg-3, rg-4, rg-5 and 2 more at Dec 5, 08:00 UTC (no longer configured in Inventory:ResourceGroups).", line);
+        Assert.AreEqual("Removed 7 resources of rg-1, rg-2, rg-3, rg-4, rg-5 and 2 more at Dec 5, 08:00 UTC (no longer a project environment or in Inventory:ResourceGroups).", line);
     }
 
     [TestMethod]
@@ -84,7 +84,7 @@ public sealed class InventoryScanDescriptionTests
 
         var line = InventoryViewModelMapper.DescribeLatestRemoval(run, isConfigured: true, timeZoneId: null)?.Plain;
 
-        Assert.AreEqual("Removed 100 resources of rg-001, rg-002, rg-003, rg-004, rg-005 and 95 more at Dec 5, 08:00 UTC (no longer configured in Inventory:ResourceGroups).", line);
+        Assert.AreEqual("Removed 100 resources of rg-001, rg-002, rg-003, rg-004, rg-005 and 95 more at Dec 5, 08:00 UTC (no longer a project environment or in Inventory:ResourceGroups).", line);
     }
 
     [TestMethod]
@@ -94,7 +94,7 @@ public sealed class InventoryScanDescriptionTests
 
         var line = InventoryViewModelMapper.DescribeLatestRemoval(run, isConfigured: true, timeZoneId: null)?.Plain;
 
-        Assert.AreEqual("Removed at least 100 resources of rg-001, rg-002, rg-003, rg-004, rg-005 and at least 95 more at Dec 5, 08:00 UTC (no longer configured in Inventory:ResourceGroups).", line);
+        Assert.AreEqual("Removed at least 100 resources of rg-001, rg-002, rg-003, rg-004, rg-005 and at least 95 more at Dec 5, 08:00 UTC (no longer a project environment or in Inventory:ResourceGroups).", line);
     }
 
     [TestMethod]
@@ -140,7 +140,7 @@ public sealed class InventoryScanDescriptionTests
         var line = InventoryViewModelMapper.DescribeLatestRemoval(run, isConfigured: true, timeZoneId: null)?.Plain;
 
         Assert.AreEqual(
-            "Removed 6 resources of rg-a, RG-DUP (subscription 11111111-1111-1111-1111-111111111111), rg-dup (subscription 22222222-2222-2222-2222-222222222222) at Dec 5, 08:00 UTC (no longer configured in Inventory:ResourceGroups).",
+            "Removed 6 resources of rg-a, RG-DUP (subscription 11111111-1111-1111-1111-111111111111), rg-dup (subscription 22222222-2222-2222-2222-222222222222) at Dec 5, 08:00 UTC (no longer a project environment or in Inventory:ResourceGroups).",
             line);
     }
 
@@ -149,7 +149,7 @@ public sealed class InventoryScanDescriptionTests
     {
         var line = InventoryViewModelMapper.DescribeLatestRemoval([Removal("rg-a", 1, Started), Removal("rg-b", 1, Started, OtherSubscription)], isConfigured: true, timeZoneId: null)?.Plain;
 
-        Assert.AreEqual("Removed 2 resources of rg-a, rg-b at Dec 5, 08:00 UTC (no longer configured in Inventory:ResourceGroups).", line);
+        Assert.AreEqual("Removed 2 resources of rg-a, rg-b at Dec 5, 08:00 UTC (no longer a project environment or in Inventory:ResourceGroups).", line);
     }
 
     [TestMethod]
@@ -272,7 +272,7 @@ public sealed class InventoryScanDescriptionTests
         var lines = InventoryViewModelMapper.DescribeOtherFailedGroups(latest: null, [], unscanned, isConfigured: true, timeZoneId: null);
 
         Assert.HasCount(2, lines);
-        Assert.AreEqual("Only the first 100 configured resource groups are checked for a scan the latest run missed.", lines[1]);
+        Assert.AreEqual("Only the first 100 inventoried resource groups are checked for a scan the latest run missed.", lines[1]);
     }
 
     [TestMethod]
@@ -321,7 +321,7 @@ public sealed class InventoryScanDescriptionTests
         Assert.AreEqual("2026-12-05 08:01:00 UTC", Assert.ContainsSingle(part => part.Time is not null, scanLine.Parts).Time!.UtcTitle);
         Assert.AreEqual("rg-missed couldn't be scanned in the latest run; the list shows its data from Dec 5, 05:02.", groupLine.Text.Plain);
         Assert.AreEqual("2026-12-05 08:02:00 UTC", Assert.ContainsSingle(part => part.Time is not null, groupLine.Text.Parts).Time!.UtcTitle);
-        Assert.AreEqual("Removed 2 resources of rg-a at Dec 5, 05:00 (no longer configured in Inventory:ResourceGroups).", removalLine?.Plain);
+        Assert.AreEqual("Removed 2 resources of rg-a at Dec 5, 05:00 (no longer a project environment or in Inventory:ResourceGroups).", removalLine?.Plain);
         Assert.AreEqual("2026-12-05 08:00:00 UTC", Assert.ContainsSingle(part => part.Time is not null, removalLine!.Parts).Time!.UtcTitle);
     }
 

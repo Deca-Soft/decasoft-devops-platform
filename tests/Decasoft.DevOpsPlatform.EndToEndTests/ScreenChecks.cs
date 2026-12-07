@@ -44,7 +44,7 @@ internal static class ScreenChecks
     // In the interactive shell Sign out sits in the profile menu, so LayoutTests checks it with the menu open.
     public static string[] KeyElements(Screen screen, int width) => screen switch
     {
-        Screen.InventoryAdmin => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.InventoryTitle, TestIds.InventoryScanNow, InventoryList(width)],
+        Screen.InventoryAdmin or Screen.InventoryNotConfigured => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.InventoryTitle, TestIds.InventoryScanNow, InventoryList(width)],
         Screen.InventoryViewer => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.InventoryTitle, InventoryList(width)],
         Screen.InventoryScopeAdmin => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.InventoryTitle, TestIds.InventoryScanNow, InventoryList(width)],
         Screen.InventoryScopeApprover or Screen.InventoryScopeRequester => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.InventoryTitle, InventoryList(width)],

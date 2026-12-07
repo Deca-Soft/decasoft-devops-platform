@@ -267,7 +267,7 @@ public sealed class UnscannedGroupsTests
 
         var (_, lines) = await DescribeAsync(store, groups);
 
-        Assert.AreEqual("Only the first 100 configured resource groups are checked for a scan the latest run missed.", Assert.ContainsSingle(lines));
+        Assert.AreEqual("Only the first 100 inventoried resource groups are checked for a scan the latest run missed.", Assert.ContainsSingle(lines));
     }
 
     private static int SavesPerRun(int groups) => (3 * groups) + 3;
@@ -310,21 +310,12 @@ public sealed class UnscannedGroupsTests
     private static async Task<(string ScanLine, IReadOnlyList<string> Lines)> DescribeAsync(FakeInventoryStore store, params ResourceGroupScope[] configured)
     {
         var queries = InventoryReads.Queries(store, AppRoles.Admin);
-        var requests = InventoryReads.ScanRequests(store, new ConfiguredTrigger(configured), new ReadsOnlyGuard(), AppRoles.Admin);
+        var requests = InventoryReads.ScanRequests(store, configured, new ReadsOnlyGuard(), AppRoles.Admin);
         var latest = await queries.GetLatestScanAsync(CancellationToken.None);
         var failed = await queries.ListLatestFailedScanPerGroupAsync(CancellationToken.None);
         var unscanned = await requests.ListUnscannedGroupsAsync(CancellationToken.None);
         return (InventoryViewModelMapper.DescribeScan(latest, unscanned, isConfigured: true, timeZoneId: null).Plain,
             InventoryViewModelMapper.DescribeOtherFailedGroups(latest, failed, unscanned, isConfigured: true, timeZoneId: null));
-    }
-
-    private sealed class ConfiguredTrigger(IReadOnlyList<ResourceGroupScope> configured) : IInventorySyncTrigger
-    {
-        public bool IsConfigured => configured.Count > 0;
-
-        public IReadOnlyList<ResourceGroupScope> ConfiguredGroups => configured;
-
-        public void RequestScan() => throw new NotSupportedException();
     }
 
     private sealed class ReadsOnlyGuard : IActionGuard

@@ -51,7 +51,8 @@ public sealed class ProjectPersistenceTests
         // The Entra check is off, as in Development: these tests are about the SQL, the check has its own tests.
         services.AddSingleton<IEntraDirectory>(new Decasoft.DevOpsPlatform.WebTests.EntitledEntraDirectory());
         services.AddSingleton(new EntraCheckSettings(Application: null));
-        services.AddSingleton<IInventorySyncTrigger>(new TwoConfiguredGroups());
+        services.AddSingleton<IInventorySyncTrigger>(new NoScans());
+        services.AddSingleton(new InventoryConfiguredGroups([ResourceGroupScope.Create(Subscription, "rg-configured"), ResourceGroupScope.Create(Subscription, "rg-unmapped")]));
         _services = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
 
         // A test database only: production migrations run from a script or bundle, never from code (docs/18).
@@ -500,7 +501,7 @@ public sealed class ProjectPersistenceTests
         var overview = await AdminAsync((s, ct) => s.ListAsync(ct));
 
         Assert.AreEqual("Alpha;Zeta", string.Join(';', overview.Projects.Select(p => p.Name)));
-        Assert.AreEqual("Production:False;Test:True", string.Join(';', overview.Environments.Select(e => $"{e.Name}:{e.Inventoried}")));
+        Assert.AreEqual("Production:False;Test:False", string.Join(';', overview.Environments.Select(e => $"{e.Name}:{e.Scanned}")));
         Assert.AreEqual(zeta, Assert.ContainsSingle(overview.Members).ProjectId);
         Assert.AreEqual("rg-unmapped", Assert.ContainsSingle(overview.UnmappedGroups).ResourceGroup);
         Assert.IsFalse(overview.MoreThanListed);
@@ -837,13 +838,8 @@ public sealed class ProjectPersistenceTests
         await operation(scope.ServiceProvider.GetRequiredService<TService>());
     }
 
-    private sealed class TwoConfiguredGroups : IInventorySyncTrigger
+    private sealed class NoScans : IInventorySyncTrigger
     {
-        public bool IsConfigured => true;
-
-        public IReadOnlyList<ResourceGroupScope> ConfiguredGroups =>
-            [ResourceGroupScope.Create(Subscription, "rg-configured"), ResourceGroupScope.Create(Subscription, "rg-unmapped")];
-
         public void RequestScan() => throw new NotSupportedException("These tests never scan.");
     }
 

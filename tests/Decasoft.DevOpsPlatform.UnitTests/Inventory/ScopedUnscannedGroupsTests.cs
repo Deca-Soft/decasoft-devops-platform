@@ -99,16 +99,7 @@ public sealed class ScopedUnscannedGroupsTests
     }
 
     private static Task<InventoryUnscannedGroupsDto> ListAsync(FakeInventoryStore store, string role, ResourceGroupScope[] configured) =>
-        InventoryReads.ScanRequests(store, new ConfiguredTrigger(configured), new ReadsOnlyGuard(), role).ListUnscannedGroupsAsync(CancellationToken.None);
-
-    private sealed class ConfiguredTrigger(IReadOnlyList<ResourceGroupScope> configured) : IInventorySyncTrigger
-    {
-        public bool IsConfigured => configured.Count > 0;
-
-        public IReadOnlyList<ResourceGroupScope> ConfiguredGroups => configured;
-
-        public void RequestScan() => throw new NotSupportedException("These tests never scan.");
-    }
+        InventoryReads.ScanRequests(store, configured, new ReadsOnlyGuard(), role).ListUnscannedGroupsAsync(CancellationToken.None);
 
     private sealed class ReadsOnlyGuard : IActionGuard
     {

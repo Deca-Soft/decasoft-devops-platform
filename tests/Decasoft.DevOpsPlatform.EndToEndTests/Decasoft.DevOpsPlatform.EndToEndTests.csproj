@@ -26,6 +26,7 @@
     <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\InMemoryInventory.cs" Link="WebHost\InMemoryInventory.cs" />
     <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\InMemoryProjects.cs" Link="WebHost\InMemoryProjects.cs" />
     <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\InMemoryUserRepository.cs" Link="WebHost\InMemoryUserRepository.cs" />
+    <Compile Include="..\Decasoft.DevOpsPlatform.UnitTests\Inventory\InventoryFakes.cs" Link="WebHost\InventoryFakes.cs" />
     <Compile Include="..\Decasoft.DevOpsPlatform.IntegrationTests\CIOptInConditionAttribute.cs" Link="CIOptInConditionAttribute.cs" />
   </ItemGroup>
 

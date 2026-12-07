@@ -71,7 +71,7 @@ public static class InventoryViewModelMapper
     {
         if (!isConfigured)
         {
-            return TimedText.FromText("No resource group is configured for the inventory yet (Inventory:ResourceGroups).");
+            return TimedText.FromText("No resource group is inventoried yet. An Admin adds them as project environments.");
         }
 
         if (scan is null)
@@ -158,7 +158,7 @@ public static class InventoryViewModelMapper
         lines.AddRange(unscannedShown.Select(g => DescribeUnscanned(g, Label(g.SubscriptionId, g.ResourceGroup, repeated), timeZoneId)));
         if (unscanned.MoreConfiguredThanChecked)
         {
-            lines.Add(new(TimedText.FromText($"Only the first {InventoryScan.LatestPerGroupMaxCount} configured resource groups are checked for a scan the latest run missed."), InventoryStatusKind.Information));
+            lines.Add(new(TimedText.FromText($"Only the first {InventoryScan.LatestPerGroupMaxCount} inventoried resource groups are checked for a scan the latest run missed."), InventoryStatusKind.Information));
         }
 
         return lines;
@@ -203,7 +203,7 @@ public static class InventoryViewModelMapper
             names += $" and {atLeast}{run.Count - RemovedGroupsNamedMax} more";
         }
 
-        return TimedText.Of($"Removed {atLeast}{run.Sum(s => s.ItemsRemoved)} resources of {names} at {LocalTimeFormatter.Format(at, timeZoneId)} (no longer configured in Inventory:ResourceGroups).");
+        return TimedText.Of($"Removed {atLeast}{run.Sum(s => s.ItemsRemoved)} resources of {names} at {LocalTimeFormatter.Format(at, timeZoneId)} (no longer a project environment or in Inventory:ResourceGroups).");
     }
 
     // "rg-a" and "RG-A" in two subscriptions are the same name twice, so each is labelled with its subscription.

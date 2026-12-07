@@ -5,7 +5,6 @@ using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Jobs;
 using Decasoft.DevOpsPlatform.Application.Operations;
-using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
@@ -124,6 +123,22 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
                     [.. g.Projects.Take(SharedGroup.ListedMaxCount).Select(id => new SharingProject(id, id.ToString(System.Globalization.CultureInfo.InvariantCulture)))],
                     MoreProjects: g.Projects.Count > SharedGroup.ListedMaxCount)),
         ]);
+    }
+
+    // Grouped by the group key, like the SQL repository.
+    public Task<IReadOnlyList<InventoryGroupKey>> ListGroupsAsync(CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<InventoryGroupKey>>([.. Environments
+            .GroupBy(e => (e.Group.SubscriptionId, Key: ResourceGroupNames.KeyOf(e.Group.ResourceGroup)))
+            .OrderBy(g => g.Key.Key, StringComparer.Ordinal).ThenBy(g => g.Key.SubscriptionId)
+            .Take(InventoryItem.GroupsMaxCount + 1)
+            .Select(g => g.First().Group)]);
+
+    public Task<IReadOnlyList<InventoryGroupKey>> ListScannedAmongAsync(IReadOnlyCollection<InventoryGroupKey> groups, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(groups.Count, InventoryScan.LatestPerGroupMaxCount);
+        return Task.FromResult<IReadOnlyList<InventoryGroupKey>>([.. groups.Where(g => Scans
+            .Where(s => s.Status == InventoryScanStatus.Completed && SameGroup(g, s.SubscriptionId, s.ResourceGroup))
+            .MaxBy(s => s.Id)?.Kind == InventoryScanKind.Scan)]);
     }
 
     public Task<bool> AnyVisibleAsync(InventoryScope scope, CancellationToken cancellationToken) => Task.FromResult(scope.Kind switch
@@ -641,11 +656,4 @@ internal static class TestLeases
         store ??= new FakeJobLeaseStore();
         return new JobLeases(store, store, time);
     }
-}
-
-/// <summary>The guard with the Entra check off: the token's roles decide, as in Development.</summary>
-internal sealed class TokenRoleGuard(IAuthorizer authorizer) : IActionGuard
-{
-    public Task DemandAsync(AppAction action, CancellationToken cancellationToken) =>
-        authorizer.IsAllowed(action) ? Task.CompletedTask : Task.FromException(RoleAuthorizer.Forbidden());
 }
