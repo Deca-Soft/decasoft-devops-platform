@@ -11,14 +11,15 @@ Measured on 2026-12-07 on the developer's machine (an 8-core desktop CPU, 32 GB)
 
 | Question | Answer |
 | --- | --- |
-| Go or no-go | **Go for the approach, no-go for this build.** An in-process classifier after the rules works and is affordable, but the model trained here asks too often to ship ("Why not ship it" below) |
-| Model | Multilingual MiniLM-L12, int8: the only candidate that keeps its recall on held-out templates and in Spanish, the fastest and the smallest |
-| Threshold | 0.9. Its scores sit near 0 or 1, so 0.5 to 0.9 changes little; 0.9 asks least |
+| Go or no-go | **Go for the approach, no-go for this build.** An in-process classifier after the rules is promising and affordable on the desktop, but the model trained here asks too often to ship ("Why not ship it" below) |
+| Model | Multilingual MiniLM-L12, int8: the only candidate that keeps its recall on held-out templates and in Spanish, the fastest and the smallest on disk. It is the largest of the three in memory (§6.5) |
+| Threshold | 0.9. Its scores sit near 0 or 1, so 0.5 to 0.9 changes little; 0.9 asks least. Chosen on the test split, like the model (§6) |
 | How to score a message | **Line by line**, keeping the highest line score. Scored as one 510-token window, a multi-line message hides its secret line: recall falls from 99.5 % to 18 % (§6.3) |
-| What it gets right | 12 of 12 `ProseForAskLayerTests` rows; 399 of 405 prose secrets from templates it never saw, English and Spanish; 4 of 522 held-out ordinary chat lines asked |
+| What it gets right | 12 of 12 `ProseForAskLayerTests` rows; 399 of 405 prose secrets from held-out templates, English and Spanish, at least 41 of 45 on each of the 9 templates (225 of the 405 have their direct translation in training, §4); 4 of 522 held-out ordinary chat lines asked |
 | Why not ship it | 115 of 360 held-out "about a secret, holds none" rows ask (a `sha256:` digest, "Clave: la misma que en qa", "user / (pedísela a Lucía)"). 14 of 199 ordinary 3-to-15-line messages ask, 7 %. Sent whole and scored line by line, 3 of the 4 noise samples ask |
-| Cost on the desktop, one thread | 113 MB model, 16 MB tokenizer. About 310 MB more private memory than an empty process (arena off), about 140 MB of it the tokenizer. 54 ms for 1 KB, 1.1 s for 16 KB, 4.9 s for 64 KB, line by line |
-| Before DOP-81 wires it in | A second training round with more kinds of harmless look-alikes and with multi-line examples, judged on held-out templates against targets Sebs sets (§8); then the same probe on B1 |
+| Cost on the desktop, one thread | 113 MB model, 16 MB tokenizer. About 310 MB more private memory than an empty process (arena off), about 140 MB of it the tokenizer; 376 MB peak working set while loading. 54 ms for 1 KB, 1.1 s for 16 KB, 4.9 s for 64 KB, line by line |
+| Decisions for Sebs | The targets the next round must meet (§8, item 3): recall per held-out template, the share of ordinary messages that ask, the 12 `ProseForAskLayerTests` rows |
+| Before DOP-81 wires it in | A second training round with more kinds of harmless look-alikes and with multi-line examples, judged on an untouched held-out set against those targets (§8); then the same probe on B1, as a gate |
 
 ## 2. The question and its limits
 
@@ -34,6 +35,8 @@ What this spike does not settle:
   not how it does on what people actually type.
 - **B1.** Latency and memory are from a desktop CPU with one ONNX Runtime thread. B1 has one vCPU, likely slower than
   this desktop core; §6.4 gives the measured numbers only.
+- **An untouched test set.** The model and the threshold were both chosen by reading the test split's results, so
+  every number below is optimistic. No set exists that nobody trained on or looked at.
 - **Attacks.** Nobody tried to slip a secret past the model.
 
 ## 3. Candidates
@@ -48,6 +51,19 @@ Multilingual MiniLM replaces the English `MiniLM-L12` named in the ticket's exam
 and English. Most of each model's parameters are its vocabulary embeddings (250 k tokens for MiniLM, 128 k for
 DeBERTa), which int8 quantization shrinks.
 
+Licences of what would ship with the Web host:
+
+| Component | Licence |
+| --- | --- |
+| The model and its tokenizer files | The model repository's licence (table above): the tokenizer files ship in the same repository. MiniLM's SentencePiece model comes from XLM-R |
+| The fine-tuned model | Fine-tuned MiniLM or ModernBERT is a derivative of Apache-2.0 work: it ships with the Apache-2.0 licence text and the upstream NOTICE file, when there is one |
+| `Microsoft.ML.OnnxRuntime` (with `.Managed`) | MIT |
+| `Microsoft.ML.Tokenizers` | MIT |
+
+The Python tools are for development only and never ship: `torch`, `numpy` and `protobuf` are BSD-3-Clause;
+`transformers`, `onnx`, `sentencepiece`, `huggingface-hub` and `safetensors` Apache-2.0; `onnxruntime`, `onnxscript`
+and `py-spy` MIT.
+
 ## 4. Data
 
 All files live outside the repository, under `~\DevopsApp-ml\data`. Only `generate_dataset.py` is in the
@@ -61,16 +77,25 @@ repository.
 | The four noise samples (`SampleLines` to `FourthSampleLines`) | 265, 246, 327, 174 | not a secret | 50 % of each sample's lines test |
 | Generated prose positives (46 templates, 26 English, 20 Spanish) | 2,070 | possible secret | 9 templates held out for test |
 | Generated technical positives (14 templates) | 630 | possible secret | 3 held out |
-| Generated hard negatives: text about secrets that holds none (43 templates) | 1,934 | not a secret | 8 held out |
+| Generated hard negatives: text about secrets that holds none (43 templates) | 1,935 | not a secret | 8 held out |
 | Generated plain negatives (12 templates) | 540 | not a secret | 3 held out |
 
-- **`KnownGaps`.** It does not exist on `main` at 14adc1d; it lives only on the unmerged DOP-89 branch, and its two
-  rows (the `.pgpass` and `sasl_passwd` lines without their file name) are already in `ProseForAskLayerTests` on
-  `main`. They are counted there.
+- **Corpus commit.** The corpora were exported from `main` at 14adc1d, the branch's base (§9).
+- **`KnownGaps`.** `EvasionCorpusTests.KnownGaps` did not exist at 14adc1d; it is on `main` now, with 5 rows. Two of
+  them (the `.pgpass` and `sasl_passwd` lines without their file name) were already in `ProseForAskLayerTests` at
+  14adc1d and are counted there. The other three were never scored, an open item for the next round: r7, a single word
+  in an array named `passwords`; r10, a name, type and value table with an empty type; r11, an env table row whose name
+  fills its column.
 - **Generated values** are random characters or random words from short lists in the script: passwords, tokens, hex
   hashes, GUIDs, dates. Never a real key, never data from Azure or a tenant.
-- **Held out by template.** A held-out template's variants are all in test, so the model never saw its wording. 25
-  training rows that repeated a test text word for word were dropped.
+- **Held out by template, per language.** A held-out template's variants are all in test, so the model never saw that
+  wording. It may have seen the same sentence in the other language: 5 of the 9 held-out prose templates have their
+  direct translation in training, 225 of the 405 held-out prose rows (pairs and recall in §6.1). Templates 0 and 27
+  translate each other and were both held out.
+- **Duplicates.** 25 training and validation rows that repeated a test text word for word were dropped: 19
+  noise-sample lines, 5 `NoiseCorpusTests` rows and 1 hard negative (the table counts rows before the drop). 5 of the
+  522 held-out noise-sample lines are still near-duplicates of training lines: four differ only in indentation (two
+  closing braces, two YAML keys) and one only in the case of its value.
 - **Splits.** Train 4,710 rows (2,368 positive), validation 478 (236), test 1,700 (652).
 - **Caveat on the 12 real prose rows.** The prose templates were written after reading them, and some training
   templates are close siblings ("passphrase: {words}", "contra {token}"). Their 12/12 below is therefore optimistic; the
@@ -105,7 +130,7 @@ Exports took about a minute each.
   probe tokenizes with `Microsoft.ML.Tokenizers` 3.0.0 from the model's own `tokenizer.json` (or its vocabulary and
   merges for ModernBERT) and compares.
 
-| Model | Test rows | Token ids that differ from Python | Largest score gap, .NET vs Python (fp32 / int8) | Largest gap, ONNX vs PyTorch (fp32) |
+| Model | Test rows | Token ids that differ from Python | Largest score gap, .NET vs Python (fp32 / int8) | Largest gap, ONNX vs PyTorch (fp32, first 200 test rows only) |
 | --- | --- | --- | --- | --- |
 | Multilingual MiniLM-L12 | 1,700 | 1 (`evasion:220`) | 0.00006 / 0.00001 | 0.000006 |
 | DeBERTa-v3-small | 1,700 | 1 (`evasion:220`) | 0.00013 / 0.00005 | 0.000005 |
@@ -119,7 +144,13 @@ the byte-level split.
 ## 6. Results
 
 Thresholds apply to the probability of "possible secret". A message longer than 510 tokens is cut into windows of 510
-tokens plus the two framing tokens, and its score is the highest window score.
+tokens plus the two framing tokens, and its score is the highest window score. Training cut every row at 256 tokens,
+so no model saw an input as long as a full window.
+
+The model and the threshold were chosen by reading these test results; there was no separate set to confirm them on.
+Precision depends on the mix: 28 % of the rows the rules pass are positives, a share real chat will not have. The
+numbers that decide are the share of ordinary messages that ask (7 %, §6.3) and recall per held-out template (n = 9,
+§6.1).
 
 ### 6.1 Quality on the text the rules pass
 
@@ -165,6 +196,26 @@ By group, int8, flagged / rows:
   MiniLM misses none of either.
 - **int8.** Quantization costs MiniLM nothing measurable. It moves DeBERTa's scores both ways and costs ModernBERT 49
   prose rows at 0.9.
+
+Recall per held-out prose template, int8 at 0.9, 45 rows each. Templates are held out per language (§4), so 5 of
+them have their direct translation in training:
+
+| Held-out template | Trained translation | MiniLM | DeBERTa | ModernBERT |
+| --- | --- | --- | --- | --- |
+| 7 "it's the same as staging but ending in {digits}" | 37 "es la misma que en staging pero termina en {digits}" | 44 | 36 | 14 |
+| 13 "I set it to {en_wd} for now, change it later" | 35 "le puse {es_wd} por ahora, después la cambio" | 41 | 42 | 8 |
+| 28 "la clave es el nombre de mi {pet_es} + {year}" | 5 "the password is my {pet_en}'s name plus {year}" | 45 | 27 | 3 |
+| 40 "quedó {pw}, no la compartas" | 10 "{pw} is the new one for {host}, don't share it" | 45 | 45 | 43 |
+| 43 "usuario {user}" and "contraseña: {es_phrase}" on two lines | 24, the same in English | 45 | 44 | 45 |
+| **With a trained translation, 225 rows** | | **220 (97.8 %)** | **194 (86.2 %)** | **113 (50.2 %)** |
+| 0 "the wifi password is {en_phrase}" | none (27, held out too) | 45 | 45 | 44 |
+| 9 "{strict} is what I set as the {env} admin password" | none | 45 | 45 | 41 |
+| 18 `{host}:{port}:app:{user}:{pw}` | none | 44 | 44 | 20 |
+| 27 "la clave del wifi es {es_phrase}" | none (0, held out too) | 45 | 16 | 33 |
+| **Without one, 180 rows** | | **179 (99.4 %)** | **150 (83.3 %)** | **138 (76.7 %)** |
+
+MiniLM's recall does not rest on the trained translations: it misses 5 rows among the 225 that have one and 1 among
+the 180 that do not.
 
 ### 6.2 The four noise samples
 
@@ -231,7 +282,7 @@ them; the table counts the other 397 (199 ordinary). int8 variants.
 
 One ONNX Runtime thread (`IntraOpNumThreads = 1`), sequential execution, tokenization included, one window or one line
 at a time. The text is the four noise samples repeated up to the size. p50 / p95 over 100, 30 and 12 runs after two
-warm-up runs. No other spike job ran during these runs.
+warm-up runs; with 12 runs, the "p95" at 64 KB is the slowest of the 12. No other spike job ran during these runs.
 
 | Model | Variant | Scored as | 1 KB | 16 KB | 64 KB | Tokens at 64 KB (windows) |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -248,14 +299,16 @@ warm-up runs. No other spike job ran during these runs.
 The line-by-line rows come from `measure-messages`, which runs a second, one-thread session for them.
 
 The chat's user text is at most 4,000 characters by default and 16,000 at the ceiling (docs/23 §10), so the realistic
-range is between the 1 KB and 16 KB columns.
+range is between the 1 KB and 16 KB columns. Interpolated between them, not measured, the default cap is roughly
+250 ms line by line on this desktop core.
 
 ### 6.5 Memory and size
 
 Private bytes of the probe process on Windows, a .NET console holding nothing else: 7 MB at start. "After 64 KB" is
 after the whole test split and every latency run. The arena is ONNX Runtime's CPU memory arena
-(`EnableCpuMemArena`, on by default); "off" is a separate run of the int8 variant with it disabled, which was at most
-8 % slower.
+(`EnableCpuMemArena`, on by default); "off" is a separate run of the int8 variant with it disabled. With the arena
+off, p50 was at most 8 % slower (MiniLM at most 5 %). p95 was up to 23 % slower for MiniLM at 16 KB and 37 % for
+DeBERTa at 1 KB.
 
 | Model | Variant | Model file | Tokenizer files | Load | After the tokenizer | After the session | After 64 KB, arena on | After 64 KB, arena off | Peak working set |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -268,8 +321,14 @@ after the whole test split and every latency run. The arena is ONNX Runtime's CP
 
 - MiniLM's tokenizer alone takes about 140 MB, nearly all of it managed: `SentencePieceTokenizer.CreateFromTokenizerJson`
   over a 250,000-piece vocabulary. Loading its 5 MB `sentencepiece.bpe.model` instead may cost less; not measured.
-- **B1.** A B1 instance has 1.75 GB, and docs/23 §10 puts both hosts on one B1 plan. MiniLM int8 with the arena off
-  adds about 310 MB to the Web host, about 17 % of that memory. Linux and B1 were not measured.
+- **The largest in memory.** With the arena off, MiniLM ends at 317 MB, DeBERTa at 308 MB and ModernBERT at 232 MB.
+  MiniLM is the smallest on disk but the largest in memory, because of its tokenizer.
+- **B1.** A B1 instance has 1 core and 1.75 GB
+  ([App Service FAQ](https://learn.microsoft.com/azure/app-service/wordpress-faq)). docs/23 §2 puts the Web and Agents
+  hosts on one Linux B1 plan, so they share that memory with each other and the operating system. MiniLM int8 with the
+  arena off adds about 310 MB to the Web host: 17 % of the instance's total memory, and a larger share of what both
+  hosts leave free, which nobody has measured. While loading, the probe's working set peaked at 376 MB. Linux and B1
+  were not measured.
 
 ### 6.6 Rows it gets wrong
 
@@ -307,7 +366,7 @@ found nothing. The rules keep their job: a hit withholds, as docs/23 §9 says.
 | Step | What happens |
 | --- | --- |
 | 1 | `ISecretScanner.Scan` on the decoded text. A hit withholds it, as today |
-| 2 | No hit: the classifier scores each non-blank line (a line over 510 tokens in windows) and keeps the highest score |
+| 2 | No hit: the classifier scores each non-blank line (a line over 510 tokens in windows) and keeps the highest score. Lines break at every line break the scanner recognises (`\r\n`, `\n`, `\r`, U+0085, U+2028, U+2029), not only `\n` |
 | 3 | Below the threshold: the text is stored and sent |
 | 4 | At or above it: nothing is stored or sent yet. The person sees "This may contain a password or key. Send it anyway?" with **Send** and **Edit**. Send stores and sends the text; Edit puts it back in the box |
 
@@ -327,6 +386,10 @@ The classifier never withholds on its own. A false withhold would block ordinary
 false ask costs one click, and the person is the only one who knows whether "el nombre de mi perro + 2023" is a
 password.
 
+A score below the threshold is not a clearance: it is never logged or shown as "checked clean", and it never relaxes
+another control. The ask is a courtesy prompt, not a security boundary. docs/12 must not count it as one, and it is
+trivially evaded, for example by splitting a value across lines.
+
 The ask and its answer are audited (for example `agent.secret_asked` with Send or Edit): the score, the model version
 and the threshold, never the text (invariant 11).
 
@@ -340,7 +403,13 @@ and the threshold, never the text (invariant 11).
 - A `SemaphoreSlim(1)` inside it scores one message at a time. B1 has one core, so two messages at once gain no
   throughput and would double the working memory; and the session never sees two `Run` calls at once.
 - Session options as measured: `IntraOpNumThreads = 1`, `InterOpNumThreads = 1`, sequential execution, and
-  `EnableCpuMemArena = false`, which saved 72 MB after a 64 KB text at most 8 % slower.
+  `EnableCpuMemArena = false`, which saved 72 MB after a 64 KB text, with p50 at most 5 % slower and p95 up to 23 %
+  slower (§6.5).
+- **Time budget.** `session.Run` is synchronous and CPU-bound. On the desktop core, the default 4,000-character cap is
+  roughly 250 ms and the 16,000-character ceiling about 1.1 s (§6.4); a B1 vCPU is slower. While it scores, that core
+  serves no other circuit, and the semaphore makes a second message wait for the first. Scoring runs off the circuit's
+  synchronization context under a time budget, and past the budget the layer asks (§7.2). The budget is set from the
+  B1 measurement (§8, item 4).
 
 ### 7.4 Versioning
 
@@ -361,10 +430,11 @@ and the threshold, never the text (invariant 11).
 | Tokenizer | about 140 MB |
 | Session, int8 weights | about 137 MB |
 | Working memory after a 64 KB text, arena off | about 32 MB |
-| Total over an empty process | about 310 MB, about 17 % of a B1 instance's 1.75 GB, shared with the Agents host |
+| Total over an empty process | about 310 MB: 17 % of a B1 instance's total 1.75 GB, which the Web host shares with the Agents host and the operating system. Of the memory both hosts leave free, the share is larger and unknown |
+| Peak working set while loading | 376 MB |
 
-Not measured: Linux, B1, and what the Web and Agents hosts already use there. DOP-81 measures both hosts on B1 with
-the classifier loaded before wiring it in.
+Not measured: Linux, B1, and what the Web and Agents hosts already use there. Measuring both hosts on B1 with the
+classifier loaded is a gate before DOP-81 wires it in (§8, item 4).
 
 ## 8. Recommendation
 
@@ -373,11 +443,17 @@ model trained here.**
 
 Why this model:
 
-- It is the only candidate that keeps its recall on prose it never saw: 98.6 % on held-out templates after the rules,
-  99.5 % on multi-line messages line by line, every Spanish template included. DeBERTa and ModernBERT drop to 85 % and
-  63 % and miss the ticket's own example.
-- It is the cheapest: about 54 ms for a 1 KB message on one desktop thread, 113 MB on disk, about 310 MB in memory.
+- It is the only candidate that keeps its recall on held-out templates: 98.6 % after the rules, at least 41 of 45 on
+  each held-out prose template, 99.5 % on multi-line messages line by line, every Spanish template included. It keeps
+  it on the 180 held-out rows with no trained translation (179). DeBERTa and ModernBERT drop to 85 % and 63 % and miss
+  the ticket's own example.
+- It is the fastest, about 54 ms for a 1 KB message on one desktop thread, and the smallest on disk, 113 MB. It is
+  the largest in memory: about 310 MB over an empty process, against about 300 MB for DeBERTa and 225 MB for
+  ModernBERT, mostly its tokenizer (§6.5).
 - int8 costs it nothing measurable, so fp32 has no reason to ship.
+
+These numbers are optimistic: the model and the threshold were chosen on the test split, and 225 of the 405 held-out
+prose rows have their direct translation in training (§4).
 
 Why not this build:
 
@@ -389,37 +465,62 @@ Why not this build:
 What the next round needs, in DOP-81 or a ticket before it:
 
 1. More kinds of harmless look-alikes in training: digests and hashes, "same as {env}", "ask {person}", user and pointer
-   pairs, ordinary sentences about pets and names, shell commands. Then a new held-out set of templates nobody has
-   trained on.
+   pairs, ordinary sentences about pets and names, shell commands. Then a new held-out set nobody has trained on or
+   looked at: templates held out together with their translations, the threshold chosen on validation, and the
+   held-out set scored once, at the end.
 2. Multi-line training examples, so the model also learns a secret line among ordinary ones.
-3. Targets set by Sebs before that run. A proposal: recall on held-out prose templates at least 95 %, ordinary
-   multi-line messages asking at most 2 %, the 12 `ProseForAskLayerTests` rows all asked.
-4. The same probe on B1 (latency and both hosts' memory), and the smaller tokenizer load of §6.5.
+3. Targets set by Sebs before that run. A proposal: recall on held-out prose templates at least 95 %, reported per template, ordinary
+   multi-line messages asking at most 2 %, the 12 `ProseForAskLayerTests` rows all asked. Precision is not a target:
+   it follows the share of positives in the synthetic mix.
+4. **Gate:** the same probe on B1, latency and both hosts' memory with the classifier loaded. DOP-81 wires nothing in
+   until the time budget (§7.3) and the memory fit there. The smaller tokenizer load of §6.5 is measured in the same run.
+5. The three `KnownGaps` rows not yet scored (§4).
 
 Training is cheap enough to iterate: about 10 minutes for MiniLM on the CPU.
 
 ## 9. Commands used
 
 Git Bash, from the worktree root, in this order. `tools/secret-classifier/README.md` has the same steps for
-PowerShell.
+PowerShell. Python 3.14.2. The corpora and the rules that labelled them are `main`'s at 14adc1d, the branch's base:
+on a later `main` the corpora hold `KnownGaps` and the scanner has changed, so the data step runs in a checkout of
+14adc1d with the spike's probe (6d971a6) added.
 
 ```sh
 ML=~/DevopsApp-ml
 py -3.14 -m venv $ML/venv
 PIP_NO_CACHE_DIR=1 $ML/venv/Scripts/python.exe -m pip install --index-url https://pypi.org/simple \
-  torch numpy transformers sentencepiece protobuf onnx onnxruntime onnxscript
+  -r tools/secret-classifier/requirements.txt
 
-# Downloads, once (snapshot_download with the revisions of §10 and the file lists of §10)
+# Downloads, once: the files and revisions of §10
 export HF_HOME=$ML/hf-cache HF_HUB_DISABLE_TELEMETRY=1 HF_HUB_DISABLE_XET=1 HF_HUB_DOWNLOAD_TIMEOUT=30
+$ML/venv/Scripts/python.exe -I - <<'EOF'
+from huggingface_hub import snapshot_download
+snapshot_download("microsoft/deberta-v3-small", revision="a36c739020e01763fe789b4b85e2df55d6180012",
+                  allow_patterns=["config.json", "pytorch_model.bin", "spm.model", "tokenizer_config.json"])
+snapshot_download("answerdotai/ModernBERT-base", revision="8949b909ec900327062f0ebf497f51aef5e6f0c8",
+                  allow_patterns=["config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json",
+                                  "special_tokens_map.json"])
+snapshot_download("sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+                  revision="e8f8c211226b894fcb81acc59f3b34ba3efd5f42",
+                  allow_patterns=["config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json",
+                                  "special_tokens_map.json", "sentencepiece.bpe.model"])
+EOF
 
-# Data
-dotnet build tests/Decasoft.DevOpsPlatform.UnitTests/Decasoft.DevOpsPlatform.UnitTests.csproj
+# Data, from main at 14adc1d
+OLD=../DevopsApp-14adc1d
+git worktree add --detach $OLD 14adc1d
+git -C $OLD checkout 6d971a6 -- tools/secret-classifier/probe
+dotnet build $OLD/tests/Decasoft.DevOpsPlatform.UnitTests/Decasoft.DevOpsPlatform.UnitTests.csproj
+dotnet build -c Release $OLD/tools/secret-classifier/probe
+OLD_PROBE="dotnet $OLD/tools/secret-classifier/probe/bin/Release/net10.0/SecretClassifierProbe.dll"
+$OLD_PROBE export-corpus $OLD/tests/Decasoft.DevOpsPlatform.UnitTests/bin/Debug/net10.0/Decasoft.DevOpsPlatform.UnitTests.dll $ML/data/corpus.jsonl
+$ML/venv/Scripts/python.exe -I tools/secret-classifier/generate_dataset.py $ML/data
+$OLD_PROBE label-rules $ML/data/test.jsonl $ML/data/rules-test.jsonl
+$OLD_PROBE label-rules $ML/data/messages.jsonl $ML/data/rules-messages.jsonl
+
+# The probe of this checkout, for measurement and the file scan
 dotnet build -c Release tools/secret-classifier/probe
 PROBE="dotnet tools/secret-classifier/probe/bin/Release/net10.0/SecretClassifierProbe.dll"
-$PROBE export-corpus tests/Decasoft.DevOpsPlatform.UnitTests/bin/Debug/net10.0/Decasoft.DevOpsPlatform.UnitTests.dll $ML/data/corpus.jsonl
-$ML/venv/Scripts/python.exe -I tools/secret-classifier/generate_dataset.py $ML/data
-$PROBE label-rules $ML/data/test.jsonl $ML/data/rules-test.jsonl
-$PROBE label-rules $ML/data/messages.jsonl $ML/data/rules-messages.jsonl
 
 # Training and export, one model at a time
 export HF_HUB_OFFLINE=1
@@ -438,7 +539,7 @@ for model in multilingual-minilm-l12 deberta-v3-small modernbert-base; do
 done
 
 # The scanner over every committed file of the spike
-$PROBE scan-files tools/secret-classifier docs/25-secret-classifier-spike.md docs/README.md
+$PROBE scan-files tools/secret-classifier docs/25-secret-classifier-spike.md docs/README.md docs/bridge/index.json
 ```
 
 ## 10. Downloads
@@ -451,7 +552,7 @@ All public, none needed a login. Model files came from the models' own Hugging F
 | `microsoft/deberta-v3-small`: `config.json`, `pytorch_model.bin`, `spm.model`, `tokenizer_config.json` | huggingface.co, revision `a36c739020e01763fe789b4b85e2df55d6180012` | 286 MB (`pytorch_model.bin`; the repository has no safetensors file, so it is read with PyTorch's weights-only loader) |
 | `answerdotai/ModernBERT-base`: `config.json`, `model.safetensors`, `tokenizer.json`, `tokenizer_config.json`, `special_tokens_map.json` | huggingface.co, revision `8949b909ec900327062f0ebf497f51aef5e6f0c8` | 599 MB + 2 MB |
 | `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`: `config.json`, `model.safetensors`, `tokenizer.json`, `tokenizer_config.json`, `special_tokens_map.json`, `sentencepiece.bpe.model` | huggingface.co, revision `e8f8c211226b894fcb81acc59f3b34ba3efd5f42` | 471 MB + 14 MB |
-| Python packages: `torch` 2.15.0 (CPU), `transformers` 5.26.0, `tokenizers` 0.23.3, `huggingface-hub` 2.6.0, `onnx` 1.23.2, `onnxruntime` 1.32.0, `onnxscript` 0.7.2, `numpy` 2.5.5, `sentencepiece` 0.2.3, `protobuf` 7.36.2, `safetensors` 0.8.0 and their dependencies; `py-spy` 0.4.4 to find the float16 problem | pypi.org (`--index-url https://pypi.org/simple`) | venv 1.1 GB installed (`torch` 557 MB, `transformers` 132 MB, `onnxruntime` 54 MB) |
+| Python 3.14.2 packages, pinned in `tools/secret-classifier/requirements.txt`: `torch` 2.15.0 (CPU), `transformers` 5.26.0, `tokenizers` 0.23.3, `huggingface-hub` 2.6.0, `onnx` 1.23.2, `onnxruntime` 1.32.0, `onnxscript` 0.7.2, `numpy` 2.5.5, `sentencepiece` 0.2.3, `protobuf` 7.36.2, `safetensors` 0.8.0 and their dependencies (not pinned); `py-spy` 0.4.4, not in the file, to find the float16 problem | pypi.org (`--index-url https://pypi.org/simple`) | venv 1.1 GB installed (`torch` 557 MB, `transformers` 132 MB, `onnxruntime` 54 MB) |
 | NuGet: `Microsoft.ML.OnnxRuntime` 1.32.0 (with `.Managed`), `Microsoft.ML.Tokenizers` 3.0.0 | nuget.org, the repository's only package source | 184 MB + 1 MB + 0.3 MB (packages) |
 
 `datasets` and `optimum` were not needed. The trained models, ONNX files, logs and results are on
@@ -459,4 +560,10 @@ All public, none needed a login. Model files came from the models' own Hugging F
 
 ## Reviews
 
-None yet.
+- **Round 1, 2026-12-07.** Fixed: MiniLM called the smallest in memory (it is the largest, §6.5); held-out templates
+  whose translation was trained, now split out with recall per template (§4, §6.1); model and threshold chosen on the
+  test split, and precision tied to the synthetic mix (§2, §6); `KnownGaps` and the corpus commit (§4, §9); pinned
+  packages, download calls and Python version (§9, §10); B1 cores, shared memory, load peak, time budget and the B1
+  gate (§6.5, §7.3, §8); licences (§3); a low score is no clearance (§7.2); line breaks (§7.1, probe); arena p95,
+  the 12-run p95, the 200-row parity, the 256-token training cut, noise near-duplicates, the hard-negative count;
+  README steps; comments in the probe.

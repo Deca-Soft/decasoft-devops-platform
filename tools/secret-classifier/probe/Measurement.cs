@@ -119,7 +119,6 @@ internal static class Measurement
         return 0;
     }
 
-    // Multi-line messages built from held-out rows only (generate_dataset.py, write_messages), scored two ways.
     public static int RunMessages(MeasureSettings settings)
     {
         var card = JsonSerializer.Deserialize<ModelCard>(File.ReadAllText(Path.Combine(settings.ModelDirectory, "probe.json")), Json)!;
@@ -165,7 +164,7 @@ internal static class Measurement
             }),
             NoiseSamplesLineByLine = samples.Select(sample =>
             {
-                var scores = sample.Text.Split('\n').Where(line => !string.IsNullOrWhiteSpace(line))
+                var scores = Lines(sample.Text).Where(line => !string.IsNullOrWhiteSpace(line))
                     .Select(line => classifier.Score(tokenizer.Encode(line))).ToList();
                 return new { sample.Source, Lines = scores.Count, Flagged = Thresholds.Select(threshold => scores.Count(score => score >= threshold)), Max = scores.Max() };
             }),
@@ -236,11 +235,13 @@ internal static class Measurement
     }
 
     private static double ScoreLines(Classifier classifier, ModelTokenizer tokenizer, string text) =>
-        text.Split('\n').Where(line => !string.IsNullOrWhiteSpace(line)).Select(line => classifier.Score(tokenizer.Encode(line))).DefaultIfEmpty(0).Max();
+        Lines(text).Where(line => !string.IsNullOrWhiteSpace(line)).Select(line => classifier.Score(tokenizer.Encode(line))).DefaultIfEmpty(0).Max();
+
+    // Every line break ReadableText recognises, so a line here is a line to the scanner.
+    private static string[] Lines(string text) => text.Split(["\r\n", "\r", "\n", "\u0085", "\u2028", "\u2029"], StringSplitOptions.None);
 
     private static double Percentile(double[] sorted, double quantile) => sorted[(int)Math.Ceiling(quantile * sorted.Length) - 1];
 
-    // Ordinary chat lines from the noise samples, repeated up to the size: the text the layer sees most.
     private static string LatencyText(List<NoiseSample> samples, int bytes)
     {
         var all = string.Join('\n', samples.Select(sample => sample.Text));

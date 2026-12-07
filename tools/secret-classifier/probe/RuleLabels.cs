@@ -3,7 +3,6 @@ using Decasoft.DevOpsPlatform.Application.Secrets;
 
 namespace Decasoft.DevOpsPlatform.Tools.SecretClassifierProbe;
 
-// Marks each row the rules already withhold, so the classifier is also measured on the text it would really see.
 internal static class RuleLabels
 {
     public static int Run(string input, string output)
