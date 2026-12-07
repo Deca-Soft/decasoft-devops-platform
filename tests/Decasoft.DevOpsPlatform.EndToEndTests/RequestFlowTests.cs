@@ -4,7 +4,7 @@ using static Microsoft.Playwright.Assertions;
 
 namespace Decasoft.DevOpsPlatform.EndToEndTests;
 
-// The request pages through the browser (DOP-101): two or three of the provider's people, one host, the scripted what-if.
+// The request pages through the browser (DOP-101, DOP-133): two or three of the provider's people, one host, the scripted what-if.
 [TestClass]
 [TestCategory("LocalOnly")]
 [CIOptInCondition(EndToEnd.EnabledVariable)]
@@ -149,6 +149,54 @@ public sealed class RequestFlowTests : BrowserTest
         await ExpectStatusAsync(requester, "Approved");
         await Expect(requester.GetByTestId(TestIds.RequestDownload)).ToBeVisibleAsync();
         Assert.IsTrue(await requester.EvaluateAsync<bool>("() => window.e2eSamePage === true"), "The approval came into the open page, not a reloaded one.");
+        Assert.AreEqual(clockBefore, Clock.GetUtcNow());
+    }
+
+    [TestMethod]
+    public async Task TheApproversOpenInboxShowsARequestTheRequesterSubmitsInAnotherBrowser()
+    {
+        var requester = await OpenAsync(DesktopWidth, previews: new ScriptedPreviews());
+        AddDevEnvironment();
+        await SignInAsync(requester, "requester");
+        await CreateRequestAsync(requester, "stinboxpush01");
+        await WaitForPreviewAsync(requester);
+        var approver = await OpenAnotherBrowserAsync(DesktopWidth);
+        await SignInAsync(approver, "approver");
+        await GoToAsync(approver, "/approvals");
+        await Expect(approver.GetByTestId(TestIds.ApprovalsEmpty)).ToBeVisibleAsync();
+        await approver.EvaluateAsync("() => window.e2eSamePage = true");
+        var clockBefore = Clock.GetUtcNow();
+
+        await requester.GetByTestId(TestIds.RequestSubmit).ClickAsync();
+        await ExpectStatusAsync(requester, "Awaiting approval");
+
+        await Expect(approver.GetByTestId(TestIds.RequestListItem)).ToContainTextAsync("stinboxpush01");
+        await Expect(approver.GetByTestId(TestIds.ApprovalsEmpty)).ToHaveCountAsync(0);
+        Assert.IsTrue(await approver.EvaluateAsync<bool>("() => window.e2eSamePage === true"), "The request came into the open inbox, not a reloaded one.");
+        Assert.AreEqual(clockBefore, Clock.GetUtcNow(), "No timer of the page could have fired.");
+    }
+
+    [TestMethod]
+    public async Task TheRequestersOpenListShowsTheApprovalTheApproverGivesInAnotherBrowser()
+    {
+        var requester = await OpenAsync(DesktopWidth);
+        var (dev, _) = await SeedRequestsAsync();
+        await SignInAsync(requester, "requester");
+        await GoToAsync(requester, "/requests");
+        var devItem = requester.GetByTestId(TestIds.RequestListItem).Filter(new() { HasText = "stplatformlogs01" });
+        await Expect(devItem).ToContainTextAsync("Awaiting approval");
+        await requester.EvaluateAsync("() => window.e2eSamePage = true");
+        var clockBefore = Clock.GetUtcNow();
+
+        var approver = await OpenAnotherBrowserAsync(DesktopWidth);
+        await SignInAsync(approver, "approver");
+        await GoToAsync(approver, $"/requests/{dev.Id}");
+        await approver.GetByTestId(TestIds.RequestApprove).ClickAsync();
+        await ConfirmRequestDialogAsync(approver, "Approve v1");
+        await ExpectStatusAsync(approver, "Approved");
+
+        await Expect(devItem).ToContainTextAsync("Approved");
+        Assert.IsTrue(await requester.EvaluateAsync<bool>("() => window.e2eSamePage === true"), "The approval came into the open list, not a reloaded one.");
         Assert.AreEqual(clockBefore, Clock.GetUtcNow());
     }
 

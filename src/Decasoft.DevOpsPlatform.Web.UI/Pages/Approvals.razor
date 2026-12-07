@@ -1,5 +1,6 @@
 @page "/approvals"
 @attribute [Authorize(Roles = RequestRoles.Deciding)]
+@implements IDisposable
 @using Decasoft.DevOpsPlatform.Application.Operations
 @using Decasoft.DevOpsPlatform.Application.Requests
 @using Decasoft.DevOpsPlatform.Domain.Common
@@ -9,6 +10,7 @@
 @using Microsoft.Extensions.Logging
 @inject IOperationRunner Runner
 @inject IUserTimeZone TimeZone
+@inject IRequestEvents RequestEvents
 @inject ILogger<Approvals> Logger
 
 <PageTitle>Approvals · Decasoft Agentic DevOps Platform</PageTitle>
@@ -73,19 +75,25 @@ else
         <div class="inbox-detail">
             @if (Shown is { } shown)
             {
-                <RequestDetail ChangeRequestId="shown" Standalone="false" Changed="LoadAsync" />
+                <RequestDetail ChangeRequestId="shown" Standalone="false" Changed="reads.Queue" />
             }
         </div>
     </div>
 }
 
 @code {
+    private readonly CoalescedReads reads;
     private IReadOnlyList<RequestListItem> items = [];
+    private Dictionary<int, int> listedVersions = [];
+    private IDisposable? eventSubscription;
+    private bool disposed;
     private bool loaded;
     private bool moreThanListed;
     private string? error;
     private UserMessage? blocked;
     private int? opened;
+
+    public Approvals() => reads = new CoalescedReads(LoadAndRenderAsync);
 
     [SupplyParameterFromQuery(Name = "request")]
     public int? RequestId { get; set; }
@@ -95,7 +103,10 @@ else
 
     private string PendingCount => items.Count == 1 ? "1 awaiting a decision" : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{items.Count} awaiting a decision");
 
-    protected override Task OnInitializedAsync() => LoadAsync();
+    // Before the first load: a request submitted while it reads is read again.
+    protected override void OnInitialized() => eventSubscription = RequestEvents.Subscribe(OnRequestEvent);
+
+    protected override Task OnInitializedAsync() => reads.ReadAsync();
 
     // Everything loaded so far was mapped in UTC.
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -111,7 +122,39 @@ else
             RequestsLog.TimeZoneReadFailed(Logger, errorType);
         }
 
-        if (read.BecameKnown)
+        if (read.BecameKnown && !disposed)
+        {
+            StateHasChanged();
+        }
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        eventSubscription?.Dispose();
+        GC.SuppressFinalize(this);
+    }
+
+    // Called on the publisher's thread: it must neither wait for this circuit nor touch the page's state there.
+    private void OnRequestEvent(RequestEvent requestEvent) => _ = InvokeAsync(() => Hear(requestEvent));
+
+    // Any committed change may have made a request one this approver decides; only a version already listed changes nothing.
+    private void Hear(RequestEvent requestEvent)
+    {
+        if (disposed || blocked is not null || requestEvent is not { Kind: RequestEventKind.RequestChanged, Version: { } version }
+            || (listedVersions.TryGetValue(requestEvent.ChangeRequestId, out var listed) && version <= listed))
+        {
+            return;
+        }
+
+        reads.Queue();
+    }
+
+    // Shown after each read: a steady stream of events must not hold back what was already read.
+    private async Task LoadAndRenderAsync()
+    {
+        await LoadAsync();
+        if (!disposed)
         {
             StateHasChanged();
         }
@@ -119,12 +162,18 @@ else
 
     private async Task LoadAsync()
     {
+        if (disposed || blocked is not null)
+        {
+            return;
+        }
+
         try
         {
             var listed = await Runner.RunAsync<ChangeRequestApprovals, ChangeRequestListDto>((s, ct) => s.ListAwaitingDecisionAsync(ct), CancellationToken.None);
             var environmentIds = RequestNames.EnvironmentIdsOf(listed);
             var names = new RequestNames(await Runner.RunAsync<ChangeRequestViews, RequestListNamesDto>((s, ct) => s.GetListNamesAsync(environmentIds, ct), CancellationToken.None));
             items = [.. listed.Requests.Select(names.Item)];
+            listedVersions = listed.Requests.ToDictionary(r => r.ChangeRequestId, r => r.Version);
             opened ??= items.Count > 0 ? items[0].ChangeRequestId : null;
             moreThanListed = listed.MoreThanListed;
             error = null;
