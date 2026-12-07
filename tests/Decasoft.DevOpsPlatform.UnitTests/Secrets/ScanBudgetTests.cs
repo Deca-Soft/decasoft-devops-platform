@@ -18,9 +18,10 @@ public sealed class ScanBudgetTests
     private const int RepeatedShapeRatio = 20;
     private const int CanaryRatio = 2;
 
-    // Measured 12 to 23, with the scanner cold on a loaded machine. A pass over the text before each line, which leaves the
+    // Measured 13 to 21, warmed up, alone in a fresh Release process. A pass over the text before each line, which leaves the
     // ratios above where they were, measured 200 to 240 built for Release and about 1,000 in Debug.
     private const int ProseRatio = 60;
+    private const int ProseWarmUpScans = 5;
     private const string Prose = "The password for the build agent is rotated every 90 days by the platform team.\n";
 
     private static readonly TimeSpan SampleLength = TimeSpan.FromMilliseconds(50);
@@ -29,6 +30,8 @@ public sealed class ScanBudgetTests
     // Compiled rather than generated: a dynamic method is optimized at once, while generated code would still be tiering up
     // during the samples.
     private static readonly Regex Words = new(@"\w+", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    public TestContext TestContext { get; set; } = null!;
 
     // The third budget is margin for the stretch between two clock readings, which a busy processor core lengthens. The nested
     // escapes make the one line decode into about ten readings, each read whole, so the text costs several budgets.
@@ -119,12 +122,19 @@ public sealed class ScanBudgetTests
     {
         var prose = ProseOf(250 * 1024);
 
+        // A fresh process recompiles the scanner on background threads as it runs, and their time counts as this process's.
+        for (var warmUp = 0; warmUp < ProseWarmUpScans; warmUp++)
+        {
+            ProseScanner.Scan(prose);
+        }
+
         // A background collection of earlier scans' garbage counts as this process's time: it would inflate the count.
         GC.Collect();
         var wordsCost = CostPerRun(() => Words.Count(prose));
         GC.Collect();
         var (scan, cost) = CostPerScan(() => ProseScanner.Scan(prose));
 
+        TestContext.WriteLine($"prose scan {cost.TotalMilliseconds} ms, word count {wordsCost.TotalMilliseconds} ms, ratio {cost / wordsCost:F1}");
         Assert.IsEmpty(scan.Hits, "a scan that ran out of time or past 256 KB did not run the detectors");
         Assert.IsLessThanOrEqualTo(wordsCost * ProseRatio, cost, $"{cost.TotalMilliseconds} ms, words {wordsCost.TotalMilliseconds} ms");
     }
