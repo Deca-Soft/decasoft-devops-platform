@@ -220,6 +220,61 @@ public sealed partial class TemplateGateTests
         Assert.AreEqual(new TemplateGateFinding(TemplateGateCodes.ResourceReadNotAllowed, "resources[0].resources[0]"), Assert.ContainsSingle(result.Findings));
     }
 
+    // ARM evaluates an expression in a property name too, as in Application Insights' hidden-link tags.
+    [TestMethod]
+    [DataRow("[" + ListKeys + "]", DisplayName = "listKeys in a tag key")]
+    [DataRow("[reference('stother').primaryEndpoints.blob]", DisplayName = "reference in a tag key")]
+    public void AResourceReadCallInAPropertyNameIsRefused(string key)
+    {
+        var storage = $$"""{ "type": "Microsoft.Storage/storageAccounts", "apiVersion": "2025-06-01", "name": "stfake", "tags": { "{{key}}": "Resource" } }""";
+
+        var result = Check(Template(storage), StorageOnly);
+
+        Assert.AreEqual(new TemplateGateFinding(TemplateGateCodes.ResourceReadNotAllowed, "resources[0]"), Assert.ContainsSingle(result.Findings));
+    }
+
+    [TestMethod]
+    public void AResourceReadCallInAPropertyNameReachingAResourceThroughAVariableIsRefused()
+    {
+        var variables = $$"""{ "tags": { "[{{ListKeys}}]": "Resource" } }""";
+        var storage = """{ "type": "Microsoft.Storage/storageAccounts", "apiVersion": "2025-06-01", "name": "stfake", "tags": "[variables('tags')]" }""";
+
+        var result = Check(Template(storage, variables: variables), StorageOnly);
+
+        Assert.AreEqual(new TemplateGateFinding(TemplateGateCodes.ResourceReadNotAllowed, "resources[0]"), Assert.ContainsSingle(result.Findings));
+    }
+
+    [TestMethod]
+    public void AListCallInAPropertyNameOfAnOutputIsRefused()
+    {
+        var outputs = $$"""{ "result": { "type": "object", "value": { "[{{ListKeys}}]": 1 } } }""";
+
+        var result = Check(Template(Storage, outputs: outputs), StorageOnly);
+
+        Assert.AreEqual(new TemplateGateFinding(TemplateGateCodes.ListInOutput, "outputs[0]"), Assert.ContainsSingle(result.Findings));
+    }
+
+    [TestMethod]
+    public void AListCallInAPropertyNameReachingAnOutputThroughAVariableIsRefused()
+    {
+        var variables = $$"""{ "map": { "[{{ListKeys}}]": 1 } }""";
+        var outputs = """{ "result": { "type": "object", "value": "[variables('map')]" } }""";
+
+        var result = Check(Template(Storage, outputs: outputs, variables: variables), StorageOnly);
+
+        Assert.AreEqual(new TemplateGateFinding(TemplateGateCodes.ListInOutput, "outputs[0]"), Assert.ContainsSingle(result.Findings));
+    }
+
+    [TestMethod]
+    public void AnExpressionInATagKeyWithoutAResourceReadPasses()
+    {
+        var storage = """{ "type": "Microsoft.Storage/storageAccounts", "apiVersion": "2025-06-01", "name": "stfake", "tags": { "[concat('hidden-link:', resourceId('Microsoft.Web/sites', 'app'))]": "Resource" } }""";
+
+        var result = Check(Template(storage), StorageOnly);
+
+        Assert.IsTrue(result.Passed, string.Join(", ", result.Findings));
+    }
+
     [TestMethod]
     public void AResourceReadCallTheAllowListNamesPasses()
     {

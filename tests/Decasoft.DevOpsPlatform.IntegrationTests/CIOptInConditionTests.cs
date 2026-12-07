@@ -22,6 +22,10 @@ public sealed class CIOptInConditionTests
     public void ACIRunWithAnyOtherValueSkips(string optIn) => Assert.IsFalse(CIOptInConditionAttribute.Runs(inCI: true, optIn));
 
     [TestMethod]
+    public void TheSkipMessageNamesTheVariableAndNoPipeline() =>
+        Assert.AreEqual("Runs in CI only when X=1.", new CIOptInConditionAttribute("X").IgnoreMessage);
+
+    [TestMethod]
     public void EveryLocalOnlyClassHereRunsInCIOnlyWhenTheSqlTestsAreAskedFor()
     {
         var localOnly = CIOptInConditionAttribute.LocalOnlyClasses(typeof(CIOptInConditionTests).Assembly);

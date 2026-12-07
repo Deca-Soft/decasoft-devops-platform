@@ -462,6 +462,7 @@ public sealed partial class TemplateGate(ISecretScanner secrets)
         return new(calls, computedName, undefinedName);
     }
 
+    // ARM evaluates an expression in a property name as well as in a value.
     private static IEnumerable<string> Strings(JsonElement element)
     {
         switch (element.ValueKind)
@@ -470,7 +471,7 @@ public sealed partial class TemplateGate(ISecretScanner secrets)
                 yield return element.GetString()!;
                 break;
             case JsonValueKind.Object:
-                foreach (var text in element.EnumerateObject().SelectMany(property => Strings(property.Value)))
+                foreach (var text in element.EnumerateObject().SelectMany(property => Strings(property.Value).Prepend(property.Name)))
                 {
                     yield return text;
                 }

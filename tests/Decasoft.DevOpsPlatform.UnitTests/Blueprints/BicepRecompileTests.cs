@@ -4,7 +4,7 @@ using Decasoft.DevOpsPlatform.IntegrationTests;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Blueprints;
 
-/// <summary>Needs the pinned Bicep CLI where <c>az bicep install --version v&lt;pinned&gt;</c> puts it; PR CI and the nightly install it.</summary>
+/// <summary>Needs the pinned Bicep CLI where <c>az bicep install --version v&lt;pinned&gt;</c> puts it; PR CI installs it.</summary>
 [TestClass]
 [TestCategory("LocalOnly")]
 [CIOptInCondition(BlueprintFiles.BicepTestsVariable)]

@@ -24,7 +24,8 @@ public sealed partial class BlueprintRegistryTests
         Assert.AreEqual(blueprint.TemplateSha256, hash);
     }
 
-    // Fails on a property nobody reviewed even where Bicep is not installed, such as one added to the JSON with a new hash.
+    // Catches a change to the compiled JSON, even without Bicep, unless the same PR edits the snapshot too:
+    // a reviewer must read every snapshot diff.
     [TestMethod]
     [DynamicData(nameof(Blueprints))]
     public void EachTemplatesResourcesMatchTheirReviewedSnapshot(string key, int version)
@@ -40,9 +41,9 @@ public sealed partial class BlueprintRegistryTests
             $"The compiled resources of {key} v{version} differ from the reviewed snapshot: review the change, then update the snapshot.");
     }
 
-    // A caller outside the Domain could otherwise pair a template with an allow-list or a hash of its own.
+    // InternalsVisibleTo still lets the Application and the test projects build one.
     [TestMethod]
-    public void NoCodeOutsideTheDomainCanBuildABlueprint()
+    public void BlueprintHasNoPublicOrProtectedConstructor()
     {
         var constructors = typeof(Blueprint).GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 

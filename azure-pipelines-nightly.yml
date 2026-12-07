@@ -1,5 +1,5 @@
-# Runs what PR CI skips (SQL tests on a container, end-to-end browser tests), plus the blueprint recompile PR CI also runs,
-# only on schedule or by hand, because it shares CI's 1,800 free hosted minutes a month. Live Azure and Claude tests never run here.
+# Runs what PR CI skips (SQL tests on a container, end-to-end browser tests) only on schedule or by hand, because it
+# shares CI's 1,800 free hosted minutes a month. Live Azure and Claude tests never run here.
 trigger: none
 pr: none
 
@@ -42,20 +42,6 @@ jobs:
         env:
           DEVOPSAPP_SQL_TESTS: 1
           DEVOPSAPP_SQL_CONTAINER: 1
-
-      # The version comes from the one file that pins it; the test fails if the installed CLI reports another.
-      - script: |
-          set -euo pipefail
-          az bicep install --version "v$(tr -d '[:space:]' < src/Decasoft.DevOpsPlatform.Domain/Blueprints/Templates/bicep-version.txt)"
-          echo "##vso[task.setvariable variable=bicepReady]true"
-        displayName: Install the pinned Bicep CLI
-        condition: and(succeededOrFailed(), eq(variables.built, 'true'))
-
-      - script: dotnet test --project tests/Decasoft.DevOpsPlatform.UnitTests -c $(configuration) --no-build --filter "TestCategory=LocalOnly" --report-trx --results-directory $(testResults)/bicep
-        displayName: Blueprints recompile byte for byte with the pinned Bicep
-        condition: and(succeededOrFailed(), eq(variables.bicepReady, 'true'))
-        env:
-          DEVOPSAPP_BICEP_TESTS: 1
 
       # The E2E lock file pins the Playwright version, and with it the Chromium build it needs.
       - task: Cache@2
