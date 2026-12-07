@@ -62,7 +62,63 @@ public sealed partial class SetupFilesTests
     [DataRow("{aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb}")]
     [DataRow("https://graph.microsoft.com/v1.0/servicePrincipals/aaaaaaaa111122223333bbbbbbbbbbbb")]
     [DataRow("00000000-0000-0000-0000-000000000000")]
+    [DataRow("%7Baaaaaaaa-1111-2222-3333-bbbbbbbbbbbb%7D")]
+    [DataRow("/subscriptions%2Faaaaaaaa-1111-2222-3333-bbbbbbbbbbbb%2F")]
+    [DataRow("rg-aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb")]
+    [DataRow("aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb-old")]
+    [DataRow("tenantIdaaaaaaaa-1111-2222-3333-bbbbbbbbbbbb")]
+    [DataRow("kv_aaaaaaaa_1111_2222_3333_bbbbbbbbbbbb")]
     public void TheCheckFindsAGuidInAnyForm(string text) => Assert.HasCount(1, ForeignGuids(text));
+
+    [TestMethod]
+    public void TheGuideAndTheScriptNameNoRealTenantDomainOrAppServiceHost()
+    {
+        var offenders = SetupFiles()
+            .SelectMany(file => RealHosts(File.ReadAllText(file)).Select(host => $"{Path.GetRelativePath(UiSources.RepositoryRoot(), file)}: {host}"))
+            .ToArray();
+
+        Assert.IsEmpty(offenders, $"Use <tenant>.onmicrosoft.com or <app-name>.azurewebsites.net: {string.Join(", ", offenders)}.");
+    }
+
+    [TestMethod]
+    [DataRow("sign in as admin@contoso.onmicrosoft.com")]
+    [DataRow("user@Contoso.OnMicrosoft.com")]
+    [DataRow("https://devopsapp-prod.azurewebsites.net/signin-oidc")]
+    [DataRow("devopsapp-prod.scm.azurewebsites.net")]
+    public void TheCheckFindsARealHost(string text) => Assert.HasCount(1, RealHosts(text));
+
+    [TestMethod]
+    public void TheCheckAcceptsTheHostPlaceholders()
+    {
+        const string text = "<tenant>.onmicrosoft.com https://<app-name>.azurewebsites.net/signin-oidc <app-name>.scm.azurewebsites.net *.azurewebsites.net";
+
+        Assert.IsEmpty(RealHosts(text));
+    }
+
+    [TestMethod]
+    public void TheGuideShowsEachFixedIdOnItsOwnRolesRow()
+    {
+        var lines = File.ReadAllLines(Path.Combine(UiSources.RepositoryRoot(), Guide));
+
+        foreach (var (value, id) in FixedRoleIds)
+        {
+            var rows = lines.Where(line => line.StartsWith($"| `{value}` |", StringComparison.Ordinal)).ToArray();
+            Assert.HasCount(1, rows, $"The role table has no single row for {value}.");
+            CollectionAssert.AreEquivalent(new[] { id }, GuidsIn(rows[0]), $"The {value} row must carry {value}'s id and no other: {rows[0]}");
+        }
+    }
+
+    [TestMethod]
+    public void TheFirstAdminStepAssignsTheAdminRoleId()
+    {
+        var guide = File.ReadAllText(Path.Combine(UiSources.RepositoryRoot(), Guide));
+        var start = guide.IndexOf("\n## 5.", StringComparison.Ordinal);
+        Assert.IsGreaterThanOrEqualTo(0, start, "Step 5 was not found.");
+        var end = guide.IndexOf("\n## ", start + 1, StringComparison.Ordinal);
+        var step = guide[start..(end < 0 ? guide.Length : end)];
+
+        CollectionAssert.AreEquivalent(new[] { FixedRoleIds[AppRoles.Admin] }, GuidsIn(step).Distinct().ToArray(), "Step 5 makes the first person Admin.");
+    }
 
     [TestMethod]
     public void TheCheckAcceptsTheFixedRoleIdsAndPlaceholders()
@@ -90,7 +146,11 @@ public sealed partial class SetupFilesTests
     private static List<string> ForeignGuids(string text) =>
         [.. GuidPattern().Matches(text)
             .Select(match => match.Value)
-            .Where(value => !FixedRoleIds.ContainsValue(Guid.Parse(value)))];
+            .Where(value => !FixedRoleIds.ContainsValue(Guid.Parse(value.Replace('_', '-'))))];
+
+    private static Guid[] GuidsIn(string text) => [.. GuidPattern().Matches(text).Select(match => Guid.Parse(match.Value.Replace('_', '-')))];
+
+    private static List<string> RealHosts(string text) => [.. HostPattern().Matches(text).Select(match => match.Value)];
 
     private static List<string> SetupFiles()
     {
@@ -116,9 +176,14 @@ public sealed partial class SetupFilesTests
         return roles;
     }
 
-    // Dashed (with or without braces) and 32-digit forms; a longer hex run such as a hash is not a GUID.
-    [GeneratedRegex(@"(?<![0-9A-Fa-f-])(?:[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}|[0-9A-Fa-f]{32})(?![0-9A-Fa-f-])", RegexOptions.CultureInvariant)]
+    // The dashed or underscored form is found whatever surrounds it (%7B, rg-, -old, tenantId); the bare 32-digit form
+    // only as a whole hex run, since a longer one is a hash.
+    [GeneratedRegex(@"[0-9A-Fa-f]{8}[-_][0-9A-Fa-f]{4}[-_][0-9A-Fa-f]{4}[-_][0-9A-Fa-f]{4}[-_][0-9A-Fa-f]{12}|(?<![0-9A-Fa-f])[0-9A-Fa-f]{32}(?![0-9A-Fa-f])", RegexOptions.CultureInvariant)]
     private static partial Regex GuidPattern();
+
+    // A placeholder label such as <app-name> ends in '>', so only a literal host name matches.
+    [GeneratedRegex(@"(?<![A-Za-z0-9.-])[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.(?:onmicrosoft\.com|azurewebsites\.net)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex HostPattern();
 
     private sealed record ScriptRole(Guid Id, string Value, string DisplayName, string Description, string[] MemberTypes);
 

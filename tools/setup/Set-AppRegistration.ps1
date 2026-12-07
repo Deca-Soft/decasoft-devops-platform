@@ -1,45 +1,57 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-Creates or updates DevopsApp's Entra app registration: its app roles, its web redirect URIs and its service principal.
+Creates or updates one of DevopsApp's Entra app registrations: its app roles, its web redirect URIs and its service
+principal. Run it once per environment: one registration for local development, one for each App Service.
 
 .DESCRIPTION
 Reads the registration with Azure CLI, compares it with the roles in app-roles.json and the redirect URIs built from
 -RedirectBaseUrl, and changes only what differs, through Microsoft Graph (az rest). A second run reports "No changes."
 
-With -WhatIf it only reads and lists what it would change.
+It asks before each change; -Confirm:$false runs without asking. With -WhatIf it only reads and lists what it would
+change.
 
-It never creates, reads or prints a client secret or a certificate. Roles and redirect URIs it does not manage are
-left as they are and listed as notes. The guide is docs/24-setup.md.
+It marks the registrations it creates with the tag DevopsApp and changes no untagged registration unless -ClientId
+names it. It never creates, reads or prints a client secret or a certificate. Roles and redirect URIs it does not
+manage, and a front-channel logout URL already set, are left as they are and listed as notes. The guide is
+docs/24-setup.md.
 
 .PARAMETER TenantId
 The tenant to work in. Azure CLI must be signed in to it (az login --tenant <tenant-id>); the script stops otherwise.
 
 .PARAMETER DisplayName
-The registration's display name. Used to find it when -ClientId is not given, and to name a new one.
+The registration's display name: letters, digits, spaces, '-', '_' and '.'. Used to find it when -ClientId is not
+given, and to name a new one.
 
 .PARAMETER ClientId
-The client (application) ID of an existing registration, when the display name is not unique in the tenant.
+The client (application) ID of an existing registration: when the display name is not unique in the tenant, or the
+registration has no DevopsApp tag yet. The script adds the tag.
 
 .PARAMETER RedirectBaseUrl
-Where the app runs, as https://host[:port]. Each gets <url>/signin-oidc and <url>/signout-callback-oidc.
-https://localhost covers every local port: Entra ignores the port of a localhost redirect URI.
+Where this environment runs, as https://host[:port]. Each gets <url>/signin-oidc and <url>/signout-callback-oidc.
+https://localhost covers every local port: Entra ignores the port of a localhost redirect URI. Localhost and hosted
+URLs never share a registration.
 
 .PARAMETER LogoutUrl
-The front-channel logout URL. Defaults to <first -RedirectBaseUrl>/signout-oidc.
+The front-channel logout URL, set only when the registration has none. Defaults to <first -RedirectBaseUrl>/signout-oidc.
+
+.PARAMETER ApplyRoleChanges
+Sets back a DevopsApp role whose value, member types or enabled state was changed by hand. Without it the script
+reports the difference as a conflict and changes nothing.
 
 .EXAMPLE
 ./tools/setup/Set-AppRegistration.ps1 -TenantId <tenant-id> -WhatIf
 
 .EXAMPLE
-./tools/setup/Set-AppRegistration.ps1 -TenantId <tenant-id> -RedirectBaseUrl https://localhost, https://<app-name>.azurewebsites.net
+./tools/setup/Set-AppRegistration.ps1 -TenantId <tenant-id> -DisplayName DevopsApp-<app-name> -RedirectBaseUrl https://<app-name>.azurewebsites.net
 #>
-[CmdletBinding(SupportsShouldProcess)]
+[CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
 param(
     [Parameter(Mandatory)]
     [guid] $TenantId,
 
-    [ValidateNotNullOrEmpty()]
+    # az is az.cmd on Windows, and cmd acts on & | < > ^ % and quotes in its arguments.
+    [ValidatePattern('^[A-Za-z0-9 ._-]+\z', ErrorMessage = "-DisplayName '{0}' may hold only letters, digits, spaces, '-', '_' and '.'.")]
     [string] $DisplayName = 'DevopsApp-local',
 
     [guid] $ClientId = [guid]::Empty,
@@ -47,14 +59,17 @@ param(
     [ValidateCount(1, 20)]
     [uri[]] $RedirectBaseUrl = @('https://localhost'),
 
-    [uri] $LogoutUrl
+    [uri] $LogoutUrl,
+
+    [switch] $ApplyRoleChanges
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $graph = 'https://graph.microsoft.com/v1.0'
-$appFields = '{id:id, appId:appId, displayName:displayName, signInAudience:signInAudience, appRoles:appRoles, web:web}'
+$tag = 'DevopsApp'
+$appFields = '{id:id, appId:appId, displayName:displayName, signInAudience:signInAudience, tags:tags, appRoles:appRoles, web:web}'
 
 function Invoke-AzJson {
     param([Parameter(Mandatory)] [string[]] $Arguments)
@@ -107,7 +122,7 @@ function ConvertTo-GraphRole($Role, [bool] $Enabled) {
     }
 }
 
-function Compare-AppRoles($Existing, $Desired) {
+function Compare-AppRoles($Existing, $Desired, [bool] $Apply) {
     $roles = [System.Collections.Generic.List[object]]::new()
     $changes = [System.Collections.Generic.List[string]]::new()
     $notes = [System.Collections.Generic.List[string]]::new()
@@ -134,12 +149,20 @@ function Compare-AppRoles($Existing, $Desired) {
             continue
         }
 
+        $byHand = @(
+            if ($have.value -cne $want.value) { "value '$($have.value)'" }
+            if (-not $have.isEnabled) { 'disabled' }
+            if (((@(Get-List $have.allowedMemberTypes) | Sort-Object) -join ',') -cne ((@($want.allowedMemberTypes) | Sort-Object) -join ',')) { "member types $(@(Get-List $have.allowedMemberTypes) -join ', ')" }
+        )
+        if ($byHand.Count -gt 0 -and -not $Apply) {
+            $conflicts.Add("Role '$($want.value)' (id $($want.id)) differs in the registration, perhaps changed by hand: $($byHand -join '; '). Run with -ApplyRoleChanges to set it back.")
+            continue
+        }
+
         $differs = @(
-            if ($have.value -cne $want.value) { 'value' }
+            $byHand
             if ($have.displayName -cne $want.displayName) { 'display name' }
             if ($have.description -cne $want.description) { 'description' }
-            if (-not $have.isEnabled) { 'enabled' }
-            if (((@(Get-List $have.allowedMemberTypes) | Sort-Object) -join ',') -cne ((@($want.allowedMemberTypes) | Sort-Object) -join ',')) { 'member types' }
         )
         if ($differs.Count -gt 0) {
             $changes.Add("Update role '$($want.value)': $($differs -join ', ').")
@@ -162,8 +185,13 @@ function Compare-Web($Existing, [string[]] $RedirectUris, [string] $Logout) {
         $notes.Add("Redirect URI $uri is not in -RedirectBaseUrl; left as it is.")
     }
 
-    if ($Existing.logoutUrl -cne $Logout) {
+    $logoutToKeep = $Existing.logoutUrl
+    if ([string]::IsNullOrEmpty($logoutToKeep)) {
         $changes.Add("Set the front-channel logout URL to $Logout.")
+        $logoutToKeep = $Logout
+    }
+    elseif ($logoutToKeep -cne $Logout) {
+        $notes.Add("The front-channel logout URL is $logoutToKeep, not $Logout; left as it is.")
     }
 
     $implicit = $Existing.implicitGrantSettings
@@ -173,7 +201,7 @@ function Compare-Web($Existing, [string[]] $RedirectUris, [string] $Logout) {
 
     $web = [ordered]@{
         redirectUris          = @($have + @($RedirectUris | Where-Object { $have -cnotcontains $_ }))
-        logoutUrl             = $Logout
+        logoutUrl             = $logoutToKeep
         implicitGrantSettings = [ordered]@{ enableIdTokenIssuance = $false; enableAccessTokenIssuance = $false }
     }
     if ($Existing.PSObject.Properties['homePageUrl'] -and $Existing.homePageUrl) {
@@ -202,6 +230,10 @@ $bases = @(foreach ($base in $RedirectBaseUrl) {
 
         $base.GetLeftPart([UriPartial]::Authority)
     })
+$localBases = @($RedirectBaseUrl | Where-Object { $_.IsLoopback })
+if ($localBases.Count -gt 0 -and $localBases.Count -lt $RedirectBaseUrl.Count) {
+    throw '-RedirectBaseUrl mixes localhost with a hosted URL. Development redirect URIs stay out of a hosted environment: run the script once per environment, each with its own -DisplayName.'
+}
 $redirectUris = @($bases | ForEach-Object { "$_/signin-oidc"; "$_/signout-callback-oidc" } | Select-Object -Unique)
 $logout = if ($LogoutUrl) { $LogoutUrl.AbsoluteUri } else { "$($bases[0])/signout-oidc" }
 
@@ -222,10 +254,16 @@ $apps = @(if ($ClientId -ne [guid]::Empty) {
         # The CLI's display name filter also matches names that only start with it.
         Get-List (Invoke-AzJson -Arguments @('ad', 'app', 'list', '--display-name', $DisplayName, '--query', "[].$appFields")) | Where-Object { $_.displayName -eq $DisplayName }
     })
+if ($ClientId -ne [guid]::Empty -and $apps.Count -eq 0) {
+    throw "No app registration has client ID $ClientId in this tenant. Check -ClientId, or leave it out to find or create '$DisplayName' by name."
+}
 if ($apps.Count -gt 1) {
     throw "$($apps.Count) app registrations are named '$DisplayName'. Pick one with -ClientId."
 }
 $app = $apps | Select-Object -First 1
+if ($app -and $ClientId -eq [guid]::Empty -and @(Get-List $app.tags) -cnotcontains $tag) {
+    throw "'$($app.displayName)' has no $tag tag, so this script did not create it, and a name alone is not enough to change it. If it is DevopsApp's registration for this environment, run again with -ClientId $($app.appId); the script then adds the tag."
+}
 
 $notes = [System.Collections.Generic.List[string]]::new()
 $wouldChange = $false
@@ -233,21 +271,20 @@ Write-Host "Tenant              $TenantId"
 
 if (-not $app) {
     Write-Host "App registration    '$DisplayName' does not exist"
-    Write-Section 'App registration' @("Create '$DisplayName' (this organization only) with $($desiredRoles.Count) app roles and $($redirectUris.Count) redirect URIs.")
-    Write-Section 'Service principal' @('Create it.')
-
+    Write-Section 'App registration' @("Create '$DisplayName' (this organization only, tagged $tag) with $($desiredRoles.Count) app roles and $($redirectUris.Count) redirect URIs.")
     if (-not $PSCmdlet.ShouldProcess("app registration '$DisplayName'", 'Create')) {
+        Write-Section 'Service principal' @('Create it, with assignment required: only people with an app role can sign in.')
         Write-Host ''
         Write-Host 'Would change: the app registration and its service principal. Nothing was changed.'
         return
     }
 
     $web = (Compare-Web ([pscustomobject]@{ redirectUris = @(); logoutUrl = $null; implicitGrantSettings = $null }) $redirectUris $logout).Web
-    $roles = @($desiredRoles | ForEach-Object { ConvertTo-GraphRole $_ $true })
     $app = Invoke-Graph -Method POST -Path 'applications' -Body ([ordered]@{
             displayName    = $DisplayName
             signInAudience = 'AzureADMyOrg'
-            appRoles       = $roles
+            tags           = @($tag)
+            appRoles       = (Compare-AppRoles @() $desiredRoles $true).Roles
             web            = $web
         })
     Write-Host "Created app registration '$DisplayName'."
@@ -259,7 +296,7 @@ else {
         $notes.Add("The registration accepts accounts from outside this tenant ($($app.signInAudience)); docs/22 explains what that allows. Left as it is.")
     }
 
-    $roleDiff = Compare-AppRoles @(Get-List $app.appRoles) $desiredRoles
+    $roleDiff = Compare-AppRoles @(Get-List $app.appRoles) $desiredRoles $ApplyRoleChanges.IsPresent
     $webDiff = Compare-Web $app.web $redirectUris $logout
     $roleDiff.Notes + $webDiff.Notes | ForEach-Object { $notes.Add($_) }
 
@@ -268,9 +305,17 @@ else {
         throw 'Stopped before changing anything: resolve the conflicts above first.'
     }
 
+    $tags = @(Get-List $app.tags)
+    $tagChanges = @(if ($tags -cnotcontains $tag) { "Add the tag $tag." })
+    Write-Section 'App registration' $tagChanges
     Write-Section 'App roles' $roleDiff.Changes
     Write-Section 'Redirect URIs' $webDiff.Changes
     $changed = $false
+
+    if ($tagChanges.Count -gt 0 -and $PSCmdlet.ShouldProcess("app registration '$($app.displayName)'", "Add the tag $tag")) {
+        Invoke-Graph -Method PATCH -Path "applications/$($app.id)" -Body ([ordered]@{ tags = @($tags + $tag) }) | Out-Null
+        $changed = $true
+    }
 
     if ($roleDiff.Changes.Count -gt 0 -and $PSCmdlet.ShouldProcess("app registration '$($app.displayName)'", 'Update app roles')) {
         Invoke-Graph -Method PATCH -Path "applications/$($app.id)" -Body ([ordered]@{ appRoles = $roleDiff.Roles }) | Out-Null
@@ -282,26 +327,35 @@ else {
         $changed = $true
     }
 
-    $wouldChange = $roleDiff.Changes.Count -gt 0 -or $webDiff.Changes.Count -gt 0
+    $wouldChange = $tagChanges.Count -gt 0 -or $roleDiff.Changes.Count -gt 0 -or $webDiff.Changes.Count -gt 0
 }
 
-$principals = @(Get-List (Invoke-AzJson -Arguments @('ad', 'sp', 'list', '--filter', "appId eq '$($app.appId)'", '--query', '[].{id:id, tags:tags}')))
+$principals = @(Get-List (Invoke-AzJson -Arguments @('ad', 'sp', 'list', '--filter', "appId eq '$($app.appId)'", '--query', '[].{id:id, tags:tags, appRoleAssignmentRequired:appRoleAssignmentRequired}')))
 $principal = $principals | Select-Object -First 1
 if ($principal) {
-    Write-Section 'Service principal' @()
+    $principalChanges = @(if (-not $principal.appRoleAssignmentRequired) { 'Require assignment: only people with an app role can sign in.' })
+    Write-Section 'Service principal' $principalChanges
     if (@(Get-List $principal.tags) -notcontains 'WindowsAzureActiveDirectoryIntegratedApp') {
         $notes.Add("Enterprise applications' default filter hides this service principal: clear the filters and search by name.")
     }
+
+    if ($principalChanges.Count -gt 0) {
+        $wouldChange = $true
+        if ($PSCmdlet.ShouldProcess("service principal of '$($app.displayName)'", 'Require assignment')) {
+            Invoke-Graph -Method PATCH -Path "servicePrincipals/$($principal.id)" -Body ([ordered]@{ appRoleAssignmentRequired = $true }) | Out-Null
+            $changed = $true
+        }
+    }
 }
 else {
-    Write-Section 'Service principal' @('Create it.')
+    Write-Section 'Service principal' @('Create it, with assignment required: only people with an app role can sign in.')
     $wouldChange = $true
     if ($PSCmdlet.ShouldProcess("app registration '$($app.displayName)'", 'Create service principal')) {
         # The tag the portal sets, so the default filter of Enterprise applications shows it. A new app takes a moment
         # to reach every Graph replica, so the first attempts can fail.
         for ($attempt = 1; ; $attempt++) {
             try {
-                $principal = Invoke-Graph -Method POST -Path 'servicePrincipals' -Body ([ordered]@{ appId = $app.appId; tags = @('WindowsAzureActiveDirectoryIntegratedApp') })
+                $principal = Invoke-Graph -Method POST -Path 'servicePrincipals' -Body ([ordered]@{ appId = $app.appId; appRoleAssignmentRequired = $true; tags = @('WindowsAzureActiveDirectoryIntegratedApp') })
                 break
             }
             catch {

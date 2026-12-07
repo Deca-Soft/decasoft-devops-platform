@@ -1,0 +1,352 @@
+using System.Diagnostics;
+using System.Text.Json;
+
+namespace Decasoft.DevOpsPlatform.ArchitectureTests;
+
+/// <summary>
+/// Runs tools/setup/Set-AppRegistration.ps1 in pwsh with Azure CLI replaced by a stub, and reads the Graph bodies it would
+/// send. Nothing reaches Azure: the stub answers every az call and records the calls and the az rest bodies.
+/// </summary>
+[TestClass]
+public sealed class SetupScriptBodyTests
+{
+    private const string TenantId = "11111111-2222-3333-4444-555555555555";
+    private const string ObjectId = "66666666-7777-8888-9999-000000000000";
+    private const string AppId = "77777777-8888-9999-0000-111111111111";
+    private const string PrincipalId = "88888888-9999-0000-1111-222222222222";
+    private const string Tag = "DevopsApp";
+    private const string LogoutUrl = "https://localhost/signout-oidc";
+    private static readonly TimeSpan RunTimeout = TimeSpan.FromMinutes(2);
+    private static readonly string[] UserOnly = ["User"];
+    private static readonly string[] LocalRedirectUris = ["https://localhost/signin-oidc", "https://localhost/signout-callback-oidc"];
+    private static readonly string[] IntegratedAppTag = ["WindowsAzureActiveDirectoryIntegratedApp"];
+
+    [TestMethod]
+    public async Task CreatingTheRegistrationSendsTheRolesAndRedirectUrisAsArrays()
+    {
+        var run = await RunAsync(apps: "[]", principals: "[]");
+
+        Assert.AreEqual(0, run.ExitCode, run.Output);
+        var app = run.Single("POST", "/applications");
+        AssertTheFiveRoles(app.GetProperty("appRoles"));
+        AssertStrings(LocalRedirectUris, app.GetProperty("web").GetProperty("redirectUris"));
+        var principal = run.Single("POST", "/servicePrincipals");
+        Assert.AreEqual(AppId, principal.GetProperty("appId").GetString());
+        Assert.AreEqual(JsonValueKind.Array, principal.GetProperty("tags").ValueKind);
+    }
+
+    [TestMethod]
+    public async Task ANewRegistrationIsTaggedAndItsServicePrincipalRequiresAssignment()
+    {
+        var run = await RunAsync(apps: "[]", principals: "[]");
+
+        Assert.AreEqual(0, run.ExitCode, run.Output);
+        AssertStrings([Tag], run.Single("POST", "/applications").GetProperty("tags"));
+        Assert.IsTrue(run.Single("POST", "/servicePrincipals").GetProperty("appRoleAssignmentRequired").GetBoolean(), "Without it, anyone in the tenant can sign in.");
+    }
+
+    [TestMethod]
+    public async Task UpdatingTheRegistrationSendsTheRolesAndRedirectUrisAsArrays()
+    {
+        var roles = ScriptRoles().Where(role => role.GetProperty("value").GetString() != "Viewer").Select(role => Role(role)).ToArray();
+        var run = await RunAsync(apps: App(roles, ["https://localhost/signin-oidc"]), principals: Principals());
+
+        Assert.AreEqual(0, run.ExitCode, run.Output);
+        AssertTheFiveRoles(run.Single("PATCH", $"/applications/{ObjectId}", body => body.TryGetProperty("appRoles", out _)).GetProperty("appRoles"));
+        AssertStrings(LocalRedirectUris, run.Single("PATCH", $"/applications/{ObjectId}", body => body.TryGetProperty("web", out _)).GetProperty("web").GetProperty("redirectUris"));
+    }
+
+    [TestMethod]
+    public async Task ARegistrationAlreadyInPlaceIsLeftAloneAndReportsNoChanges()
+    {
+        var run = await RunAsync(apps: App(AllRoles(), LocalRedirectUris), principals: Principals());
+
+        Assert.AreEqual(0, run.ExitCode, run.Output);
+        Assert.IsEmpty(run.Rest, run.Output);
+        Assert.Contains("No changes.", run.Output);
+    }
+
+    [TestMethod]
+    public async Task AClientIdThatIsNotFoundStopsTheScriptInsteadOfCreatingARegistration()
+    {
+        var run = await RunAsync(apps: "[]", principals: "[]", arguments: $"-ClientId '{AppId}'");
+
+        Assert.AreNotEqual(0, run.ExitCode, run.Output);
+        Assert.IsEmpty(run.Rest, "A registration was created although -ClientId named one that does not exist.");
+        Assert.Contains($"No app registration has client ID {AppId}", run.Output);
+    }
+
+    [TestMethod]
+    public async Task AnUntaggedRegistrationFoundByNameIsNotTouched()
+    {
+        var run = await RunAsync(apps: App(AllRoles(), ["https://localhost/signin-oidc"], tags: []), principals: Principals(assignmentRequired: false));
+
+        Assert.AreNotEqual(0, run.ExitCode, run.Output);
+        Assert.IsEmpty(run.Rest, "The script changed a registration it did not create, found only by its name.");
+        Assert.Contains("-ClientId", run.Output);
+        Assert.Contains(AppId, run.Output);
+    }
+
+    [TestMethod]
+    public async Task AnUntaggedRegistrationNamedByClientIdGetsTheTagAndKeepsItsOtherTags()
+    {
+        var run = await RunAsync(apps: App(AllRoles(), LocalRedirectUris, tags: ["HideApp"]), principals: Principals(), arguments: $"-ClientId '{AppId}'");
+
+        Assert.AreEqual(0, run.ExitCode, run.Output);
+        AssertStrings(["HideApp", Tag], run.Single("PATCH", $"/applications/{ObjectId}").GetProperty("tags"));
+    }
+
+    [TestMethod]
+    public async Task ANonInteractiveRunWithoutConfirmFalseChangesNothing()
+    {
+        var run = await RunAsync(apps: "[]", principals: "[]", confirm: false);
+
+        Assert.AreNotEqual(0, run.ExitCode, run.Output);
+        Assert.IsEmpty(run.Rest, "ConfirmImpact High must ask before a change; a run that cannot ask must not change anything.");
+    }
+
+    [TestMethod]
+    [DataRow("isEnabled")]
+    [DataRow("allowedMemberTypes")]
+    [DataRow("value")]
+    public async Task ARoleChangedByHandUnderItsFixedIdIsAConflictAndNothingChanges(string field)
+    {
+        var run = await RunAsync(apps: App(AllRoles(changed: field), ["https://localhost/signin-oidc"]), principals: Principals(assignmentRequired: false));
+
+        Assert.AreNotEqual(0, run.ExitCode, run.Output);
+        Assert.IsEmpty(run.Rest, run.Output);
+        Assert.Contains("Conflict:", run.Output);
+        Assert.Contains("-ApplyRoleChanges", run.Output);
+    }
+
+    [TestMethod]
+    [DataRow("isEnabled")]
+    [DataRow("allowedMemberTypes")]
+    [DataRow("value")]
+    public async Task ApplyRoleChangesSetsARoleChangedByHandBack(string field)
+    {
+        var run = await RunAsync(apps: App(AllRoles(changed: field), LocalRedirectUris), principals: Principals(), arguments: "-ApplyRoleChanges");
+
+        Assert.AreEqual(0, run.ExitCode, run.Output);
+        AssertTheFiveRoles(run.Single("PATCH", $"/applications/{ObjectId}").GetProperty("appRoles"));
+    }
+
+    [TestMethod]
+    public async Task ALogoutUrlSetByHandIsLeftAloneAndNoted()
+    {
+        var run = await RunAsync(apps: App(AllRoles(), LocalRedirectUris, logoutUrl: "https://localhost/custom-logout"), principals: Principals());
+
+        Assert.AreEqual(0, run.ExitCode, run.Output);
+        Assert.IsEmpty(run.Rest, run.Output);
+        Assert.Contains("https://localhost/custom-logout", run.Output);
+        Assert.Contains("No changes.", run.Output);
+    }
+
+    [TestMethod]
+    public async Task AnEmptyLogoutUrlIsSetFromTheBaseUrl()
+    {
+        var run = await RunAsync(apps: App(AllRoles(), LocalRedirectUris, logoutUrl: null), principals: Principals());
+
+        Assert.AreEqual(0, run.ExitCode, run.Output);
+        Assert.AreEqual(LogoutUrl, run.Single("PATCH", $"/applications/{ObjectId}").GetProperty("web").GetProperty("logoutUrl").GetString());
+    }
+
+    [TestMethod]
+    public async Task AnExistingServicePrincipalIsMadeToRequireAssignment()
+    {
+        var run = await RunAsync(apps: App(AllRoles(), LocalRedirectUris), principals: Principals(assignmentRequired: false));
+
+        Assert.AreEqual(0, run.ExitCode, run.Output);
+        Assert.IsTrue(run.Single("PATCH", $"/servicePrincipals/{PrincipalId}").GetProperty("appRoleAssignmentRequired").GetBoolean());
+    }
+
+    [TestMethod]
+    [DataRow("x&calc")]
+    [DataRow("x|calc")]
+    [DataRow("x^y")]
+    [DataRow("x%PATH%")]
+    [DataRow("x<y")]
+    [DataRow("x\"y")]
+    [DataRow("x\ny")]
+    public async Task ADisplayNameCmdCouldMisreadIsRefusedBeforeAzRuns(string name)
+    {
+        var run = await RunAsync(apps: "[]", principals: "[]", arguments: $"-DisplayName '{name.Replace("'", "''", StringComparison.Ordinal)}'");
+
+        Assert.AreNotEqual(0, run.ExitCode, run.Output);
+        Assert.IsEmpty(run.AzCalls, "az.cmd passes the name through cmd, where & and | start another command.");
+    }
+
+    [TestMethod]
+    public async Task ADisplayNameOfLettersDigitsSpacesDashesUnderscoresAndDotsIsAccepted()
+    {
+        var run = await RunAsync(apps: "[]", principals: "[]", arguments: "-DisplayName 'DevopsApp prod_2.1-a'");
+
+        Assert.AreEqual(0, run.ExitCode, run.Output);
+        Assert.AreEqual("DevopsApp prod_2.1-a", run.Single("POST", "/applications").GetProperty("displayName").GetString());
+    }
+
+    [TestMethod]
+    public async Task LocalhostAndAHostedUrlInOneRegistrationAreRefused()
+    {
+        var run = await RunAsync(apps: "[]", principals: "[]", arguments: "-RedirectBaseUrl https://localhost, https://app.example.com");
+
+        Assert.AreNotEqual(0, run.ExitCode, run.Output);
+        Assert.IsEmpty(run.Rest, "Development redirect URIs must stay out of a hosted environment's registration.");
+    }
+
+    [TestMethod]
+    public async Task AHostedRegistrationGetsItsOwnRedirectAndLogoutUrls()
+    {
+        var run = await RunAsync(apps: "[]", principals: "[]", arguments: "-DisplayName 'DevopsApp-hosted' -RedirectBaseUrl https://app.example.com");
+
+        Assert.AreEqual(0, run.ExitCode, run.Output);
+        var web = run.Single("POST", "/applications").GetProperty("web");
+        AssertStrings(["https://app.example.com/signin-oidc", "https://app.example.com/signout-callback-oidc"], web.GetProperty("redirectUris"));
+        Assert.AreEqual("https://app.example.com/signout-oidc", web.GetProperty("logoutUrl").GetString());
+    }
+
+    private static void AssertTheFiveRoles(JsonElement roles)
+    {
+        Assert.AreEqual(JsonValueKind.Array, roles.ValueKind, $"appRoles must be a JSON array, not {roles.ValueKind}: {roles.GetRawText()[..Math.Min(200, roles.GetRawText().Length)]}");
+        var expected = ScriptRoles().Select(role => $"{role.GetProperty("value").GetString()}={role.GetProperty("id").GetString()}").ToArray();
+        var sent = roles.EnumerateArray().ToArray();
+        Assert.IsTrue(sent.All(role => role.ValueKind == JsonValueKind.Object), roles.GetRawText());
+        CollectionAssert.AreEquivalent(expected, sent.Select(role => $"{role.GetProperty("value").GetString()}={role.GetProperty("id").GetString()}").ToArray());
+        Assert.IsTrue(sent.All(role => role.GetProperty("isEnabled").GetBoolean()), roles.GetRawText());
+        Assert.IsTrue(sent.All(role => role.GetProperty("allowedMemberTypes").ValueKind == JsonValueKind.Array && role.GetProperty("allowedMemberTypes").EnumerateArray().Select(type => type.GetString()).SequenceEqual(UserOnly)), roles.GetRawText());
+    }
+
+    private static void AssertStrings(string[] expected, JsonElement array)
+    {
+        Assert.AreEqual(JsonValueKind.Array, array.ValueKind, array.GetRawText());
+        CollectionAssert.AreEquivalent(expected, array.EnumerateArray().Select(item => item.GetString()).ToArray());
+    }
+
+    private static JsonElement[] ScriptRoles()
+    {
+        using var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(UiSources.RepositoryRoot(), "tools", "setup", "app-roles.json")));
+        return [.. json.RootElement.EnumerateArray().Select(role => role.Clone())];
+    }
+
+    private static object[] AllRoles(string? changed = null) =>
+        [.. ScriptRoles().Select(role => Role(role, role.GetProperty("value").GetString() == "Admin" ? changed : null))];
+
+    private static object Role(JsonElement role, string? changed = null) => new
+    {
+        id = role.GetProperty("id").GetString(),
+        value = changed == "value" ? "PlatformAdmin" : role.GetProperty("value").GetString(),
+        displayName = role.GetProperty("displayName").GetString(),
+        description = role.GetProperty("description").GetString(),
+        allowedMemberTypes = changed == "allowedMemberTypes" ? new[] { "User", "Application" } : UserOnly,
+        isEnabled = changed != "isEnabled",
+        origin = "Application",
+    };
+
+    private static string App(object[] roles, string[] redirectUris, string[]? tags = null, string? logoutUrl = LogoutUrl) => JsonSerializer.Serialize(new[]
+    {
+        new
+        {
+            id = ObjectId,
+            appId = AppId,
+            displayName = "DevopsApp-local",
+            signInAudience = "AzureADMyOrg",
+            tags = tags ?? [Tag],
+            appRoles = roles,
+            web = new
+            {
+                homePageUrl = (string?)null,
+                logoutUrl,
+                redirectUris,
+                implicitGrantSettings = new { enableIdTokenIssuance = false, enableAccessTokenIssuance = false },
+            },
+        },
+    });
+
+    private static string Principals(bool assignmentRequired = true) =>
+        JsonSerializer.Serialize(new[] { new { id = PrincipalId, tags = IntegratedAppTag, appRoleAssignmentRequired = assignmentRequired } });
+
+    private static async Task<ScriptRun> RunAsync(string apps, string principals, string arguments = "", bool confirm = true)
+    {
+        var folder = Directory.CreateTempSubdirectory("devopsapp-setup-");
+        try
+        {
+            File.WriteAllText(Path.Combine(folder.FullName, "apps.json"), apps);
+            File.WriteAllText(Path.Combine(folder.FullName, "principals.json"), principals);
+            var script = Path.Combine(UiSources.RepositoryRoot(), "tools", "setup", "Set-AppRegistration.ps1");
+            var harness = Path.Combine(folder.FullName, "harness.ps1");
+            File.WriteAllText(harness, Harness(script, folder.FullName, confirm ? $"{arguments} -Confirm:$false" : arguments));
+
+            var start = new ProcessStartInfo("pwsh") { RedirectStandardOutput = true, RedirectStandardError = true };
+            foreach (var argument in (string[])["-NoProfile", "-NonInteractive", "-File", harness])
+            {
+                start.ArgumentList.Add(argument);
+            }
+
+            using var process = Process.Start(start) ?? throw new InvalidOperationException("pwsh did not start.");
+            using var timeout = new CancellationTokenSource(RunTimeout);
+            var output = process.StandardOutput.ReadToEndAsync(timeout.Token);
+            var error = process.StandardError.ReadToEndAsync(timeout.Token);
+            await process.WaitForExitAsync(timeout.Token);
+
+            var rest = Directory.EnumerateFiles(folder.FullName, "rest-*.txt")
+                .Order(StringComparer.Ordinal)
+                .Select(file =>
+                {
+                    var call = File.ReadAllText(file).Trim().Split(' ', 2);
+                    using var body = JsonDocument.Parse(File.ReadAllText(Path.ChangeExtension(file, ".json")));
+                    return new RestCall(call[0], call[1], body.RootElement.Clone());
+                })
+                .ToList();
+            var calls = Path.Combine(folder.FullName, "calls.txt");
+            var azCalls = File.Exists(calls) ? File.ReadAllLines(calls) : [];
+            return new ScriptRun(process.ExitCode, await output + await error, rest, azCalls);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    private static string Harness(string script, string folder, string arguments) => $$"""
+        $ErrorActionPreference = 'Stop'
+        $global:StubFolder = '{{folder.Replace("'", "''", StringComparison.Ordinal)}}'
+        $global:StubRest = 0
+        function global:az {
+            $a = @($args)
+            $global:LASTEXITCODE = 0
+            $line = $a -join ' '
+            Add-Content -LiteralPath (Join-Path $global:StubFolder 'calls.txt') -Value $line
+            if ($line -like 'account show*') { return '{{TenantId}}' }
+            if ($line -like 'ad app list*') { return Get-Content -LiteralPath (Join-Path $global:StubFolder 'apps.json') -Raw }
+            if ($line -like 'ad sp list*') { return Get-Content -LiteralPath (Join-Path $global:StubFolder 'principals.json') -Raw }
+            if ($line -like 'rest *') {
+                $global:StubRest++
+                $method = $a[[array]::IndexOf($a, '--method') + 1]
+                $uri = $a[[array]::IndexOf($a, '--uri') + 1]
+                $body = ([string] $a[[array]::IndexOf($a, '--body') + 1]).Substring(1)
+                $name = Join-Path $global:StubFolder ('rest-{0:D2}' -f $global:StubRest)
+                Copy-Item -LiteralPath $body -Destination "$name.json"
+                Set-Content -LiteralPath "$name.txt" -Value "$method $uri"
+                if ($uri -like '*/servicePrincipals') { return '{"id":"{{PrincipalId}}"}' }
+                if ($method -eq 'POST') { return '{"id":"{{ObjectId}}","appId":"{{AppId}}","displayName":"DevopsApp-local"}' }
+                return ''
+            }
+
+            $global:LASTEXITCODE = 1
+        }
+
+        & '{{script.Replace("'", "''", StringComparison.Ordinal)}}' -TenantId '{{TenantId}}' {{arguments}}
+        """;
+
+    private sealed record RestCall(string Method, string Uri, JsonElement Body);
+
+    private sealed record ScriptRun(int ExitCode, string Output, IReadOnlyList<RestCall> Rest, IReadOnlyList<string> AzCalls)
+    {
+        public JsonElement Single(string method, string path, Func<JsonElement, bool>? which = null)
+        {
+            var calls = Rest.Where(call => call.Method == method && call.Uri.EndsWith(path, StringComparison.Ordinal) && (which is null || which(call.Body))).ToList();
+            Assert.HasCount(1, calls, $"Expected one {method} {path}; the run was:\n{Output}");
+            return calls[0].Body;
+        }
+    }
+}
