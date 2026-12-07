@@ -36,12 +36,16 @@ public sealed class ProjectsPageTests : ComponentTest
         var page = RenderPage(context);
 
         Trigger(page, trigger, menuItem).Click();
+        page.WaitForElement(Dialogs);
         Trigger(page, trigger, menuItem).Click();
+        WaitForTheDispatcher(page);
 
         Assert.HasCount(1, page.FindAll(Dialogs));
         FooterButton(page, "Cancel").Click();
+        WaitForTheDispatcher(page);
         Assert.IsEmpty(page.FindAll(Dialogs));
         Trigger(page, trigger, menuItem).Click();
+        WaitForTheDispatcher(page);
         Assert.HasCount(1, page.FindAll(Dialogs));
     }
 
@@ -57,6 +61,7 @@ public sealed class ProjectsPageTests : ComponentTest
         Assert.IsNotNull(FooterButton(page, confirm));
 
         PressEnter(page);
+        WaitForTheDispatcher(page);
 
         Assert.IsEmpty(Runner.CommandsRunOn<ProjectAdministration>(), "Enter must not run the confirmation's command.");
         Assert.HasCount(1, page.FindAll(Dialogs));
@@ -71,6 +76,7 @@ public sealed class ProjectsPageTests : ComponentTest
         page.Find("[aria-label='Rename Billing']").Click();
 
         PressEnter(page);
+        WaitForTheDispatcher(page);
 
         var call = Assert.ContainsSingle(Runner.CommandsRunOn<ProjectAdministration>());
         var rename = Assert.ContainsSingle(call.Captured.OfType<RenameProjectCommand>());
@@ -129,12 +135,14 @@ public sealed class ProjectsPageTests : ComponentTest
             ? page.Find(selector)
             : page.FindAll($"{selector} button").Single(item => item.TextContent.Trim() == menuItem);
 
+    // The click that opens the dialog may still be waiting for the dispatcher.
     private static void PressEnter(IRenderedComponent<ContainerFragment> page) =>
-        page.Find(Dialogs).KeyDown(new KeyboardEventArgs { Key = "Enter", Code = "Enter" });
+        page.WaitForElement(Dialogs).KeyDown(new KeyboardEventArgs { Key = "Enter", Code = "Enter" });
 
     // Fluent renders the footer outside the dialog's own content, so its buttons are looked for in the dialog element around it.
+    // The click that opens the dialog may still be waiting for the dispatcher.
     private static IElement FooterButton(IRenderedComponent<ContainerFragment> page, string text) =>
-        page.Find(Dialogs).Closest("fluent-dialog")!.QuerySelectorAll("fluent-button").Single(button => button.TextContent.Trim() == text);
+        page.WaitForElement(Dialogs).Closest("fluent-dialog")!.QuerySelectorAll("fluent-button").Single(button => button.TextContent.Trim() == text);
 
     private static ProjectsOverviewDto Overview(IReadOnlyList<ProjectDto>? projects = null) => new(
         Projects: projects ?? [new ProjectDto(ProjectId: 1, Version: BillingVersion, Key: "billing", Name: "Billing"), new ProjectDto(ProjectId: 2, Version: 1, Key: "empty", Name: "Empty")],

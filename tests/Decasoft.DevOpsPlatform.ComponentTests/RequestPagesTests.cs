@@ -123,11 +123,13 @@ public sealed class RequestPagesTests : ComponentTest
         page.Find($"[data-testid={TestIds.RequestReject}]").Click();
 
         FooterButton(page, "Reject request").Click();
+        WaitForTheDispatcher(page);
 
         Assert.IsEmpty(Runner.CommandsRunOn<ChangeRequestApprovals>());
         Assert.Contains("Write a reason for the requester.", page.Find(Dialogs).TextContent);
         page.Find($"[data-testid={TestIds.RequestDialogReason}]").Input("Use Standard_ZRS in production.");
         FooterButton(page, "Reject request").Click();
+        WaitForTheDispatcher(page);
         var call = Assert.ContainsSingle(Runner.CommandsRunOn<ChangeRequestApprovals>());
         Assert.Contains("Use Standard_ZRS in production.", call.Captured.OfType<string>());
         Assert.Contains(LatestHash, call.Captured.OfType<string>());
@@ -145,7 +147,8 @@ public sealed class RequestPagesTests : ComponentTest
         var page = RenderDetail(context);
         page.Find($"[data-testid={TestIds.RequestEditParameters}]").Click();
 
-        page.Find($"[data-testid={TestIds.RequestSaveVersion}]").Click();
+        page.WaitForElement($"[data-testid={TestIds.RequestSaveVersion}]").Click();
+        WaitForTheDispatcher(page);
 
         var stale = page.Find($"[data-testid={TestIds.RequestStale}]");
         Assert.StartsWith(DomainErrorTranslator.ChangedElsewhere, stale.TextContent.Trim());
@@ -178,6 +181,7 @@ public sealed class RequestPagesTests : ComponentTest
         var page = RenderDetail(context);
 
         page.Find($"[data-testid={TestIds.RequestDownload}]").Click();
+        WaitForTheDispatcher(page);
 
         var prepared = Assert.ContainsSingle(Runner.CallsTo<ChangeRequestDownloads, string>());
         Assert.AreEqual($"{RequestId}|1|{LatestHash}", $"{prepared.Captured.OfType<int>().First()}|{prepared.Captured.OfType<int>().Last()}|{prepared.Captured.OfType<string>().Single()}");
@@ -195,6 +199,7 @@ public sealed class RequestPagesTests : ComponentTest
         var before = context.Services.GetRequiredService<NavigationManager>().Uri;
 
         page.Find($"[data-testid={TestIds.RequestDownload}]").Click();
+        WaitForTheDispatcher(page);
 
         Assert.AreEqual(DomainErrorTranslator.Describe(ChangeRequestErrorCodes.ScriptsChanged), page.Find($"[data-testid={TestIds.RequestError}]").TextContent.Trim());
         Assert.AreEqual(before, context.Services.GetRequiredService<NavigationManager>().Uri);
@@ -212,10 +217,13 @@ public sealed class RequestPagesTests : ComponentTest
 
         RequestEvents.PublishRequestChanged(RequestId + 1, RequestVersion + 1);
         RequestEvents.PublishRequestChanged(RequestId, RequestVersion);
+        WaitForTheDispatcher(page);
         var ignored = Reads();
         RequestEvents.PublishRequestChanged(RequestId, RequestVersion + 1);
+        WaitForTheDispatcher(page);
         var afterAChange = Reads();
         RequestEvents.PublishPreviewFinished(RequestId);
+        WaitForTheDispatcher(page);
 
         Assert.AreEqual(afterTheLoad, ignored, "Another request's change, and a version the page already shows, read nothing.");
         Assert.AreEqual($"{afterTheLoad + 1}|{afterTheLoad + 2}", $"{afterAChange}|{Reads()}");
@@ -230,9 +238,11 @@ public sealed class RequestPagesTests : ComponentTest
         using var context = CreateContext();
         var page = RenderDetail(context);
         page.Find($"[data-testid={TestIds.RequestApprove}]").Click();
+        page.WaitForElement(Dialogs);
         var reads = Runner.CallsTo<ChangeRequestViews, ChangeRequestPageDto>().Count;
 
         RequestEvents.PublishRequestChanged(RequestId, RequestVersion + 1);
+        WaitForTheDispatcher(page);
 
         Assert.HasCount(reads, Runner.CallsTo<ChangeRequestViews, ChangeRequestPageDto>());
         Assert.StartsWith(DomainErrorTranslator.ChangedElsewhere, page.Find($"[data-testid={TestIds.RequestStale}]").TextContent.Trim());
@@ -247,20 +257,24 @@ public sealed class RequestPagesTests : ComponentTest
         var stillRunning = Page(isMine: true, status: ChangeRequestStatus.Draft, previewStatus: PreviewRunStatus.Running).LatestPreview!;
         Runner.Answer<RequestPreviews, PreviewRunDto>(stillRunning);
         using var context = CreateContext();
-        RenderDetail(context);
+        var page = RenderDetail(context);
         var time = (FakeTimeProvider)context.Services.GetRequiredService<TimeProvider>();
         int Reads() => Runner.CallsTo<ChangeRequestViews, ChangeRequestPageDto>().Count;
         var afterTheLoad = Reads();
 
         time.Advance(TimeSpan.FromSeconds(29));
+        WaitForTheDispatcher(page);
         var checksBefore30Seconds = Runner.CallsTo<RequestPreviews, PreviewRunDto>().Count;
         time.Advance(TimeSpan.FromSeconds(1));
+        WaitForTheDispatcher(page);
         var readsWhileRunning = Reads();
         Runner.Answer<RequestPreviews, PreviewRunDto>(stillRunning with { Status = PreviewRunStatus.Succeeded });
         Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(isMine: true, status: ChangeRequestStatus.Draft));
         time.Advance(TimeSpan.FromSeconds(30));
+        WaitForTheDispatcher(page);
         var readsOnceFinished = Reads();
         time.Advance(TimeSpan.FromMinutes(5));
+        WaitForTheDispatcher(page);
 
         Assert.AreEqual(0, checksBefore30Seconds);
         Assert.AreEqual($"{afterTheLoad}|{afterTheLoad + 1}", $"{readsWhileRunning}|{readsOnceFinished}");
@@ -274,17 +288,19 @@ public sealed class RequestPagesTests : ComponentTest
         Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(isMine: true, status: ChangeRequestStatus.Draft, previewStatus: PreviewRunStatus.Queued));
         Runner.Answer<RequestPreviews, PreviewRunDto>(Page(isMine: true, status: ChangeRequestStatus.Draft, previewStatus: PreviewRunStatus.Queued).LatestPreview!);
         using var context = CreateContext();
-        RenderDetail(context);
+        var page = RenderDetail(context);
         var time = (FakeTimeProvider)context.Services.GetRequiredService<TimeProvider>();
 
         for (var tick = 0; tick < 30; tick++)
         {
             time.Advance(TimeSpan.FromSeconds(30));
+            WaitForTheDispatcher(page);
         }
 
         var checks = Runner.CallsTo<RequestPreviews, PreviewRunDto>().Count;
         var reads = Runner.CallsTo<ChangeRequestViews, ChangeRequestPageDto>().Count;
         time.Advance(TimeSpan.FromMinutes(10));
+        WaitForTheDispatcher(page);
 
         Assert.AreEqual(29, checks, "One check each 30 seconds before the expiry; the one at the expiry reads the page instead.");
         Assert.HasCount(checks, Runner.CallsTo<RequestPreviews, PreviewRunDto>());
@@ -425,11 +441,12 @@ public sealed class RequestPagesTests : ComponentTest
         Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(new ChangeRequestListDto([Page().Request.Summary], MoreThanListed: false));
         Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
         using var context = CreateContext();
-        context.Render<MyRequests>();
+        var page = context.Render<MyRequests>();
 
         RequestEvents.PublishRequestChanged(RequestId + 1, RequestVersion + 1);
         RequestEvents.PublishRequestChanged(RequestId, RequestVersion);
         RequestEvents.PublishPreviewFinished(RequestId);
+        WaitForTheDispatcher(page);
 
         Assert.HasCount(1, Runner.CallsTo<ChangeRequestDrafts, ChangeRequestListDto>());
     }
@@ -481,10 +498,11 @@ public sealed class RequestPagesTests : ComponentTest
         Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
         Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page());
         using var context = CreateContext();
-        context.Render<Approvals>();
+        var page = context.Render<Approvals>();
 
         RequestEvents.PublishRequestChanged(RequestId, RequestVersion);
         RequestEvents.PublishPreviewFinished(RequestId + 1);
+        WaitForTheDispatcher(page);
 
         Assert.HasCount(1, Runner.CallsTo<ChangeRequestApprovals, ChangeRequestListDto>());
     }
@@ -538,12 +556,11 @@ public sealed class RequestPagesTests : ComponentTest
             RequestEvents.PublishRequestChanged(RequestId + i, 1);
         }
 
-        var whileHeld = Reads();
+        page.WaitForAssertion(() => Assert.AreEqual(2, Reads(), "The first load, then one read for the first event while the other four wait."));
         release.SetResult();
         page.WaitForState(() => Reads() == 3);
         page.WaitForAssertion(() => Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.ApprovalsEmpty}]")));
 
-        Assert.AreEqual(2, whileHeld, "The first load, then one read for the first event while the other four wait.");
         Assert.AreEqual(3, Reads(), "The four events heard during a read make one more read, not four.");
         lock (counts)
         {
@@ -614,7 +631,7 @@ public sealed class RequestPagesTests : ComponentTest
         using var context = CreateContext();
         var page = RenderInboxWithItsRequestOpen(context, held);
         RequestEvents.PublishRequestChanged(RequestId + 1, 1);
-        Assert.AreEqual(2, held.Count, "Arranged: the event's read is held.");
+        page.WaitForAssertion(() => Assert.AreEqual(2, held.Count, "Arranged: the event's read is held."));
 
         page.Find($"[data-testid={TestIds.RequestApprove}]").Click();
         FooterButton(page, "Approve v1").Click();
@@ -666,6 +683,7 @@ public sealed class RequestPagesTests : ComponentTest
 
         RequestEvents.PublishRequestChanged(RequestId, RequestVersion);
         RequestEvents.PublishRequestChanged(RequestId + 1, 1);
+        page.WaitForState(() => held.Count == 2);
         held.Answer(1, Listing());
         page.WaitForState(() => held.Count == 3);
 
@@ -695,7 +713,9 @@ public sealed class RequestPagesTests : ComponentTest
         Assert.Contains("The proposal builds here as you answer.", page.Find($"[data-testid={TestIds.NewRequestProposal}]").TextContent);
 
         page.Find($"[data-testid={TestIds.NewRequestProject}]").Change("1");
+        page.WaitForElement($"[data-testid={TestIds.NewRequestEnvironment}] option[value='2']");
         page.Find($"[data-testid={TestIds.NewRequestEnvironment}]").Change("2");
+        WaitForTheDispatcher(page);
 
         var proposal = page.Find($"[data-testid={TestIds.NewRequestProposal}]").TextContent;
         Assert.Contains("rg-billing-dev", proposal);
@@ -750,6 +770,7 @@ public sealed class RequestPagesTests : ComponentTest
         var readsAfterTheLoad = Runner.CallsTo<ChangeRequestViews, ChangeRequestPageDto>().Count;
 
         ((FakeTimeProvider)context.Services.GetRequiredService<TimeProvider>()).Advance(TimeSpan.FromMinutes(1));
+        WaitForTheDispatcher(page);
 
         Assert.HasCount(readsAfterTheLoad, Runner.CallsTo<ChangeRequestViews, ChangeRequestPageDto>());
     }
@@ -766,6 +787,7 @@ public sealed class RequestPagesTests : ComponentTest
 
         page.FindComponent<RequestDetail>().Render(parameters => parameters.Add(detail => detail.ChangeRequestId, RequestId + 1));
         FooterButton(page, "Approve v1").Click();
+        WaitForTheDispatcher(page);
 
         var captured = Assert.ContainsSingle(Runner.CommandsRunOn<ChangeRequestApprovals>()).Captured.OfType<int>().ToList();
         Assert.Contains(RequestId, captured);
@@ -786,13 +808,17 @@ public sealed class RequestPagesTests : ComponentTest
         using var context = CreateContext();
         var page = context.Render<NewRequest>();
         page.Find($"[data-testid={TestIds.NewRequestProject}]").Change("1");
+        page.WaitForElement($"[data-testid={TestIds.NewRequestEnvironment}] option[value='2']");
         page.Find($"[data-testid={TestIds.NewRequestEnvironment}]").Change("2");
-        page.Find("[data-field='accountName']").Change("stbilling01");
+        page.WaitForElement("[data-field='accountName']").Change("stbilling01");
+        WaitForTheDispatcher(page);
         page.Find($"[data-testid={TestIds.NewRequestCreate}]").Click();
+        WaitForTheDispatcher(page);
         Assert.AreEqual(DomainErrorTranslator.Describe(PreviewErrorCodes.TooManyOpen), page.Find($"[data-testid={TestIds.NewRequestError}]").TextContent.Trim());
 
         Assert.IsEmpty(page.FindAll("select[data-field='sku']"), "Version 1 is saved with these values: they can't change under its preview.");
         page.Find($"[data-testid={TestIds.NewRequestCreate}]").Click();
+        WaitForTheDispatcher(page);
 
         var queued = Runner.CallsTo<RequestPreviews, int>();
         Assert.HasCount(2, queued);
@@ -861,8 +887,9 @@ public sealed class RequestPagesTests : ComponentTest
     }
 
     // Fluent renders the footer outside the dialog's own content, so its buttons are looked for in the dialog element around it.
+    // The click that opens the dialog may still be waiting for the dispatcher.
     private static IElement FooterButton(IRenderedComponent<ContainerFragment> page, string text) =>
-        page.Find(Dialogs).Closest("fluent-dialog")!.QuerySelectorAll("fluent-button").Single(button => button.TextContent.Trim() == text);
+        page.WaitForElement(Dialogs).Closest("fluent-dialog")!.QuerySelectorAll("fluent-button").Single(button => button.TextContent.Trim() == text);
 
     private static BlueprintDto Blueprint() => new(
         BlueprintRegistry.StoragePrivate.Key,
