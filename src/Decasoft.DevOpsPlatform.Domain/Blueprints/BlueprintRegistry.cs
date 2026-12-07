@@ -7,6 +7,9 @@ public static class BlueprintRegistry
 {
     public const string LowerCaseLettersAndDigits = "abcdefghijklmnopqrstuvwxyz0123456789";
 
+    /// <summary>The Bicep that compiled every embedded template (Templates/bicep-version.txt).</summary>
+    public const string BicepVersion = "0.47.16";
+
     public static Blueprint StoragePrivate { get; } = new()
     {
         Key = "storage-private",
@@ -18,6 +21,7 @@ public static class BlueprintRegistry
             new TextField("accountName", minLength: 3, maxLength: 24, LowerCaseLettersAndDigits, isSecuritySensitive: false),
             new ChoiceField("sku", ["Standard_LRS", "Standard_ZRS"], isSecuritySensitive: false),
         ],
+        InstanceField = "accountName",
         AllowList = new([new("Microsoft.Storage/storageAccounts", "2025-06-01")], []),
         TemplateSha256 = "9dc6143041192587d5c13382f7f5f25293e33fa5f09c83a74bd8646fd5f956c3",
     };

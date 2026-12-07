@@ -62,6 +62,7 @@ public sealed partial class BlueprintRegistryTests
             Title = source.Title,
             EnvironmentKinds = source.EnvironmentKinds,
             Fields = source.Fields,
+            InstanceField = source.InstanceField,
             AllowList = source.AllowList,
             TemplateSha256 = new string('0', 64),
         };
@@ -228,9 +229,43 @@ public sealed partial class BlueprintRegistryTests
         Assert.IsNull(BlueprintRegistry.Find("Storage-Private", 1));
     }
 
+    // The instance name ends up in the stack name, which reaches the deployment script.
+    [TestMethod]
+    [DynamicData(nameof(Blueprints))]
+    public void EachInstanceFieldIsATextFieldWhoseEveryValueIsAStackNameSegment(string key, int version)
+    {
+        var blueprint = Find(key, version);
+
+        var field = blueprint.Fields.SingleOrDefault(field => field.Name == blueprint.InstanceField);
+
+        var text = Assert.IsInstanceOfType<TextField>(field, $"{key} v{version} names no text field as its instance.");
+        Assert.IsTrue(text.AllowedCharacters.All(character => char.IsAsciiLetterOrDigit(character) || character == '-'), text.AllowedCharacters);
+    }
+
+    [TestMethod]
+    public void TheRegistryBicepVersionIsThePinnedOne()
+    {
+        Assert.AreEqual(BlueprintRegistry.BicepVersion, BlueprintFiles.PinnedBicepVersion);
+    }
+
+    // docs/06: the key sits between the environment segment and the instance in a stack name. A key that is another key plus a
+    // hyphenated tail, or that holds an environment-shaped part, could give two stacks one name.
+    [TestMethod]
+    public void NoBlueprintKeyCanGiveTwoStacksOneName()
+    {
+        var keys = BlueprintRegistry.All.Select(blueprint => blueprint.Key).Distinct().ToList();
+
+        var unsafeKeys = keys.Where(key => EnvironmentShapedPart().IsMatch(key) || keys.Any(other => key.StartsWith(other + "-", StringComparison.Ordinal))).ToList();
+
+        Assert.IsEmpty(unsafeKeys, string.Join(", ", unsafeKeys));
+    }
+
     private static Blueprint Find(string key, int version) =>
         BlueprintRegistry.Find(key, version) ?? throw new InvalidOperationException($"{key} v{version} is not registered.");
 
     [GeneratedRegex("^[a-z0-9]+(-[a-z0-9]+)*$", RegexOptions.CultureInvariant)]
     private static partial Regex KeyPattern();
+
+    [GeneratedRegex(@"(?:\A|-)e[0-9]+(?:-|\z)", RegexOptions.CultureInvariant)]
+    private static partial Regex EnvironmentShapedPart();
 }

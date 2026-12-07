@@ -111,6 +111,9 @@ public sealed partial class TemplateGate(ISecretScanner secrets)
         }
     }
 
+    /// <summary>The scanner that checks the template also checks the parameters <see cref="Deployments.PreparedDeployment"/> writes.</summary>
+    internal bool HoldsSecret(JsonElement json) => secrets.ScanJson(json).Found;
+
     private static TemplateGateResult Refused(string code) => new([new TemplateGateFinding(code, "$")]);
 
     // An escaped unpaired surrogate parses, then throws wherever it is read as text.
