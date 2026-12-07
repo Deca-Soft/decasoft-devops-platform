@@ -18,6 +18,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Decasoft.DevOpsPlatform.IntegrationTests\CIOptInConditionAttribute.cs" Link="CIOptInConditionAttribute.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Decasoft.DevOpsPlatform.Domain\Decasoft.DevOpsPlatform.Domain.csproj" />
     <ProjectReference Include="..\..\src\Decasoft.DevOpsPlatform.Application\Decasoft.DevOpsPlatform.Application.csproj" />
     <ProjectReference Include="..\..\src\Decasoft.DevOpsPlatform.Infrastructure.Azure\Decasoft.DevOpsPlatform.Infrastructure.Azure.csproj" />

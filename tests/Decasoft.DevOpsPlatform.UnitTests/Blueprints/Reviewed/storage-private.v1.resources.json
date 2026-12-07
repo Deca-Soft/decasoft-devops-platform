@@ -1,0 +1,33 @@
+[
+  {
+    "type": "Microsoft.Storage/storageAccounts",
+    "apiVersion": "2025-06-01",
+    "name": "[parameters('accountName')]",
+    "location": "[resourceGroup().location]",
+    "kind": "StorageV2",
+    "sku": {
+      "name": "[parameters('sku')]"
+    },
+    "tags": {
+      "project": "[parameters('projectKey')]",
+      "environment": "[parameters('environmentName')]",
+      "createdBy": "devopsapp",
+      "requestId": "[string(parameters('requestId'))]"
+    },
+    "properties": {
+      "publicNetworkAccess": "Disabled",
+      "allowBlobPublicAccess": false,
+      "allowSharedKeyAccess": false,
+      "defaultToOAuthAuthentication": true,
+      "minimumTlsVersion": "TLS1_2",
+      "supportsHttpsTrafficOnly": true,
+      "allowCrossTenantReplication": false,
+      "networkAcls": {
+        "defaultAction": "Deny",
+        "bypass": "None",
+        "ipRules": [],
+        "virtualNetworkRules": []
+      }
+    }
+  }
+]
