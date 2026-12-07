@@ -1,5 +1,6 @@
 using System.Reflection;
 using Decasoft.DevOpsPlatform.Application.Azure;
+using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Application.Projects;
@@ -56,8 +57,12 @@ public sealed class ServiceRoleCheckTests
     ];
 
     // Hold no data a role check protects: the signed-in user the authorizer itself reads, the scope the role table gives
-    // that same user, and the clock.
-    private static readonly HashSet<Type> AmbientConstructorParameters = [typeof(ICurrentUser), typeof(IVisibleScopeResolver), typeof(TimeProvider)];
+    // that same user, the clock, and the groups the host's configuration lists.
+    private static readonly HashSet<Type> AmbientConstructorParameters =
+        [typeof(ICurrentUser), typeof(IVisibleScopeResolver), typeof(TimeProvider), typeof(InventoryConfiguredGroups)];
+
+    // Reach data only through what they take, which this test checks in turn.
+    private static readonly HashSet<Type> CountedThroughTheirPorts = [typeof(InventoryGroups)];
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -73,6 +78,14 @@ public sealed class ServiceRoleCheckTests
         Assert.Contains(typeof(InventoryScanRequests), services);
         Assert.Contains(typeof(ProjectAdministration), services);
         Assert.Contains(typeof(ProjectMemberSearch), services);
+    }
+
+    [TestMethod]
+    public void APortATypeCountedThroughItsPortsTakesIsCheckedToo()
+    {
+        var uncounted = UncountedDependencies(typeof(ServiceOverAnExemptedType), [typeof(ExemptedType)]);
+
+        Assert.AreEqual(typeof(IInventoryReader).FullName, Assert.ContainsSingle(uncounted));
     }
 
     [TestMethod]
@@ -143,15 +156,34 @@ public sealed class ServiceRoleCheckTests
 
     private static void AssertEveryDependencyIsCounted(Type service)
     {
-        var uncounted = service.GetConstructors()
-            .SelectMany(constructor => constructor.GetParameters())
-            .Select(parameter => parameter.ParameterType)
-            .Where(type => !CountedConstructorParameters.Contains(type) && !AmbientConstructorParameters.Contains(type))
-            .Select(TypeName)
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
+        var uncounted = UncountedDependencies(service, CountedThroughTheirPorts);
+        Assert.IsEmpty(uncounted, $"{service.Name} reaches {string.Join(", ", uncounted)}: add a counting fake for it to this test so a call made before the role check is caught.");
+    }
 
-        Assert.IsEmpty(uncounted, $"{service.Name} takes {string.Join(", ", uncounted)}: add a counting fake for it to this test so a call made before the role check is caught.");
+    private static List<string> UncountedDependencies(Type service, HashSet<Type> countedThroughTheirPorts)
+    {
+        var uncounted = new List<string>();
+        var visited = new HashSet<Type> { service };
+        var pending = new Queue<Type>([service]);
+        while (pending.TryDequeue(out var type))
+        {
+            foreach (var parameterType in type.GetConstructors().SelectMany(constructor => constructor.GetParameters()).Select(parameter => parameter.ParameterType))
+            {
+                if (countedThroughTheirPorts.Contains(parameterType))
+                {
+                    if (visited.Add(parameterType))
+                    {
+                        pending.Enqueue(parameterType);
+                    }
+                }
+                else if (!CountedConstructorParameters.Contains(parameterType) && !AmbientConstructorParameters.Contains(parameterType))
+                {
+                    uncounted.Add(TypeName(parameterType));
+                }
+            }
+        }
+
+        return [.. uncounted.Distinct(StringComparer.Ordinal)];
     }
 
     private static Func<object?, Task> AwaiterFor(MethodInfo method)
@@ -236,24 +268,6 @@ public sealed class ServiceRoleCheckTests
 
         public int Touches => Volatile.Read(ref _touches);
 
-        public bool IsConfigured
-        {
-            get
-            {
-                Interlocked.Increment(ref _touches);
-                return true;
-            }
-        }
-
-        public IReadOnlyList<ResourceGroupScope> ConfiguredGroups
-        {
-            get
-            {
-                Interlocked.Increment(ref _touches);
-                return [ResourceGroupScope.Create(Guid.Parse("00000000-0000-0000-0000-0000000000a1"), "rg-test")];
-            }
-        }
-
         public void RequestScan() => Interlocked.Increment(ref _touches);
 
         public void Replace(IServiceCollection services)
@@ -292,5 +306,15 @@ public sealed class ServiceRoleCheckTests
                 return inner.ExecuteInTransactionAsync(operation, cancellationToken);
             }
         }
+    }
+
+    private sealed class ExemptedType(IInventoryReader reader)
+    {
+        public IInventoryReader Reader { get; } = reader;
+    }
+
+    private sealed class ServiceOverAnExemptedType(ExemptedType exempted)
+    {
+        public ExemptedType Exempted { get; } = exempted;
     }
 }

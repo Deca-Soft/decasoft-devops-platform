@@ -53,6 +53,8 @@ builder.Services.AddOptions<InventorySyncOptions>()
     .ValidateOnStart();
 // Singleton: stateless, like the validators the options system registers itself.
 builder.Services.AddSingleton<IValidateOptions<InventorySyncOptions>, InventorySyncOptionsValidator>();
+// Singleton: immutable, built once from the validated options.
+builder.Services.AddSingleton(sp => new InventoryConfiguredGroups(sp.GetRequiredService<IOptions<InventorySyncOptions>>().Value.ToScopes()));
 // Singleton: the hosted job lives as long as the app, and "Scan now" must reach that same instance's queue.
 builder.Services.AddSingleton<InventorySyncJob>();
 builder.Services.AddSingleton<IInventorySyncTrigger>(sp => sp.GetRequiredService<InventorySyncJob>());

@@ -138,6 +138,19 @@ internal sealed class ProjectEnvironmentRepository(PlatformDbContext db) : IProj
         ];
     }
 
+    // Projects may spell a shared group in different case; any one spelling names it, since every later match is by key.
+    public async Task<IReadOnlyList<InventoryGroupKey>> ListGroupsAsync(CancellationToken cancellationToken)
+    {
+        var groups = await db.Set<ProjectEnvironment>()
+            .GroupBy(e => new { e.SubscriptionId, e.ResourceGroupKey })
+            .Select(g => new { g.Key.SubscriptionId, g.Key.ResourceGroupKey, ResourceGroup = g.Min(e => e.ResourceGroup) })
+            .OrderBy(g => g.ResourceGroupKey).ThenBy(g => g.SubscriptionId)
+            .Take(InventoryItem.GroupsMaxCount + 1)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        return [.. groups.Select(g => new InventoryGroupKey(g.SubscriptionId, g.ResourceGroup!))];
+    }
+
     public Task<bool> AnyVisibleAsync(InventoryScope scope, CancellationToken cancellationToken) =>
         db.Set<ProjectEnvironment>().Visible(db, scope).AnyAsync(cancellationToken);
 

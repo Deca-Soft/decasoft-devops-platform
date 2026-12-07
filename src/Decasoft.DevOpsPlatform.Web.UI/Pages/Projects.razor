@@ -105,10 +105,10 @@ else
                             <span class="row-name">@environment.Name</span>
                             <span class="row-meta">@environment.ResourceGroup · subscription @environment.SubscriptionId</span>
                         </div>
-                        @if (!environment.Inventoried)
+                        @if (!environment.Scanned)
                         {
-                            <FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Informative" Content="Not inventoried"
-                                         title="The group isn't in Inventory:ResourceGroups, so the sync doesn't scan it." data-testid="@TestIds.ProjectNotInventoried" />
+                            <FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Informative" Content="Not scanned yet"
+                                         title="The inventory hasn't completed a scan of this group yet." data-testid="@TestIds.ProjectNotScanned" />
                         }
                         @if (environment.SharedTitle is { } sharedTitle)
                         {

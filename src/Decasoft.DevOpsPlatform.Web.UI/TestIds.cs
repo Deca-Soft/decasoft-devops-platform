@@ -32,7 +32,7 @@ public static class TestIds
     public const string ProjectMember = "project-member";
     public const string ProjectAddEnvironment = "project-add-environment";
     public const string ProjectAddMember = "project-add-member";
-    public const string ProjectNotInventoried = "project-not-inventoried";
+    public const string ProjectNotScanned = "project-not-scanned";
     public const string ProjectSharedGroup = "project-shared-group";
     public const string ProjectHasSharedGroups = "project-has-shared-groups";
     public const string ProjectsUnmappedGroups = "projects-unmapped-groups";
