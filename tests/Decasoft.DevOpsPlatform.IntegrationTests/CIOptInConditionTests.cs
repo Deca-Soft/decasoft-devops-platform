@@ -50,6 +50,18 @@ public sealed class CIOptInConditionTests
     public void TheGuardRefusesAnOptInForAnotherVariable() =>
         Assert.IsNotNull(CIOptInConditionAttribute.GuardProblem(typeof(OptInOnly), "Y"));
 
+    [TestMethod]
+    public void TheGuardAcceptsAnOptInForAnyOfSeveralAllowedVariables() =>
+        Assert.IsNull(CIOptInConditionAttribute.GuardProblem(typeof(OptInOnly), "Y", "X"));
+
+    [TestMethod]
+    public void TheGuardRefusesAnOptInForNoneOfSeveralAllowedVariablesAndNamesThemAll() =>
+        Assert.Contains("needs [CIOptInCondition(Y or Z)]", CIOptInConditionAttribute.GuardProblem(typeof(OptInOnly), "Y", "Z") ?? string.Empty);
+
+    [TestMethod]
+    public void TheGuardStillRefusesCIConditionBesideAnAllowedOptInAmongSeveral() =>
+        Assert.Contains("also carries [CICondition]", CIOptInConditionAttribute.GuardProblem(typeof(OptInAndExclude), "Y", "X") ?? string.Empty);
+
     // Shapes for the guard to read, never run, so they are not test classes.
 #pragma warning disable MSTEST0041
     [CIOptInCondition("X")]

@@ -25,9 +25,9 @@ public sealed class CIOptInConditionAttribute : ConditionBaseAttribute
     public static bool Runs(bool inCI, string? optIn) => !inCI || optIn == "1";
 
     // A CICondition(Exclude) left beside it is ANDed with it and would skip the class even in a pipeline that opts in.
-    public static string? GuardProblem(Type type, string variable) =>
-        type.GetCustomAttribute<CIOptInConditionAttribute>()?.Variable != variable
-            ? $"{type.Name} needs [CIOptInCondition({variable})]."
+    public static string? GuardProblem(Type type, params IReadOnlyList<string> allowedVariables) =>
+        type.GetCustomAttribute<CIOptInConditionAttribute>()?.Variable is not { } variable || !allowedVariables.Contains(variable)
+            ? $"{type.Name} needs [CIOptInCondition({string.Join(" or ", allowedVariables)})]."
             : type.GetCustomAttributes<CIConditionAttribute>().Any()
                 ? $"{type.Name} also carries [CICondition], which skips it even in a pipeline that opts in."
                 : null;
