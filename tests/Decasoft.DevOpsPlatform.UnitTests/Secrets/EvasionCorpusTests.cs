@@ -756,6 +756,132 @@ public sealed class EvasionCorpusTests
         ["r14 narrow env table row whose name starts with ES and holds a zero-width space, two blanks before a word", NarrowEnvTable + "ES Admin\u200B Password  ", "sunshine", ""],
         ["r13 env table row whose name holds an article and fills its column, past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\nThe SQL Admin Password for DBs ", "sunshine", ""],
         ["r13 narrow env table row whose name holds a zero-width space and an article, one blank before a word", NarrowEnvTable + "The Admin\u200B Password ", "sunshine", ""],
+
+        // DOP-114: a real password column beside one named for a password's state, and the shapes the noise fixes sit next to.
+        ["r16 csv with a password column", "name,password,owner\nsql-prod,", Plain, ",team-data"],
+        ["r16 csv with a password column holding a word", "name,password\nsql-prod,", "sunshine", ""],
+        ["r16 csv with a password column beside one named for its last change", "name,password_last_changed,password\nsql-prod,2026-11-02,", Plain, ""],
+        ["r16 csv with a password column holding a word beside one named for its last change", "name,password_last_changed,password\nsql-prod,2026-11-02,", "sunshine", ""],
+        ["r16 csv with a db_password column holding a word", "user,db_password\nadmin,", "sunshine", ""],
+        ["r16 csv of names and values naming db_password, holding a word", "name,value\ndb_password,", "sunshine", ""],
+        ["r16 csv of names and values naming db_password, holding a password", "name,value\ndb_password,", Plain, ""],
+        ["r16 pass label before a passphrase", "pass: ", "correct horse " + "battery 42 staple", ""],
+        ["r16 password label before a passphrase led by a number", "password: ", "42 correct horse " + "battery staple", ""],
+        ["r16 pass label before a pin", "pass: ", "4821", ""],
+        ["r16 token named in a sentence before a quoted token", "The token the build agent uses is `", Token, "`"],
+        ["r16 password changed for an account, in a sentence", "the password changed for the sa account to ", Plain, ""],
+        ["r16 password reset for a user, then a label", "Password reset for admin: ", Plain, ""],
+        ["r16 shell variable named key before a token", "$key ", Token, ""],
+        ["r16 key vault read printing the value with a switch set to true", "Get-AzKeyVaultSecret -VaultName kv -Name db -AsPlainText:$true\n", Plain, ""],
+        ["r16 csv with a password column named with a qualifier in brackets", "name,password (prod)\nsql-prod,", Plain, ""],
+        ["r16 html table after a placeholder assignment", "db_password = <sensitive>\n<tr><th>Password</th><td>", Plain, "</td></tr>"],
+        ["r16 password label before a value in a code tag", "Password: <code>", Plain, "</code>"],
+        ["r16 client secret named in a sentence, quoted with a blank", "the client secret is '", "Ab1!Cd2@ " + "Ef3#Gh4$", "'"],
+        ["r16 api key named in a sentence, double-quoted with a blank", "the api key is \"", "Ab1!Cd2@ " + "Ef3#Gh4$Ij5%", "\""],
+        ["r16 shared secret named in a sentence, a quoted passphrase", "the shared secret is '", "correct horse " + "42 battery", "'"],
+        ["r16 secret named in a sentence, a double-quoted passphrase", "the secret is \"", "blue ocean " + "7 tango", "\""],
+        ["r16 token named in a sentence, two words in backticks", "the token is `", "abcd1234 " + "efgh5678", "`"],
+        ["r16 token value named in a sentence, a quoted value with a word after it", "the token value is '", "Xk9mP2vLq7 " + "tail", "'"],
+        ["r16 secret for an environment named in a sentence, a quoted passphrase", "the secret for prod is '", "correct horse " + "42 battery", "'"],
+        ["r16 api key for an agent named in a sentence, quoted with a blank", "the api key for the build agent is '", "Ab1!Cd2@ " + "Ef3#Gh4$", "'"],
+        ["r16 token we use named in a sentence, two words in backticks", "the token we use is `", "abcd1234 " + "efgh5678", "`"],
+        ["r16 secret on a host named in a sentence, a double-quoted passphrase", "the secret on the vpn was \"", "blue ocean " + "7 tango", "\""],
+        ["r16 secret then a noun in a sentence, a quoted passphrase", "the secret rotation job for prod is '", "correct horse " + "42 battery", "'"],
+        ["r16 api key then a noun in a sentence, quoted with a blank", "the api key prod value is '", "Ab1!Cd2@ " + "Ef3#Gh4$", "'"],
+        ["r16 secret then a noun in a sentence, a quoted passphrase after a verb", "the secret staging uses is '", "correct horse " + "42 battery", "'"],
+
+        // DOP-114 round 1: a word after the keyword that is not a prose word (a name, an adverb, a Spanish adjective) still names the secret.
+        ["r17 client secret then a name in a sentence, quoted with a blank", "the client secret Sebs gave me is '", "Ab1!Cd2@ " + "Ef3#Gh4$", "'"],
+        ["r17 shared secret then an adverb in a sentence, a quoted passphrase", "the shared secret currently is '", "correct horse " + "42 battery", "'"],
+        ["r17 secret itself in a sentence, a double-quoted passphrase", "the secret itself is \"", "blue ocean " + "7 tango", "\""],
+        ["r17 api key below in a sentence, double-quoted with a blank", "the api key below is \"", "Ab1!Cd2@ " + "Ef3#Gh4$Ij5%", "\""],
+        ["r17 spanish token then an adjective, quoted with a blank", "el token nuevo es '", "Ab1!Cd2@ " + "Ef3#Gh4$", "'"],
+        ["r17 spanish credential then an adjective, a quoted user and password", "la credencial nueva es '", "admin " + "Xk9!mP2vLq", "'"],
+        ["r17 spanish credentials then an adjective, a double-quoted user and password", "las credenciales temporales son \"", "svc-deploy " + "Xk9!mP2vLq", "\""],
+        ["r17 spanish llave then an adjective, quoted with a blank", "la llave maestra es '", "Ab1!Cd2@ " + "Ef3#Gh4$", "'"],
+        ["r17 spanish secret then an adjective, a quoted passphrase", "el secret actual es '", "correct horse " + "42 battery", "'"],
+        ["r17 credentials then a name in a sentence, a quoted user and password", "the credentials Juan sent are '", "admin " + "Xk9!mP2vLq", "'"],
+        ["r17 credential then an adverb in a sentence, a quoted user, slash and password", "the new credential today is '", "admin / " + "Xk9!mP2vLq", "'"],
+        ["r17 shared secret then an adverb in a sentence, a quoted passphrase", "the vpn shared secret again is '", "correct horse " + "42 battery", "'"],
+        ["r17 secret then a spanish adverb, a quoted passphrase", "the secret ahora es '", "correct horse " + "42 battery", "'"],
+        ["r17 token then a name and an adverb in a sentence, double-quoted with a blank", "the token Sebs generated yesterday is \"", "Ab1!Cd2@ " + "Ef3#Gh4$Ij5%", "\""],
+        ["r17 credentials then a name and a phrasal verb, a quoted user and password", "the SQL credentials Juan set up are '", "sa " + "Xk9!mP2vLq", "'"],
+        ["r17 credentials for an environment in a sentence, a quoted user and password", "the admin credentials for prod are '", "admin " + "Xk9!mP2vLq", "'"],
+        ["r17 credentials then a team in a sentence, a double-quoted user and password", "the deploy credentials Ops shared are \"", "svc-deploy " + "Xk9!mP2vLq", "\""],
+        ["r17 spanish credentials then an adjective, a quoted user and password", "las credenciales nuevas son '", "sa " + "Xk9!mP2vLq", "'"],
+        ["r17 spanish token then a participle, double-quoted with a blank", "el token generado es \"", "Ab1!Cd2@ " + "Ef3#Gh4$Ij5%", "\""],
+        ["r17 token value then a name in a sentence, quoted with a blank", "the token value Sebs sent is '", "Ab1!Cd2@ " + "Ef3#Gh4$", "'"],
+        ["r17 secret phrase in a sentence, a quoted passphrase", "the secret phrase is '", "correct horse " + "42 battery", "'"],
+        ["r17 creds then a name in a sentence, a quoted user and password", "the creds Juan sent are '", "admin " + "Xk9!mP2vLq", "'"],
+        ["r17 credentials in a sentence, a user and password in backticks", "the credentials are `", "admin " + "Xk9!mP2vLq", "`"],
+        ["r17 credentials then a name in a sentence, a quoted user, colon and password", "the credentials Juan sent are '", "admin:" + "Xk9!mP2vLq", "'"],
+        ["r17 credentials then a name and a phrasal verb, a double-quoted user, slash and password", "the SQL credentials Juan set up are \"", "sa / " + "Xk9!mP2vLq", "\""],
+        ["r17 credentials then a name and a phrasal verb, a user and password in backticks", "the SQL credentials Juan set up are `", "sa " + "Xk9!mP2vLq", "`"],
+        ["r17 spanish token then an adjective, a quoted passphrase", "el token nuevo es '", "correct horse " + "42 battery", "'"],
+        ["r17 spanish shared secret, a quoted passphrase", "el secreto compartido es '", "correct horse " + "42 battery", "'"],
+        ["r17 spanish secret then an adjective, a double-quoted passphrase", "el secret actual es \"", "blue ocean " + "7 tango", "\""],
+        ["r17 spanish api key then an adjective, quoted with a blank", "la api key productiva es '", "Ab1!Cd2@ " + "Ef3#Gh4$", "'"],
+        ["r17 api key then an adverb in a sentence, quoted with a blank", "the api key currently is '", "Ab1!Cd2@ " + "Ef3#Gh4$", "'"],
+        ["r17 secret below in a sentence, a quoted passphrase", "the secret below is '", "correct horse " + "42 battery", "'"],
+        ["r17 client secret itself in a sentence, a double-quoted passphrase", "the client secret itself is \"", "blue ocean " + "7 tango", "\""],
+        ["r17 secret then a time word in a sentence, a quoted passphrase", "the secret today is '", "correct horse " + "42 battery", "'"],
+        ["r17 secret then an environment in a sentence, a quoted passphrase", "the secret prod is '", "correct horse " + "42 battery", "'"],
+        ["r17 token then a pronoun and a verb in a sentence, two words in backticks", "the token everyone uses is `", "abcd1234 " + "efgh5678", "`"],
+        ["r17 secret then spanish de and an environment, a quoted passphrase", "the secret de prod es '", "correct horse " + "42 battery", "'"],
+
+        // A tag opening the line after a label is markup around the value, not Terraform's placeholder.
+        ["r17 label then a code tag, the value on the next line", "Admin password: <code>\n", "Xk9mP2vLq" + "7!", "</code>"],
+        ["r17 client secret label then a code tag, the value on the next line", "Client secret: <code>\n", "Ab1Cd2Ef3Gh4Ij5" + "Kl6Mn7Op8Qr9", "</code>"],
+        ["r17 password label then a code tag, a word on the next line", "Password: <code>\n", "sunshine", "</code>"],
+        ["r17 password label then a strong tag, the value on the next line", "Password: <strong>\n", "Xk9mP2vLq" + "7!", "</strong>"],
+        ["r17 password label then a cell tag with no blank, the value on the next line", "Password:<td>\n", "Xk9mP2vLq" + "7!", "</td>"],
+        ["r17 env assignment then a code tag, the value on the next line", "DB_PASSWORD=<code>\n", "Xk9mP2vLq" + "7!", "</code>"],
+
+        // A label line naming a password's state and then a password.
+        ["r17 label line naming when a pwd was last set, then a password", "pwd_last_set yesterday; admin password\n", "Xk9!mP2vLq", ""],
+        ["r17 label line naming a password's last change, then a new password", "password_last_changed and the new password\n", "Xk9!mP2vLq", ""],
+
+        // "pass" as a verb is a lower-case word after a blank, before ":"; a name holding pass is still a label.
+        ["r17 camel-case pass label before a passphrase led by a number", "dbPass: ", "42 correct horse " + "battery", ""],
+        ["r17 upper-case pass label before a passphrase led by a number", "DB_PASS: ", "42 correct horse " + "battery", ""],
+        ["r17 snake-case pass label before a passphrase led by a number", "db_pass: ", "42 correct horse " + "battery", ""],
+        ["r17 pass assignment before a passphrase led by a number", "pass = ", "3 blue ocean " + "tango", ""],
+        ["r17 pass label at the start of a line before a passphrase led by a number", "pass: ", "2 correct horse " + "battery", ""],
+        ["r17 pass label at the start of a line before a passphrase led by a year", "pass: ", "2024 summer sale " + "tango", ""],
+        ["r17 pass label after a word before a passphrase led by a year", "wifi pass: ", "2024 summer sale " + "tango", ""],
+
+        // A header cell with an open bracket after a blank is a note, not a call's arguments.
+        ["r17 markdown header whose last cell leaves a bracket open", "Name | Password | Notes (see below\n--- | --- | ---\nsql | ", "Xk9mP2vLq" + "7!", " | x"],
+        ["r17 tab-separated header whose last cell leaves a bracket open", "Name\tPassword\tNotes (see below\nsql\t", "Xk9mP2vLq" + "7!", "\tx"],
+        ["r17 semicolon-separated header whose last cell leaves a bracket open", "Name;Password;Notes (see below\nsql;", "Xk9mP2vLq" + "7!", ";x"],
+        ["r17 semicolon-separated header whose last cell ends in an open bracket, a word in the password column", "name;password;remarks (\nsql;", "sunshine", ";x"],
+        // A token after "key" or "token" that starts like a drive path is still a token.
+        ["r17 key before a token led by a drive letter", "key ", "C:/Xk9mP2vLq7" + "AbCdEfGh123456", ""],
+        ["r17 token before a token led by a lower-case drive letter", "token ", "a:/Ab1Cd2Ef3Gh4" + "Ij5Kl6Mn7Op8Qr9", ""],
+        ["r17 token before a token led by a drive letter, mixed case", "token ", "C:/Xk9mP2vLq7" + "Rt5Wz8Yb3NcQ", ""],
+        ["r17 key before a token led by the letter D and a colon", "key ", "D:/Xk9mP2vLq7" + "Rt5Wz8Yb3NcQ", ""],
+        ["r17 kubectl literal under any name, a token led by a drive letter", "kubectl create secret generic x --from-literal=CONN=", "C:/Xk9mP2vLq7" + "Rt5Wz8Yb3NcQ", ""],
+
+        // DOP-114 round 2: a later password word after punctuation still names the password on a label line.
+        ["r18 label line naming when a pwd was last set, then a password after a comma", "pwd_last_set,password\n", "Xk9!mP2vLq", ""],
+        ["r18 label line naming a password's last change, then a password after a semicolon", "password_last_changed;password\n", "Xk9!mP2vLq", ""],
+        ["r18 label line naming a password's last change, then a password in brackets", "password_last_changed (password)\n", "Xk9!mP2vLq", ""],
+        ["r18 label line naming when a pwd was last set, then a password in backticks", "pwd_last_set yesterday; `password`\n", "Xk9!mP2vLq", ""],
+        ["r18 label line holding a json array of names, then a password", "[\"pwd_last_set\", \"password\"]\n", "Xk9!mP2vLq", ""],
+        ["r18 label line holding json names, then a password", "\"pwd_last_set\": 1, \"password\"\n", "Xk9!mP2vLq", ""],
+
+        // An indented "pass:" or one with its value on the next line is a label, not the verb.
+        ["r18 indented pass label before a passphrase led by a number", "  pass: ", "42 correct horse " + "battery", ""],
+        ["r18 yaml list item pass label before a passphrase led by a number", "- pass: ", "7 blue ocean " + "tango", ""],
+        ["r18 tab-indented pass label before a passphrase led by a number", "\tpass: ", "42 correct horse " + "battery", ""],
+        ["r18 pass label after a word, a passphrase led by a number on the next line", "wifi pass:\n", "42 correct horse " + "battery", ""],
+
+        // A column name holding a closed bracket is a column, not a call.
+        ["r18 markdown header with a column of owners", "| Name | Owner(s) | Password |\n|---|---|---|\n| sql | team | ", "Xk9mP2vLq" + "7!", " |"],
+        ["r18 tab-separated header with a column of owners", "Name\tOwner(s)\tPassword\nsql\tteam\t", "Xk9mP2vLq" + "7!", ""],
+        ["r18 semicolon-separated header with a column of owners, a word in the password column", "Name;Owner(s);Password\nsql;team;", "sunshine", ""],
+        ["r18 csv header with a column of owners, a word in the password column", "Name,Owner(s),Password\nsql,team,", "sunshine", ""],
+        ["r18 fixed-width header with a creation time in UTC", "Name    Created(UTC)  Password\n----    ------------  --------\nsql     2026-11-02    ", "Xk9mP2vLq" + "7!", ""],
     ];
 
     // Technical lines the scanner does not catch yet, listed in docs/23 §9 "Known gaps". A row moves to Rows when its gap is
@@ -771,6 +897,8 @@ public sealed class EvasionCorpusTests
         ["r14 env table row whose name holds a lower-case article and fills its column, past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\nSQL Admin Password for the DBs ", "sunshine", ""],
         ["r14 narrow env table row whose name holds a zero-width space and a lower-case article, one blank before a word", NarrowEnvTable + "the Admin\u200B Password ", "sunshine", ""],
         ["r15 narrow env table row whose kebab-case name holds a zero-width space, two blanks before a word", NarrowEnvTable + "db-admin\u200B-password  ", "sunshine", ""],
+        ["r18 a value in a code tag on the line after a sensitive placeholder", "password = <sensitive>\n<code>", "Xk9!mP2vLq" + "7", "</code>"],
+        ["r18 a value in a cell tag on the line after a sensitive placeholder", "password = <sensitive>\n<td>", "Xk9!mP2vLq" + "7", "</td>"],
     ];
 
     [TestMethod]
@@ -798,13 +926,13 @@ public sealed class EvasionCorpusTests
     [TestMethod]
     public void TheCorpusHasEveryRow()
     {
-        Assert.IsGreaterThanOrEqualTo(626, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
+        Assert.IsGreaterThanOrEqualTo(733, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
     }
 
     [TestMethod]
     public void TheKnownGapsAreTheOnesDocs23Lists()
     {
-        Assert.HasCount(9, KnownGaps);
+        Assert.HasCount(11, KnownGaps);
     }
 
     private static SecretScanner Scanner() => new(CanarySet.None, new FakeTimeProvider());
