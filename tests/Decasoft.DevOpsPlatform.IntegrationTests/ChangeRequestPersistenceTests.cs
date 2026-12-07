@@ -4,7 +4,6 @@ using Decasoft.DevOpsPlatform.Application.Users;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
-using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
@@ -26,9 +25,12 @@ public sealed class ChangeRequestPersistenceTests
     // "Updates are not allowed for the append only Ledger table", raised for UPDATE and DELETE alike.
     private const int AppendOnlyRefused = 37359;
 
+    private const string DecisionVersionForeignKey = "FK_ChangeRequestDecisions_ChangeRequestVersions_ChangeRequestId_VersionNumber_BundleHash";
+
     private static readonly Guid Subscription = Guid.Parse("55555555-5555-5555-5555-555555555555");
     private static readonly string HashA = new('a', 64);
     private static readonly string HashB = new('b', 64);
+    private static readonly string HashC = new('c', 64);
     private static readonly DateTimeOffset At = new(2026, 12, 7, 9, 0, 0, TimeSpan.Zero);
     private static readonly ParameterSource[] Parameters = [new("skuName", ParameterProvenance.Person), new("accountName", ParameterProvenance.Person)];
 
@@ -142,6 +144,123 @@ public sealed class ChangeRequestPersistenceTests
     }
 
     [TestMethod]
+    public async Task TheDatabaseRefusesADecisionOnAVersionOrBundleTheRequestDoesNotHave()
+    {
+        var requestId = await CreateAsync(submit: true);
+
+        var missingVersion = await Assert.ThrowsExactlyAsync<SqlException>(() => InsertDecisionAsync(requestId, _approverId, _requesterId, versionNumber: 2));
+        var wrongHash = await Assert.ThrowsExactlyAsync<SqlException>(() => InsertDecisionAsync(requestId, _approverId, _requesterId, bundleHash: HashB));
+        await InsertDecisionAsync(requestId, _approverId, _requesterId);
+
+        Assert.AreEqual($"{ConstraintViolation}|{ConstraintViolation}", $"{missingVersion.Number}|{wrongHash.Number}");
+        Assert.Contains(DecisionVersionForeignKey, missingVersion.Message);
+        Assert.Contains(DecisionVersionForeignKey, wrongHash.Message);
+        Assert.AreEqual(1, await ScalarAsync<int>("SELECT COUNT(*) AS [Value] FROM [ChangeRequestDecisions]"), "The decision on the real version and its hash is accepted.");
+    }
+
+    [TestMethod]
+    public async Task TheDatabaseRefusesARequestWhoseRequesterIsNotItsCreator()
+    {
+        var error = await Assert.ThrowsExactlyAsync<DbUpdateException>(() => AsAsync(_approverId, scope =>
+        {
+            scope.GetRequiredService<IChangeRequestRepository>().Add(ChangeRequest.Create(Guid.NewGuid(), _projectId, "payments", _environmentId, "storage", "data01", _requesterId));
+            return scope.GetRequiredService<IUnitOfWork>().SaveAsync(TestContext.CancellationToken);
+        }));
+
+        var refused = Assert.IsInstanceOfType<SqlException>(error.InnerException);
+        Assert.AreEqual(ConstraintViolation, refused.Number);
+        Assert.Contains("CK_ChangeRequests_RequesterIsCreator", refused.Message);
+        Assert.AreEqual(0, await CountAsync<ChangeRequest>());
+    }
+
+    [TestMethod]
+    public async Task TheDetailReadsEachChildRowOnce()
+    {
+        var requestId = await CreateAsync(submit: true);
+        await ChangeAsync(requestId, _approverId, (r, _) => r.Approve(r.Version, Guid.NewGuid(), _approverId, HashA, At));
+        await ChangeAsync(requestId, _requesterId, (r, _) => r.AddVersion(r.Version, Guid.NewGuid(), _requesterId, HashB, Parameters, At), withVersions: true);
+        await ChangeAsync(requestId, _requesterId, (r, _) => r.Submit(r.Version));
+        await ChangeAsync(requestId, _approverId, (r, _) => r.Approve(r.Version, Guid.NewGuid(), _approverId, HashB, At));
+        await ChangeAsync(requestId, _requesterId, (r, _) => r.AddVersion(r.Version, Guid.NewGuid(), _requesterId, HashC, Parameters, At), withVersions: true);
+        await ChangeAsync(requestId, _requesterId, (r, _) => r.Submit(r.Version));
+        await ChangeAsync(requestId, _approverId, (r, _) => r.Reject(r.Version, Guid.NewGuid(), _approverId, HashC, At));
+        await using var scope = _services!.CreateAsyncScope();
+        var connection = (SqlConnection)scope.ServiceProvider.GetRequiredService<PlatformDbContext>().Database.GetDbConnection();
+        connection.StatisticsEnabled = true;
+
+        var detail = (await scope.ServiceProvider.GetRequiredService<IChangeRequestRepository>().GetAsync(requestId, ChangeRequestProjections.Detail, TestContext.CancellationToken))!;
+
+        var rows = Assert.IsInstanceOfType<long>(connection.RetrieveStatistics()["SelectRows"]);
+        Assert.AreEqual("3|6|3", $"{detail.Versions.Count}|{detail.Versions.Sum(v => v.Parameters.Count)}|{detail.Decisions.Count}");
+        Assert.IsLessThanOrEqualTo(1 + 3 + 6 + 3, rows, "One row for the request and for each version, parameter and decision: versions and decisions don't multiply.");
+    }
+
+    [TestMethod]
+    public async Task TheDetailListsMoreDecisionsThanTheVersionCap()
+    {
+        var requestId = await CreateAsync(submit: true);
+        var count = ChangeRequest.MaxVersions + 1;
+        await InScopeAsync<PlatformDbContext>(db => db.Database.ExecuteSqlInterpolatedAsync(
+            $"""
+            INSERT INTO [ChangeRequestDecisions] ([CreationKey], [ChangeRequestId], [Outcome], [VersionNumber], [BundleHash], [ApproverUserId], [RequesterUserId], [DecidedAtUtc])
+            SELECT TOP ({count}) NEWID(), {requestId}, N'Approved', 1, {HashA}, {_approverId}, {_requesterId}, {At} FROM sys.all_objects;
+            """,
+            TestContext.CancellationToken));
+
+        var detail = await DetailAsync(requestId);
+
+        Assert.HasCount(count, detail.Decisions, "Production takes two approvals per version (DOP-100): decisions have their own cap.");
+    }
+
+    [TestMethod]
+    public async Task AReadSelectorThatReturnsAnEntityIsRejected()
+    {
+        var requestId = await CreateAsync(submit: true);
+
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
+            InScopeAsync<IChangeRequestRepository, ChangeRequest?>(r => r.GetAsync(requestId, request => request, TestContext.CancellationToken)));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
+            InScopeAsync<IChangeRequestRepository, object?>(r => r.GetAsync<object?>(requestId, request => new { Versions = request.Versions.ToList() }, TestContext.CancellationToken)));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
+            InScopeAsync<IChangeRequestRepository, IReadOnlyList<object>>(r => r.ListByProjectAsync<object>(_projectId, request => new { Request = request }, TestContext.CancellationToken)));
+    }
+
+    [TestMethod]
+    [DataRow(ChangeRequestStatus.Submitted)]
+    [DataRow(ChangeRequestStatus.Approved)]
+    public async Task ASubmittedOrApprovedRequestHoldsItsStack(ChangeRequestStatus holding)
+    {
+        var first = await CreateAsync(submit: true);
+        if (holding == ChangeRequestStatus.Approved)
+        {
+            await ChangeAsync(first, _approverId, (r, _) => r.Approve(r.Version, Guid.NewGuid(), _approverId, HashA, At));
+        }
+
+        var second = await Assert.ThrowsExactlyAsync<DomainException>(() => CreateAsync());
+
+        Assert.AreEqual(PersistenceErrorCodes.DuplicateKey, second.Code);
+        Assert.AreEqual($"{holding}|1", $"{(await DetailAsync(first)).Summary.Status}|{await CountAsync<ChangeRequest>()}");
+    }
+
+    [TestMethod]
+    public async Task TheMigrationComesDownWithADecisionRecordedAndGoesUpAgain()
+    {
+        var requestId = await CreateAsync(submit: true);
+        await ChangeAsync(requestId, _approverId, (r, _) => r.Approve(r.Version, Guid.NewGuid(), _approverId, HashA, At));
+
+        await InScopeAsync<PlatformDbContext>(db => db.Database.MigrateAsync("20261207031430_SharedGroups", TestContext.CancellationToken));
+        var tablesDown = await ScalarAsync<int>(
+            "SELECT COUNT(*) AS [Value] FROM sys.tables WHERE [name] IN (N'ChangeRequests', N'ChangeRequestsHistory', N'ChangeRequestVersions', N'ChangeRequestParameters', N'ChangeRequestDecisions')");
+        var columnsDown = await ScalarAsync<int>(
+            "SELECT COUNT(*) AS [Value] FROM sys.columns WHERE [object_id] = OBJECT_ID(N'AuditEntries') AND [name] IN (N'ChangeRequestId', N'ChangeRequestVersion', N'BundleHash')");
+        await InScopeAsync<PlatformDbContext>(db => db.Database.MigrateAsync(TestContext.CancellationToken));
+        var again = await CreateAsync(submit: true);
+
+        Assert.AreEqual("0|0", $"{tablesDown}|{columnsDown}");
+        Assert.AreEqual(ChangeRequestStatus.Submitted, (await DetailAsync(again)).Summary.Status);
+    }
+
+    [TestMethod]
     public async Task ASecondOpenRequestForTheSameStackHitsTheUniqueIndex()
     {
         var first = await CreateAsync(instance: "data01");
@@ -152,27 +271,43 @@ public sealed class ChangeRequestPersistenceTests
 
         Assert.AreEqual($"{PersistenceErrorCodes.DuplicateKey}|{PersistenceErrorCodes.DuplicateKey}", $"{sameName.Code}|{otherCase.Code}");
         Assert.AreEqual(2, await CountAsync<ChangeRequest>());
-        Assert.AreEqual(1, await ScalarAsync<int>(
-            "SELECT COUNT(*) AS [Value] FROM sys.indexes WHERE [name] = N'UX_ChangeRequests_StackKey_Open' AND [is_unique] = 1 AND [has_filter] = 1"));
+        Assert.AreEqual("EnvironmentId,StackKey", await ScalarAsync<string>(
+            """
+            SELECT STRING_AGG(c.[name], N',') WITHIN GROUP (ORDER BY ic.[key_ordinal]) AS [Value]
+            FROM sys.indexes i
+            JOIN sys.index_columns ic ON ic.[object_id] = i.[object_id] AND ic.[index_id] = i.[index_id]
+            JOIN sys.columns c ON c.[object_id] = ic.[object_id] AND c.[column_id] = ic.[column_id]
+            WHERE i.[name] = N'UX_ChangeRequests_EnvironmentId_StackKey_Open' AND i.[is_unique] = 1 AND i.[has_filter] = 1
+            """));
         Assert.AreNotEqual(0, first);
     }
 
     [TestMethod]
     [DataRow(ChangeRequestStatus.Cancelled)]
     [DataRow(ChangeRequestStatus.Rejected)]
+    [DataRow(ChangeRequestStatus.Run)]
     public async Task AClosedRequestNoLongerHoldsItsStack(ChangeRequestStatus closed)
     {
         var first = await CreateAsync(submit: true);
+        if (closed == ChangeRequestStatus.Run)
+        {
+            await ChangeAsync(first, _approverId, (r, _) => r.Approve(r.Version, Guid.NewGuid(), _approverId, HashA, At));
+        }
+
         await AsAsync(closed == ChangeRequestStatus.Rejected ? _approverId : _requesterId, async scope =>
         {
             var request = (await scope.GetRequiredService<IChangeRequestRepository>().GetForUpdateAsync(first, TestContext.CancellationToken))!;
-            if (closed == ChangeRequestStatus.Rejected)
+            switch (closed)
             {
-                request.Reject(request.Version, Guid.NewGuid(), _approverId, HashA, At);
-            }
-            else
-            {
-                request.Cancel(request.Version);
+                case ChangeRequestStatus.Rejected:
+                    request.Reject(request.Version, Guid.NewGuid(), _approverId, HashA, At);
+                    break;
+                case ChangeRequestStatus.Run:
+                    request.MarkRun(request.Version);
+                    break;
+                default:
+                    request.Cancel(request.Version);
+                    break;
             }
 
             await scope.GetRequiredService<IUnitOfWork>().SaveAsync(TestContext.CancellationToken);
@@ -205,7 +340,7 @@ public sealed class ChangeRequestPersistenceTests
 
         var request = await Assert.ThrowsExactlyAsync<DomainException>(() => AsAsync(_requesterId, scope =>
         {
-            scope.GetRequiredService<IChangeRequestRepository>().Add(ChangeRequest.Create(key, _projectId, _environmentId, Stack("data03"), _requesterId));
+            scope.GetRequiredService<IChangeRequestRepository>().Add(ChangeRequest.Create(key, _projectId, "payments", _environmentId, "storage", "data03", _requesterId));
             return scope.GetRequiredService<IUnitOfWork>().SaveAsync(TestContext.CancellationToken);
         }));
         var versionKey = Guid.NewGuid();
@@ -236,7 +371,7 @@ public sealed class ChangeRequestPersistenceTests
         var sql = await InScopeAsync<PlatformDbContext, string>(db => Task.FromResult(db.Set<ChangeRequest>().Select(ChangeRequestProjections.Detail).ToQueryString()));
 
         Assert.AreEqual(
-            $"{requestId}|4|{_projectId}|{_environmentId}|stack-payments-e{_environmentId}-storage-data01|Draft|{_requesterId}|2",
+            $"{requestId}|4|{_projectId}|{_environmentId}|stack-payments.e{_environmentId}.storage.data01|Draft|{_requesterId}|2",
             $"{summary!.ChangeRequestId}|{summary.Version}|{summary.ProjectId}|{summary.EnvironmentId}|{summary.StackName}|{summary.Status}|{summary.RequesterUserId}|{summary.VersionCount}");
         Assert.AreEqual($"{other};{requestId}", string.Join(';', listed.Select(s => s.ChangeRequestId)), "Newest first.");
         Assert.AreEqual(
@@ -314,7 +449,7 @@ public sealed class ChangeRequestPersistenceTests
                         return;
                     }
 
-                    var request = ChangeRequest.Create(key, _projectId, _environmentId, Stack(instance), _requesterId);
+                    var request = ChangeRequest.Create(key, _projectId, "payments", _environmentId, "storage", instance, _requesterId);
                     requests.Add(request);
                     await unitOfWork.SaveAsync(ct);
                     scope.GetRequiredService<IAuditEntryRepository>().Add(AuditEntry.RequestCreated(key, _requesterId, request, At));
@@ -351,18 +486,16 @@ public sealed class ChangeRequestPersistenceTests
             await scope.GetRequiredService<IUnitOfWork>().SaveAsync(TestContext.CancellationToken);
         });
 
-    private Task InsertDecisionAsync(int requestId, int approverUserId, int requesterUserId) =>
+    private Task InsertDecisionAsync(int requestId, int approverUserId, int requesterUserId, int versionNumber = 1, string? bundleHash = null) =>
         InScopeAsync<PlatformDbContext>(db => db.Database.ExecuteSqlInterpolatedAsync(
             $"""
             INSERT INTO [ChangeRequestDecisions] ([CreationKey], [ChangeRequestId], [Outcome], [VersionNumber], [BundleHash], [ApproverUserId], [RequesterUserId], [DecidedAtUtc])
-            VALUES ({Guid.NewGuid()}, {requestId}, N'Approved', 1, {HashA}, {approverUserId}, {requesterUserId}, {At});
+            VALUES ({Guid.NewGuid()}, {requestId}, N'Approved', {versionNumber}, {bundleHash ?? HashA}, {approverUserId}, {requesterUserId}, {At});
             """,
             TestContext.CancellationToken));
 
     private Task<ChangeRequestDetailDto> DetailAsync(int requestId) =>
         InScopeAsync<IChangeRequestRepository, ChangeRequestDetailDto>(async r => (await r.GetAsync(requestId, ChangeRequestProjections.Detail, TestContext.CancellationToken))!);
-
-    private StackName Stack(string instance) => StackName.For("payments", _environmentId, "storage", instance);
 
     private async Task AsAsync(int userId, Func<IServiceProvider, Task> operation)
     {

@@ -45,7 +45,7 @@ internal static class ChangeRequestProjections
                 .ToList(),
             r.Decisions
                 .OrderBy(d => d.Id)
-                .Take(ChangeRequest.MaxVersions)
+                .Take(ChangeRequest.MaxDecisions)
                 .Select(d => new ChangeRequestDecisionDto(d.VersionNumber, d.Outcome, d.ApproverUserId, d.BundleHash, d.DecidedAtUtc))
                 .ToList());
 }

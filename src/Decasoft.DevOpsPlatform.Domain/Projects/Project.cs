@@ -20,6 +20,7 @@ public static class ProjectErrorCodes
     public const string ProjectNotEmpty = "projects.project_not_empty";
     public const string ProjectNotFound = "projects.project_not_found";
     public const string EnvironmentNotFound = "projects.environment_not_found";
+    public const string EnvironmentHasChangeRequests = "projects.environment_has_change_requests";
     public const string MemberNotFound = "projects.member_not_found";
     public const string NameTaken = "projects.name_taken";
 
@@ -200,6 +201,16 @@ public sealed class ProjectEnvironment : AuditableEntity
         if (expectedVersion != Version)
         {
             throw ProjectErrorCodes.Conflict();
+        }
+    }
+
+    /// <summary>Decided change requests are permanent ledger rows, so an environment that has any is kept.</summary>
+    public void ConfirmRemove(int expectedVersion, bool hasChangeRequests)
+    {
+        ConfirmVersion(expectedVersion);
+        if (hasChangeRequests)
+        {
+            throw new DomainException(ProjectErrorCodes.EnvironmentHasChangeRequests, DomainErrorKind.Rule, "An environment that has change requests can't be removed.");
         }
     }
 

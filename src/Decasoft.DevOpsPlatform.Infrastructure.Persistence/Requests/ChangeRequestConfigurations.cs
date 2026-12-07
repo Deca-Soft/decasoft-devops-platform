@@ -10,7 +10,12 @@ internal sealed class ChangeRequestConfiguration : IEntityTypeConfiguration<Chan
 {
     public void Configure(EntityTypeBuilder<ChangeRequest> builder)
     {
-        builder.ToTable("ChangeRequests", table => table.IsTemporal(history => history.UseHistoryTable("ChangeRequestsHistory")));
+        // Otherwise a creator could name someone else as the requester and then approve their own request.
+        builder.ToTable("ChangeRequests", table =>
+        {
+            table.IsTemporal(history => history.UseHistoryTable("ChangeRequestsHistory"));
+            table.HasCheckConstraint("CK_ChangeRequests_RequesterIsCreator", "[RequesterUserId] = [CreatedByUserId]");
+        });
         builder.HasKey(r => r.Id);
 
         builder.Property(r => r.StackName).HasMaxLength(Domain.Deployments.StackName.MaxLength).IsRequired();
@@ -22,11 +27,14 @@ internal sealed class ChangeRequestConfiguration : IEntityTypeConfiguration<Chan
         builder.HasIndex(r => r.CreationKey).IsUnique().HasDatabaseName("UX_ChangeRequests_CreationKey");
         builder.HasIndex(r => new { r.ProjectId, r.Id }).HasDatabaseName("IX_ChangeRequests_ProjectId_Id");
 
+        // The open-stack index below is filtered, so it serves neither the environment's foreign key nor a check across statuses.
+        builder.HasIndex(r => r.EnvironmentId).HasDatabaseName("IX_ChangeRequests_EnvironmentId");
+
         // One open request per stack (docs/18 #12). Any session writing the table needs QUOTED_IDENTIFIER ON, as SqlClient sets it.
-        builder.HasIndex(r => r.StackKey)
+        builder.HasIndex(r => new { r.EnvironmentId, r.StackKey })
             .IsUnique()
             .HasFilter($"[Status] IN ({string.Join(", ", ChangeRequest.OpenStatuses.Select(s => $"N'{s}'"))})")
-            .HasDatabaseName("UX_ChangeRequests_StackKey_Open");
+            .HasDatabaseName("UX_ChangeRequests_EnvironmentId_StackKey_Open");
 
         // The target of the decisions' foreign key: a decision's copy of the requester is the request's requester.
         builder.HasAlternateKey(r => new { r.Id, r.RequesterUserId }).HasName("AK_ChangeRequests_Id_RequesterUserId");
@@ -58,6 +66,9 @@ internal sealed class ChangeRequestVersionConfiguration : IEntityTypeConfigurati
 
         builder.HasIndex(v => v.CreationKey).IsUnique().HasDatabaseName("UX_ChangeRequestVersions_CreationKey");
         builder.HasIndex(v => new { v.ChangeRequestId, v.Number }).IsUnique().HasDatabaseName("UX_ChangeRequestVersions_ChangeRequestId_Number");
+
+        // The target of the decisions' foreign key: a decision names a version the request has, with that version's hash.
+        builder.HasAlternateKey(v => new { v.ChangeRequestId, v.Number, v.BundleHash }).HasName("AK_ChangeRequestVersions_ChangeRequestId_Number_BundleHash");
 
         builder.HasMany(v => v.Parameters).WithOne().HasForeignKey(p => p.ChangeRequestVersionId).OnDelete(DeleteBehavior.Restrict);
         builder.Navigation(v => v.Parameters).HasField("_parameters");
@@ -94,6 +105,10 @@ internal sealed class ChangeRequestDecisionConfiguration : IEntityTypeConfigurat
 
         builder.HasIndex(d => d.CreationKey).IsUnique().HasDatabaseName("UX_ChangeRequestDecisions_CreationKey");
 
+        builder.HasOne<ChangeRequestVersion>().WithMany()
+            .HasForeignKey(d => new { d.ChangeRequestId, d.VersionNumber, d.BundleHash })
+            .HasPrincipalKey(v => new { v.ChangeRequestId, v.Number, v.BundleHash })
+            .OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<User>().WithMany().HasForeignKey(d => d.ApproverUserId).OnDelete(DeleteBehavior.Restrict);
     }
 }

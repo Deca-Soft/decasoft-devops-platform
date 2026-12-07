@@ -8,6 +8,7 @@ using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Projects;
+using Decasoft.DevOpsPlatform.Domain.Requests;
 
 namespace Decasoft.DevOpsPlatform.Application.Projects;
 
@@ -60,6 +61,7 @@ public sealed class ProjectAdministration(
     IProjectRepository projects,
     IProjectEnvironmentRepository environments,
     IProjectMemberRepository members,
+    IChangeRequestRepository changeRequests,
     IAuditEntryRepository audit,
     IUnitOfWork unitOfWork,
     InventoryGroups inventoried,
@@ -235,7 +237,8 @@ public sealed class ProjectAdministration(
                 }
 
                 var environment = await environments.GetForUpdateAsync(command.EnvironmentId, ct).ConfigureAwait(false) ?? throw EnvironmentNotFound();
-                environment.ConfirmVersion(command.ExpectedVersion);
+                var hasChangeRequests = await changeRequests.AnyInEnvironmentAsync(environment.Id, ct).ConfigureAwait(false);
+                environment.ConfirmRemove(command.ExpectedVersion, hasChangeRequests);
                 environments.Remove(environment);
                 Audit(command.CommandKey, AuditEntry.EnvironmentRemoved, actor, AuditSubject.Environment, environment.Id, Values(environment), after: null);
             },

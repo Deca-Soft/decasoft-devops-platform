@@ -301,6 +301,7 @@ public static class ProjectsViewModelMapper
                 "This changed after the page loaded it, so nothing was saved. The page now shows it as it is.",
             PersistenceErrorCodes.DuplicateKey => duplicate,
             ProjectErrorCodes.ProjectNotEmpty => "Remove the project's environments and members before you delete it.",
+            ProjectErrorCodes.EnvironmentHasChangeRequests => "This environment has change requests, which are kept for the record, so it can't be removed.",
             ProjectErrorCodes.ProjectNotFound or ProjectErrorCodes.EnvironmentNotFound or ProjectErrorCodes.MemberNotFound =>
                 "It was deleted after the page loaded it. The page now shows what is left.",
             ProjectErrorCodes.KeyInvalid => KeyInvalid,

@@ -10,6 +10,7 @@ using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Projects;
+using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -121,6 +122,28 @@ public sealed class ProjectPersistenceTests
             "The append-only ledger never holds a member's object ID.");
         Assert.AreEqual(1, await ScalarAsync<int>("SELECT COUNT(*) AS [Value] FROM [ProjectMembersHistory] WHERE [MemberObjectId] = '66666666-6666-6666-6666-666666666666'"),
             "It stays in the temporal history, which can be purged.");
+    }
+
+    [TestMethod]
+    public async Task AnEnvironmentWithAChangeRequestIsKeptEvenWhenTheRequestIsClosed()
+    {
+        var projectId = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
+        var environmentId = await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), projectId, 0, "Production", Subscription, "rg-pay"), ct));
+        await using (var scope = _services!.CreateAsyncScope())
+        {
+            scope.ServiceProvider.GetRequiredService<ScopeUser>().SignIn(_adminId, AppRoles.Admin, Guid.NewGuid());
+            var request = ChangeRequest.Create(Guid.NewGuid(), projectId, "payments", environmentId, "storage-private", "data01", _adminId);
+            request.Cancel(request.Version);
+            scope.ServiceProvider.GetRequiredService<IChangeRequestRepository>().Add(request);
+            await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().SaveAsync(TestContext.CancellationToken);
+        }
+
+        var refused = await Assert.ThrowsExactlyAsync<DomainException>(() =>
+            AdminAsync((s, ct) => s.RemoveEnvironmentAsync(new RemoveEnvironmentCommand(Guid.NewGuid(), environmentId, 0), ct)));
+
+        Assert.AreEqual(ProjectErrorCodes.EnvironmentHasChangeRequests, refused.Code);
+        Assert.AreEqual(1, await CountAsync<ProjectEnvironment>());
+        Assert.AreEqual(AuditEntry.EnvironmentAdded, (await LedgerAsync())[^1].Action, "A refused removal is not audited.");
     }
 
     [TestMethod]

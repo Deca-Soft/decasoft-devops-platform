@@ -154,6 +154,20 @@ public sealed class ProjectDomainTests
     }
 
     [TestMethod]
+    public void AnEnvironmentWithChangeRequestsIsKept()
+    {
+        var project = Project.Create(Guid.NewGuid(), "payments", "Payments");
+        var environment = project.AddEnvironment(0, Guid.NewGuid(), "Production", Subscription, "rg-payments");
+
+        var error = Assert.ThrowsExactly<DomainException>(() => environment.ConfirmRemove(environment.Version, hasChangeRequests: true));
+        var stale = Assert.ThrowsExactly<DomainException>(() => environment.ConfirmRemove(environment.Version + 1, hasChangeRequests: false));
+        environment.ConfirmRemove(environment.Version, hasChangeRequests: false);
+
+        Assert.AreEqual($"{ProjectErrorCodes.EnvironmentHasChangeRequests}|{DomainErrorKind.Rule}", $"{error.Code}|{error.Kind}");
+        Assert.AreEqual(ProjectErrorCodes.VersionConflict, stale.Code);
+    }
+
+    [TestMethod]
     public void AnEnvironmentNeedsASubscriptionAndAGroup()
     {
         var project = Project.Create(Guid.NewGuid(), "payments", "Payments");

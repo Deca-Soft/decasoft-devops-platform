@@ -36,8 +36,11 @@ public sealed class ChangeRequestDomainTests
         var cancelled = NewRequest();
         cancelled.Cancel(cancelled.Version);
         seen.Add($"Cancel {cancelled.Version}");
+        var run = Approved();
+        run.MarkRun(run.Version);
+        seen.Add($"MarkRun {run.Version}");
 
-        Assert.AreEqual("Create 0;AddVersion 1;Submit 2;Approve 3;AddVersion 4;Submit 5;Reject 6;Cancel 1", string.Join(';', seen));
+        Assert.AreEqual("Create 0;AddVersion 1;Submit 2;Approve 3;AddVersion 4;Submit 5;Reject 6;Cancel 1;MarkRun 4", string.Join(';', seen));
     }
 
     [TestMethod]
@@ -46,6 +49,7 @@ public sealed class ChangeRequestDomainTests
         var draft = NewRequest();
         draft.AddVersion(0, Guid.NewGuid(), Requester, HashA, Parameters, At);
         var submitted = Submitted();
+        var approved = Approved();
 
         var codes = new[]
         {
@@ -54,10 +58,12 @@ public sealed class ChangeRequestDomainTests
             Code(() => draft.Cancel(0)),
             Code(() => submitted.Approve(1, Guid.NewGuid(), Approver, HashA, At)),
             Code(() => submitted.Reject(1, Guid.NewGuid(), Approver, HashA, At)),
+            Code(() => approved.MarkRun(2)),
         };
 
         Assert.IsTrue(codes.All(code => code == ChangeRequestErrorCodes.VersionConflict), string.Join(", ", codes));
         Assert.AreEqual("Draft|1|1|Submitted|2|0", $"{draft.Status}|{draft.Version}|{draft.VersionCount}|{submitted.Status}|{submitted.Version}|{submitted.Decisions.Count}");
+        Assert.AreEqual("Approved|3", $"{approved.Status}|{approved.Version}");
     }
 
     [TestMethod]
@@ -164,17 +170,10 @@ public sealed class ChangeRequestDomainTests
     [TestMethod]
     [DataRow(ChangeRequestStatus.Rejected)]
     [DataRow(ChangeRequestStatus.Cancelled)]
+    [DataRow(ChangeRequestStatus.Run)]
     public void AClosedRequestRefusesEveryChange(ChangeRequestStatus closed)
     {
-        var request = Submitted();
-        if (closed == ChangeRequestStatus.Rejected)
-        {
-            request.Reject(request.Version, Guid.NewGuid(), Approver, HashA, At);
-        }
-        else
-        {
-            request.Cancel(request.Version);
-        }
+        var request = InStatus(closed);
 
         var version = request.Version;
         var codes = new[]
@@ -184,6 +183,7 @@ public sealed class ChangeRequestDomainTests
             Code(() => request.Approve(version, Guid.NewGuid(), Approver, HashA, At)),
             Code(() => request.Reject(version, Guid.NewGuid(), Approver, HashA, At)),
             Code(() => request.Cancel(version)),
+            Code(() => request.MarkRun(version)),
         };
 
         Assert.IsTrue(codes.All(code => code == ChangeRequestErrorCodes.NotAllowedInStatus), string.Join(", ", codes));
@@ -194,12 +194,36 @@ public sealed class ChangeRequestDomainTests
     [TestMethod]
     public void AnApprovedRequestCanStillBeCancelled()
     {
-        var request = Submitted();
-        request.Approve(request.Version, Guid.NewGuid(), Approver, HashA, At);
+        var request = Approved();
 
         request.Cancel(request.Version);
 
         Assert.AreEqual(ChangeRequestStatus.Cancelled, request.Status);
+    }
+
+    [TestMethod]
+    public void AnApprovedRequestMarkedAsRunIsRunAndKeepsItsApprovedVersion()
+    {
+        var request = Approved();
+
+        request.MarkRun(request.Version);
+
+        Assert.AreEqual($"Run|4|1|{HashA}|1", $"{request.Status}|{request.Version}|{request.VersionCount}|{request.LatestBundleHash}|{request.Decisions.Count}");
+        Assert.DoesNotContain(ChangeRequestStatus.Run, ChangeRequest.OpenStatuses, "A run request frees its stack: a rollback is a new request (docs/06).");
+    }
+
+    [TestMethod]
+    [DataRow(ChangeRequestStatus.Draft)]
+    [DataRow(ChangeRequestStatus.Submitted)]
+    [DataRow(ChangeRequestStatus.Rejected)]
+    [DataRow(ChangeRequestStatus.Cancelled)]
+    public void OnlyAnApprovedRequestIsMarkedAsRun(ChangeRequestStatus status)
+    {
+        var request = InStatus(status);
+        var version = request.Version;
+
+        Assert.AreEqual(ChangeRequestErrorCodes.NotAllowedInStatus, Code(() => request.MarkRun(version)));
+        Assert.AreEqual($"{status}|{version}", $"{request.Status}|{request.Version}");
     }
 
     [TestMethod]
@@ -270,7 +294,7 @@ public sealed class ChangeRequestDomainTests
 
         var codes = new[]
         {
-            Code(() => ChangeRequest.Create(Guid.Empty, 1, 2, Stack(), Requester)),
+            Code(() => ChangeRequest.Create(Guid.Empty, 1, "payments", 2, "storage", "data01", Requester)),
             Code(() => NewRequest().AddVersion(0, Guid.Empty, Requester, HashA, Parameters, At)),
             Code(() => submitted.Approve(submitted.Version, Guid.Empty, Approver, HashA, At)),
             Code(() => submitted.Reject(submitted.Version, Guid.Empty, Approver, HashA, At)),
@@ -284,21 +308,29 @@ public sealed class ChangeRequestDomainTests
     [DataRow(1, 0, Requester, DisplayName = "No environment")]
     [DataRow(1, 2, 0, DisplayName = "No requester")]
     public void ARequestNeedsAProjectAnEnvironmentAndARequester(int projectId, int environmentId, int requesterUserId) =>
-        Assert.AreEqual(ChangeRequestErrorCodes.ReferenceInvalid, Code(() => ChangeRequest.Create(Guid.NewGuid(), projectId, environmentId, Stack(), requesterUserId)));
+        Assert.AreEqual(ChangeRequestErrorCodes.ReferenceInvalid, Code(() => ChangeRequest.Create(Guid.NewGuid(), projectId, "payments", environmentId, "storage", "data01", requesterUserId)));
 
     [TestMethod]
-    public void ANewRequestIsADraftOfItsStackKeyedIgnoringCase()
+    public void ANewRequestIsADraftOfTheStackItNamesFromItsEnvironmentKeyedIgnoringCase()
     {
         var key = Guid.NewGuid();
 
-        var request = ChangeRequest.Create(key, projectId: 1, environmentId: 2, StackName.For("payments", 2, "storage", "Data01"), Requester);
+        var request = ChangeRequest.Create(key, projectId: 1, projectKey: "payments", environmentId: 2, blueprintKey: "storage", instanceName: "Data01", Requester);
 
         Assert.AreEqual(
-            $"{key}|1|2|stack-payments-e2-storage-Data01|STACK-PAYMENTS-E2-STORAGE-DATA01|{Requester}|Draft|0|",
+            $"{key}|1|2|stack-payments.e2.storage.Data01|STACK-PAYMENTS.E2.STORAGE.DATA01|{Requester}|Draft|0|",
             $"{request.CreationKey}|{request.ProjectId}|{request.EnvironmentId}|{request.StackName}|{request.StackKey}|{request.RequesterUserId}|{request.Status}|{request.VersionCount}|{request.LatestBundleHash}");
+        Assert.AreEqual(StackName.For("payments", 2, "storage", "Data01").Value, request.StackName);
     }
 
-    private static ChangeRequest NewRequest() => ChangeRequest.Create(Guid.NewGuid(), projectId: 1, environmentId: 2, Stack(), Requester);
+    [TestMethod]
+    [DataRow("pay.ments", "storage", "data01", DisplayName = "Dot in the project key")]
+    [DataRow("payments", "storage-", "data01", DisplayName = "Trailing hyphen in the blueprint key")]
+    [DataRow("payments", "storage", "data 01", DisplayName = "Space in the instance")]
+    public void ARequestForAStackThatCannotBeNamedIsRefused(string projectKey, string blueprintKey, string instanceName) =>
+        Assert.AreEqual(DeploymentErrorCodes.StackNameInvalid, Code(() => ChangeRequest.Create(Guid.NewGuid(), 1, projectKey, 2, blueprintKey, instanceName, Requester)));
+
+    private static ChangeRequest NewRequest() => ChangeRequest.Create(Guid.NewGuid(), 1, "payments", 2, "storage", "data01", Requester);
 
     private static ChangeRequest Submitted()
     {
@@ -308,7 +340,41 @@ public sealed class ChangeRequestDomainTests
         return request;
     }
 
-    private static StackName Stack() => StackName.For("payments", 2, "storage", "data01");
+    private static ChangeRequest Approved()
+    {
+        var request = Submitted();
+        request.Approve(request.Version, Guid.NewGuid(), Approver, HashA, At);
+        return request;
+    }
+
+    private static ChangeRequest InStatus(ChangeRequestStatus status)
+    {
+        switch (status)
+        {
+            case ChangeRequestStatus.Draft:
+                var draft = NewRequest();
+                draft.AddVersion(0, Guid.NewGuid(), Requester, HashA, Parameters, At);
+                return draft;
+            case ChangeRequestStatus.Submitted:
+                return Submitted();
+            case ChangeRequestStatus.Approved:
+                return Approved();
+            case ChangeRequestStatus.Rejected:
+                var rejected = Submitted();
+                rejected.Reject(rejected.Version, Guid.NewGuid(), Approver, HashA, At);
+                return rejected;
+            case ChangeRequestStatus.Cancelled:
+                var cancelled = Submitted();
+                cancelled.Cancel(cancelled.Version);
+                return cancelled;
+            case ChangeRequestStatus.Run:
+                var run = Approved();
+                run.MarkRun(run.Version);
+                return run;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(status), status, "No path reaches it yet.");
+        }
+    }
 
     private static string Code(Action action) => Assert.ThrowsExactly<DomainException>(action).Code;
 }

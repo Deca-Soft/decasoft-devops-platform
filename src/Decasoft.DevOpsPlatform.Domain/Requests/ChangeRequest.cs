@@ -17,10 +17,7 @@ public static class ChangeRequestErrorCodes
     public const string ParameterInvalid = "change_requests.parameter_invalid";
 }
 
-/// <summary>
-/// Where a change request is (docs/17 "Security patterns in code", docs/18 #12). Run and Verified come with the run step;
-/// nothing reaches them yet.
-/// </summary>
+/// <summary>Where a change request is (docs/18 #12). Verified comes with the run step; nothing reaches it yet.</summary>
 public enum ChangeRequestStatus
 {
     Draft = 1,
@@ -33,26 +30,21 @@ public enum ChangeRequestStatus
 }
 
 /// <summary>
-/// A request to change one deployment stack. Transitions happen only through these methods, each of which checks the
-/// version the caller read and raises <see cref="AuditableEntity.Version"/>, so adding a version makes a concurrent approval
-/// of the earlier one fail on save (docs/17 "Concurrency").
+/// A request to change one deployment stack (transitions: docs/18 #12). Every method raises <see cref="AuditableEntity.Version"/>,
+/// so a version added meanwhile makes a concurrent approval fail on save (docs/17 "Concurrency").
 /// </summary>
-/// <remarks>
-/// <list type="table">
-/// <item><term>Draft</term><description>AddVersion stays Draft; Submit (with a version) to Submitted; Cancel.</description></item>
-/// <item><term>Submitted</term><description>Approve or Reject (not by the requester, on the latest bundle); AddVersion back to Draft; Cancel.</description></item>
-/// <item><term>Approved</term><description>AddVersion back to Draft and marks the approved version superseded; Cancel.</description></item>
-/// <item><term>Rejected, Cancelled, Verified</term><description>Closed: nothing changes them.</description></item>
-/// </list>
-/// </remarks>
 public sealed class ChangeRequest : AuditableEntity
 {
     public const int MaxVersions = 100;
+
+    // Production takes two approvals per version (DOP-100).
+    public const int MaxDecisions = 2 * MaxVersions;
+
     public const int ListMaxCount = 200;
 
     /// <summary>The statuses that hold the stack: at most one request per stack is in one of them.</summary>
     public static readonly IReadOnlyList<ChangeRequestStatus> OpenStatuses =
-        [ChangeRequestStatus.Draft, ChangeRequestStatus.Submitted, ChangeRequestStatus.Approved, ChangeRequestStatus.Run];
+        [ChangeRequestStatus.Draft, ChangeRequestStatus.Submitted, ChangeRequestStatus.Approved];
 
     private readonly List<ChangeRequestVersion> _versions = [];
     private readonly List<ChangeRequestDecision> _decisions = [];
@@ -69,10 +61,7 @@ public sealed class ChangeRequest : AuditableEntity
 
     public string StackName { get; private set; } = string.Empty;
 
-    /// <summary>
-    /// <see cref="StackName"/> upper-cased: Azure resource names ignore case, so two requests whose stack names differ only in
-    /// case change the same stack. What "one open request per stack" compares.
-    /// </summary>
+    /// <summary>Upper-cased <see cref="StackName"/>, what "one open request per stack" compares: Azure names ignore case.</summary>
     public string StackKey { get; private set; } = string.Empty;
 
     public int RequesterUserId { get; private set; }
@@ -95,15 +84,15 @@ public sealed class ChangeRequest : AuditableEntity
         return stackName.Value.ToUpperInvariant();
     }
 
-    public static ChangeRequest Create(Guid creationKey, int projectId, int environmentId, StackName stackName, int requesterUserId)
+    public static ChangeRequest Create(Guid creationKey, int projectId, string projectKey, int environmentId, string blueprintKey, string instanceName, int requesterUserId)
     {
-        ArgumentNullException.ThrowIfNull(stackName);
         RequireKey(creationKey);
         if (projectId < 1 || environmentId < 1 || requesterUserId < 1)
         {
             throw new DomainException(ChangeRequestErrorCodes.ReferenceInvalid, DomainErrorKind.Validation, "A change request needs a project, an environment and a requester.");
         }
 
+        var stackName = Deployments.StackName.For(projectKey, environmentId, blueprintKey, instanceName);
         return new ChangeRequest
         {
             CreationKey = creationKey,
@@ -168,6 +157,15 @@ public sealed class ChangeRequest : AuditableEntity
     /// <param name="bundleHash">The hash the approver was shown; it must still be the latest version's.</param>
     public ChangeRequestDecision Reject(int expectedVersion, Guid creationKey, int approverUserId, string bundleHash, DateTimeOffset decidedAtUtc) =>
         Decide(expectedVersion, creationKey, ChangeRequestOutcome.Rejected, approverUserId, bundleHash, decidedAtUtc);
+
+    /// <summary>Stage 1: a person records that the approved version was run by hand. A run request frees its stack.</summary>
+    public void MarkRun(int expectedVersion)
+    {
+        RequireVersion(expectedVersion);
+        RequireStatus(ChangeRequestStatus.Approved);
+        Status = ChangeRequestStatus.Run;
+        Touch();
+    }
 
     public void Cancel(int expectedVersion)
     {

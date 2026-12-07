@@ -86,6 +86,17 @@ public sealed class ProjectsDialogFormTests
         Assert.AreEqual(field, ProjectsViewModelMapper.FieldOf(code));
 
     [TestMethod]
+    public void AnEnvironmentKeptForItsChangeRequestsSaysWhy()
+    {
+        var refused = new DomainException(ProjectErrorCodes.EnvironmentHasChangeRequests, DomainErrorKind.Rule, "Refused.");
+
+        var message = ProjectsViewModelMapper.Describe(refused, duplicate: "Duplicate.");
+
+        Assert.AreEqual("This environment has change requests, which are kept for the record, so it can't be removed.", message);
+        Assert.IsNull(ProjectsViewModelMapper.FieldOf(refused.Code));
+    }
+
+    [TestMethod]
     [DataRow("billing", "billing", null)]
     [DataRow("billing", "Billing", null)]
     [DataRow("payments-eu", "Payments Europe", "Key: payments-eu")]

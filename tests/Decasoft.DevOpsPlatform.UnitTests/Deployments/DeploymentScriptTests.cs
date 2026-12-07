@@ -198,7 +198,7 @@ public sealed partial class DeploymentScriptTests
 
     private static string Quoted(string value) => $"'{value}'";
 
-    private static bool IsStackName(string value) => value.StartsWith("stack-", StringComparison.Ordinal) && value.Length <= StackName.MaxLength && value["stack-".Length..].Split('-').All(StackName.IsSegment);
+    private static bool IsStackName(string value) => value.StartsWith("stack-", StringComparison.Ordinal) && value.Length <= StackName.MaxLength && value["stack-".Length..].Split('.').All(StackName.IsSegment);
 
     private static bool IsResourceGroupName(string value)
     {

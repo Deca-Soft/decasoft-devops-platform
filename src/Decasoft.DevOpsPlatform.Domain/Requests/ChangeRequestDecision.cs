@@ -7,8 +7,8 @@ public enum ChangeRequestOutcome
 }
 
 /// <summary>
-/// An approver's decision on one version, bound to that version's bundle hash. Insert-only: the table is an append-only
-/// ledger. The requester is copied here so the database itself refuses a decision by the requester (docs/18 #14).
+/// An approver's decision on one version, in an append-only ledger. The database itself refuses a decision by the
+/// requester, or on a version number and bundle hash the request doesn't have (docs/18 #14).
 /// </summary>
 public sealed class ChangeRequestDecision
 {

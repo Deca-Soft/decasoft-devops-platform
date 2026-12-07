@@ -18,4 +18,6 @@ public interface IChangeRequestRepository
 
     /// <summary>Newest first; at most one more than <see cref="ChangeRequest.ListMaxCount"/>, so the caller knows when the list is cut.</summary>
     Task<IReadOnlyList<TResult>> ListByProjectAsync<TResult>(int projectId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken);
+
+    Task<bool> AnyInEnvironmentAsync(int environmentId, CancellationToken cancellationToken);
 }

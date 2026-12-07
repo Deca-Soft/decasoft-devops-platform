@@ -41,11 +41,13 @@ public sealed class AuditEntry
 
     public const string ChangeRequestCancelled = "change_request.cancelled";
 
+    public const string ChangeRequestMarkedRun = "change_request.marked_run";
+
     private static readonly HashSet<string> ProjectActions =
         [ProjectCreated, ProjectRenamed, ProjectDeleted, EnvironmentAdded, EnvironmentChanged, EnvironmentRemoved, MemberAdded, MemberRemoved];
 
     private static readonly HashSet<string> ChangeRequestActions =
-        [ChangeRequestCreated, ChangeRequestVersionAdded, ChangeRequestSubmitted, ChangeRequestApproved, ChangeRequestRejected, ChangeRequestCancelled];
+        [ChangeRequestCreated, ChangeRequestVersionAdded, ChangeRequestSubmitted, ChangeRequestApproved, ChangeRequestRejected, ChangeRequestCancelled, ChangeRequestMarkedRun];
 
     private AuditEntry()
     {
@@ -105,6 +107,9 @@ public sealed class AuditEntry
 
     public static AuditEntry RequestCancelled(Guid creationKey, int actorUserId, ChangeRequest request, DateTimeOffset occurredAtUtc) =>
         Request(creationKey, ChangeRequestCancelled, actorUserId, request, occurredAtUtc);
+
+    public static AuditEntry RequestMarkedRun(Guid creationKey, int actorUserId, ChangeRequest request, DateTimeOffset occurredAtUtc) =>
+        Request(creationKey, ChangeRequestMarkedRun, actorUserId, request, occurredAtUtc);
 
     public static AuditEntry RequestApproved(Guid creationKey, ChangeRequestDecision decision, DateTimeOffset occurredAtUtc) =>
         Decision(creationKey, ChangeRequestApproved, ChangeRequestOutcome.Approved, decision, occurredAtUtc);

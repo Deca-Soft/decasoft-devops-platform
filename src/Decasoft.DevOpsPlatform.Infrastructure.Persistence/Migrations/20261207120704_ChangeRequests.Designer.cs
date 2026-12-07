@@ -842,21 +842,25 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("UX_ChangeRequests_CreationKey");
 
-                    b.HasIndex("EnvironmentId");
+                    b.HasIndex("EnvironmentId")
+                        .HasDatabaseName("IX_ChangeRequests_EnvironmentId");
 
                     b.HasIndex("ModifiedByUserId");
 
                     b.HasIndex("RequesterUserId");
 
-                    b.HasIndex("StackKey")
+                    b.HasIndex("EnvironmentId", "StackKey")
                         .IsUnique()
-                        .HasDatabaseName("UX_ChangeRequests_StackKey_Open")
-                        .HasFilter("[Status] IN (N'Draft', N'Submitted', N'Approved', N'Run')");
+                        .HasDatabaseName("UX_ChangeRequests_EnvironmentId_StackKey_Open")
+                        .HasFilter("[Status] IN (N'Draft', N'Submitted', N'Approved')");
 
                     b.HasIndex("ProjectId", "Id")
                         .HasDatabaseName("IX_ChangeRequests_ProjectId_Id");
 
-                    b.ToTable("ChangeRequests", (string)null);
+                    b.ToTable("ChangeRequests", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ChangeRequests_RequesterIsCreator", "[RequesterUserId] = [CreatedByUserId]");
+                        });
 
                     b.ToTable(tb => tb.IsTemporal(ttb =>
                             {
@@ -917,6 +921,8 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("UX_ChangeRequestDecisions_CreationKey");
 
                     b.HasIndex("ChangeRequestId", "RequesterUserId");
+
+                    b.HasIndex("ChangeRequestId", "VersionNumber", "BundleHash");
 
                     b.ToTable("ChangeRequestDecisions", null, t =>
                         {
@@ -989,6 +995,9 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .HasColumnType("datetimeoffset");
 
                     b.HasKey("Id");
+
+                    b.HasAlternateKey("ChangeRequestId", "Number", "BundleHash")
+                        .HasName("AK_ChangeRequestVersions_ChangeRequestId_Number_BundleHash");
 
                     b.HasIndex("AuthorUserId");
 
@@ -1155,6 +1164,13 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .WithMany("Decisions")
                         .HasForeignKey("ChangeRequestId", "RequesterUserId")
                         .HasPrincipalKey("Id", "RequesterUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Requests.ChangeRequestVersion", null)
+                        .WithMany()
+                        .HasForeignKey("ChangeRequestId", "VersionNumber", "BundleHash")
+                        .HasPrincipalKey("ChangeRequestId", "Number", "BundleHash")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

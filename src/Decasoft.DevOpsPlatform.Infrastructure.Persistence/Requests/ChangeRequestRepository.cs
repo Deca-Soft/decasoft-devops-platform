@@ -20,11 +20,18 @@ internal sealed class ChangeRequestRepository(PlatformDbContext db) : IChangeReq
     public Task<TResult?> GetAsync<TResult>(int changeRequestId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken)
     {
         ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+
+        // In one query a request's versions and decisions multiply each other's rows. The split reads are not one snapshot;
+        // a command made from a stale read fails on its expected version.
         return db.Set<ChangeRequest>()
+            .AsSplitQuery()
             .Where(r => r.Id == changeRequestId)
             .Select(selector)
             .FirstOrDefaultAsync(cancellationToken);
     }
+
+    public Task<bool> AnyInEnvironmentAsync(int environmentId, CancellationToken cancellationToken) =>
+        db.Set<ChangeRequest>().AnyAsync(r => r.EnvironmentId == environmentId, cancellationToken);
 
     public async Task<IReadOnlyList<TResult>> ListByProjectAsync<TResult>(int projectId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken)
     {

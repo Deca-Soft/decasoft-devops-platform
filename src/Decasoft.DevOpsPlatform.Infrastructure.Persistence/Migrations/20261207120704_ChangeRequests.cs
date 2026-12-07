@@ -93,33 +93,13 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         principalTable: "Users",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Restrict);
+                    table.CheckConstraint("CK_ChangeRequests_RequesterIsCreator", "[RequesterUserId] = [CreatedByUserId]");
                 })
                 .Annotation("SqlServer:IsTemporal", true)
                 .Annotation("SqlServer:TemporalHistoryTableName", "ChangeRequestsHistory")
                 .Annotation("SqlServer:TemporalHistoryTableSchema", null)
                 .Annotation("SqlServer:TemporalPeriodEndColumnName", "PeriodEnd")
                 .Annotation("SqlServer:TemporalPeriodStartColumnName", "PeriodStart");
-
-            // The same table EF would create, as an append-only ledger: decisions are insert-only and EF has no ledger API
-            // (docs/20 §1). A ledger table can't be converted later, and later changes may only add nullable columns.
-            migrationBuilder.Sql("""
-                CREATE TABLE [ChangeRequestDecisions] (
-                    [Id] int NOT NULL IDENTITY(1, 1),
-                    [ChangeRequestId] int NOT NULL,
-                    [CreationKey] uniqueidentifier NOT NULL,
-                    [Outcome] nvarchar(16) NOT NULL,
-                    [VersionNumber] int NOT NULL,
-                    [BundleHash] char(64) NOT NULL,
-                    [ApproverUserId] int NOT NULL,
-                    [RequesterUserId] int NOT NULL,
-                    [DecidedAtUtc] datetimeoffset NOT NULL,
-                    CONSTRAINT [PK_ChangeRequestDecisions] PRIMARY KEY ([Id]),
-                    CONSTRAINT [CK_ChangeRequestDecisions_ApproverIsNotRequester] CHECK ([ApproverUserId] <> [RequesterUserId]),
-                    CONSTRAINT [FK_ChangeRequestDecisions_ChangeRequests_ChangeRequestId_RequesterUserId] FOREIGN KEY ([ChangeRequestId], [RequesterUserId]) REFERENCES [ChangeRequests] ([Id], [RequesterUserId]),
-                    CONSTRAINT [FK_ChangeRequestDecisions_Users_ApproverUserId] FOREIGN KEY ([ApproverUserId]) REFERENCES [Users] ([Id])
-                )
-                WITH (LEDGER = ON (APPEND_ONLY = ON));
-                """);
 
             migrationBuilder.CreateTable(
                 name: "ChangeRequestVersions",
@@ -138,6 +118,7 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                 constraints: table =>
                 {
                     table.PrimaryKey("PK_ChangeRequestVersions", x => x.Id);
+                    table.UniqueConstraint("AK_ChangeRequestVersions_ChangeRequestId_Number_BundleHash", x => new { x.ChangeRequestId, x.Number, x.BundleHash });
                     table.ForeignKey(
                         name: "FK_ChangeRequestVersions_ChangeRequests_ChangeRequestId",
                         column: x => x.ChangeRequestId,
@@ -151,6 +132,28 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Restrict);
                 });
+
+            // The same table EF would create, as an append-only ledger: decisions are insert-only and EF has no ledger API
+            // (docs/20 §1). A ledger table can't be converted later, and later changes may only add nullable columns.
+            migrationBuilder.Sql("""
+                CREATE TABLE [ChangeRequestDecisions] (
+                    [Id] int NOT NULL IDENTITY(1, 1),
+                    [ChangeRequestId] int NOT NULL,
+                    [CreationKey] uniqueidentifier NOT NULL,
+                    [Outcome] nvarchar(16) NOT NULL,
+                    [VersionNumber] int NOT NULL,
+                    [BundleHash] char(64) NOT NULL,
+                    [ApproverUserId] int NOT NULL,
+                    [RequesterUserId] int NOT NULL,
+                    [DecidedAtUtc] datetimeoffset NOT NULL,
+                    CONSTRAINT [PK_ChangeRequestDecisions] PRIMARY KEY ([Id]),
+                    CONSTRAINT [CK_ChangeRequestDecisions_ApproverIsNotRequester] CHECK ([ApproverUserId] <> [RequesterUserId]),
+                    CONSTRAINT [FK_ChangeRequestDecisions_ChangeRequests_ChangeRequestId_RequesterUserId] FOREIGN KEY ([ChangeRequestId], [RequesterUserId]) REFERENCES [ChangeRequests] ([Id], [RequesterUserId]),
+                    CONSTRAINT [FK_ChangeRequestDecisions_ChangeRequestVersions_ChangeRequestId_VersionNumber_BundleHash] FOREIGN KEY ([ChangeRequestId], [VersionNumber], [BundleHash]) REFERENCES [ChangeRequestVersions] ([ChangeRequestId], [Number], [BundleHash]),
+                    CONSTRAINT [FK_ChangeRequestDecisions_Users_ApproverUserId] FOREIGN KEY ([ApproverUserId]) REFERENCES [Users] ([Id])
+                )
+                WITH (LEDGER = ON (APPEND_ONLY = ON));
+                """);
 
             migrationBuilder.CreateTable(
                 name: "ChangeRequestParameters",
@@ -188,6 +191,11 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                 name: "IX_ChangeRequestDecisions_ChangeRequestId_RequesterUserId",
                 table: "ChangeRequestDecisions",
                 columns: new[] { "ChangeRequestId", "RequesterUserId" });
+
+            migrationBuilder.CreateIndex(
+                name: "IX_ChangeRequestDecisions_ChangeRequestId_VersionNumber_BundleHash",
+                table: "ChangeRequestDecisions",
+                columns: new[] { "ChangeRequestId", "VersionNumber", "BundleHash" });
 
             migrationBuilder.CreateIndex(
                 name: "UX_ChangeRequestDecisions_CreationKey",
@@ -233,11 +241,11 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                 unique: true);
 
             migrationBuilder.CreateIndex(
-                name: "UX_ChangeRequests_StackKey_Open",
+                name: "UX_ChangeRequests_EnvironmentId_StackKey_Open",
                 table: "ChangeRequests",
-                column: "StackKey",
+                columns: new[] { "EnvironmentId", "StackKey" },
                 unique: true,
-                filter: "[Status] IN (N'Draft', N'Submitted', N'Approved', N'Run')");
+                filter: "[Status] IN (N'Draft', N'Submitted', N'Approved')");
 
             migrationBuilder.CreateIndex(
                 name: "IX_ChangeRequestVersions_AuthorUserId",

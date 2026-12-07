@@ -10,6 +10,7 @@ using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Projects;
+using Decasoft.DevOpsPlatform.Domain.Requests;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -53,6 +54,7 @@ public sealed class ServiceRoleCheckTests
         typeof(IProjectRepository),
         typeof(IProjectEnvironmentRepository),
         typeof(IProjectMemberRepository),
+        typeof(IChangeRequestRepository),
         typeof(IEntraPeopleSearch),
         typeof(IAzureScopeDirectory),
     ];

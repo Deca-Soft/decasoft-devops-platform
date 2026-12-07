@@ -1,6 +1,5 @@
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
-using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Requests;
@@ -37,6 +36,20 @@ public sealed class ChangeRequestAuditTests
     }
 
     [TestMethod]
+    public void MarkingRunRecordsWhoAndTheApprovedVersionAndItsBundle()
+    {
+        var request = Saved(42);
+        request.AddVersion(request.Version, Guid.NewGuid(), Requester, Hash, [], At);
+        request.Submit(request.Version);
+        request.Approve(request.Version, Guid.NewGuid(), Approver, Hash, At);
+        request.MarkRun(request.Version);
+
+        var entry = AuditEntry.RequestMarkedRun(Guid.NewGuid(), Requester, request, At);
+
+        Assert.AreEqual($"change_request.marked_run|7|42|1|{Hash}", $"{entry.Action}|{entry.ActorUserId}|{entry.ChangeRequestId}|{entry.ChangeRequestVersion}|{entry.BundleHash}");
+    }
+
+    [TestMethod]
     public void ADecisionIsAuditedOnlyUnderItsOwnOutcome()
     {
         var request = Saved(42);
@@ -50,7 +63,7 @@ public sealed class ChangeRequestAuditTests
     [TestMethod]
     public void AnEntryNeedsACreationKeyAndASavedRequest()
     {
-        var unsaved = ChangeRequest.Create(Guid.NewGuid(), 1, 2, StackName.For("payments", 2, "storage", "data01"), Requester);
+        var unsaved = ChangeRequest.Create(Guid.NewGuid(), 1, "payments", 2, "storage", "data01", Requester);
 
         Assert.AreEqual("audit.creation_key_required", Assert.ThrowsExactly<DomainException>(() => AuditEntry.RequestCreated(Guid.Empty, Requester, Saved(42), At)).Code);
         Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => AuditEntry.RequestCreated(Guid.NewGuid(), Requester, unsaved, At));
@@ -59,7 +72,7 @@ public sealed class ChangeRequestAuditTests
     // The id comes from SQL Server on save; these tests set it the way the save does.
     private static ChangeRequest Saved(int changeRequestId)
     {
-        var request = ChangeRequest.Create(Guid.NewGuid(), 1, 2, StackName.For("payments", 2, "storage", $"data{changeRequestId}"), Requester);
+        var request = ChangeRequest.Create(Guid.NewGuid(), 1, "payments", 2, "storage", $"data{changeRequestId}", Requester);
         typeof(AuditableEntity).GetProperty(nameof(AuditableEntity.Id))!.SetValue(request, changeRequestId);
         return request;
     }
