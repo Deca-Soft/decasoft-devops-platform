@@ -60,6 +60,8 @@ internal sealed class ProjectMemberConfiguration : IEntityTypeConfiguration<Proj
         builder.ToTable("ProjectMembers", table => table.IsTemporal(history => history.UseHistoryTable("ProjectMembersHistory")));
         builder.HasKey(m => m.Id);
 
+        builder.Property(m => m.DisplayName).HasMaxLength(ProjectMember.DisplayNameMaxLength);
+        builder.Property(m => m.Email).HasMaxLength(ProjectMember.EmailMaxLength);
         builder.Property(m => m.Version).IsConcurrencyToken();
 
         builder.HasIndex(m => m.CreationKey).IsUnique().HasDatabaseName("UX_ProjectMembers_CreationKey");

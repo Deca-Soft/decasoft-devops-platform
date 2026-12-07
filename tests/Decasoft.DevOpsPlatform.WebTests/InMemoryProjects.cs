@@ -42,10 +42,10 @@ internal sealed class InMemoryProjects : IProjectRepository, IProjectEnvironment
         return project;
     }
 
-    public ProjectMember AddMember(Project project, Guid memberObjectId)
+    public ProjectMember AddMember(Project project, Guid memberObjectId, string? displayName = null, string? email = null)
     {
         ArgumentNullException.ThrowIfNull(project);
-        var member = project.AddMember(project.Version, Guid.NewGuid(), memberObjectId);
+        var member = project.AddMember(project.Version, Guid.NewGuid(), memberObjectId, displayName, email);
         Insert(member);
         return member;
     }

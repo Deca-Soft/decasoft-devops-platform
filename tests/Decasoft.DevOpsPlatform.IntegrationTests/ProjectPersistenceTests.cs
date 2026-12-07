@@ -259,6 +259,29 @@ public sealed class ProjectPersistenceTests
         Assert.AreEqual(AuditEntry.ProjectCreated, Assert.ContainsSingle(await LedgerAsync()).Action);
     }
 
+    // A member added by object ID alone (every row from before the snapshot columns) reads back without a name or email.
+    [TestMethod]
+    public async Task AMemberPickedFromTheDirectoryIsStoredWithTheNameAndEmailAndOnlyThoseReadBack()
+    {
+        var projectId = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
+        var picked = Guid.Parse("77777777-7777-7777-7777-777777777777");
+        var pasted = Guid.Parse("88888888-8888-8888-8888-888888888888");
+        var name = "Zoë Ñúñez " + new string('x', ProjectMember.DisplayNameMaxLength - 10);
+        var email = new string('z', ProjectMember.EmailMaxLength - 20) + "@contoso.example.com";
+
+        var pickedId = await AdminAsync((s, ct) => s.AddMemberAsync(new AddMemberCommand(Guid.NewGuid(), projectId, 0, picked, name, email), ct));
+        await AdminAsync((s, ct) => s.AddMemberAsync(new AddMemberCommand(Guid.NewGuid(), projectId, 1, pasted), ct));
+
+        var members = (await AdminAsync((s, ct) => s.ListAsync(ct))).Members;
+        Assert.HasCount(2, members);
+        Assert.AreEqual(new ProjectMemberDto(members[0].ProjectMemberId, 0, projectId, picked, name, email), members[0], "Full length, accents kept.");
+        Assert.AreEqual(new ProjectMemberDto(members[1].ProjectMemberId, 0, projectId, pasted, null, null), members[1]);
+        Assert.AreEqual(0, await ScalarAsync<int>($"SELECT COUNT(*) AS [Value] FROM [AuditEntries] WHERE [ChangeJson] LIKE N'%{picked}%' OR [ChangeJson] LIKE N'%Zo%' OR [ChangeJson] LIKE N'%contoso%'"),
+            "The ledger holds neither the member's object ID nor their name or email.");
+        await AdminAsync((s, ct) => s.RemoveMemberAsync(new RemoveMemberCommand(Guid.NewGuid(), pickedId, 0), ct));
+        Assert.AreEqual(email, await ScalarAsync<string>($"SELECT [Email] AS [Value] FROM [ProjectMembersHistory] WHERE [Id] = {pickedId}"), "The history table has the columns too.");
+    }
+
     [TestMethod]
     public async Task ARemovalThatFailsAfterItsAuditRowLeavesTheMemberAndNoRow()
     {

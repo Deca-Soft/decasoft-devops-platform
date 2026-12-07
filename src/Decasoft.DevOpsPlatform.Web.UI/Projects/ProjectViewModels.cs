@@ -10,7 +10,14 @@ namespace Decasoft.DevOpsPlatform.Web.UI.Projects;
 /// <param name="SharedTitle">Null unless other projects map the same group.</param>
 public sealed record EnvironmentViewModel(int EnvironmentId, int Version, string Name, string SubscriptionId, string ResourceGroup, bool Inventoried, string? SharedTitle = null);
 
-public sealed record MemberViewModel(int ProjectMemberId, int Version, string ObjectId);
+public sealed record MemberViewModel(int ProjectMemberId, int Version, string ObjectId, string? DisplayName = null, string? Email = null)
+{
+    public string Name => DisplayName ?? Email ?? ObjectId;
+
+    public string? Detail => DisplayName is null ? null : Email;
+
+    public bool IsNamed => Name != ObjectId;
+}
 
 /// <param name="SharedTitle">Null unless one of the project's groups is also another project's.</param>
 public sealed record ProjectViewModel(
@@ -38,6 +45,7 @@ public static class ProjectField
     public const string Subscription = "subscription";
     public const string ResourceGroup = "resourceGroup";
     public const string ObjectId = "objectId";
+    public const string Person = "person";
 }
 
 /// <summary>One text box of a dialog; <see cref="Invalid"/> is shown when it is left blank or, for a GUID, isn't one.</summary>
@@ -131,6 +139,9 @@ public static class ProjectsViewModelMapper
     public const string SubscriptionInvalid = "Enter the subscription ID, a GUID such as 00000000-0000-0000-0000-000000000000.";
     public const string ResourceGroupInvalid = "Enter a resource group name of 1 to 90 letters, digits, underscores, hyphens, periods or parentheses, not ending in a period.";
     public const string MemberInvalid = "Enter the person's Microsoft Entra object ID, a GUID.";
+    public const string PersonRequired = "Search for a person and pick one from the list, or paste their object ID.";
+    public const string MemberSnapshotInvalid = "This person's name or email has characters the platform doesn't show. Paste their object ID instead.";
+    public const string SearchUnavailable = "Directory search is unavailable. Paste the person's object ID instead.";
     public const string NameTaken = "Another project has this name. Choose a name that differs by more than upper and lower case.";
 
     public static ProjectsViewModel ToViewModel(this ProjectsOverviewDto dto)
@@ -149,7 +160,7 @@ public static class ProjectsViewModelMapper
                 [.. environments[p.ProjectId].Select(e => new EnvironmentViewModel(
                     e.EnvironmentId, e.Version, e.Name, e.SubscriptionId.ToString("D"), e.ResourceGroup, e.Inventoried,
                     e.Sharing is { } sharing ? SharedGroupText.ForEnvironment(sharing) : null))],
-                [.. members[p.ProjectId].Select(m => new MemberViewModel(m.ProjectMemberId, m.Version, m.MemberObjectId.ToString("D")))],
+                [.. members[p.ProjectId].Select(m => new MemberViewModel(m.ProjectMemberId, m.Version, m.MemberObjectId.ToString("D"), m.DisplayName, m.Email))],
                 environments[p.ProjectId].Select(e => e.Sharing).OfType<SharedGroupDto>().ToList() is { Count: > 0 } shared
                     ? SharedGroupText.ForProject(shared)
                     : null))],
@@ -183,6 +194,7 @@ public static class ProjectsViewModelMapper
             ProjectErrorCodes.SubscriptionInvalid or "scope.subscription_required" => SubscriptionInvalid,
             ProjectErrorCodes.ResourceGroupInvalid or "scope.resource_group_invalid" => ResourceGroupInvalid,
             ProjectErrorCodes.MemberInvalid => MemberInvalid,
+            ProjectErrorCodes.MemberSnapshotInvalid => MemberSnapshotInvalid,
             AuthErrorCodes.AccountUnverified => "Microsoft Entra ID couldn't confirm your account, so nothing was saved. Try again in a moment.",
             _ => "The change couldn't be saved. Try again in a moment.",
         };
@@ -196,6 +208,7 @@ public static class ProjectsViewModelMapper
         ProjectErrorCodes.SubscriptionInvalid or "scope.subscription_required" => ProjectField.Subscription,
         ProjectErrorCodes.ResourceGroupInvalid or "scope.resource_group_invalid" => ProjectField.ResourceGroup,
         ProjectErrorCodes.MemberInvalid => ProjectField.ObjectId,
+        ProjectErrorCodes.MemberSnapshotInvalid => ProjectField.Person,
         _ => null,
     };
 

@@ -178,6 +178,50 @@ public sealed class ProjectDomainTests
     }
 
     [TestMethod]
+    public void AMemberPickedFromTheDirectoryKeepsTheNameAndEmailItWasPickedWith()
+    {
+        var project = Project.Create(Guid.NewGuid(), "payments", "Payments");
+
+        var member = project.AddMember(0, Guid.NewGuid(), Guid.NewGuid(), " Ana Torres ", " ana@contoso.example ");
+
+        Assert.AreEqual("Ana Torres|ana@contoso.example", $"{member.DisplayName}|{member.Email}");
+    }
+
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow("")]
+    [DataRow("   ")]
+    public void AMemberAddedByObjectIdAloneHasNoNameOrEmail(string? blank)
+    {
+        var project = Project.Create(Guid.NewGuid(), "payments", "Payments");
+
+        var member = project.AddMember(0, Guid.NewGuid(), Guid.NewGuid(), blank, blank);
+
+        Assert.IsNull(member.DisplayName);
+        Assert.IsNull(member.Email);
+    }
+
+    // The name and email come from the directory and are shown beside the member's actions: control and format characters (bidi
+    // overrides, zero-width spaces) are refused. Look-alike letters and other filler characters are not caught here.
+    [TestMethod]
+    [DataRow("Ana‮Torres", null, DisplayName = "Right-to-left override in the name")]
+    [DataRow("Ana\u0007", null, DisplayName = "Control character in the name")]
+    [DataRow(null, "ana​@contoso.example", DisplayName = "Zero-width space in the email")]
+    [DataRow("long name", null, DisplayName = "Name over 256 characters")]
+    [DataRow(null, "long email", DisplayName = "Email over 320 characters")]
+    public void ANameOrEmailThatCannotBeShownSafelyIsRefused(string? name, string? email)
+    {
+        var project = Project.Create(Guid.NewGuid(), "payments", "Payments");
+        name = name == "long name" ? new string('a', ProjectMember.DisplayNameMaxLength + 1) : name;
+        email = email == "long email" ? new string('a', ProjectMember.EmailMaxLength + 1) : email;
+
+        var error = Assert.ThrowsExactly<DomainException>(() => project.AddMember(0, Guid.NewGuid(), Guid.NewGuid(), name, email));
+
+        Assert.AreEqual(ProjectErrorCodes.MemberSnapshotInvalid, error.Code);
+        Assert.AreEqual(0, project.Version);
+    }
+
+    [TestMethod]
     public void EveryChangeNeedsAKeySoARetryIsRecognised()
     {
         Assert.AreEqual(ProjectErrorCodes.CreationKeyRequired, Assert.ThrowsExactly<DomainException>(() => Project.Create(Guid.Empty, "payments", "Payments")).Code);

@@ -32,6 +32,9 @@ public enum Screen
 
     /// <summary>The Projects page with the Add environment dialog open on the billing project.</summary>
     ProjectsDialog,
+
+    /// <summary>The Add member dialog on the billing project, "ana" typed and two people found.</summary>
+    ProjectsMemberSearch,
 }
 
 /// <summary>
@@ -185,7 +188,9 @@ public abstract partial class BrowserTest : IAsyncDisposable
             inventory.WithResource(name, type);
         }
 
-        inventory.WithProject("platform", [InMemoryInventory.DefaultGroup], RequesterObjectId, ViewerObjectId);
+        inventory.WithProject("platform", [InMemoryInventory.DefaultGroup], ViewerObjectId);
+        // Picked from the directory, so the Projects screen shows a member by name beside one added by object ID.
+        inventory.Projects.AddMember(inventory.Projects.Projects.Single(p => p.Key == "platform"), RequesterObjectId, "Local Requester", "requester@local-oidc.invalid");
 
         _provider = new LocalOidcServer();
         _provider.StartServer();
@@ -379,6 +384,15 @@ public abstract partial class BrowserTest : IAsyncDisposable
                 await page.GotoAsync(new Uri(Host.Root, "projects").AbsoluteUri);
                 await ChooseProjectActionAsync(page, ProjectCard(page, "billing"), "Add environment");
                 await Assertions.Expect(ProjectsDialog(page).GetByTestId(TestIds.ProjectsDialog)).ToBeVisibleAsync();
+                break;
+            case Screen.ProjectsMemberSearch:
+                SeedScope();
+                await SignInAsync(page, "admin");
+                await WaitForInventoryRowsAsync(page, SeededResources.Length + 2);
+                await page.GotoAsync(new Uri(Host.Root, "projects").AbsoluteUri);
+                await ChooseProjectActionAsync(page, ProjectCard(page, "billing"), "Add member");
+                await page.GetByTestId(TestIds.MemberSearch).FillAsync("ana");
+                await Assertions.Expect(page.GetByTestId(TestIds.MemberOptions).GetByRole(AriaRole.Option)).ToHaveCountAsync(2);
                 break;
             case Screen.SignedOut:
                 await SignInAsync(page, "viewer");
