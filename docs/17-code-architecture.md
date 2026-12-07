@@ -152,7 +152,7 @@ Audit of 2026-12-07 (recorded in DOP-126):
 | Inventory resources read but not recorded count as seen; a crashed requested scan reads as "taking longer" | DOP-141 |
 | Third copies (lease pass, background loop, group matching, test helpers); the classes `RequestDetail` (978 lines), the `Inventory` page (848), the `Projects` page (521), `ProjectAdministration` (451), `InventorySync` (448) and the reading and JSON-walk parts of `SecretScanner`; constructors of 8 to 14 parameters | DOP-142 |
 
-Justified as they are: `SecretScanner`'s rule and pattern tables (`.Rules.cs`, `.Patterns.cs`: thresholds and regex definitions; the rest of the class splits in DOP-142), `TemplateGate` (659 lines: one rule set over one document), `InventorySyncCoordinator` (426: cohesive, at the limit, about 60 of its lines are `[LoggerMessage]` declarations). Compliant areas: the inventory coordinator, runs, lease and removal guard; unscanned groups; the template gate's size and parse checks; the Entra check; the notification cleanup.
+Justified as they are: `SecretScanner`'s rule and pattern tables (`.Rules.cs`, `.Patterns.cs`: thresholds and regex definitions; the rest of the class splits in DOP-142), `TemplateGate` (664 lines: one rule set over one document), `InventorySyncCoordinator` (426: cohesive, at the limit, about 60 of its lines are `[LoggerMessage]` declarations). Compliant areas: the inventory coordinator, runs, lease and removal guard; unscanned groups; the template gate's size and parse checks; the Entra check; the notification cleanup.
 
 ## Security patterns in code
 

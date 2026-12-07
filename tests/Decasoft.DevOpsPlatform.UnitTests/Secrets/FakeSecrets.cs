@@ -3,6 +3,8 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Decasoft.DevOpsPlatform.Application.Secrets;
+using Decasoft.DevOpsPlatform.UnitTests.Deployments;
+using Microsoft.Extensions.Time.Testing;
 using Microsoft.Security.Utilities;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Secrets;
@@ -115,7 +117,26 @@ internal sealed class SteppingTimeProvider(TimeSpan step) : TimeProvider
 internal static class StoppedScanners
 {
     /// <summary>The real scanner on a clock that passes the whole budget at every reading, so each scan runs out of time.</summary>
-    public static SecretScanner OutOfTime() => new(CanarySet.None, new SteppingTimeProvider(SecretScanner.TimeBudget * 2));
+    public static SecretScanner OutOfTime(CanarySet? canaries = null) =>
+        new(canaries ?? CanarySet.None, new SteppingTimeProvider(SecretScanner.TimeBudget * 2));
+}
+
+/// <summary>Names a <c>DataRow</c> can carry for the scanners a caller's refusal codes are checked against.</summary>
+internal static class ScanAnswers
+{
+    public const string Finishing = "a scan that finishes";
+    public const string Secret = "a hit in every scan";
+    public const string OutOfTime = "a scan out of time";
+    public const string TooLong = "a scan answering too long";
+
+    public static ISecretScanner Scanner(string answer, CanarySet? canaries = null) => answer switch
+    {
+        Finishing => new SecretScanner(canaries ?? CanarySet.None, new FakeTimeProvider()),
+        Secret => new SecretEverywhere(),
+        OutOfTime => StoppedScanners.OutOfTime(canaries),
+        TooLong => new TooLongEverywhere(),
+        _ => throw new ArgumentOutOfRangeException(nameof(answer), answer, "No scanner answers this way."),
+    };
 }
 
 /// <summary>

@@ -59,6 +59,7 @@ public sealed class ScanBudgetTests
         var scan = new SecretScanner(CanarySet.None, new SteppingTimeProvider(SecretScanner.TimeBudget * 2)).Scan(text);
 
         Assert.Contains(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
+        Assert.AreEqual(ScanLimit.OutOfTime, scan.Incomplete);
     }
 
     [TestMethod]

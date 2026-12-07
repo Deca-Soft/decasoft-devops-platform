@@ -1,5 +1,6 @@
 using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Application.Requests;
+using Decasoft.DevOpsPlatform.Application.Secrets;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
@@ -8,6 +9,7 @@ using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.UnitTests.Deployments;
 using Decasoft.DevOpsPlatform.UnitTests.Secrets;
+using static Decasoft.DevOpsPlatform.UnitTests.Secrets.FakeSecrets;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Requests;
 
@@ -15,78 +17,40 @@ namespace Decasoft.DevOpsPlatform.UnitTests.Requests;
 public sealed partial class ChangeRequestServiceTests
 {
     private static readonly string LooksLikeAToken = "ghp_" + string.Concat(Enumerable.Range(0, 36).Select(i => "Qm7Xk2Vb9TzR4wLp"[(i * 7) % 16]));
+    private static readonly string ReasonCanary = Canary("rejection-reason");
+
+    // A reason is capped at its length limit before it is scanned, so the too-long scan row proves only which code a scan
+    // answering so gives.
+    public static IEnumerable<object?[]> RefusedRejectionReasons =>
+    [
+        ["no reason", null, ScanAnswers.Finishing, ChangeRequestErrorCodes.ReasonRequired, DomainErrorKind.Validation, null],
+        ["a blank reason", "   ", ScanAnswers.Finishing, ChangeRequestErrorCodes.ReasonRequired, DomainErrorKind.Validation, null],
+        ["a reason longer than the limit", new string('x', ChangeRequestApprovals.ReasonMaxLength + 1), ScanAnswers.Finishing, ChangeRequestErrorCodes.ReasonTooLong, DomainErrorKind.Validation, new string('x', ChangeRequestApprovals.ReasonMaxLength + 1)],
+        ["a reason that looks like a secret", $"Use this token: {LooksLikeAToken}", ScanAnswers.Finishing, ChangeRequestErrorCodes.ReasonHoldsSecret, DomainErrorKind.Rule, LooksLikeAToken],
+        ["a canary found by a scan out of time", $"Use {ReasonCanary}.", ScanAnswers.OutOfTime, ChangeRequestErrorCodes.ReasonHoldsSecret, DomainErrorKind.Rule, ReasonCanary],
+        ["a scan out of time", "Use Standard_ZRS.", ScanAnswers.OutOfTime, ChangeRequestErrorCodes.ReasonScanOutOfTime, DomainErrorKind.Rule, "Standard_ZRS"],
+        ["a scan answering too long", "Use Standard_ZRS.", ScanAnswers.TooLong, ChangeRequestErrorCodes.ReasonScanTooLong, DomainErrorKind.Rule, "Standard_ZRS"],
+    ];
 
     [TestMethod]
-    [DataRow(null)]
-    [DataRow("   ")]
-    public async Task ARejectionWithoutAReasonIsRefusedAndRecordsNothing(string? reason)
+    [DynamicData(nameof(RefusedRejectionReasons))]
+    public async Task ARejectionWhoseReasonIsRefusedSaysWhyWithoutRepeatingItAndRecordsNothing(
+        string label, string? reason, string answer, string code, DomainErrorKind kind, string? withheld)
     {
         var setup = new Setup();
         var requestId = await setup.SubmittedAsync();
         var auditBefore = setup.Store.Audit.Count;
+        var approvals = setup.Approvals(new RequestUser(Approver, AppRoles.Approver), ScanAnswers.Scanner(answer, CanarySet.FromValues([ReasonCanary])));
 
-        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => setup.Approvals(new RequestUser(Approver, AppRoles.Approver))
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => approvals
             .RejectAsync(new(Guid.NewGuid(), requestId, setup.Request(requestId).Version, setup.Request(requestId).LatestBundleHash!, reason), CancellationToken.None));
 
-        Assert.AreEqual($"{ChangeRequestErrorCodes.ReasonRequired}|{DomainErrorKind.Validation}", $"{error.Code}|{error.Kind}");
-        Assert.AreEqual($"Submitted|{auditBefore}", $"{setup.Request(requestId).Status}|{setup.Store.Audit.Count}");
-    }
-
-    [TestMethod]
-    public async Task ARejectionReasonThatLooksLikeASecretIsRefusedRatherThanKeptInTheLedger()
-    {
-        var setup = new Setup();
-        var requestId = await setup.SubmittedAsync();
-        var auditBefore = setup.Store.Audit.Count;
-
-        var code = await CodeAsync(() => setup.Approvals(new RequestUser(Approver, AppRoles.Approver))
-            .RejectAsync(new(Guid.NewGuid(), requestId, setup.Request(requestId).Version, setup.Request(requestId).LatestBundleHash!, $"Use this token: {LooksLikeAToken}"), CancellationToken.None));
-
-        Assert.AreEqual(ChangeRequestErrorCodes.ReasonHoldsSecret, code);
-        Assert.HasCount(auditBefore, setup.Store.Audit);
-    }
-
-    [TestMethod]
-    public async Task ARejectionReasonTheSecretScanCouldNotFinishInTimeIsRefusedAsOutOfTimeNotAsASecret()
-    {
-        var setup = new Setup();
-        var requestId = await setup.SubmittedAsync();
-        var auditBefore = setup.Store.Audit.Count;
-
-        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => setup.Approvals(new RequestUser(Approver, AppRoles.Approver), StoppedScanners.OutOfTime())
-            .RejectAsync(new(Guid.NewGuid(), requestId, setup.Request(requestId).Version, setup.Request(requestId).LatestBundleHash!, "Use Standard_ZRS."), CancellationToken.None));
-
-        Assert.AreEqual(ChangeRequestErrorCodes.ReasonScanOutOfTime, error.Code);
-        Assert.DoesNotContain("Standard_ZRS", error.Message);
-        Assert.AreEqual($"Submitted|{auditBefore}", $"{setup.Request(requestId).Status}|{setup.Store.Audit.Count}");
-    }
-
-    [TestMethod]
-    public async Task ARejectionReasonTooLongForTheSecretScanIsRefusedAsTooLongNotAsASecret()
-    {
-        var setup = new Setup();
-        var requestId = await setup.SubmittedAsync();
-        var auditBefore = setup.Store.Audit.Count;
-
-        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => setup.Approvals(new RequestUser(Approver, AppRoles.Approver), new TooLongEverywhere())
-            .RejectAsync(new(Guid.NewGuid(), requestId, setup.Request(requestId).Version, setup.Request(requestId).LatestBundleHash!, "Use Standard_ZRS."), CancellationToken.None));
-
-        Assert.AreEqual(ChangeRequestErrorCodes.ReasonScanTooLong, error.Code);
-        Assert.DoesNotContain("Standard_ZRS", error.Message);
-        Assert.AreEqual($"Submitted|{auditBefore}", $"{setup.Request(requestId).Status}|{setup.Store.Audit.Count}");
-    }
-
-    [TestMethod]
-    public async Task ARejectionReasonLongerThanTheLimitIsRefused()
-    {
-        var setup = new Setup();
-        var requestId = await setup.SubmittedAsync();
-
-        var code = await CodeAsync(() => setup.Approvals(new RequestUser(Approver, AppRoles.Approver))
-            .RejectAsync(new(Guid.NewGuid(), requestId, setup.Request(requestId).Version, setup.Request(requestId).LatestBundleHash!, new string('x', ChangeRequestApprovals.ReasonMaxLength + 1)), CancellationToken.None));
-
-        Assert.AreEqual(ChangeRequestErrorCodes.ReasonTooLong, code);
-        Assert.AreEqual(ChangeRequestStatus.Submitted, setup.Request(requestId).Status);
+        Assert.AreEqual($"{code}|{kind}", $"{error.Code}|{error.Kind}", label);
+        Assert.AreEqual($"Submitted|{auditBefore}", $"{setup.Request(requestId).Status}|{setup.Store.Audit.Count}", label);
+        if (withheld is not null)
+        {
+            Assert.DoesNotContain(withheld, error.Message, label);
+        }
     }
 
     [TestMethod]

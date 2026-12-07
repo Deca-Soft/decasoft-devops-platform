@@ -9,6 +9,8 @@ namespace Decasoft.DevOpsPlatform.UnitTests.Secrets;
 [TestClass]
 public sealed class SecretScanContractTests
 {
+    private static readonly SecretScanRefusal Refusal = new("test.secret_found", "test.too_long", "test.out_of_time");
+
     [TestMethod]
     public void AHitCarriesOnlyItsKindAndOffsets()
     {
@@ -157,6 +159,63 @@ public sealed class SecretScanContractTests
         var scan = StoppedScanners.OutOfTime().Scan(new string('a', SecretScanner.MaxTextLength + 1));
 
         Assert.AreEqual(ScanLimit.TextTooLong, scan.Incomplete);
+    }
+
+    // NFKC turns U+FDFA into eighteen characters: 233,100 of them make a copy past the canary search's limit.
+    [TestMethod]
+    public void TextWhoseNfkcCopyIsLongerThanTheCanarySearchReadsIsIncompleteBecauseItIsTooLong()
+    {
+        var text = new string('ﷺ', 233_100);
+
+        var scan = new SecretScanner(CanarySet.FromValues([Canary("nfkc")]), new FakeTimeProvider()).Scan(text);
+
+        Assert.IsLessThan(SecretScanner.MaxTextLength, text.Length);
+        Assert.AreEqual(ScanLimit.TextTooLong, scan.Incomplete);
+    }
+
+    [TestMethod]
+    public void TextWhoseNfkcCopyIsLongerThanTheCanarySearchReadsIsTooLongEvenWhenItAlsoRunsOutOfTime()
+    {
+        var text = "password: x " + new string('ﷺ', 233_100);
+
+        var scan = StoppedScanners.OutOfTime(CanarySet.FromValues([Canary("nfkc")])).Scan(text);
+
+        Assert.AreEqual(ScanLimit.TextTooLong, scan.Incomplete);
+    }
+
+    // Trying again or shortening the text would not remove a secret the scan did find, so that is what the person hears.
+    [TestMethod]
+    [DataRow(2.0, 0, ScanLimit.OutOfTime, DisplayName = "on a clock out of time")]
+    [DataRow(0.0, SecretScanner.MaxTextLength, ScanLimit.TextTooLong, DisplayName = "in text too long")]
+    public void ACanaryFoundByAScanThatCouldNotFinishIsRefusedAsASecret(double budgetsPerReading, int padding, ScanLimit limit)
+    {
+        var canary = Canary("unfinished");
+        var scanner = new SecretScanner(CanarySet.FromValues([canary]), new SteppingTimeProvider(SecretScanner.TimeBudget * budgetsPerReading));
+
+        var scan = scanner.Scan($"use {canary} {new string('a', padding)}");
+
+        Assert.AreEqual(limit, scan.Incomplete);
+        Assert.AreEqual(Refusal.SecretFound, Refusal.CodeFor(scan));
+    }
+
+    public static IEnumerable<object[]> SecretsInJsonScansThatCouldNotFinish =>
+    [
+        ["a password value, on a clock out of time", "adminPassword", Password("unfinished"), 2.0, 0, ScanLimit.OutOfTime],
+        ["a GitHub token beside a string too long", "build", "ghp_" + Chars(Alphanumeric, 36, "unfinished"), 0.0, SecretScanner.MaxTextLength, ScanLimit.TextTooLong],
+        ["a canary beside a string too long", "note", Canary("unfinished"), 0.0, SecretScanner.MaxTextLength, ScanLimit.TextTooLong],
+    ];
+
+    [TestMethod]
+    [DynamicData(nameof(SecretsInJsonScansThatCouldNotFinish))]
+    public void ASecretFoundByAJsonScanThatCouldNotFinishIsRefusedAsASecret(string label, string name, string value, double budgetsPerReading, int padding, ScanLimit limit)
+    {
+        var scanner = new SecretScanner(CanarySet.FromValues([Canary("unfinished")]), new SteppingTimeProvider(SecretScanner.TimeBudget * budgetsPerReading));
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(new Dictionary<string, string> { [name] = value, ["notes"] = new string('a', padding) }));
+
+        var scan = scanner.ScanJson(json.RootElement);
+
+        Assert.AreEqual(limit, scan.Incomplete, label);
+        Assert.AreEqual(Refusal.SecretFound, Refusal.CodeFor(scan), label);
     }
 
     [TestMethod]

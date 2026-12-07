@@ -140,35 +140,19 @@ public sealed class ApprovalBundleTests
         Assert.HasCount(3, hashes.Distinct());
     }
 
+    // Prepare refuses parameters too long for the scan before the generator sees them, so the too-long row proves only which
+    // code the generator gives for that answer.
     [TestMethod]
-    public void TheGeneratorScansTheParametersAgainBeforeABundleExists()
+    [DataRow(ScanAnswers.Secret, DeploymentErrorCodes.SecretInParameters)]
+    [DataRow(ScanAnswers.OutOfTime, DeploymentErrorCodes.ScriptScanOutOfTime)]
+    [DataRow(ScanAnswers.TooLong, DeploymentErrorCodes.ScriptScanTooLong)]
+    public void TheGeneratorScansTheParametersAgainBeforeABundleExistsAndRefusesWithItsCodeForWhatTheScanAnswered(string answer, string code)
     {
-        var generator = DeploymentFixture.Generator(new SecretEverywhere());
+        var generator = DeploymentFixture.Generator(ScanAnswers.Scanner(answer));
 
         var error = Assert.ThrowsExactly<DomainException>(() => generator.Generate(DeploymentFixture.Prepare(), StackSettings.Default));
 
-        Assert.AreEqual(DeploymentErrorCodes.SecretInParameters, error.Code);
-    }
-
-    [TestMethod]
-    public void TheGeneratorRefusesParametersItsSecretScanCouldNotFinishInTimeAsOutOfTimeNotAsASecret()
-    {
-        var generator = DeploymentFixture.Generator(StoppedScanners.OutOfTime());
-
-        var error = Assert.ThrowsExactly<DomainException>(() => generator.Generate(DeploymentFixture.Prepare(), StackSettings.Default));
-
-        Assert.AreEqual(DeploymentErrorCodes.ScriptScanOutOfTime, error.Code);
-        Assert.DoesNotContain(DeploymentFixture.AccountName, error.Message);
-    }
-
-    [TestMethod]
-    public void TheGeneratorRefusesParametersTooLongForItsSecretScanAsTooLongNotAsASecret()
-    {
-        var generator = DeploymentFixture.Generator(new TooLongEverywhere());
-
-        var error = Assert.ThrowsExactly<DomainException>(() => generator.Generate(DeploymentFixture.Prepare(), StackSettings.Default));
-
-        Assert.AreEqual(DeploymentErrorCodes.ScriptScanTooLong, error.Code);
+        Assert.AreEqual(code, error.Code);
         Assert.DoesNotContain(DeploymentFixture.AccountName, error.Message);
     }
 

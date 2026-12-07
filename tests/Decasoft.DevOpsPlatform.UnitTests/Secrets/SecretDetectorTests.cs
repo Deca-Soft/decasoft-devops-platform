@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using Decasoft.DevOpsPlatform.Application.Secrets;
 using Microsoft.Extensions.Time.Testing;
 using static Decasoft.DevOpsPlatform.UnitTests.Secrets.FakeSecrets;
@@ -176,6 +177,23 @@ public sealed class SecretDetectorTests
         Assert.Contains(new SecretHit(SecretKind.CanarySearchIncomplete, 0, text.Length), scan.Hits);
     }
 
+    // The readings the raw text takes are counted first, so the clock answers all of them and fails only the string's scan.
+    [TestMethod]
+    public void AJsonScanWhoseRawTextFinishedIsIncompleteWhenAStringInItRunsOutOfTime()
+    {
+        using var json = JsonDocument.Parse("""["password: x"]""");
+        var counted = new CountingTimeProvider();
+        new SecretScanner(CanarySet.None, counted).Scan(json.RootElement.GetRawText());
+        var raw = counted.Readings;
+        var scanner = new SecretScanner(CanarySet.None, new TimingOutTimeProvider(answeredReadings: [.. Enumerable.Range(1, raw + 1), raw + 3]));
+
+        var scan = scanner.ScanJson(json.RootElement);
+
+        Assert.DoesNotContain(new JsonSecretHit(JsonSecretHit.RawText, false, SecretKind.ScanIncomplete, 0, json.RootElement.GetRawText().Length), scan.Hits);
+        Assert.Contains(new JsonSecretHit(0, false, SecretKind.ScanIncomplete, 0, "password: x".Length), scan.Hits);
+        Assert.AreEqual(ScanLimit.OutOfTime, scan.Incomplete);
+    }
+
     [TestMethod]
     public void AScanWithinItsTimeBudgetIsNotAHit()
     {
@@ -209,5 +227,20 @@ public sealed class SecretDetectorTests
             answeredReadings.Contains(Interlocked.Increment(ref _readings))
                 ? 0
                 : throw new System.Text.RegularExpressions.RegexMatchTimeoutException("text", "pattern", TimeSpan.FromMilliseconds(200));
+    }
+
+    private sealed class CountingTimeProvider : TimeProvider
+    {
+        private int _readings;
+
+        public int Readings => _readings;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp()
+        {
+            Interlocked.Increment(ref _readings);
+            return 0;
+        }
     }
 }

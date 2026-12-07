@@ -61,7 +61,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         }
 
         ScanLimit? incomplete = null;
-        SearchCanaries(text, copies, hits);
+        var copyTooLongForCanaries = SearchCanaries(text, copies, hits);
         if (clock.Stopped)
         {
             hits.Add(new SecretHit(SecretKind.CanarySearchIncomplete, 0, text.Length));
@@ -85,8 +85,9 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             hits.AddRange(found);
         }
 
-        // NFKC can make a copy longer than the text, and past the canary search's limit.
-        if (incomplete is null && hits.Any(hit => hit.Kind == SecretKind.CanarySearchIncomplete))
+        // NFKC can make a copy longer than the text, and past the canary search's limit: trying again would stop the same way,
+        // whatever the clock did.
+        if (copyTooLongForCanaries)
         {
             incomplete = ScanLimit.TextTooLong;
         }
@@ -234,12 +235,15 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         return null;
     }
 
-    private void SearchCanaries(string text, List<Copy> copies, List<SecretHit> hits)
+    /// <returns>True when a copy was longer than <see cref="MaxCanarySearchLength"/> and went unsearched.</returns>
+    private bool SearchCanaries(string text, List<Copy> copies, List<SecretHit> hits)
     {
         if (!canaries.HasCanaries)
         {
-            return;
+            return false;
         }
+
+        var copyTooLong = false;
 
         // A readable copy that is the text itself (nothing to make readable) is the same search, so it is not run twice; nor is a
         // skeleton equal to one already searched (joining lines drops no letter or digit).
@@ -249,6 +253,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             if (copy.Text.Length > MaxCanarySearchLength)
             {
                 hits.Add(new SecretHit(SecretKind.CanarySearchIncomplete, 0, text.Length));
+                copyTooLong = true;
                 continue;
             }
 
@@ -298,6 +303,8 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
                 ArrayPool<int>.Shared.Return(origins);
             }
         }
+
+        return copyTooLong;
     }
 
     /// <summary>The readings of the text the detectors and the canary search read, each knowing how to place a hit in the text.</summary>

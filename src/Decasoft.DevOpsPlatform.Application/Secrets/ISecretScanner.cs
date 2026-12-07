@@ -34,7 +34,10 @@ public enum SecretKind
     KeywordToken = 12,
     Canary = 13,
 
-    /// <summary>Too long, or out of time, before every detector ran: treated as a secret over the whole text (fail closed).</summary>
+    /// <summary>
+    /// Too long, or out of time, before every detector ran: the whole text is refused (fail closed), and the result's
+    /// <c>Incomplete</c> says which limit stopped it.
+    /// </summary>
     ScanIncomplete = 14,
 
     /// <summary>The canary search itself did not finish, so a canary is not ruled out.</summary>
@@ -50,7 +53,7 @@ public enum SecretKind
     VendorToken = 23,
 }
 
-/// <summary>Why a scan could not finish. A refusal says this, never that a secret was found (CLAUDE.md invariant 16).</summary>
+/// <summary>Why a scan could not finish.</summary>
 public enum ScanLimit
 {
     /// <summary>Longer than the scanner reads: the same text stops the same way again.</summary>
@@ -101,21 +104,24 @@ public sealed record JsonSecretScan(IReadOnlyList<JsonSecretHit> Hits)
     public bool CanaryNotRuledOut => CanaryFound || Hits.Any(hit => hit.Kind == SecretKind.CanarySearchIncomplete);
 }
 
-/// <summary>One caller's refusal codes: a secret found, text too long for the scan, a scan out of time.</summary>
+/// <summary>
+/// One caller's refusal codes: a secret found, text too long for the scan, a scan out of time. A hit the scan did find wins
+/// over a scan that could not finish, as neither trying again nor shorter text would remove it.
+/// </summary>
 public sealed record SecretScanRefusal(string SecretFound, string TooLong, string OutOfTime)
 {
     /// <returns>Null when the scan finished and found nothing.</returns>
     public string? CodeFor(SecretScan scan)
     {
         ArgumentNullException.ThrowIfNull(scan);
-        return CodeFor(scan.Found, scan.Incomplete);
+        return CodeFor(scan.Found, scan.Incomplete, scan.Hits.Any(hit => IsDefinite(hit.Kind)));
     }
 
     /// <returns>Null when the scan finished and found nothing.</returns>
     public string? CodeFor(JsonSecretScan scan)
     {
         ArgumentNullException.ThrowIfNull(scan);
-        return CodeFor(scan.Found, scan.Incomplete);
+        return CodeFor(scan.Found, scan.Incomplete, scan.Hits.Any(hit => IsDefinite(hit.Kind)));
     }
 
     /// <param name="subject">What was scanned, such as "the reason": a name, never the scanned text.</param>
@@ -124,7 +130,9 @@ public sealed record SecretScanRefusal(string SecretFound, string TooLong, strin
     /// <param name="subject">What was scanned, such as "the parameters file": a name, never the scanned text.</param>
     public void Demand(JsonSecretScan scan, string subject) => ThrowFor(CodeFor(scan), subject);
 
-    private string? CodeFor(bool found, ScanLimit? incomplete) => !found ? null : incomplete switch
+    private static bool IsDefinite(SecretKind kind) => kind is not (SecretKind.ScanIncomplete or SecretKind.CanarySearchIncomplete);
+
+    private string? CodeFor(bool found, ScanLimit? incomplete, bool definiteHit) => !found ? null : definiteHit ? SecretFound : incomplete switch
     {
         ScanLimit.TextTooLong => TooLong,
         ScanLimit.OutOfTime => OutOfTime,

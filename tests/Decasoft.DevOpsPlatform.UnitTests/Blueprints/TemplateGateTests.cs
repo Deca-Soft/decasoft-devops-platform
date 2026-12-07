@@ -451,19 +451,14 @@ public sealed partial class TemplateGateTests
     }
 
     [TestMethod]
-    public void ATemplateTheSecretScanCouldNotFinishInTimeIsRefusedAsOutOfTimeNotAsASecret()
+    [DataRow(ScanAnswers.Secret, TemplateGateCodes.SecretLiteral)]
+    [DataRow(ScanAnswers.OutOfTime, TemplateGateCodes.SecretScanOutOfTime)]
+    [DataRow(ScanAnswers.TooLong, TemplateGateCodes.SecretScanTooLong)]
+    public void ATemplateIsRefusedWithTheCodeForWhatItsSecretScanAnswered(string answer, string code)
     {
-        var result = new TemplateGate(StoppedScanners.OutOfTime()).Check(Template(Storage), StorageOnly);
+        var result = new TemplateGate(ScanAnswers.Scanner(answer)).Check(Template(Storage), StorageOnly);
 
-        Assert.AreEqual(new TemplateGateFinding(TemplateGateCodes.SecretScanOutOfTime, "$"), Assert.ContainsSingle(result.Findings));
-    }
-
-    [TestMethod]
-    public void ATemplateTooLongForTheSecretScanIsRefusedAsTooLongNotAsASecret()
-    {
-        var result = new TemplateGate(new TooLongEverywhere()).Check(Template(Storage), StorageOnly);
-
-        Assert.AreEqual(new TemplateGateFinding(TemplateGateCodes.SecretScanTooLong, "$"), Assert.ContainsSingle(result.Findings));
+        Assert.AreEqual(new TemplateGateFinding(code, "$"), Assert.ContainsSingle(result.Findings));
     }
 
     [TestMethod]

@@ -191,24 +191,16 @@ public sealed class PreparedDeploymentTests
     }
 
     [TestMethod]
-    public void AParametersFileTheSecretScanCouldNotFinishInTimeIsRefusedAsOutOfTimeNotAsASecret()
+    [DataRow(ScanAnswers.Secret, DeploymentErrorCodes.SecretInParameters)]
+    [DataRow(ScanAnswers.OutOfTime, DeploymentErrorCodes.ParametersScanOutOfTime)]
+    [DataRow(ScanAnswers.TooLong, DeploymentErrorCodes.ParametersScanTooLong)]
+    public void AParametersFileIsRefusedWithTheCodeForWhatItsSecretScanAnswered(string answer, string code)
     {
-        var gate = new TemplateGate(new ParametersOnly(StoppedScanners.OutOfTime()));
+        var gate = new TemplateGate(new ParametersOnly(ScanAnswers.Scanner(answer)));
 
         var error = Assert.ThrowsExactly<DomainException>(() => PreparedDeployment.Prepare(gate, DeploymentFixture.Inputs()));
 
-        Assert.AreEqual(DeploymentErrorCodes.ParametersScanOutOfTime, error.Code);
-        Assert.DoesNotContain(DeploymentFixture.AccountName, error.Message);
-    }
-
-    [TestMethod]
-    public void AParametersFileTooLongForTheSecretScanIsRefusedAsTooLongNotAsASecret()
-    {
-        var gate = new TemplateGate(new ParametersOnly(new TooLongEverywhere()));
-
-        var error = Assert.ThrowsExactly<DomainException>(() => PreparedDeployment.Prepare(gate, DeploymentFixture.Inputs()));
-
-        Assert.AreEqual(DeploymentErrorCodes.ParametersScanTooLong, error.Code);
+        Assert.AreEqual(code, error.Code);
         Assert.DoesNotContain(DeploymentFixture.AccountName, error.Message);
     }
 
