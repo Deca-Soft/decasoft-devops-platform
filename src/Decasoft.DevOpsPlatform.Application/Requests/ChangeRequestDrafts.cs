@@ -1,5 +1,6 @@
 using Decasoft.DevOpsPlatform.Application.Blueprints;
 using Decasoft.DevOpsPlatform.Application.Deployments;
+using Decasoft.DevOpsPlatform.Application.Notifications;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
@@ -7,6 +8,7 @@ using Decasoft.DevOpsPlatform.Domain.Blueprints;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Domain.Notifications;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
@@ -36,9 +38,12 @@ public sealed class ChangeRequestDrafts(
     IActionGuard guard,
     IVisibleScopeResolver visibility,
     ICurrentUser user,
+    RequestNotifications notifications,
     IRequestEventPublisher events,
     TimeProvider time)
 {
+    private static readonly IReadOnlyList<int> NoOne = [];
+
     /// <returns>The request's id; the same id for a command repeated with its key.</returns>
     /// <exception cref="DomainException">
     /// <see cref="ChangeRequestErrorCodes.EnvironmentNotFound"/> also for an environment of a project the user isn't a member
@@ -221,6 +226,7 @@ public sealed class ChangeRequestDrafts(
 
                 return AuditEntry.RequestSubmitted(command.CommandKey, user.UserId, request, time.GetUtcNow());
             },
+            notifications.AddApprovalNeededAsync,
             cancellationToken).ConfigureAwait(false);
     }
 
@@ -246,6 +252,9 @@ public sealed class ChangeRequestDrafts(
                 request.Cancel(command.ExpectedVersion);
                 return Task.FromResult(AuditEntry.RequestCancelled(command.CommandKey, user.UserId, request, time.GetUtcNow()));
             },
+            (request, auditEntryId, _) => Task.FromResult(request.RequesterUserId == user.UserId
+                ? NoOne
+                : notifications.AddForRequester(request, NotificationType.CancelledByAdmin, auditEntryId)),
             cancellationToken).ConfigureAwait(false);
     }
 
@@ -265,21 +274,25 @@ public sealed class ChangeRequestDrafts(
             ?? throw ChangeRequest.NotFoundError();
     }
 
+    /// <param name="notify">Adds the step's notifications once its audit entry is saved, in the same transaction.</param>
     private async Task StepAsync(
         ChangeRequestStepCommand command,
         string action,
         RequestScope scope,
         bool anyRequester,
         Func<ChangeRequest, CancellationToken, Task<AuditEntry>> step,
+        Func<ChangeRequest, int, CancellationToken, Task<IReadOnlyList<int>>> notify,
         CancellationToken cancellationToken)
     {
         var actor = user.UserId;
         int? changedVersion = null;
+        IReadOnlyList<int> notified = NoOne;
         try
         {
             await unitOfWork.ExecuteInTransactionAsync(
                 async ct =>
                 {
+                    notified = NoOne;
                     if (await CommandKeys.RanBeforeAsync(audit, command.CommandKey, action, command.ChangeRequestId, actor, ct).ConfigureAwait(false))
                     {
                         return;
@@ -293,7 +306,11 @@ public sealed class ChangeRequestDrafts(
                     }
 
                     var request = await requests.GetForUpdateAsync(command.ChangeRequestId, ct).ConfigureAwait(false) ?? throw ChangeRequest.NotFoundError();
-                    audit.Add(await step(request, ct).ConfigureAwait(false));
+                    var entry = await step(request, ct).ConfigureAwait(false);
+                    audit.Add(entry);
+                    // The notifications name the entry's id, which its insert gives.
+                    await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
+                    notified = await notify(request, entry.Id, ct).ConfigureAwait(false);
                     changedVersion = request.Version;
                 },
                 cancellationToken).ConfigureAwait(false);
@@ -304,9 +321,12 @@ public sealed class ChangeRequestDrafts(
             {
                 throw;
             }
+
+            notified = NoOne;
         }
 
         PublishChanged(command.ChangeRequestId, changedVersion);
+        events.PublishNotificationsChanged(notified);
     }
 
     // Only once the change committed, and never what changed: an open page of the request reads it again for its own user.

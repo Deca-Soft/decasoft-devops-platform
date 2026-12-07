@@ -7,6 +7,7 @@ using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Domain.Notifications;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
@@ -17,11 +18,13 @@ namespace Decasoft.DevOpsPlatform.UnitTests.Previews;
 /// The preview tables, the request and environment it reads and the audit ledger, as one database: rows added in a
 /// transaction are seen by others only once it commits, and an operation that throws leaves no added or changed row behind.
 /// </summary>
-internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRepository, IProjectEnvironmentRepository, IAuditEntryRepository, IUnitOfWork
+internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRepository, IProjectEnvironmentRepository, IAuditEntryRepository, INotificationRepository, IUnitOfWork
 {
     private readonly List<PreviewRun> _pendingRuns = [];
     private readonly List<AuditEntry> _pendingAudit = [];
     private readonly List<AuditEntry> _uncommittedAudit = [];
+    private readonly List<Notification> _pendingNotifications = [];
+    private readonly List<Notification> _uncommittedNotifications = [];
     private int _transactions;
     private int _nextRunId = 1;
     private int _nextAuditId = 1;
@@ -41,6 +44,9 @@ internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRe
     /// <summary>Committed entries only.</summary>
     public List<AuditEntry> Audit { get; } = [];
 
+    /// <summary>Committed notifications only.</summary>
+    public List<Notification> Notifications { get; } = [];
+
     public int Commits { get; private set; }
 
     /// <summary>Runs once, at the next save that inserts a run: another caller's commit landing between this one's read and its insert.</summary>
@@ -56,6 +62,9 @@ internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRe
         Task.FromResult(Audit.Where(a => a.CreationKey == creationKey).AsQueryable().Select(selector).FirstOrDefault());
 
     public Task<IReadOnlyList<TResult>> ListLatestForChangeRequestAsync<TResult>(int changeRequestId, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<IReadOnlyList<TResult>> ListRequestEntriesAmongAsync<TResult>(IReadOnlyCollection<int> auditEntryIds, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
     Task<IReadOnlyList<TResult>> IProjectEnvironmentRepository.ListInProjectsAsync<TResult>(IReadOnlyCollection<int> projectIds, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken) =>
@@ -96,6 +105,9 @@ internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRe
         throw new NotSupportedException("Requests are seen through their own scope, never the inventory's.");
 
     // The scope as the SQL repository applies it to requests: a member sees the requests of their projects.
+    public Task<IReadOnlyList<TResult>> ListVisibleAmongAsync<TResult>(IReadOnlyCollection<int> changeRequestIds, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
     public Task<TResult?> GetVisibleAsync<TResult>(int changeRequestId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
         Task.FromResult(Requests
             .Where(r => r.Id == changeRequestId && scope.Kind switch
@@ -156,6 +168,19 @@ internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRe
         }
 
         _pendingAudit.Clear();
+        foreach (var notification in _pendingNotifications)
+        {
+            if (Notifications.Concat(_uncommittedNotifications).Any(n => n.SourceKind == notification.SourceKind && n.SourceId == notification.SourceId
+                && n.RecipientUserId == notification.RecipientUserId && n.Type == notification.Type))
+            {
+                throw new DomainException(PersistenceErrorCodes.DuplicateKey, DomainErrorKind.Conflict, "The row already exists.");
+            }
+
+            typeof(Notification).GetProperty(nameof(Notification.Id))!.SetValue(notification, Notifications.Count + _uncommittedNotifications.Count + 1);
+            _uncommittedNotifications.Add(notification);
+        }
+
+        _pendingNotifications.Clear();
         if (_transactions == 0)
         {
             Commit();
@@ -187,6 +212,8 @@ internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRe
             _pendingRuns.Clear();
             _pendingAudit.Clear();
             _uncommittedAudit.Clear();
+            _pendingNotifications.Clear();
+            _uncommittedNotifications.Clear();
             throw;
         }
         finally
@@ -203,10 +230,28 @@ internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRe
     {
         Audit.AddRange(_uncommittedAudit);
         _uncommittedAudit.Clear();
+        Notifications.AddRange(_uncommittedNotifications);
+        _uncommittedNotifications.Clear();
         Commits++;
     }
 
     void IChangeRequestRepository.Add(ChangeRequest request) => throw new NotSupportedException();
+
+    public void Add(Notification notification) => _pendingNotifications.Add(notification);
+
+    public Task<IReadOnlyList<TResult>> ListLatestVisibleAsync<TResult>(
+        int recipientUserId, RequestScope scope, bool withApprovalItems, Expression<Func<Notification, TResult>> selector, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<int> CountUnreadVisibleAsync(int recipientUserId, RequestScope scope, bool withApprovalItems, int upTo, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<int> MarkReadAsync(int notificationId, int recipientUserId, DateTimeOffset readAtUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<int> MarkAllReadAsync(int recipientUserId, int upToNotificationId, DateTimeOffset readAtUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<int> DeleteExpiredAsync(DateTimeOffset readBeforeUtc, DateTimeOffset createdBeforeUtc, int maxCount, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
 
     Task<ChangeRequest?> IChangeRequestRepository.GetForUpdateAsync(int changeRequestId, CancellationToken cancellationToken) => throw new NotSupportedException();
 
@@ -338,4 +383,15 @@ internal sealed class RecordingRequestEvents : Application.Requests.IRequestEven
 
     public void PublishRequestChanged(int changeRequestId, int version) =>
         _published.Enqueue(new(Application.Requests.RequestEventKind.RequestChanged, changeRequestId, version));
+
+    /// <summary>Whom each publication of notifications named, in order; kept apart from the request events.</summary>
+    public System.Collections.Concurrent.ConcurrentQueue<IReadOnlyList<int>> NotifiedRecipients { get; } = new();
+
+    public void PublishNotificationsChanged(IReadOnlyCollection<int> recipientUserIds)
+    {
+        if (recipientUserIds.Count > 0)
+        {
+            NotifiedRecipients.Enqueue([.. recipientUserIds]);
+        }
+    }
 }

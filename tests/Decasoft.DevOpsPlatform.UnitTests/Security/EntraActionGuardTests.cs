@@ -248,7 +248,7 @@ public sealed class EntraActionGuardTests
     {
         public SingleUserStore()
         {
-            Stored = User.Register(Guid.Parse("00000000-0000-0000-0000-000000000001"), Now.AddDays(-1));
+            Stored = User.Register(Guid.Parse("00000000-0000-0000-0000-000000000001"), UserRoles.None, Now.AddDays(-1));
             typeof(User).GetProperty(nameof(User.Id))!.SetValue(Stored, 1);
         }
 
@@ -271,13 +271,15 @@ public sealed class EntraActionGuardTests
                 return Task.FromResult<User?>(null);
             }
 
-            var copy = User.Register(Stored.ObjectId, Stored.RegisteredAtUtc);
+            var copy = User.Register(Stored.ObjectId, Stored.RolesAtLastSignIn, Stored.RegisteredAtUtc);
             typeof(User).GetProperty(nameof(User.Id))!.SetValue(copy, Stored.Id);
             _loaded = copy;
             return Task.FromResult<User?>(copy);
         }
 
         public void Add(User user) => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<int>> ListIdsSignedInWithAnyAsync(UserRoles roles, int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task SaveAsync(CancellationToken cancellationToken)
         {

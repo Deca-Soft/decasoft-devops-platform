@@ -359,6 +359,9 @@ internal sealed class InMemoryProjects : IProjectRepository, IProjectEnvironment
         public Task<TResult?> GetVisibleAsync<TResult>(int changeRequestId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
             Unsupported<Task<TResult?>>();
 
+        public Task<IReadOnlyList<TResult>> ListVisibleAmongAsync<TResult>(IReadOnlyCollection<int> changeRequestIds, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+            Unsupported<Task<IReadOnlyList<TResult>>>();
+
         public Task<IReadOnlyList<TResult>> ListRequestedByAsync<TResult>(int requesterUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
             Unsupported<Task<IReadOnlyList<TResult>>>();
 

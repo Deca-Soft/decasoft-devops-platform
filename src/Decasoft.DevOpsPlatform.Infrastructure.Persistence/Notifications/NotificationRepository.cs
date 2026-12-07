@@ -1,0 +1,71 @@
+using System.Linq.Expressions;
+using Decasoft.DevOpsPlatform.Domain.Notifications;
+using Decasoft.DevOpsPlatform.Domain.Requests;
+using Decasoft.DevOpsPlatform.Infrastructure.Persistence.Requests;
+using Microsoft.EntityFrameworkCore;
+
+namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Notifications;
+
+internal sealed class NotificationRepository(PlatformDbContext db) : INotificationRepository
+{
+    public void Add(Notification notification) => db.Set<Notification>().Add(notification);
+
+    public async Task<IReadOnlyList<TResult>> ListLatestVisibleAsync<TResult>(
+        int recipientUserId, RequestScope scope, bool withApprovalItems, Expression<Func<Notification, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        var visible = RequestVisibility.Of(db, scope);
+        return await db.Set<Notification>()
+            .Where(n => n.RecipientUserId == recipientUserId
+                && (withApprovalItems || n.Type != NotificationType.ApprovalNeeded)
+                && visible.Any(r => r.Id == n.ChangeRequestId))
+            .OrderByDescending(n => n.Id)
+            .Take(Notification.ListMaxCount + 1)
+            .Select(selector)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public Task<int> CountUnreadVisibleAsync(int recipientUserId, RequestScope scope, bool withApprovalItems, int upTo, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(upTo);
+        var visible = RequestVisibility.Of(db, scope);
+
+        // An approval item counts while its request waits for this reader's decision, as the approver's inbox lists it.
+        return db.Set<Notification>()
+            .Where(n => n.RecipientUserId == recipientUserId
+                && n.ReadAtUtc == null
+                && visible.Any(r => r.Id == n.ChangeRequestId
+                    && (n.Type != NotificationType.ApprovalNeeded
+                        || (withApprovalItems
+                            && r.Status == ChangeRequestStatus.Submitted
+                            && r.RequesterUserId != recipientUserId
+                            && (r.FirstApproverUserId == null || r.FirstApproverUserId != recipientUserId)))))
+            .OrderByDescending(n => n.Id)
+            .Take(upTo)
+            .CountAsync(cancellationToken);
+    }
+
+    public Task<int> MarkReadAsync(int notificationId, int recipientUserId, DateTimeOffset readAtUtc, CancellationToken cancellationToken) =>
+        db.Set<Notification>()
+            .Where(n => n.Id == notificationId && n.RecipientUserId == recipientUserId && n.ReadAtUtc == null)
+            .ExecuteUpdateAsync(set => set.SetProperty(n => n.ReadAtUtc, readAtUtc.ToUniversalTime()), cancellationToken);
+
+    public Task<int> MarkAllReadAsync(int recipientUserId, int upToNotificationId, DateTimeOffset readAtUtc, CancellationToken cancellationToken) =>
+        db.Set<Notification>()
+            .Where(n => n.RecipientUserId == recipientUserId && n.Id <= upToNotificationId && n.ReadAtUtc == null)
+            .ExecuteUpdateAsync(set => set.SetProperty(n => n.ReadAtUtc, readAtUtc.ToUniversalTime()), cancellationToken);
+
+    public async Task<int> DeleteExpiredAsync(DateTimeOffset readBeforeUtc, DateTimeOffset createdBeforeUtc, int maxCount, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCount);
+        var expired = db.Set<Notification>()
+            .Where(n => (n.ReadAtUtc != null && n.ReadAtUtc < readBeforeUtc) || (n.ReadAtUtc == null && n.CreatedAtUtc < createdBeforeUtc));
+
+        // Bounded by the batch's highest id: a retried delete re-checks the same rows instead of taking the next batch.
+        var upTo = await expired.OrderBy(n => n.Id).Take(maxCount).Select(n => (int?)n.Id).MaxAsync(cancellationToken).ConfigureAwait(false);
+        return upTo is { } lastId
+            ? await expired.Where(n => n.Id <= lastId).ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false)
+            : 0;
+    }
+}

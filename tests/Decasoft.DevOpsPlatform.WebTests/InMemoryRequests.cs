@@ -13,6 +13,9 @@ namespace Decasoft.DevOpsPlatform.WebTests;
 /// </summary>
 internal sealed class InMemoryRequests(InMemoryProjects projects, TimeProvider time) : IChangeRequestRepository, IPreviewRunRepository
 {
+    /// <summary>The notifications the request commands and the preview job add, read through this store's scopes.</summary>
+    public InMemoryNotifications Notifications => field ??= new InMemoryNotifications(this);
+
     private readonly Lock _lock = new();
     private readonly List<ChangeRequest> _requests = [];
     private readonly List<PreviewRun> _runs = [];
@@ -45,6 +48,7 @@ internal sealed class InMemoryRequests(InMemoryProjects projects, TimeProvider t
         services.RemoveAll<IPreviewRunRepository>();
         services.AddSingleton<IChangeRequestRepository>(this);
         services.AddSingleton<IPreviewRunRepository>(this);
+        Notifications.ReplaceRepository(services);
     }
 
     /// <summary>A row written as the SQL repository would have stamped it: for seeds that need a fixed creation time.</summary>
@@ -85,6 +89,19 @@ internal sealed class InMemoryRequests(InMemoryProjects projects, TimeProvider t
 
     public Task<TResult?> GetVisibleAsync<TResult>(int changeRequestId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
         Locked(() => Visible(scope).Where(r => r.Id == changeRequestId).AsQueryable().Select(selector).FirstOrDefault());
+
+    public Task<IReadOnlyList<TResult>> ListVisibleAmongAsync<TResult>(
+        IReadOnlyCollection<int> changeRequestIds, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+        Locked<IReadOnlyList<TResult>>(() => [.. Visible(scope).Where(r => changeRequestIds.Contains(r.Id)).OrderBy(r => r.Id).Take(ChangeRequest.ListMaxCount).AsQueryable().Select(selector)]);
+
+    /// <summary>The requests <paramref name="scope"/> sees, as they are now: what the notification store filters by.</summary>
+    public IReadOnlyList<ChangeRequest> VisibleTo(RequestScope scope)
+    {
+        lock (_lock)
+        {
+            return [.. Visible(scope)];
+        }
+    }
 
     public Task<IReadOnlyList<TResult>> ListByProjectAsync<TResult>(int projectId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
         Locked<IReadOnlyList<TResult>>(() => [.. _requests.Where(r => r.ProjectId == projectId).OrderByDescending(r => r.Id).Take(ChangeRequest.ListMaxCount + 1).AsQueryable().Select(selector)]);

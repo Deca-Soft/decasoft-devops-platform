@@ -193,7 +193,8 @@ internal static partial class PlatformSignIn
         if (PlatformClaims.HasAppRole(context.Principal))
         {
             var registration = context.HttpContext.RequestServices.GetRequiredService<UserRegistration>();
-            var userId = await registration.RegisterAsync(objectId, context.HttpContext.RequestAborted).ConfigureAwait(false);
+            IReadOnlyList<string> roles = [.. PlatformClaims.All(context.Principal, PlatformClaims.Roles).Select(claim => claim.Value)];
+            var userId = await registration.RegisterAsync(objectId, roles, context.HttpContext.RequestAborted).ConfigureAwait(false);
             identity.AddClaim(new Claim(PlatformClaims.UserId, userId.ToString(CultureInfo.InvariantCulture), ClaimValueTypes.Integer32));
         }
 

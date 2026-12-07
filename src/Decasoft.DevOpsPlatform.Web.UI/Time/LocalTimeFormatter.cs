@@ -25,6 +25,23 @@ public static class LocalTimeFormatter
             utc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture));
     }
 
+    /// <summary>How long ago, for the last week; older times as <see cref="Format"/> writes them.</summary>
+    public static DisplayTime Relative(DateTimeOffset value, DateTimeOffset now, string? timeZoneId)
+    {
+        var absolute = Format(value, timeZoneId);
+        var elapsed = now - value;
+        var text = elapsed switch
+        {
+            _ when elapsed < TimeSpan.FromMinutes(1) => "Just now",
+            _ when elapsed < TimeSpan.FromHours(1) => string.Create(CultureInfo.InvariantCulture, $"{(int)elapsed.TotalMinutes} min ago"),
+            _ when elapsed < TimeSpan.FromDays(1) => string.Create(CultureInfo.InvariantCulture, $"{(int)elapsed.TotalHours} h ago"),
+            _ when elapsed < TimeSpan.FromDays(2) => "1 day ago",
+            _ when elapsed < TimeSpan.FromDays(7) => string.Create(CultureInfo.InvariantCulture, $"{(int)elapsed.TotalDays} days ago"),
+            _ => absolute.Text,
+        };
+        return absolute with { Text = text };
+    }
+
     /// <summary>The id when this server knows the zone; null otherwise.</summary>
     public static string? KnownTimeZoneId(string? timeZoneId) => Find(timeZoneId) is null ? null : timeZoneId;
 

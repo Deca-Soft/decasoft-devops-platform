@@ -364,6 +364,9 @@ public sealed class SessionSecurityTests
             throw new InvalidOperationException("The database is unavailable.");
 
         public void Add(User user) => inner.Add(user);
+
+        public Task<IReadOnlyList<int>> ListIdsSignedInWithAnyAsync(UserRoles roles, int maxCount, CancellationToken cancellationToken) =>
+            inner.ListIdsSignedInWithAnyAsync(roles, maxCount, cancellationToken);
     }
 
     private static Task<AuthenticationState> WhenSignedOut(AuthenticationStateProvider authentication)

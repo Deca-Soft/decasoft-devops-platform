@@ -6,6 +6,7 @@ using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Domain.Notifications;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
@@ -18,11 +19,13 @@ namespace Decasoft.DevOpsPlatform.UnitTests.Requests;
 /// audit entries are seen only once committed, and the unique indexes the services rely on refuse a duplicate on save.
 /// </summary>
 internal sealed class FakeRequestStore :
-    IChangeRequestRepository, IProjectRepository, IProjectEnvironmentRepository, IProjectMemberRepository, IPreviewRunRepository, IAuditEntryRepository, IUnitOfWork
+    IChangeRequestRepository, IProjectRepository, IProjectEnvironmentRepository, IProjectMemberRepository, IPreviewRunRepository, IAuditEntryRepository, INotificationRepository, IUnitOfWork
 {
     private readonly List<ChangeRequest> _pendingRequests = [];
     private readonly List<AuditEntry> _pendingAudit = [];
     private readonly List<AuditEntry> _uncommittedAudit = [];
+    private readonly List<Notification> _pendingNotifications = [];
+    private readonly List<Notification> _uncommittedNotifications = [];
     private int _transactions;
     private int _nextRequestId = 40;
     private int _nextChildId = 1;
@@ -40,6 +43,9 @@ internal sealed class FakeRequestStore :
 
     /// <summary>Committed entries only.</summary>
     public List<AuditEntry> Audit { get; } = [];
+
+    /// <summary>Committed notifications only.</summary>
+    public List<Notification> Notifications { get; } = [];
 
     public int Commits { get; private set; }
 
@@ -150,6 +156,19 @@ internal sealed class FakeRequestStore :
         }
 
         _pendingAudit.Clear();
+        foreach (var notification in _pendingNotifications)
+        {
+            if (Notifications.Concat(_uncommittedNotifications).Any(n => n.SourceKind == notification.SourceKind && n.SourceId == notification.SourceId
+                && n.RecipientUserId == notification.RecipientUserId && n.Type == notification.Type))
+            {
+                throw Duplicate();
+            }
+
+            typeof(Notification).GetProperty(nameof(Notification.Id))!.SetValue(notification, _nextChildId++);
+            _uncommittedNotifications.Add(notification);
+        }
+
+        _pendingNotifications.Clear();
         if (_transactions == 0)
         {
             Commit();
@@ -182,6 +201,8 @@ internal sealed class FakeRequestStore :
             _pendingRequests.Clear();
             _pendingAudit.Clear();
             _uncommittedAudit.Clear();
+            _pendingNotifications.Clear();
+            _uncommittedNotifications.Clear();
             throw;
         }
         finally
@@ -247,6 +268,49 @@ internal sealed class FakeRequestStore :
             })
             .OrderBy(e => e.Id).Take(ChangeRequest.ListMaxCount).AsQueryable().Select(selector)]);
 
+    public Task<IReadOnlyList<TResult>> ListRequestEntriesAmongAsync<TResult>(IReadOnlyCollection<int> auditEntryIds, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>([.. Audit.Where(a => auditEntryIds.Contains(a.Id) && a.ChangeRequestId != null).OrderBy(a => a.Id)
+            .Take(AuditEntry.RequestHistoryMaxCount).AsQueryable().Select(selector)]);
+
+    public Task<IReadOnlyList<TResult>> ListVisibleAmongAsync<TResult>(
+        IReadOnlyCollection<int> changeRequestIds, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>([.. Visible(scope).Where(r => changeRequestIds.Contains(r.Id)).OrderBy(r => r.Id).Take(ChangeRequest.ListMaxCount).AsQueryable().Select(selector)]);
+
+    public void Add(Notification notification) => _pendingNotifications.Add(notification);
+
+    public Task<IReadOnlyList<TResult>> ListLatestVisibleAsync<TResult>(
+        int recipientUserId, RequestScope scope, bool withApprovalItems, Expression<Func<Notification, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>([.. Notifications
+            .Where(n => n.RecipientUserId == recipientUserId && (withApprovalItems || n.Type != NotificationType.ApprovalNeeded) && Visible(scope).Any(r => r.Id == n.ChangeRequestId))
+            .OrderByDescending(n => n.Id).Take(Notification.ListMaxCount + 1).AsQueryable().Select(selector)]);
+
+    public Task<int> CountUnreadVisibleAsync(int recipientUserId, RequestScope scope, bool withApprovalItems, int upTo, CancellationToken cancellationToken) =>
+        Task.FromResult(Notifications
+            .Where(n => n.RecipientUserId == recipientUserId && n.ReadAtUtc is null && Visible(scope).Any(r => r.Id == n.ChangeRequestId
+                && (n.Type != NotificationType.ApprovalNeeded
+                    || (withApprovalItems && r.Status == ChangeRequestStatus.Submitted && r.RequesterUserId != recipientUserId && r.FirstApproverUserId != recipientUserId))))
+            .Take(upTo).Count());
+
+    public Task<int> MarkReadAsync(int notificationId, int recipientUserId, DateTimeOffset readAtUtc, CancellationToken cancellationToken) =>
+        Task.FromResult(MarkRead(Notifications.Where(n => n.Id == notificationId && n.RecipientUserId == recipientUserId), readAtUtc));
+
+    public Task<int> MarkAllReadAsync(int recipientUserId, int upToNotificationId, DateTimeOffset readAtUtc, CancellationToken cancellationToken) =>
+        Task.FromResult(MarkRead(Notifications.Where(n => n.RecipientUserId == recipientUserId && n.Id <= upToNotificationId), readAtUtc));
+
+    public Task<int> DeleteExpiredAsync(DateTimeOffset readBeforeUtc, DateTimeOffset createdBeforeUtc, int maxCount, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("The cleanup has its own tests.");
+
+    private static int MarkRead(IEnumerable<Notification> rows, DateTimeOffset readAtUtc)
+    {
+        var unread = rows.Where(n => n.ReadAtUtc is null).ToList();
+        foreach (var notification in unread)
+        {
+            typeof(Notification).GetProperty(nameof(Notification.ReadAtUtc))!.SetValue(notification, readAtUtc);
+        }
+
+        return unread.Count;
+    }
+
     public Task<IReadOnlyList<TResult>> ListLatestForChangeRequestAsync<TResult>(int changeRequestId, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<TResult>>([.. Enumerable.Reverse(Audit).Where(a => a.ChangeRequestId == changeRequestId).Take(AuditEntry.RequestHistoryMaxCount + 1).AsQueryable().Select(selector)]);
 
@@ -304,6 +368,8 @@ internal sealed class FakeRequestStore :
     {
         Audit.AddRange(_uncommittedAudit);
         _uncommittedAudit.Clear();
+        Notifications.AddRange(_uncommittedNotifications);
+        _uncommittedNotifications.Clear();
         Commits++;
     }
 
@@ -367,6 +433,26 @@ internal sealed class ListedRoles(params string[] roles) : IEntraDirectory
 /// <summary>The guard never revokes here: Entra ID still allows every action these tests demand.</summary>
 internal sealed class NoUsers : IUserRepository
 {
+    public Task<TResult?> FindByObjectIdAsync<TResult>(Guid objectId, Expression<Func<User, TResult>> selector, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<TResult?> FindByIdAsync<TResult>(int userId, Expression<Func<User, TResult>> selector, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<User?> GetForUpdateAsync(int userId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public void Add(User user) => throw new NotSupportedException();
+
+    public Task<IReadOnlyList<int>> ListIdsSignedInWithAnyAsync(UserRoles roles, int maxCount, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<int>>([]);
+}
+
+/// <summary>The users table as far as choosing approvers goes: who signed in last with which roles.</summary>
+internal sealed class SignedInUsers : IUserRepository
+{
+    public Dictionary<int, UserRoles> Roles { get; } = [];
+
+    public Task<IReadOnlyList<int>> ListIdsSignedInWithAnyAsync(UserRoles roles, int maxCount, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<int>>([.. Roles.Where(user => (user.Value & roles) != UserRoles.None).Select(user => user.Key).Order().Take(maxCount)]);
+
     public Task<TResult?> FindByObjectIdAsync<TResult>(Guid objectId, Expression<Func<User, TResult>> selector, CancellationToken cancellationToken) => throw new NotSupportedException();
 
     public Task<TResult?> FindByIdAsync<TResult>(int userId, Expression<Func<User, TResult>> selector, CancellationToken cancellationToken) => throw new NotSupportedException();

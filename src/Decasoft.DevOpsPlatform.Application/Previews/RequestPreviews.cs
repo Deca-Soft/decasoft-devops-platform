@@ -1,5 +1,7 @@
 using Decasoft.DevOpsPlatform.Application.Blueprints;
 using Decasoft.DevOpsPlatform.Application.Deployments;
+using Decasoft.DevOpsPlatform.Application.Notifications;
+using Decasoft.DevOpsPlatform.Application.Requests;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
@@ -32,6 +34,8 @@ public sealed class RequestPreviews(
     IActionGuard guard,
     IVisibleScopeResolver visibility,
     ICurrentUser user,
+    RequestNotifications notifications,
+    IRequestEventPublisher events,
     TimeProvider time)
 {
     /// <param name="inputs">What the version's bundle was built from; the bundle rebuilt from them must hash to the version's bundle hash.</param>
@@ -69,9 +73,11 @@ public sealed class RequestPreviews(
         var actor = user.UserId;
 
         var previewRunId = 0;
+        IReadOnlyList<int> notified = [];
         await unitOfWork.ExecuteInTransactionAsync(
             async ct =>
             {
+                notified = [];
                 // A retry after a commit whose answer was lost finds the run the first attempt wrote.
                 if (await runs.GetForUpdateByCreationKeyAsync(command.CreationKey, ct).ConfigureAwait(false) is { } existing)
                 {
@@ -119,6 +125,7 @@ public sealed class RequestPreviews(
 
                     // An expired row still holds the version's one open slot in the database's unique index.
                     open.Fail(open.Version, PreviewFailureCodes.TimedOut, azureErrorCode: null, now);
+                    notified = notifications.AddPreviewFinished(open);
                     await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
                 }
 
@@ -153,6 +160,12 @@ public sealed class RequestPreviews(
             cancellationToken).ConfigureAwait(false);
 
         // Every answer wakes the job, an existing run's too: the pass that should take it may have stopped.
+        if (notified.Count > 0)
+        {
+            events.PublishPreviewFinished(command.ChangeRequestId);
+            events.PublishNotificationsChanged(notified);
+        }
+
         trigger.RequestRun();
         return previewRunId;
     }

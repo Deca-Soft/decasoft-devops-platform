@@ -1,11 +1,13 @@
 using Decasoft.DevOpsPlatform.Application.Blueprints;
 using Decasoft.DevOpsPlatform.Application.Deployments;
+using Decasoft.DevOpsPlatform.Application.Notifications;
 using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Application.Secrets;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Notifications;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
@@ -30,6 +32,7 @@ public sealed class ChangeRequestApprovals(
     IActionGuard guard,
     IVisibleScopeResolver visibility,
     ICurrentUser user,
+    RequestNotifications notifications,
     IRequestEventPublisher events,
     TimeProvider time)
 {
@@ -117,11 +120,13 @@ public sealed class ChangeRequestApprovals(
     {
         var actor = user.UserId;
         int? changedVersion = null;
+        IReadOnlyList<int> notified = [];
         try
         {
             await unitOfWork.ExecuteInTransactionAsync(
                 async ct =>
                 {
+                    notified = [];
                     if (await CommandKeys.RanBeforeAsync(audit, command.CreationKey, action, command.ChangeRequestId, actor, ct).ConfigureAwait(false))
                     {
                         return;
@@ -136,7 +141,11 @@ public sealed class ChangeRequestApprovals(
                     // rule read here is still the environment's when the decision commits.
                     var request = await requests.GetForUpdateAsync(command.ChangeRequestId, ct).ConfigureAwait(false) ?? throw ChangeRequest.NotFoundError();
                     var environment = await environments.GetForUpdateAsync(request.EnvironmentId, ct).ConfigureAwait(false) ?? throw ChangeRequest.EnvironmentNotFoundError();
-                    audit.Add(await decide(request, environment.IsProduction, ct).ConfigureAwait(false));
+                    var entry = await decide(request, environment.IsProduction, ct).ConfigureAwait(false);
+                    audit.Add(entry);
+                    // The notifications name the entry's id, which its insert gives.
+                    await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
+                    notified = await NotifyAsync(request, entry.Id, ct).ConfigureAwait(false);
                     changedVersion = request.Version;
                 },
                 cancellationToken).ConfigureAwait(false);
@@ -148,13 +157,29 @@ public sealed class ChangeRequestApprovals(
             {
                 throw;
             }
+
+            notified = [];
         }
 
         if (changedVersion is { } version)
         {
             events.PublishRequestChanged(command.ChangeRequestId, version);
         }
+
+        events.PublishNotificationsChanged(notified);
     }
+
+    // A first production approval leaves the request submitted for a second approver; any other decision ends the wait.
+    private async Task<IReadOnlyList<int>> NotifyAsync(ChangeRequest request, int auditEntryId, CancellationToken cancellationToken) =>
+        request switch
+        {
+            { Status: ChangeRequestStatus.Submitted, FirstApproverUserId: not null } =>
+                [.. notifications.AddForRequester(request, NotificationType.SecondApprovalNeeded, auditEntryId),
+                    .. await notifications.AddApprovalNeededAsync(request, auditEntryId, cancellationToken).ConfigureAwait(false)],
+            { Status: ChangeRequestStatus.Approved } => notifications.AddForRequester(request, NotificationType.Approved, auditEntryId),
+            { Status: ChangeRequestStatus.Rejected } => notifications.AddForRequester(request, NotificationType.Rejected, auditEntryId),
+            _ => [],
+        };
 
     // The audit ledger never deletes a row, so a reason that looks like a secret is refused rather than kept for good.
     private string ReasonJson(string? reason)

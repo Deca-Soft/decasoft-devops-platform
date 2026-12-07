@@ -64,7 +64,7 @@ public sealed class ProjectPersistenceTests
             await scope.ServiceProvider.GetRequiredService<PlatformDbContext>().Database.MigrateAsync(TestContext.CancellationToken);
         }
 
-        _adminId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), TestContext.CancellationToken));
+        _adminId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), [], TestContext.CancellationToken));
     }
 
     [TestCleanup]
@@ -1081,6 +1081,9 @@ public sealed class ProjectPersistenceTests
 
         public Task<TResult?> GetVisibleAsync<TResult>(int changeRequestId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
             inner.GetVisibleAsync(changeRequestId, scope, selector, cancellationToken);
+
+        public Task<IReadOnlyList<TResult>> ListVisibleAmongAsync<TResult>(IReadOnlyCollection<int> changeRequestIds, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+            inner.ListVisibleAmongAsync(changeRequestIds, scope, selector, cancellationToken);
 
         public Task<IReadOnlyList<TResult>> ListRequestedByAsync<TResult>(int requesterUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
             inner.ListRequestedByAsync(requesterUserId, scope, selector, cancellationToken);

@@ -44,18 +44,19 @@ internal static class ScreenChecks
     // In the interactive shell Sign out sits in the profile menu, so LayoutTests checks it with the menu open.
     public static string[] KeyElements(Screen screen, int width) => screen switch
     {
-        Screen.InventoryAdmin or Screen.InventoryNotConfigured => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.InventoryTitle, TestIds.InventoryScanNow, InventoryList(width)],
-        Screen.InventoryViewer => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.InventoryTitle, InventoryList(width)],
-        Screen.InventoryScopeAdmin => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.InventoryTitle, TestIds.InventoryScanNow, InventoryList(width)],
-        Screen.InventoryScopeApprover or Screen.InventoryScopeRequester => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.InventoryTitle, InventoryList(width)],
-        Screen.InventoryEmpty => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.InventoryTitle, TestIds.InventoryEmpty],
-        Screen.Projects => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.ProjectsTitle, TestIds.ProjectsNew, TestIds.ProjectCard],
+        Screen.InventoryAdmin or Screen.InventoryNotConfigured => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NotificationBell, TestIds.InventoryTitle, TestIds.InventoryScanNow, InventoryList(width)],
+        Screen.InventoryViewer => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NotificationBell, TestIds.InventoryTitle, InventoryList(width)],
+        Screen.InventoryScopeAdmin => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NotificationBell, TestIds.InventoryTitle, TestIds.InventoryScanNow, InventoryList(width)],
+        Screen.InventoryScopeApprover or Screen.InventoryScopeRequester => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NotificationBell, TestIds.InventoryTitle, InventoryList(width)],
+        Screen.InventoryEmpty => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NotificationBell, TestIds.InventoryTitle, TestIds.InventoryEmpty],
+        Screen.Projects => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NotificationBell, TestIds.ProjectsTitle, TestIds.ProjectsNew, TestIds.ProjectCard],
         Screen.AccessDenied => [TestIds.LayoutUserName, TestIds.SignOut, TestIds.AccessDeniedTitle],
         Screen.SignedOut => [TestIds.SignedOutTitle],
-        Screen.MyRequests => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.MyRequestsTitle, TestIds.MyRequestsNew, TestIds.MyRequestsList],
-        Screen.NewRequest => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NewRequestTitle, TestIds.NewRequestForm],
-        Screen.RequestRequester => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.RequestTitle, TestIds.RequestActions],
-        Screen.Approvals => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.ApprovalsTitle, TestIds.ApprovalsList],
+        Screen.MyRequests => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NotificationBell, TestIds.MyRequestsTitle, TestIds.MyRequestsNew, TestIds.MyRequestsList],
+        Screen.NewRequest => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NotificationBell, TestIds.NewRequestTitle, TestIds.NewRequestForm],
+        Screen.RequestRequester => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NotificationBell, TestIds.RequestTitle, TestIds.RequestActions],
+        Screen.Approvals => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NotificationBell, TestIds.ApprovalsTitle, TestIds.ApprovalsList],
+        Screen.Notifications => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NotificationBell, TestIds.NotificationItem],
         _ => throw new ArgumentOutOfRangeException(nameof(screen), screen, null),
     };
 

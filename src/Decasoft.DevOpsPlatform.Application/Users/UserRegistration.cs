@@ -5,20 +5,26 @@ using Decasoft.DevOpsPlatform.Domain.Users;
 namespace Decasoft.DevOpsPlatform.Application.Users;
 
 /// <summary>
-/// Adds the platform user on first sign-in. Runs inside the sign-in request, where there is no current user yet:
-/// nothing here may read <see cref="ICurrentUser"/>.
+/// Adds the platform user on first sign-in and keeps the roles of the latest one. Runs inside the sign-in request, where there
+/// is no current user yet: nothing here may read <see cref="ICurrentUser"/>.
 /// </summary>
 public sealed class UserRegistration(IUserRepository users, IUnitOfWork unitOfWork, TimeProvider time)
 {
+    private const int RoleWriteAttempts = 3;
+
+    /// <param name="roles">The roles of the token the sign-in validated.</param>
     /// <returns>The platform user id for <paramref name="objectId"/>, whether it was added now or before.</returns>
-    public async Task<int> RegisterAsync(Guid objectId, CancellationToken cancellationToken)
+    public async Task<int> RegisterAsync(Guid objectId, IReadOnlyCollection<string> roles, CancellationToken cancellationToken)
     {
-        if (await FindAsync(objectId, cancellationToken).ConfigureAwait(false) is { } existingUserId)
+        ArgumentNullException.ThrowIfNull(roles);
+        var signedInWith = SignInRoles.From(roles);
+        if (await FindAsync(objectId, cancellationToken).ConfigureAwait(false) is { } existing)
         {
-            return existingUserId;
+            await RecordRolesAsync(existing, signedInWith, cancellationToken).ConfigureAwait(false);
+            return existing.UserId;
         }
 
-        var user = User.Register(objectId, time.GetUtcNow());
+        var user = User.Register(objectId, signedInWith, time.GetUtcNow());
         users.Add(user);
         try
         {
@@ -28,11 +34,43 @@ public sealed class UserRegistration(IUserRepository users, IUnitOfWork unitOfWo
         catch (DomainException error) when (error.Code == PersistenceErrorCodes.DuplicateKey)
         {
             // A simultaneous sign-in, or a retried commit that had succeeded, stored the row first.
-            return await FindAsync(objectId, cancellationToken).ConfigureAwait(false)
+            var stored = await FindAsync(objectId, cancellationToken).ConfigureAwait(false)
                 ?? throw new InvalidOperationException("The user row was reported as a duplicate but can't be found.", error);
+            await RecordRolesAsync(stored, signedInWith, cancellationToken).ConfigureAwait(false);
+            return stored.UserId;
         }
     }
 
-    private Task<int?> FindAsync(Guid objectId, CancellationToken cancellationToken) =>
-        users.FindByObjectIdAsync(objectId, u => (int?)u.Id, cancellationToken);
+    private async Task RecordRolesAsync(StoredUser stored, UserRoles roles, CancellationToken cancellationToken)
+    {
+        if (stored.Roles == roles)
+        {
+            return;
+        }
+
+        for (var attempt = 1; ; attempt++)
+        {
+            var user = await users.GetForUpdateAsync(stored.UserId, cancellationToken).ConfigureAwait(false)
+                ?? throw new InvalidOperationException("The user row was found but can't be loaded.");
+            if (!user.RecordSignInRoles(roles))
+            {
+                return;
+            }
+
+            try
+            {
+                await unitOfWork.SaveAsync(cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            catch (DomainException error) when (error.Code == PersistenceErrorCodes.ConcurrencyConflict && attempt < RoleWriteAttempts)
+            {
+                // A sign-out or another sign-in of this user saved the row meanwhile; the unit of work dropped it, so it is read again.
+            }
+        }
+    }
+
+    private Task<StoredUser?> FindAsync(Guid objectId, CancellationToken cancellationToken) =>
+        users.FindByObjectIdAsync(objectId, u => new StoredUser(u.Id, u.RolesAtLastSignIn), cancellationToken);
+
+    private sealed record StoredUser(int UserId, UserRoles Roles);
 }

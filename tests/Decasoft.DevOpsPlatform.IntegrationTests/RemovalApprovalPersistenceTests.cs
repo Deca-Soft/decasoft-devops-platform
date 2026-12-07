@@ -74,7 +74,7 @@ public sealed class RemovalApprovalPersistenceTests
     public async Task ARefusedScanIsListedAndItsApprovalIsUsedByTheNextRunWithTwoLedgerRows()
     {
         var ct = TestContext.CancellationToken;
-        var adminId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), ct));
+        var adminId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), [], ct));
         await RunScanAsync(GroupA, 10);
         await Assert.ThrowsExactlyAsync<DomainException>(() => RunScanAsync(GroupA, 4));
         var refused = Assert.ContainsSingle((await ListAsync()).Refusals);
@@ -98,7 +98,7 @@ public sealed class RemovalApprovalPersistenceTests
     public async Task ARefusedUnconfiguredRemovalIsListedAndItsApprovalIsUsedByTheNextRun()
     {
         var ct = TestContext.CancellationToken;
-        var adminId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), ct));
+        var adminId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), [], ct));
         var runId = await StartRunAsync();
         await ScanAsync(GroupA, 1, runId);
         await ScanAsync(GroupB, 10, runId);
@@ -121,7 +121,7 @@ public sealed class RemovalApprovalPersistenceTests
     public async Task TheAuditTableIsAnAppendOnlyLedger()
     {
         var ct = TestContext.CancellationToken;
-        var adminId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), ct));
+        var adminId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), [], ct));
         await RunScanAsync(GroupA, 10);
         await Assert.ThrowsExactlyAsync<DomainException>(() => RunScanAsync(GroupA, 4));
         await ApproveAsync(adminId, (await ListAsync()).Refusals.Single());
@@ -149,7 +149,7 @@ public sealed class RemovalApprovalPersistenceTests
     public async Task ARefusalTheJobChangedMeanwhileIsNotApproved()
     {
         var ct = TestContext.CancellationToken;
-        var adminId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), ct));
+        var adminId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), [], ct));
         await RunScanAsync(GroupA, 10);
         await Assert.ThrowsExactlyAsync<DomainException>(() => RunScanAsync(GroupA, 4));
         var seen = (await ListAsync()).Refusals.Single();
@@ -165,7 +165,7 @@ public sealed class RemovalApprovalPersistenceTests
     public async Task TwoUsesOfOneApprovalCollideOnItsVersion()
     {
         var ct = TestContext.CancellationToken;
-        var adminId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), ct));
+        var adminId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), [], ct));
         await RunScanAsync(GroupA, 10);
         await Assert.ThrowsExactlyAsync<DomainException>(() => RunScanAsync(GroupA, 4));
         var refusalId = (await ListAsync()).Refusals.Single().InventoryRemovalRefusalId;
@@ -189,7 +189,7 @@ public sealed class RemovalApprovalPersistenceTests
     public async Task ADeleteThatFailsAfterTheUseIsAuditedLeavesNoLedgerRowAndTheApprovalStanding()
     {
         var ct = TestContext.CancellationToken;
-        var adminId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), ct));
+        var adminId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), [], ct));
         await RunScanAsync(GroupA, 10);
         await Assert.ThrowsExactlyAsync<DomainException>(() => RunScanAsync(GroupA, 4));
         await ApproveAsync(adminId, (await ListAsync()).Refusals.Single());

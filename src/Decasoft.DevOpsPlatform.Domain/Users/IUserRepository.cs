@@ -11,4 +11,7 @@ public interface IUserRepository
     Task<User?> GetForUpdateAsync(int userId, CancellationToken cancellationToken);
 
     void Add(User user);
+
+    /// <summary>The users whose latest sign-in carried any of <paramref name="roles"/>, lowest id first; at most <paramref name="maxCount"/>.</summary>
+    Task<IReadOnlyList<int>> ListIdsSignedInWithAnyAsync(UserRoles roles, int maxCount, CancellationToken cancellationToken);
 }

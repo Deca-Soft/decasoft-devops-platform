@@ -216,6 +216,8 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
     public void Add(AuditEntry entry)
     {
         Reads++;
+        // As IDENTITY on insert: a notification names its audit entry by this id.
+        typeof(AuditEntry).GetProperty(nameof(AuditEntry.Id))!.SetValue(entry, _audit.Count + 1);
         _audit.Add(entry);
     }
 
@@ -224,6 +226,10 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
 
     public Task<TResult?> GetByCreationKeyAsync<TResult>(Guid creationKey, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken) =>
         Task.FromResult(_audit.Where(a => a.CreationKey == creationKey).AsQueryable().Select(selector).FirstOrDefault());
+
+    public Task<IReadOnlyList<TResult>> ListRequestEntriesAmongAsync<TResult>(IReadOnlyCollection<int> auditEntryIds, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>([.. _audit.Where(a => auditEntryIds.Contains(a.Id) && a.ChangeRequestId != null).OrderBy(a => a.Id)
+            .Take(AuditEntry.RequestHistoryMaxCount).AsQueryable().Select(selector)]);
 
     public Task<IReadOnlyList<TResult>> ListLatestForChangeRequestAsync<TResult>(int changeRequestId, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<TResult>>([.. Enumerable.Reverse(_audit).Where(a => a.ChangeRequestId == changeRequestId).Take(AuditEntry.RequestHistoryMaxCount + 1).AsQueryable().Select(selector)]);

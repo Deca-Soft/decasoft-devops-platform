@@ -1,5 +1,4 @@
 using System.Linq.Expressions;
-using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 using Microsoft.EntityFrameworkCore;
 
@@ -44,6 +43,20 @@ internal sealed class ChangeRequestRepository(PlatformDbContext db) : IChangeReq
         db.Set<ChangeRequest>().AnyAsync(
             r => r.EnvironmentId == environmentId && r.StackKey == stackKey && ChangeRequest.OpenStatuses.Contains(r.Status), cancellationToken);
 
+    public async Task<IReadOnlyList<TResult>> ListVisibleAmongAsync<TResult>(
+        IReadOnlyCollection<int> changeRequestIds, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(changeRequestIds);
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        return await Visible(scope)
+            .Where(r => changeRequestIds.Contains(r.Id))
+            .OrderBy(r => r.Id)
+            .Take(ChangeRequest.ListMaxCount)
+            .Select(selector)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
     public async Task<IReadOnlyList<TResult>> ListByProjectAsync<TResult>(int projectId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken)
     {
         ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
@@ -82,16 +95,5 @@ internal sealed class ChangeRequestRepository(PlatformDbContext db) : IChangeReq
             .ConfigureAwait(false);
     }
 
-    private IQueryable<ChangeRequest> Visible(RequestScope scope)
-    {
-        ArgumentNullException.ThrowIfNull(scope);
-        var requests = db.Set<ChangeRequest>();
-        var members = db.Set<ProjectMember>();
-        return scope switch
-        {
-            { Kind: RequestScopeKind.All } => requests,
-            { Kind: RequestScopeKind.Member, MemberObjectId: { } objectId } => requests.Where(r => members.Any(m => m.ProjectId == r.ProjectId && m.MemberObjectId == objectId)),
-            _ => requests.Where(_ => false),
-        };
-    }
+    private IQueryable<ChangeRequest> Visible(RequestScope scope) => RequestVisibility.Of(db, scope);
 }

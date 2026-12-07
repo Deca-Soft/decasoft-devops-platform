@@ -39,7 +39,7 @@ public sealed class UserSessionsTests
     [TestMethod]
     public void ASignOutStampedEarlierThanTheStoredOneNeverReopensSessions()
     {
-        var user = User.Register(Guid.Parse("33333333-3333-3333-3333-333333333333"), Now);
+        var user = User.Register(Guid.Parse("33333333-3333-3333-3333-333333333333"), UserRoles.None, Now);
         user.RevokeSessions(Now.AddSeconds(5));
 
         user.RevokeSessions(Now);
@@ -70,7 +70,7 @@ public sealed class UserSessionsTests
         public Task<User?> GetForUpdateAsync(int userId, CancellationToken cancellationToken)
         {
             Loads++;
-            var user = User.Register(Guid.Parse("33333333-3333-3333-3333-333333333333"), Now.AddDays(-1));
+            var user = User.Register(Guid.Parse("33333333-3333-3333-3333-333333333333"), UserRoles.None, Now.AddDays(-1));
             typeof(User).GetProperty(nameof(User.Id))!.SetValue(user, userId);
             if (CommittedRevokedAtUtc is { } committed)
             {
@@ -82,6 +82,8 @@ public sealed class UserSessionsTests
         }
 
         public void Add(User user) => throw new NotSupportedException("Signing out adds no user.");
+
+        public Task<IReadOnlyList<int>> ListIdsSignedInWithAnyAsync(UserRoles roles, int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException("Signing out lists no users.");
 
         public Task SaveAsync(CancellationToken cancellationToken)
         {

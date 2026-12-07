@@ -173,6 +173,8 @@ internal sealed class WebHostFactory(
                 descriptor.ServiceType == typeof(IHostedService)
                 && descriptor.ImplementationFactory?.Method.ReturnType.Name == name));
         }
+
+        services.Remove(services.Single(descriptor => descriptor.ServiceType == typeof(IHostedService) && descriptor.ImplementationType?.Name == "NotificationCleanupJob"));
     }
 
     private void UseStaticEntraMetadata(OpenIdConnectOptions options)

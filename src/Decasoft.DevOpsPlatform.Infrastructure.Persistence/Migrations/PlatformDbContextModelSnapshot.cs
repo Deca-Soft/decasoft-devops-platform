@@ -506,6 +506,61 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.ToTable("JobLeases", (string)null);
                 });
 
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Notifications.Notification", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("ChangeRequestId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset?>("ReadAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("RecipientUserId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("SourceId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("SourceKind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChangeRequestId")
+                        .HasDatabaseName("IX_Notifications_ChangeRequestId");
+
+                    b.HasIndex("RecipientUserId", "Id")
+                        .HasDatabaseName("IX_Notifications_RecipientUserId_Id");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("RecipientUserId", "Id"), new[] { "ReadAtUtc", "Type", "ChangeRequestId" });
+
+                    b.HasIndex("SourceKind", "SourceId", "RecipientUserId", "Type")
+                        .IsUnique()
+                        .HasDatabaseName("UX_Notifications_Source_Recipient_Type");
+
+                    b.ToTable("Notifications", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Notifications_SourceKind", "[SourceKind] COLLATE Latin1_General_100_BIN2 IN (N'AuditEntry', N'PreviewRun')");
+
+                            t.HasCheckConstraint("CK_Notifications_Type", "[Type] COLLATE Latin1_General_100_BIN2 IN (N'ApprovalNeeded', N'Approved', N'Rejected', N'SecondApprovalNeeded', N'PreviewSucceeded', N'PreviewFailed', N'CancelledByAdmin')");
+                        });
+                });
+
             modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Previews.PreviewRun", b =>
                 {
                     b.Property<int>("Id")
@@ -1257,6 +1312,9 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("RegisteredAtUtc")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<int>("RolesAtLastSignIn")
+                        .HasColumnType("int");
+
                     b.Property<DateTimeOffset?>("SessionsRevokedAtUtc")
                         .HasColumnType("datetimeoffset");
 
@@ -1270,7 +1328,10 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("UX_Users_ObjectId");
 
-                    b.ToTable("Users", (string)null);
+                    b.ToTable("Users", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Users_RolesAtLastSignIn", "[RolesAtLastSignIn] BETWEEN 0 AND 31");
+                        });
                 });
 
             modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Audit.AuditEntry", b =>
@@ -1295,6 +1356,21 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("InventoryRunId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Notifications.Notification", b =>
+                {
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Requests.ChangeRequest", null)
+                        .WithMany()
+                        .HasForeignKey("ChangeRequestId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Users.User", null)
+                        .WithMany()
+                        .HasForeignKey("RecipientUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Previews.PreviewRun", b =>

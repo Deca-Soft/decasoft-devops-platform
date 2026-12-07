@@ -143,7 +143,7 @@ public sealed class UserSignInTests
         var ids = await Task.WhenAll(Enumerable.Range(0, 8).Select(async _ =>
         {
             await using var scope = s_services!.CreateAsyncScope();
-            return await scope.ServiceProvider.GetRequiredService<UserRegistration>().RegisterAsync(objectId, TestContext.CancellationToken);
+            return await scope.ServiceProvider.GetRequiredService<UserRegistration>().RegisterAsync(objectId, [], TestContext.CancellationToken);
         }));
 
         var row = Assert.ContainsSingle(await RowsAsync(objectId));
@@ -241,7 +241,7 @@ public sealed class UserSignInTests
         int userId;
         await using (var registering = services.CreateAsyncScope())
         {
-            userId = await registering.ServiceProvider.GetRequiredService<UserRegistration>().RegisterAsync(Guid.NewGuid(), TestContext.CancellationToken);
+            userId = await registering.ServiceProvider.GetRequiredService<UserRegistration>().RegisterAsync(Guid.NewGuid(), [], TestContext.CancellationToken);
         }
 
         await using var stale = services.CreateAsyncScope();
@@ -346,6 +346,9 @@ public sealed class UserSignInTests
                 await barrier.ArriveAsync(await inner.GetForUpdateAsync(userId, cancellationToken), cancellationToken);
 
             public void Add(User user) => inner.Add(user);
+
+            public Task<IReadOnlyList<int>> ListIdsSignedInWithAnyAsync(UserRoles roles, int maxCount, CancellationToken cancellationToken) =>
+                inner.ListIdsSignedInWithAnyAsync(roles, maxCount, cancellationToken);
         }
     }
 

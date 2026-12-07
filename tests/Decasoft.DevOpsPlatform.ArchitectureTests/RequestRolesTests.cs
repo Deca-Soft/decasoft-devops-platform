@@ -13,6 +13,7 @@ public sealed class RequestRolesTests
     [TestMethod]
     [DataRow(RequestRoles.Drafting, AppAction.DraftRequest)]
     [DataRow(RequestRoles.Deciding, AppAction.ApproveRequest)]
+    [DataRow(RequestRoles.Reading, AppAction.ReadRequests)]
     public void EachPageRoleListIsExactlyItsActionsRow(string roles, AppAction action) =>
         CollectionAssert.AreEquivalent(AuthorizationTable.Rows[action].ToArray(), roles.Split(','));
 }

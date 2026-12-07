@@ -28,4 +28,16 @@ internal sealed class UserRepository(PlatformDbContext db) : IUserRepository
         db.Set<User>().AsTracking().FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
 
     public void Add(User user) => db.Set<User>().Add(user);
+
+    public async Task<IReadOnlyList<int>> ListIdsSignedInWithAnyAsync(UserRoles roles, int maxCount, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCount);
+        return await db.Set<User>()
+            .Where(u => (u.RolesAtLastSignIn & roles) != UserRoles.None)
+            .OrderBy(u => u.Id)
+            .Take(maxCount)
+            .Select(u => u.Id)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
 }

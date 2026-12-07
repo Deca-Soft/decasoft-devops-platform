@@ -58,8 +58,14 @@ public static class DependencyInjection
         // reaching another process or outliving a restart is refused: the user clicks Download again.
         services.AddSingleton<Requests.ScriptDownloadTokens>();
 
-        // Singleton: the request services, the preview job and every open request page of this process must share it; it holds
-        // those pages' handlers (docs/17 "Dependency injection").
+        services.AddScoped<Notifications.RequestNotifications>();
+        services.AddScoped<Notifications.NotificationInbox>();
+        services.AddScoped<Notifications.NotificationRetention>();
+        // Singleton: stateless; it opens a scope per step through the IBackgroundOperationRunner (itself a Singleton).
+        services.AddSingleton<Notifications.NotificationCleanupWorker>();
+
+        // Singleton: the request and notification services, the preview job and every open request page, list and bell of this
+        // process must share it; it holds those pages' handlers (docs/17 "Dependency injection").
         services.AddSingleton<Requests.RequestEventNotifier>();
         // Singleton: the services' and the job's side of that one notifier.
         services.AddSingleton<Requests.IRequestEventPublisher>(sp => sp.GetRequiredService<Requests.RequestEventNotifier>());

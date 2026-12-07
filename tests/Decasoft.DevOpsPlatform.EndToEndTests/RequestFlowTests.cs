@@ -8,7 +8,7 @@ namespace Decasoft.DevOpsPlatform.EndToEndTests;
 [TestClass]
 [TestCategory("LocalOnly")]
 [CIOptInCondition(EndToEnd.EnabledVariable)]
-public sealed class RequestFlowTests : BrowserTest
+public sealed partial class RequestFlowTests : BrowserTest
 {
     [TestMethod]
     public async Task ARequesterCreatesPreviewsAndSubmitsAnApproverApprovesAndANewVersionSupersedesTheApproval()
