@@ -53,6 +53,7 @@ public abstract partial class BrowserTest : IAsyncDisposable
 {
     public const int DesktopWidth = 1280;
     public const int PhoneWidth = 390;
+    public const int ShortHeight = 650;
 
     // The app's breakpoint (FluentLayout's MobileBreakdownWidth and the card list).
     public const int ShellBreakpoint = 640;
@@ -292,14 +293,14 @@ public abstract partial class BrowserTest : IAsyncDisposable
     internal static bool IsPhone(IPage page) => page.ViewportSize is { Width: < ShellBreakpoint };
 
     /// <summary>
-    /// A resource in a second project's group, nobody signed in a member of it, and one in a group no project maps. With
-    /// <paramref name="shared"/>, the second project also maps the seeded resources' group, so that group is shared.
+    /// A resource in a second project's group, nobody signed in a member of it, and one in a group no project maps. The
+    /// second project also maps the seeded resources' group, so that group is shared.
     /// </summary>
-    internal void SeedScope(bool shared = true) =>
+    internal void SeedScope() =>
         Inventory
             .WithResource(OtherProjectResource, "Microsoft.Web/sites", "rg-billing")
             .WithResource(UnmappedResource, "Microsoft.Storage/storageAccounts", "rg-sandbox")
-            .WithProject("billing", shared ? ["rg-billing", InMemoryInventory.DefaultGroup] : ["rg-billing"]);
+            .WithProject("billing", ["rg-billing", InMemoryInventory.DefaultGroup]);
 
     internal static async Task WaitForInventoryRowsAsync(IPage page, int? resources = null)
     {
@@ -340,6 +341,9 @@ public abstract partial class BrowserTest : IAsyncDisposable
     internal static Task<double> DialogTopAsync(ILocator dialog) =>
         dialog.EvaluateAsync<double>("host => host.shadowRoot.querySelector('dialog').getBoundingClientRect().top");
 
+    internal static async Task<double> TopAsync(ILocator element) =>
+        (await element.BoundingBoxAsync() ?? throw new InvalidOperationException("The element is not rendered.")).Y;
+
     /// <summary>The text box of a Projects dialog field: inside a Fluent text input's open shadow root, or a native input for a field with a list.</summary>
     internal static ILocator FieldInput(ILocator dialog, string field) =>
         dialog.Locator($"input[data-field='{field}'], [data-field='{field}'] input");
@@ -356,7 +360,7 @@ public abstract partial class BrowserTest : IAsyncDisposable
     internal static async Task WaitForScopeListsAsync(ILocator dialog)
     {
         await Assertions.Expect(dialog.GetByTestId(TestIds.ProjectsDialog)).ToBeVisibleAsync();
-        await Assertions.Expect(dialog.GetByText("Loading the list…")).ToHaveCountAsync(0);
+        await Assertions.Expect(dialog.GetByTestId(TestIds.ScopesLoading)).ToHaveCountAsync(0);
     }
 
     /// <summary>A card's own action: beside its title from 640 px up, in its overflow menu below.</summary>
@@ -449,8 +453,7 @@ public abstract partial class BrowserTest : IAsyncDisposable
                 await WaitForScopeListsAsync(ProjectsDialog(page));
                 break;
             case Screen.ProjectsScopePicker:
-                // No shared badges behind the dialog, as for ProjectsMemberSearch.
-                SeedScope(shared: false);
+                SeedScope();
                 await SignInAsync(page, "admin");
                 await WaitForInventoryRowsAsync(page, SeededResources.Length + 2);
                 await page.GotoAsync(new Uri(Host.Root, "projects").AbsoluteUri);
@@ -462,8 +465,7 @@ public abstract partial class BrowserTest : IAsyncDisposable
                 await page.Mouse.MoveAsync(0, 0);
                 break;
             case Screen.ProjectsMemberSearch:
-                // No shared badges behind the dialog: the approved images of both picker screens were taken without them.
-                SeedScope(shared: false);
+                SeedScope();
                 await SignInAsync(page, "admin");
                 await WaitForInventoryRowsAsync(page, SeededResources.Length + 2);
                 await page.GotoAsync(new Uri(Host.Root, "projects").AbsoluteUri);

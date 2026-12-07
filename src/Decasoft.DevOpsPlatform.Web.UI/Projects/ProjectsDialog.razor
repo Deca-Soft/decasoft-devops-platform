@@ -18,14 +18,6 @@
             {
                 <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" role="alert">@Form.Error</FluentMessageBar>
             }
-            @if (Form.ChoicesWarning is not null)
-            {
-                <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" data-testid="@TestIds.ScopesUnavailable">@Form.ChoicesWarning</FluentMessageBar>
-            }
-            @if (Form.ChoicesInfo is not null)
-            {
-                <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false" data-testid="@TestIds.ScopesCapped">@Form.ChoicesInfo</FluentMessageBar>
-            }
             @foreach (var field in Form.Fields)
             {
                 if (field.Choices is { } choices)
@@ -39,6 +31,19 @@
                                      Message="@field.Message" MessageState="@(field.Error is null ? null : MessageState.Error)"
                                      Autofocus="@(ReferenceEquals(field, Form.Fields[0]))" data-field="@field.Name" />
                 }
+            }
+            @* After the fields: whatever the read of the lists ends with, no field moves under the cursor. *@
+            @if (LoadingChoices)
+            {
+                <span class="choices-status" role="status" data-testid="@TestIds.ScopesLoading">Loading the lists…</span>
+            }
+            @if (Form.ChoicesWarning is not null)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" data-testid="@TestIds.ScopesUnavailable">@Form.ChoicesWarning</FluentMessageBar>
+            }
+            @if (Form.ChoicesInfo is not null)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false" data-testid="@TestIds.ScopesCapped">@Form.ChoicesInfo</FluentMessageBar>
             }
         </div>
     </ChildContent>
@@ -92,10 +97,7 @@
                     }
                 </ul>
             }
-            @if (listing)
-            {
-                <span class="status" role="status">@StatusText(choices)</span>
-            }
+            <span class="status" role="status">@StatusText(choices)</span>
             @if (field.Error is not null)
             {
                 <span id="@MessageId(field)" class="error">@field.Error</span>
@@ -122,9 +124,10 @@
 
     private string? DescribedBy(DialogField field) => field.Error is not null || field.Note is not null ? MessageId(field) : null;
 
+    private bool LoadingChoices => Form.Fields.Any(listed => listed.Choices?.State == ChoicesState.Loading);
+
     private static string StatusText(FieldChoices choices) => choices switch
     {
-        { State: ChoicesState.Loading } => "Loading the list…",
         { IsOpen: false } => string.Empty,
         { Shown.Count: 0 } => "Nothing in the list matches. You can keep what you typed.",
         { IsCapped: true } => $"Showing the first {choices.Shown.Count}. Type more to narrow the list.",

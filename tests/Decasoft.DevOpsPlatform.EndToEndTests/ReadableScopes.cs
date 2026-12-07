@@ -26,6 +26,9 @@ internal sealed class ReadableScopes : IAzureScopeDirectory
     /// <summary>rg-app-prod comes twice, as a row repeated across Resource Graph pages would without the adapter's check.</summary>
     public bool Repeated { get; set; }
 
+    /// <summary>Ten more groups under Development, so the group list scrolls.</summary>
+    public bool Crowded { get; set; }
+
     public int Reads => Volatile.Read(ref _reads);
 
     /// <summary>Reads wait until <see cref="Release"/>, so a test sees the lists loading.</summary>
@@ -52,6 +55,7 @@ internal sealed class ReadableScopes : IAzureScopeDirectory
             new(Development, "rg-sandbox"),
             new(Production, "rg-sandbox"),
             new(Development, InMemoryInventory.DefaultGroup),
+            .. Crowded ? Enumerable.Range(1, 10).Select(i => new AzureResourceGroup(Development, $"rg-team-{i:00}")) : [],
         ];
         return new AzureScopeList(
             [new AzureSubscription(Development, DevelopmentName), new AzureSubscription(Production, ProductionName)],

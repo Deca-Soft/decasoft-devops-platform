@@ -99,6 +99,18 @@
             }
         }, true);
     </script>
+    @* The arrow keys move a combobox's active option through aria-activedescendant while the input keeps focus, and browsers
+       don't scroll to that option: this brings it into view in its list and its dialog. *@
+    <script>
+        new MutationObserver(records => {
+            for (const record of records) {
+                const id = record.target.getAttribute('aria-activedescendant');
+                if (id) {
+                    document.getElementById(id)?.scrollIntoView({ block: 'nearest' });
+                }
+            }
+        }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['aria-activedescendant'] });
+    </script>
     @* FluentLayoutHamburger keeps the drawer's open state in aria-expanded on its wrapper, which nobody focuses; the
        button inside is what a screen reader announces, so it gets the state and the drawer it controls. *@
     <script>

@@ -48,17 +48,12 @@
                         }
                     </ul>
                 }
-                <span class="status" role="status" data-testid="@TestIds.MemberSearchStatus">@StatusText</span>
                 @if (Form.PersonError is not null)
                 {
                     <span class="error">@Form.PersonError</span>
                 }
             </div>
 
-            @if (Form.Search.Status == PeopleSearchStatus.Unavailable)
-            {
-                <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" data-testid="@TestIds.MemberSearchUnavailable">@ProjectsViewModelMapper.SearchUnavailable</FluentMessageBar>
-            }
             @if (Form.Picked is { } picked)
             {
                 <p class="picked" data-testid="@TestIds.MemberPicked">
@@ -70,6 +65,13 @@
                              Placeholder="00000000-0000-0000-0000-000000000000"
                              Message="@Form.PastedError" MessageState="@(Form.PastedError is null ? null : MessageState.Error)"
                              data-field="@ProjectField.ObjectId" data-testid="@TestIds.MemberPaste" />
+
+            @* After the fields: what a search says while it runs and when it answers never moves a field under the cursor. *@
+            <span class="status" role="status" data-testid="@TestIds.MemberSearchStatus">@StatusText</span>
+            @if (Form.Search.Status == PeopleSearchStatus.Unavailable)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" data-testid="@TestIds.MemberSearchUnavailable">@ProjectsViewModelMapper.SearchUnavailable</FluentMessageBar>
+            }
         </div>
     </ChildContent>
 </FluentDialogBody>

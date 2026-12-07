@@ -87,6 +87,57 @@ public sealed class MemberPickerTests : BrowserTest
     }
 
     [TestMethod]
+    [DataRow(DesktopWidth, false)]
+    [DataRow(DesktopWidth, true)]
+    [DataRow(PhoneWidth, false)]
+    [DataRow(PhoneWidth, true)]
+    public async Task ThePasteFieldStaysPutWhileASearchRunsAndAnswers(int width, bool unavailable)
+    {
+        var page = await OpenScreenAsync(Screen.Projects, width);
+        await ChooseProjectActionAsync(page, ProjectCard(page, "billing"), "Add member");
+        var dialog = ProjectsDialog(page);
+        var search = dialog.GetByTestId(TestIds.MemberSearch);
+        var status = dialog.GetByTestId(TestIds.MemberSearchStatus);
+        var paste = dialog.GetByTestId(TestIds.MemberPaste);
+        await Expect(search).ToBeFocusedAsync();
+        var opened = await TopAsync(paste);
+        Host.People.Unavailable = unavailable;
+        Host.People.HoldAnswers();
+
+        await search.FillAsync("zzz");
+        await Expect(status).ToHaveTextAsync("Searching…");
+        var searching = await TopAsync(paste);
+        Host.People.ReleaseAnswers();
+        await Expect(unavailable ? dialog.GetByTestId(TestIds.MemberSearchUnavailable) : status.Filter(new() { HasText = "No one" })).ToBeVisibleAsync();
+        var answered = await TopAsync(paste);
+
+        Assert.AreEqual(opened, searching, 0.5, "The paste field moved when the search started.");
+        Assert.AreEqual(searching, answered, 0.5, "The paste field moved when the search answered.");
+    }
+
+    [TestMethod]
+    public async Task ArrowingToTheLastOfTenPeopleBringsThemIntoViewInAShortWindow()
+    {
+        var page = await OpenScreenAsync(Screen.Projects, DesktopWidth);
+        await page.SetViewportSizeAsync(DesktopWidth, ShortHeight);
+        Host.People.Crowded = true;
+        await ChooseProjectActionAsync(page, ProjectCard(page, "billing"), "Add member");
+        var dialog = ProjectsDialog(page);
+        var search = dialog.GetByTestId(TestIds.MemberSearch);
+        var options = dialog.GetByTestId(TestIds.MemberOptions).GetByRole(AriaRole.Option);
+        await search.FillAsync("ana");
+        await Expect(options).ToHaveCountAsync(10);
+
+        for (var i = 0; i < 10; i++)
+        {
+            await search.PressAsync("ArrowDown");
+        }
+
+        await Expect(options.Last).ToHaveAttributeAsync("aria-selected", "true");
+        await Expect(options.Last).ToBeInViewportAsync(new() { Ratio = 1 });
+    }
+
+    [TestMethod]
     [DataRow(DesktopWidth)]
     [DataRow(PhoneWidth)]
     public async Task WhenTheDirectoryCannotBeSearchedTheDialogSaysSoAndAPastedObjectIdStillAddsTheMember(int width)

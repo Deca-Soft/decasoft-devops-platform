@@ -102,11 +102,18 @@ public sealed class AccessibilityTests : BrowserTest
     public async Task TheAccessibilityCheckStillJudgesWhatIsInsideAnOpenDialog()
     {
         var page = await OpenScreenAsync(Screen.ProjectsDialog, DesktopWidth);
-        await page.GetByTestId(TestIds.ProjectsDialog).EvaluateAsync("form => form.append(document.createElement('input'))");
+        await page.GetByTestId(TestIds.ProjectsDialog).EvaluateAsync("""
+            form => {
+                const text = document.createElement('p');
+                text.textContent = 'Grey on grey inside the dialog';
+                text.style.cssText = 'color: #777; background: #888;';
+                form.append(text);
+            }
+            """);
 
         var problems = await ScreenChecks.AccessibilityProblemsAsync(page);
 
-        Assert.IsTrue(problems.Any(problem => problem.StartsWith("label ", StringComparison.Ordinal)), string.Join(Environment.NewLine, problems));
+        Assert.IsTrue(problems.Any(problem => problem.StartsWith("color-contrast ", StringComparison.Ordinal)), string.Join(Environment.NewLine, problems));
     }
 
     [TestMethod]

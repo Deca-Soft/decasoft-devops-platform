@@ -269,7 +269,7 @@ internal static class ScreenChecks
                     kept.add(node);
                 }
             }
-            const hidden = [];
+            const hidden = window.__hiddenBehindModal = [];
             for (const node of kept) {
                 for (const sibling of node.parentNode?.children ?? []) {
                     if (!kept.has(sibling) && !hidden.some(entry => entry.element === sibling)) {
@@ -283,7 +283,6 @@ internal static class ScreenChecks
                     }
                 }
             }
-            window.__hiddenBehindModal = hidden;
         }
         """;
 
