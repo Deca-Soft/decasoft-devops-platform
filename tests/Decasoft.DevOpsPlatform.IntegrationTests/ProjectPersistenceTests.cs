@@ -411,7 +411,7 @@ public sealed class ProjectPersistenceTests
     [TestMethod]
     [DataRow(6, "Alpha;Bravo;Charlie;Delta;Echo;Foxtrot", false)]
     [DataRow(7, "Alpha;Bravo;Charlie;Delta;Echo;Foxtrot", true)]
-    public async Task ASharedGroupListsOneProjectMoreThanItNamesByNameAndSaysThereAreMore(int projects, string listed, bool more)
+    public async Task ASharedGroupListsOneProjectMoreThanItNamesByNameAndSaysWhetherThereAreMore(int projects, string listed, bool more)
     {
         var group = await SeedSharedByAsync(projects);
 
@@ -742,7 +742,7 @@ public sealed class ProjectPersistenceTests
         });
     }
 
-    // The first projects of Alpha to Golf, created last to first, each mapping Deca.
+    // Created last to first so ids run against name order: the lists must order by name, not by id.
     private async Task<InventoryGroupKey> SeedSharedByAsync(int projects)
     {
         var group = new InventoryGroupKey(Subscription, "Deca");
