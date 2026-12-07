@@ -81,6 +81,7 @@ public abstract partial class BrowserTest : IAsyncDisposable
     internal const string UnmappedResource = "stsandbox01";
 
     private readonly List<IPage> _pages = [];
+    private readonly List<IBrowserContext> _otherContexts = [];
     private IBrowserContext? _context;
     private LocalOidcServer? _provider;
     private PlatformHost? _host;
@@ -165,6 +166,11 @@ public abstract partial class BrowserTest : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        foreach (var context in _otherContexts)
+        {
+            await context.DisposeAsync();
+        }
+
         if (_context is not null)
         {
             await _context.DisposeAsync();
@@ -207,8 +213,25 @@ public abstract partial class BrowserTest : IAsyncDisposable
         _host.StartServer();
         Assert.AreEqual(string.Empty, _host.UnsafeSettings());
 
+        _context = await NewContextAsync(width, colorScheme, timeZoneId);
+        await _context.Tracing.StartAsync(new() { Screenshots = true, Snapshots = true, Sources = false });
+        return await NewTabAsync();
+    }
+
+    /// <summary>A second browser on the same host: its own cookies, so another person signs in there.</summary>
+    internal async Task<IPage> OpenAnotherBrowserAsync(int width)
+    {
+        var context = await NewContextAsync(width, ColorScheme.Light, "UTC");
+        _otherContexts.Add(context);
+        var page = await context.NewPageAsync();
+        _pages.Add(page);
+        return page;
+    }
+
+    private static async Task<IBrowserContext> NewContextAsync(int width, ColorScheme colorScheme, string timeZoneId)
+    {
         var browser = await Browser.GetAsync();
-        _context = await browser.NewContextAsync(new()
+        var context = await browser.NewContextAsync(new()
         {
             ViewportSize = new() { Width = width, Height = width == PhoneWidth ? 844 : 800 },
             DeviceScaleFactor = 1,
@@ -217,9 +240,8 @@ public abstract partial class BrowserTest : IAsyncDisposable
             ColorScheme = colorScheme,
             ReducedMotion = ReducedMotion.Reduce,
         });
-        _context.SetDefaultTimeout(15_000);
-        await _context.Tracing.StartAsync(new() { Screenshots = true, Snapshots = true, Sources = false });
-        return await NewTabAsync();
+        context.SetDefaultTimeout(15_000);
+        return context;
     }
 
     internal async Task<IPage> NewTabAsync()
@@ -231,15 +253,16 @@ public abstract partial class BrowserTest : IAsyncDisposable
 
     internal async Task SignInAsync(IPage page, string user)
     {
+        var redemptionsBefore = Host.ProviderCalls.Count(uri => uri.GetLeftPart(UriPartial.Path) == Provider.TokenEndpoint);
         await page.GotoAsync(new Uri(Host.Root, "inventory").AbsoluteUri);
         await page.WaitForURLAsync(url => url.StartsWith(Provider.AuthorizeEndpoint + "?", StringComparison.Ordinal));
         // The provider's picker is not a platform page, so it has no test IDs; its buttons are named by the user key.
         await page.Locator($"button[name='user'][value='{user}']").ClickAsync();
         await page.WaitForURLAsync(url => url.StartsWith(Host.Root.AbsoluteUri, StringComparison.Ordinal) && !url.Contains("/signin-oidc", StringComparison.Ordinal));
-        Assert.ContainsSingle(
-            uri => uri.GetLeftPart(UriPartial.Path) == Provider.TokenEndpoint,
-            Host.ProviderCalls,
-            "One code redemption through the provider-only handler; none means MSAL bypassed it and the leak check saw none of MSAL's calls.");
+        Assert.AreEqual(
+            redemptionsBefore + 1,
+            Host.ProviderCalls.Count(uri => uri.GetLeftPart(UriPartial.Path) == Provider.TokenEndpoint),
+            "One code redemption per sign-in through the provider-only handler; none means MSAL bypassed it and the leak check saw none of MSAL's calls.");
     }
 
     /// <summary>Any query string allowed: the cookie handler adds a ReturnUrl to the access-denied redirect.</summary>

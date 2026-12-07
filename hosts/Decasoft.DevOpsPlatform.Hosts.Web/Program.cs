@@ -59,6 +59,9 @@ builder.Services.AddSingleton(sp => new InventoryConfiguredGroups(sp.GetRequired
 builder.Services.AddSingleton<InventorySyncJob>();
 builder.Services.AddSingleton<IInventorySyncTrigger>(sp => sp.GetRequiredService<InventorySyncJob>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<InventorySyncJob>());
+// Singleton: the job and every open Inventory page of this process must share it; it holds those pages' handlers (docs/17).
+builder.Services.AddSingleton<InventoryRunNotifier>();
+builder.Services.AddSingleton<IInventoryRunEvents>(sp => sp.GetRequiredService<InventoryRunNotifier>());
 
 builder.Services.AddOptions<EntraSignInOptions>()
     .BindConfiguration(EntraSignInOptions.SectionName)

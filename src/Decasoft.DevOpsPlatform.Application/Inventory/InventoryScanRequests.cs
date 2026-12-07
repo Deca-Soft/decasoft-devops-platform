@@ -8,6 +8,14 @@ namespace Decasoft.DevOpsPlatform.Application.Inventory;
 /// <param name="CanRequest">Whether the current user may ask for a scan; the request is checked again when made.</param>
 public sealed record InventoryScanAccess(bool IsConfigured, bool CanRequest);
 
+/// <param name="LatestRunId">The newest run's id, finished or not; 0 before the first run.</param>
+/// <param name="Groups">The inventoried groups the user sees, at most <see cref="InventoryScan.LatestPerGroupMaxCount"/>, in the order the sync scans them.</param>
+/// <param name="MoreThanChecked">More groups are visible than were checked.</param>
+public sealed record InventoryScanProgressDto(int LatestRunId, IReadOnlyList<InventoryGroupProgressDto> Groups, bool MoreThanChecked);
+
+/// <summary>A group and its newest record; the three record fields are null while the group has none.</summary>
+public sealed record InventoryGroupProgressDto(Guid SubscriptionId, string ResourceGroup, int? InventoryRunId, DateTimeOffset? StartedAtUtc, InventoryScanStatus? Status);
+
 /// <summary>
 /// "Scan now", and which inventoried groups the scans missed, for the current user. Pages reach the sync trigger only
 /// through here.
@@ -83,6 +91,31 @@ public sealed class InventoryScanRequests(
         return new InventoryUnscannedGroupsDto(
             [.. groups.OrderBy(g => g.ResourceGroup, ResourceGroupNames.Comparer).ThenBy(g => g.SubscriptionId)],
             MoreConfiguredThanChecked: moreThanChecked);
+    }
+
+    /// <summary>
+    /// What a page waits on after Scan now when no run end reaches it, such as a run in another process: the newest run's
+    /// id, and each inventoried group the user sees with its newest record.
+    /// </summary>
+    public async Task<InventoryScanProgressDto> GetScanProgressAsync(CancellationToken cancellationToken)
+    {
+        authorizer.Demand(AppAction.ReadInventory);
+        var (checkedGroups, moreThanChecked) = await VisibleInventoriedGroupsAsync(visibility.Resolve(), cancellationToken).ConfigureAwait(false);
+        var latestRunId = await runs.GetLatestIdAsync(cancellationToken).ConfigureAwait(false);
+        if (checkedGroups.Count == 0)
+        {
+            return new InventoryScanProgressDto(latestRunId, [], moreThanChecked);
+        }
+
+        var latest = await scans.ListLatestInGroupsAsync(checkedGroups, InventoryProjections.ScanInRun, cancellationToken).ConfigureAwait(false);
+        return new InventoryScanProgressDto(
+            latestRunId,
+            [
+                .. checkedGroups.Select(group => latest.FirstOrDefault(s => SameGroup(s, group)) is { } newest
+                    ? new InventoryGroupProgressDto(group.SubscriptionId, group.ResourceGroup, newest.InventoryRunId, newest.Scan.StartedAtUtc, newest.Scan.Status)
+                    : new InventoryGroupProgressDto(group.SubscriptionId, group.ResourceGroup, InventoryRunId: null, StartedAtUtc: null, Status: null)),
+            ],
+            moreThanChecked);
     }
 
     // The first LatestPerGroupMaxCount inventoried groups the scope sees, in the order the sync scans them.

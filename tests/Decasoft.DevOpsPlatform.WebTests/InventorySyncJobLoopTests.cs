@@ -268,11 +268,104 @@ public sealed class InventorySyncJobLoopTests
         Assert.AreEqual(1, job.Runner.Runs);
     }
 
+    [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
+    public async Task ARunThatScannedTellsTheOpenPagesOnce()
+    {
+        var ct = TestContext.CancellationToken;
+        await using var job = new JobUnderTest(scanOnStart: true);
+        var pages = job.ListenForRunEnds();
+        await job.StartAsync(ct);
+
+        await pages.WaitForAsync(1, ct);
+        await job.StopAsync(ct);
+
+        CollectionAssert.AreEqual(new[] { Finished }, pages.LastLineAtEachRunEnd.ToArray());
+    }
+
+    [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
+    public async Task ARunWithNothingToScanTellsTheOpenPages()
+    {
+        var ct = TestContext.CancellationToken;
+        await using var job = new JobUnderTest(scanOnStart: false, configured: false);
+        var pages = job.ListenForRunEnds();
+        await job.StartAsync(ct);
+
+        job.Trigger.RequestScan();
+        await pages.WaitForAsync(1, ct);
+        await job.StopAsync(ct);
+
+        CollectionAssert.AreEqual(new[] { NothingToScan }, pages.LastLineAtEachRunEnd.ToArray());
+    }
+
+    [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
+    public async Task ARunThatCrashesTellsTheOpenPages()
+    {
+        var ct = TestContext.CancellationToken;
+        await using var job = new JobUnderTest(scanOnStart: true);
+        job.Runner.Fail(1, new InvalidOperationException("Resource Graph throttled the request."));
+        job.Log.FailNextCoordinatorLine(new IOException("The log sink is unreachable."));
+        var pages = job.ListenForRunEnds();
+        await job.StartAsync(ct);
+
+        await pages.WaitForAsync(1, ct);
+        await job.StopAsync(ct);
+
+        var lastLine = Assert.ContainsSingle(pages.LastLineAtEachRunEnd);
+        Assert.StartsWith("Inventory sync stopped with ", lastLine);
+    }
+
+    // A page told while the retry is still to come would stop waiting for the scan it asked for.
+    [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
+    public async Task ARequestThatRetriesTellsTheOpenPagesOnlyWhenItGivesUp()
+    {
+        var ct = TestContext.CancellationToken;
+        await using var job = new JobUnderTest(scanOnStart: false);
+        var otherProcess = Guid.NewGuid();
+        job.Leases.Hold(InventorySyncCoordinator.LeaseName, otherProcess, JobUnderTest.Start + LeaseExpiry);
+        var pages = job.ListenForRunEnds();
+        await job.StartAsync(ct);
+        job.Trigger.RequestScan();
+        await job.Log.WaitForLinesAsync(1, ct);
+
+        job.Leases.Hold(InventorySyncCoordinator.LeaseName, otherProcess, JobUnderTest.Start + (2 * LeaseExpiry));
+        job.Time.Advance(LeaseExpiry);
+        await pages.WaitForAsync(1, ct);
+        await job.StopAsync(ct);
+
+        var lastLine = Assert.ContainsSingle(pages.LastLineAtEachRunEnd);
+        Assert.StartsWith("Inventory sync did not run (LeaseHeldElsewhere) on its retry; the next tick runs it.", lastLine);
+    }
+
+    [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
+    public async Task APageHandlerThatThrowsNeitherFailsTheRunNorStopsTheJob()
+    {
+        var ct = TestContext.CancellationToken;
+        await using var job = new JobUnderTest(scanOnStart: true);
+        using var failing = job.RunEvents.Subscribe(_ => throw new ObjectDisposedException("circuit"));
+        var pages = job.ListenForRunEnds();
+        await job.StartAsync(ct);
+        await pages.WaitForAsync(1, ct);
+
+        job.Time.Advance(Interval);
+        await pages.WaitForAsync(2, ct);
+        await job.StopAsync(ct);
+
+        Assert.IsFalse(job.Loop.IsFaulted, $"The loop ended as {job.Loop.Status}.");
+        CollectionAssert.AreEqual(new[] { Finished, Finished }, pages.LastLineAtEachRunEnd.ToArray());
+        Assert.AreEqual(2, job.Runner.Runs);
+    }
+
     private sealed class JobUnderTest : IAsyncDisposable
     {
         public static readonly Guid Subscription = Guid.Parse("00000000-0000-0000-0000-0000000000a1");
 
         private readonly WebHostFactory _factory;
+        private readonly List<IDisposable> _subscriptions = [];
 
         /// <param name="configured">Whether Inventory:ResourceGroups lists rg-a; without it, only the store's environments are scanned.</param>
         public JobUnderTest(bool scanOnStart, bool configured = true)
@@ -335,6 +428,16 @@ public sealed class InventorySyncJobLoopTests
 
         public IInventorySyncTrigger Trigger => _factory.Services.GetRequiredService<IInventorySyncTrigger>();
 
+        public IInventoryRunEvents RunEvents => _factory.Services.GetRequiredService<IInventoryRunEvents>();
+
+        /// <summary>Subscribes as an open page would, and keeps the job's last log line at each run end it hears.</summary>
+        public RunEndListener ListenForRunEnds()
+        {
+            var listener = new RunEndListener(Log);
+            _subscriptions.Add(RunEvents.Subscribe(listener.Heard));
+            return listener;
+        }
+
         public Task Loop => ((BackgroundService)Trigger).ExecuteTask ?? throw new InvalidOperationException("The job has not started.");
 
         public Task StartAsync(CancellationToken cancellationToken) => ((IHostedService)Trigger).StartAsync(cancellationToken);
@@ -352,6 +455,11 @@ public sealed class InventorySyncJobLoopTests
         {
             using var patience = new CancellationTokenSource(Patience);
             await ((IHostedService)Trigger).StopAsync(patience.Token);
+            foreach (var subscription in _subscriptions)
+            {
+                subscription.Dispose();
+            }
+
             await _factory.DisposeAsync();
         }
     }
@@ -409,6 +517,52 @@ public sealed class InventorySyncJobLoopTests
 
         private static TaskCompletionSource Signal(ConcurrentDictionary<int, TaskCompletionSource> signals, int run) =>
             signals.GetOrAdd(run, _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+    }
+
+    private sealed class RunEndListener(JobLog log)
+    {
+        private readonly Lock _lock = new();
+        private readonly List<string?> _lastLines = [];
+        private readonly List<(int Count, TaskCompletionSource Reached)> _waits = [];
+
+        public IReadOnlyList<string?> LastLineAtEachRunEnd
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return [.. _lastLines];
+                }
+            }
+        }
+
+        public void Heard(long runEnd)
+        {
+            lock (_lock)
+            {
+                var lines = log.Lines;
+                _lastLines.Add(lines.Count == 0 ? null : lines[^1]);
+                foreach (var wait in _waits.Where(w => w.Count <= _lastLines.Count))
+                {
+                    wait.Reached.TrySetResult();
+                }
+            }
+        }
+
+        public Task WaitForAsync(int count, CancellationToken cancellationToken)
+        {
+            lock (_lock)
+            {
+                if (_lastLines.Count >= count)
+                {
+                    return Task.CompletedTask;
+                }
+
+                var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _waits.Add((count, reached));
+                return reached.Task.WaitAsync(Patience, cancellationToken);
+            }
+        }
     }
 
     private sealed class JobLog : ILoggerProvider

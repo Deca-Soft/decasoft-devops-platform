@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Jobs;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
@@ -59,6 +60,46 @@ public sealed class EnvironmentScanTests : BrowserTest
         await AssertStaysAbsentAsync(page.GetByTestId(TestIds.ProjectNotScanned), TimeSpan.FromSeconds(1));
     }
 
+    // The push reaches every circuit of the host; no tab presses Refresh, and the frozen clock keeps the fallback checks still.
+    [TestMethod]
+    [DataRow(DesktopWidth)]
+    [DataRow(PhoneWidth)]
+    public async Task ScanNowInOneBrowserUpdatesTheInventoryInEveryBrowserThatHasItOpen(int width)
+    {
+        var store = new FakeInventoryStore();
+        // The store answers the pages' reads, so the Viewer's membership of the project that maps the group is set there too.
+        store.Environments.Add((1, new InventoryGroupKey(WebTests.InMemoryInventory.Subscription, WebTests.InMemoryInventory.DefaultGroup)));
+        store.Members.Add((1, ViewerObjectId));
+        var azure = new GatedReader(new FakeGroupsInventoryReader(new Dictionary<string, int> { [WebTests.InMemoryInventory.DefaultGroup] = 2 }));
+        var admin = await OpenAsync(
+            width,
+            settings: new Dictionary<string, string> { ["Inventory:ScanOnStart"] = "false" },
+            configureServices: services => RunTheSyncOver(services, store, new SyncFinished(), azure));
+        await SignInAsync(admin, "admin");
+        await Expect(admin.GetByTestId(TestIds.InventoryEmpty)).ToBeVisibleAsync();
+        var viewer = await OpenAnotherBrowserAsync(width);
+        await SignInAsync(viewer, "viewer");
+        await Expect(viewer.GetByTestId(TestIds.InventoryEmpty)).ToBeVisibleAsync();
+
+        await admin.GetByTestId(TestIds.InventoryScanNow).ClickAsync();
+        await Expect(admin.GetByTestId(TestIds.InventoryScanLine)).ToHaveTextAsync("Scanning… the list updates when it finishes.");
+        await AttachAsync($"scanning-admin-{width}.png", path => admin.ScreenshotAsync(new() { Path = path, FullPage = true }));
+        azure.Open();
+
+        foreach (var page in new[] { admin, viewer })
+        {
+            await WaitForInventoryRowsAsync(page, 2);
+            await Expect(InventoryItem(page, "rg-test-0")).ToHaveCountAsync(1);
+            await Expect(InventoryItem(page, "rg-test-1")).ToHaveCountAsync(1);
+            await Expect(page.GetByTestId(TestIds.InventoryScanLine)).ToContainTextAsync("Read from Azure Resource Graph · last scan");
+        }
+
+        await Expect(admin.GetByTestId(TestIds.InventoryScanNow)).ToHaveTextAsync("Scan now");
+        await Expect(admin.GetByTestId(TestIds.InventoryScanNow)).Not.ToHaveAttributeAsync("aria-disabled", "true");
+        await AttachAsync($"updated-admin-{width}.png", path => admin.ScreenshotAsync(new() { Path = path, FullPage = true }));
+        await AttachAsync($"updated-viewer-{width}.png", path => viewer.ScreenshotAsync(new() { Path = path, FullPage = true }));
+    }
+
     [TestMethod]
     public async Task NotConfiguredShowsOnlyWhileNoGroupIsInventoried()
     {
@@ -77,8 +118,8 @@ public sealed class EnvironmentScanTests : BrowserTest
         await Expect(scanNow).Not.ToHaveAttributeAsync("aria-disabled", "true");
     }
 
-    // The host's job with every store it writes to in memory, and two resources in rg-orders; any other group reads as empty.
-    private static void RunTheSyncOver(IServiceCollection services, FakeInventoryStore store, SyncFinished finished)
+    // The host's job with every store it writes to in memory, and by default two resources in rg-orders; any other group reads as empty.
+    private static void RunTheSyncOver(IServiceCollection services, FakeInventoryStore store, SyncFinished finished, IInventoryReader? azure = null)
     {
         services.RemoveAll<IInventoryItemRepository>();
         services.RemoveAll<IInventoryScanRepository>();
@@ -94,7 +135,7 @@ public sealed class EnvironmentScanTests : BrowserTest
         services.AddSingleton<IInventoryRemovalRefusalRepository>(store);
         services.AddSingleton<IAuditEntryRepository>(store);
         services.AddSingleton<IUnitOfWork>(store);
-        services.AddSingleton<IInventoryReader>(new FakeGroupsInventoryReader(new Dictionary<string, int> { ["rg-orders"] = 2 }));
+        services.AddSingleton(azure ?? new FakeGroupsInventoryReader(new Dictionary<string, int> { ["rg-orders"] = 2 }));
         services.AddSingleton(sp => TestLeases.For(sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<ILoggerProvider>(finished);
     }
@@ -112,6 +153,20 @@ public sealed class EnvironmentScanTests : BrowserTest
 
     private static ILocator FooterButton(ILocator dialog, string text) =>
         dialog.Locator("fluent-button").Filter(new() { HasTextRegex = new Regex($@"^\s*{Regex.Escape(text)}\s*$") });
+
+    // Holds the scan at Resource Graph until the test has seen the page wait for it.
+    private sealed class GatedReader(IInventoryReader inner) : IInventoryReader
+    {
+        private readonly TaskCompletionSource _open = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Open() => _open.TrySetResult();
+
+        public async Task<InventoryPage> ReadPageAsync(ResourceGroupScope scope, string? continuationToken, CancellationToken cancellationToken)
+        {
+            await _open.Task.WaitAsync(cancellationToken);
+            return await inner.ReadPageAsync(scope, continuationToken, cancellationToken);
+        }
+    }
 
     // Completes when the job logs the end of a run: the in-memory store isn't safe to read while the job writes to it.
     private sealed class SyncFinished : ILoggerProvider, ILogger
