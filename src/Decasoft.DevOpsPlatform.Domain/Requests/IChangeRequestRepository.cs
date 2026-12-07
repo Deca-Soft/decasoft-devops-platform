@@ -19,6 +19,10 @@ public interface IChangeRequestRepository
     /// <summary>The request when <paramref name="scope"/> sees it; null when it is missing or hidden alike.</summary>
     Task<TResult?> GetVisibleAsync<TResult>(int changeRequestId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken);
 
+    /// <summary>Those of <paramref name="changeRequestIds"/> that <paramref name="scope"/> sees, by id; at most <see cref="ChangeRequest.ListMaxCount"/>.</summary>
+    Task<IReadOnlyList<TResult>> ListVisibleAmongAsync<TResult>(
+        IReadOnlyCollection<int> changeRequestIds, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken);
+
     /// <summary>Newest first; at most one more than <see cref="ChangeRequest.ListMaxCount"/>, so the caller knows when the list is cut.</summary>
     Task<IReadOnlyList<TResult>> ListByProjectAsync<TResult>(int projectId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken);
 

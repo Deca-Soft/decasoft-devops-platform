@@ -304,7 +304,7 @@ public sealed class ReadSelectorGuardTests
     {
         var users = GuardingRepository.Create<IUserRepository>(Model);
 
-        await new UserRegistration(users, new ImmediateUnitOfWork(), new FakeTimeProvider(Now)).RegisterAsync(Guid.NewGuid(), TestContext.CancellationToken);
+        await new UserRegistration(users, new ImmediateUnitOfWork(), new FakeTimeProvider(Now)).RegisterAsync(Guid.NewGuid(), [], TestContext.CancellationToken);
         await new UserSessions(users, new ImmediateUnitOfWork(), new FakeTimeProvider(Now)).IsOpenAsync(1, DateTimeOffset.UnixEpoch, TestContext.CancellationToken);
 
         Assert.AreEqual(2, GuardingRepository.Checked(users));

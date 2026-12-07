@@ -46,7 +46,7 @@ public sealed partial class RemovalApprovalPersistenceTests
     public async Task AScanFailureWhoseCommitAnswerWasLostIsRecordedWithItsApprovalExpired()
     {
         var ct = TestContext.CancellationToken;
-        var adminId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), ct));
+        var adminId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), [], ct));
         await RunScanAsync(GroupA, 10);
         await Assert.ThrowsExactlyAsync<DomainException>(() => RunScanAsync(GroupA, 4));
         await ApproveAsync(adminId, (await ListAsync()).Refusals.Single());
@@ -81,7 +81,7 @@ public sealed partial class RemovalApprovalPersistenceTests
     public async Task ACompletionWhoseCommitAnswerWasLostUsesItsApprovalOnceAndReturnsWhatItRemoved()
     {
         var ct = TestContext.CancellationToken;
-        var adminId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), ct));
+        var adminId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), [], ct));
         await RunScanAsync(GroupA, 10);
         await Assert.ThrowsExactlyAsync<DomainException>(() => RunScanAsync(GroupA, 4));
         await ApproveAsync(adminId, (await ListAsync()).Refusals.Single());
@@ -103,7 +103,7 @@ public sealed partial class RemovalApprovalPersistenceTests
     public async Task ARemovalApprovalWhoseCommitAnswerWasLostIsRecordedOnce()
     {
         var ct = TestContext.CancellationToken;
-        var adminId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), ct));
+        var adminId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), [], ct));
         await RunScanAsync(GroupA, 10);
         await Assert.ThrowsExactlyAsync<DomainException>(() => RunScanAsync(GroupA, 4));
         var seen = (await ListAsync()).Refusals.Single();

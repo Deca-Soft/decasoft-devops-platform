@@ -63,6 +63,14 @@ internal sealed class InMemoryUserRepository : IUserRepository
         }
     }
 
+    public Task<IReadOnlyList<int>> ListIdsSignedInWithAnyAsync(UserRoles roles, int maxCount, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult<IReadOnlyList<int>>([.. _users.Where(u => (u.RolesAtLastSignIn & roles) != UserRoles.None).OrderBy(u => u.Id).Take(maxCount).Select(u => u.Id)]);
+        }
+    }
+
     public void Add(User user)
     {
         ArgumentNullException.ThrowIfNull(user);

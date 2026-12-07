@@ -7,6 +7,7 @@ using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Hosts.Web;
 using Decasoft.DevOpsPlatform.Hosts.Web.Components;
 using Decasoft.DevOpsPlatform.Hosts.Web.Inventory;
+using Decasoft.DevOpsPlatform.Hosts.Web.Notifications;
 using Decasoft.DevOpsPlatform.Hosts.Web.Previews;
 using Decasoft.DevOpsPlatform.Infrastructure.Azure;
 using Decasoft.DevOpsPlatform.Infrastructure.Azure.Previews;
@@ -80,6 +81,14 @@ builder.Services.AddSingleton<IPreviewQueueTrigger>(sp => sp.GetRequiredService<
 builder.Services.AddHostedService(sp => sp.GetRequiredService<PreviewJob>());
 // Singleton: stateless, like the validators the options system registers itself.
 builder.Services.AddSingleton<IValidateOptions<PreviewIdentityOptions>, PreviewIdentityHostValidator>();
+
+builder.Services.AddOptions<NotificationCleanupOptions>()
+    .BindConfiguration(NotificationCleanupOptions.SectionName)
+    .ValidateOnStart();
+// Singleton: stateless, like the validators the options system registers itself.
+builder.Services.AddSingleton<IValidateOptions<NotificationCleanupOptions>, NotificationCleanupOptionsValidator>();
+// Singleton, as every hosted service: one loop for the app's lifetime.
+builder.Services.AddHostedService<NotificationCleanupJob>();
 
 builder.Services.AddOptions<EntraSignInOptions>()
     .BindConfiguration(EntraSignInOptions.SectionName)

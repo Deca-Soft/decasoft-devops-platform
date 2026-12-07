@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Decasoft.DevOpsPlatform.Application.Users;
+using Decasoft.DevOpsPlatform.Domain.Notifications;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Web.UI;
@@ -35,7 +36,7 @@ public abstract partial class BrowserTest
     internal async Task<int> UserIdOfAsync(Guid objectId)
     {
         await using var scope = Host.Services.CreateAsyncScope();
-        return await scope.ServiceProvider.GetRequiredService<UserRegistration>().RegisterAsync(objectId, TestContext.CancellationToken);
+        return await scope.ServiceProvider.GetRequiredService<UserRegistration>().RegisterAsync(objectId, [], TestContext.CancellationToken);
     }
 
     /// <summary>The Requester's submitted request in dev (CR-1) and, twenty minutes later, one in production (CR-2).</summary>
@@ -46,6 +47,26 @@ public abstract partial class BrowserTest
         return (
             Seeds.Submitted(Platform, dev, requester, "stplatformlogs01", RequestsSeededAt),
             Seeds.Submitted(Platform, Production, requester, "stplatformdata02", RequestsSeededAt.AddMinutes(20)));
+    }
+
+    /// <summary>
+    /// The Approver's approval items for both seeded requests, made 5 minutes and 2 days before the host's clock so their
+    /// relative times read the same on every run; the older one read.
+    /// </summary>
+    internal async Task SeedNotificationsAsync(ChangeRequest dev, ChangeRequest production)
+    {
+        var approver = await UserIdOfAsync(ApproverObjectId);
+        var now = Clock.GetUtcNow();
+        var notifications = Host.Requests.Notifications;
+        notifications.Add(Notification.Create(approver, NotificationType.ApprovalNeeded, production.Id, NotificationSource.AuditEntry, sourceId: 900, now.AddDays(-2)));
+        notifications.Add(Notification.Create(approver, NotificationType.ApprovalNeeded, dev.Id, NotificationSource.AuditEntry, sourceId: 901, now.AddMinutes(-5)));
+        await notifications.MarkReadAsync(notifications.Rows[0].Id, approver, now, TestContext.CancellationToken);
+    }
+
+    internal static async Task OpenNotificationsAsync(IPage page)
+    {
+        await page.GetByTestId(TestIds.NotificationBell).ClickAsync();
+        await Expect(page.GetByTestId(TestIds.NotificationPanel)).ToBeVisibleAsync();
     }
 
     internal Task GoToAsync(IPage page, string path) => page.GotoAsync(new Uri(Host.Root, path.TrimStart('/')).AbsoluteUri);
@@ -76,7 +97,7 @@ public abstract partial class BrowserTest
 
     private async Task OpenRequestScreenAsync(IPage page, Screen screen)
     {
-        await SeedRequestsAsync();
+        var (dev, production) = await SeedRequestsAsync();
         switch (screen)
         {
             case Screen.MyRequests:
@@ -102,6 +123,17 @@ public abstract partial class BrowserTest
                 await GoToAsync(page, "/approvals");
                 await Expect(page.GetByTestId(TestIds.RequestListItem)).ToHaveCountAsync(2);
                 await Expect(page.GetByTestId(TestIds.RequestChanges)).ToBeVisibleAsync();
+                break;
+            case Screen.Notifications:
+                await SeedNotificationsAsync(dev, production);
+                await SignInAsync(page, "approver");
+                await GoToAsync(page, "/approvals");
+                await Expect(page.GetByTestId(TestIds.RequestChanges)).ToBeVisibleAsync();
+                await Expect(page.GetByTestId(TestIds.NotificationCount)).ToHaveTextAsync("1");
+                await OpenNotificationsAsync(page);
+                await Expect(page.GetByTestId(TestIds.NotificationItem)).ToHaveCountAsync(2);
+                // The pointer is left on the bell; its hover background would enter the image.
+                await page.Mouse.MoveAsync(0, 0);
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(screen), screen, null);

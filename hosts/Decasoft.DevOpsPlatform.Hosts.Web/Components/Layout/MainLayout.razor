@@ -2,6 +2,7 @@
 @using System.Security.Claims
 @using Decasoft.DevOpsPlatform.Application.Security
 @using Decasoft.DevOpsPlatform.Web.UI
+@using Decasoft.DevOpsPlatform.Web.UI.Notifications
 @using Decasoft.DevOpsPlatform.Web.UI.Requests
 
 @* Static SSR pages (access denied, signed out, error, not found) have no circuit, and the library's components need one. *@
@@ -17,6 +18,9 @@
                 <AuthorizeView Policy="@AuthorizationPolicies.SignedIn">
                     <Authorized>
                         <FluentBadge Class="env-badge" Appearance="BadgeAppearance.Tint" Content="@Environment.Name" data-testid="@TestIds.LayoutEnvironment" />
+                        <AuthorizeView Roles="@RequestRoles.Reading" Context="reading">
+                            <NotificationBell />
+                        </AuthorizeView>
                         @* A native popover, not FluentProfileMenu: its trigger pairs aria-haspopup with aria-controls, which axe can
                            never decide and the suite fails on. *@
                         <button type="button" class="profile-trigger" popovertarget="profile-panel" data-testid="@TestIds.ProfileMenu">

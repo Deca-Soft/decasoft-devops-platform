@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging;
 namespace Decasoft.DevOpsPlatform.UnitTests.Requests;
 
 [TestClass]
-public sealed class RequestEventNotifierTests
+public sealed partial class RequestEventNotifierTests
 {
     private readonly RecordingLogger<RequestEventNotifier> _logger = new();
 

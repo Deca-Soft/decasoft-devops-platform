@@ -28,6 +28,10 @@ public sealed class LoneWriteTests
         ["JobLeaseRepository.cs:TryExtendAsync"] = "Conditional UPDATE: a repeat matches the same owner and sets the same expiry.",
         ["JobLeases.cs:TryAcquireAsync"] = "Insert on the natural key JobLeases.Name: the repeat's DuplicateKey takes the lease again as the same owner.",
         ["UserRegistration.cs:RegisterAsync"] = "Insert on the natural key Users.ObjectId: the repeat's DuplicateKey re-reads the row.",
+        ["UserRegistration.cs:RecordRolesAsync"] = "Roles at sign-in: the repeat's stale Version is a conflict, and the method's own loop reads the user again and finds the roles stored.",
+        ["NotificationRepository.cs:MarkReadAsync"] = "Conditional UPDATE of the row unread or read at the same time, to that time: a repeat changes nothing and counts the row its first run marked.",
+        ["NotificationRepository.cs:MarkAllReadAsync"] = "Conditional UPDATE of rows up to the same id, unread or read at the same time, to that time: a repeat changes nothing and counts the rows its first run marked.",
+        ["NotificationRepository.cs:DeleteExpiredAsync"] = "Retention, bounded by the batch's highest id read first: a repeat re-checks the same rows, finds nothing more and reports 0.",
         ["UserSessions.cs:RevokeOnceAsync"] = "A stamp: the repeat's stale Version is a conflict, and RevokeAllAsync reads the user again and stamps a time never earlier.",
         ["ChangeFeedIngestion.cs:RecordAsync"] = "Insert on the event's source and id: the repeat's DuplicateKey counts as already recorded.",
     };

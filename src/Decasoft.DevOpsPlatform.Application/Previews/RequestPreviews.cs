@@ -1,5 +1,7 @@
 using Decasoft.DevOpsPlatform.Application.Blueprints;
 using Decasoft.DevOpsPlatform.Application.Deployments;
+using Decasoft.DevOpsPlatform.Application.Notifications;
+using Decasoft.DevOpsPlatform.Application.Requests;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
@@ -32,6 +34,8 @@ public sealed class RequestPreviews(
     IActionGuard guard,
     IVisibleScopeResolver visibility,
     ICurrentUser user,
+    RequestNotifications notifications,
+    IRequestEventPublisher events,
     TimeProvider time)
 {
     /// <param name="inputs">What the version's bundle was built from; the bundle rebuilt from them must hash to the version's bundle hash.</param>
@@ -69,9 +73,15 @@ public sealed class RequestPreviews(
         var actor = user.UserId;
 
         var previewRunId = 0;
+        IReadOnlyList<int> notified = [];
+        int? expiredRunId = null;
+        int? expiredByEarlierAttempt = null;
         await unitOfWork.ExecuteInTransactionAsync(
             async ct =>
             {
+                notified = [];
+                expiredByEarlierAttempt = expiredRunId ?? expiredByEarlierAttempt;
+                expiredRunId = null;
                 // A retry after a commit whose answer was lost finds the run the first attempt wrote.
                 if (await runs.GetForUpdateByCreationKeyAsync(command.CreationKey, ct).ConfigureAwait(false) is { } existing)
                 {
@@ -81,6 +91,7 @@ public sealed class RequestPreviews(
                     }
 
                     previewRunId = existing.Id;
+                    await ReadEarlierExpiryAsync(ct).ConfigureAwait(false);
                     return;
                 }
 
@@ -114,11 +125,14 @@ public sealed class RequestPreviews(
                     if (now < open.ExpiresAtUtc)
                     {
                         previewRunId = open.Id;
+                        await ReadEarlierExpiryAsync(ct).ConfigureAwait(false);
                         return;
                     }
 
                     // An expired row still holds the version's one open slot in the database's unique index.
                     open.Fail(open.Version, PreviewFailureCodes.TimedOut, azureErrorCode: null, now);
+                    expiredRunId = open.Id;
+                    notified = notifications.AddPreviewFinished(open);
                     await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
                 }
 
@@ -144,17 +158,36 @@ public sealed class RequestPreviews(
                     }
 
                     previewRunId = winner.PreviewRunId;
+                    await ReadEarlierExpiryAsync(ct).ConfigureAwait(false);
                     return;
                 }
 
                 audit.Add(AuditEntry.PreviewQueued(command.CreationKey, run, now));
                 previewRunId = run.Id;
+                await ReadEarlierExpiryAsync(ct).ConfigureAwait(false);
             },
             cancellationToken).ConfigureAwait(false);
 
         // Every answer wakes the job, an existing run's too: the pass that should take it may have stopped.
+        if (notified.Count > 0)
+        {
+            events.PublishPreviewFinished(command.ChangeRequestId);
+            events.PublishNotificationsChanged(notified);
+        }
+
         trigger.RequestRun();
         return previewRunId;
+
+        // An attempt whose commit answer was lost may have finished the expired run and published nothing; its notification
+        // exists only if that finish committed. Read at every return of the operation: after the commit, a failing read would
+        // report a committed queue as failed.
+        async Task ReadEarlierExpiryAsync(CancellationToken ct)
+        {
+            if (notified.Count == 0 && expiredByEarlierAttempt is { } earlierExpiry)
+            {
+                notified = await notifications.NotifiedByPreviewAsync(earlierExpiry, ct).ConfigureAwait(false);
+            }
+        }
     }
 
     /// <exception cref="DomainException">

@@ -1,5 +1,6 @@
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Deployments;
+using Decasoft.DevOpsPlatform.Application.Notifications;
 using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Application.Requests;
 using Decasoft.DevOpsPlatform.Application.Secrets;
@@ -650,6 +651,15 @@ public sealed partial class ChangeRequestServiceTests
 
         public RequestEventNotifier Events { get; }
 
+        /// <summary>Who signed in last with which roles: the approvers a submission notifies.</summary>
+        public SignedInUsers Users { get; } = new();
+
+        public RecordingLogger<RequestNotifications> NotificationLog { get; } = new();
+
+        public RequestNotifications Notifications => new(Store, Users, Time, NotificationLog);
+
+        public RequestDraftNotices DraftNotices => new(Store, Notifications, Events);
+
         public ScriptDownloadTokens Tokens { get; }
 
         public ChangeRequest Request(int requestId) => Store.Requests.Single(r => r.Id == requestId);
@@ -661,7 +671,7 @@ public sealed partial class ChangeRequestServiceTests
         {
             var authorizer = new RoleAuthorizer(user);
             return new ChangeRequestDrafts(
-                Store, Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, new TokenRoleGuard(user), new VisibleScopeResolver(user), user, Events, Time);
+                Store, Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, new TokenRoleGuard(user), new VisibleScopeResolver(user), user, DraftNotices, Time);
         }
 
         /// <param name="entraRoles">The app roles Entra ID assigns the account now, whatever its token still holds.</param>
@@ -670,7 +680,7 @@ public sealed partial class ChangeRequestServiceTests
             var authorizer = new RoleAuthorizer(user);
             var guard = new EntraActionGuard(
                 authorizer, user, new ListedRoles(entraRoles), new UserSessions(new NoUsers(), Store, Time), new EntraCheckSettings(EntraApp), NullLogger<EntraActionGuard>.Instance);
-            return new ChangeRequestDrafts(Store, Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, guard, new VisibleScopeResolver(user), user, Events, Time);
+            return new ChangeRequestDrafts(Store, Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, guard, new VisibleScopeResolver(user), user, DraftNotices, Time);
         }
 
         public ChangeRequestApprovals Approvals(RequestUser user)
@@ -678,7 +688,7 @@ public sealed partial class ChangeRequestServiceTests
             var authorizer = new RoleAuthorizer(user);
             return new ChangeRequestApprovals(
                 Store, Store, Store, Store, Store, BlueprintFiles.Gate(), new SecretScanner(CanarySet.None, new FakeTimeProvider()), authorizer, new TokenRoleGuard(user),
-                new VisibleScopeResolver(user), user, Events, Time);
+                new VisibleScopeResolver(user), user, Notifications, Events, Time);
         }
 
         public ChangeRequestViews Views(RequestUser user) =>

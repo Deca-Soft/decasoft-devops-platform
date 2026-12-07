@@ -59,7 +59,7 @@ public sealed partial class ProjectPersistenceTests
         var projectId = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
         var rename = new RenameProjectCommand(Guid.NewGuid(), projectId, 0, "Payments team");
         await AdminAsync((s, ct) => s.RenameProjectAsync(rename, ct));
-        var otherAdminId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), TestContext.CancellationToken));
+        var otherAdminId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), [], TestContext.CancellationToken));
 
         await using var scope = _services!.CreateAsyncScope();
         scope.ServiceProvider.GetRequiredService<ScopeUser>().SignIn(otherAdminId, AppRoles.Admin, Guid.NewGuid());

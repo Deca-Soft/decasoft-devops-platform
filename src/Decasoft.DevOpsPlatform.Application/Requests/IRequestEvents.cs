@@ -1,8 +1,8 @@
 namespace Decasoft.DevOpsPlatform.Application.Requests;
 
 /// <summary>
-/// Says only which request changed, never what changed: a request page or a request list reads again through its own operation
-/// runner, with its user's authorization.
+/// Says only which request changed, or whose notifications did, never what changed: a request page, a request list or a bell
+/// reads again through its own operation runner, with its user's authorization.
 /// </summary>
 public interface IRequestEvents
 {
@@ -11,6 +11,12 @@ public interface IRequestEvents
     /// return at once; a page marshals onto its circuit. Disposing the result unsubscribes.
     /// </summary>
     IDisposable Subscribe(Action<RequestEvent> onEvent);
+
+    /// <summary>
+    /// <paramref name="onChanged"/> is called with whose notifications were added or marked read, once that committed, on the
+    /// publisher's thread, and must return at once. Disposing the result unsubscribes.
+    /// </summary>
+    IDisposable SubscribeToNotifications(Action<IReadOnlyList<int>> onChanged);
 }
 
 /// <summary>The services' and the preview job's side of the request notifier; pages get only <see cref="IRequestEvents"/>.</summary>
@@ -20,6 +26,10 @@ public interface IRequestEventPublisher
 
     /// <param name="version">The request's <see cref="Domain.Common.AuditableEntity.Version"/> once the change committed.</param>
     void PublishRequestChanged(int changeRequestId, int version);
+
+    /// <summary>Publishes nothing for an empty list.</summary>
+    /// <param name="recipientUserIds">Whose notifications were added or marked read, once that committed.</param>
+    void PublishNotificationsChanged(IReadOnlyCollection<int> recipientUserIds);
 }
 
 public enum RequestEventKind

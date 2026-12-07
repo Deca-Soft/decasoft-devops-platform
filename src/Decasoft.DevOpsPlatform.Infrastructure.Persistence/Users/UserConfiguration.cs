@@ -8,7 +8,8 @@ internal sealed class UserConfiguration : IEntityTypeConfiguration<User>
 {
     public void Configure(EntityTypeBuilder<User> builder)
     {
-        builder.ToTable("Users");
+        // The five app roles as flags; any other bit would be a role nobody can hold.
+        builder.ToTable("Users", table => table.HasCheckConstraint("CK_Users_RolesAtLastSignIn", "[RolesAtLastSignIn] BETWEEN 0 AND 31"));
 
         builder.HasKey(u => u.Id);
 
