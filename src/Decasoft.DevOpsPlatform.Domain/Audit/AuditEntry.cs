@@ -1,5 +1,6 @@
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Domain.Requests;
 
 namespace Decasoft.DevOpsPlatform.Domain.Audit;
 
@@ -28,8 +29,23 @@ public sealed class AuditEntry
 
     public const string MemberRemoved = "project.member_removed";
 
+    public const string ChangeRequestCreated = "change_request.created";
+
+    public const string ChangeRequestVersionAdded = "change_request.version_added";
+
+    public const string ChangeRequestSubmitted = "change_request.submitted";
+
+    public const string ChangeRequestApproved = "change_request.approved";
+
+    public const string ChangeRequestRejected = "change_request.rejected";
+
+    public const string ChangeRequestCancelled = "change_request.cancelled";
+
     private static readonly HashSet<string> ProjectActions =
         [ProjectCreated, ProjectRenamed, ProjectDeleted, EnvironmentAdded, EnvironmentChanged, EnvironmentRemoved, MemberAdded, MemberRemoved];
+
+    private static readonly HashSet<string> ChangeRequestActions =
+        [ChangeRequestCreated, ChangeRequestVersionAdded, ChangeRequestSubmitted, ChangeRequestApproved, ChangeRequestRejected, ChangeRequestCancelled];
 
     private AuditEntry()
     {
@@ -70,6 +86,31 @@ public sealed class AuditEntry
 
     /// <summary>The changed values before and after, as JSON; for a create only after, for a delete only before.</summary>
     public string? ChangeJson { get; private set; }
+
+    public int? ChangeRequestId { get; private set; }
+
+    /// <summary>The number of the request's version the entry is about; null before the request has one.</summary>
+    public int? ChangeRequestVersion { get; private set; }
+
+    public string? BundleHash { get; private set; }
+
+    public static AuditEntry RequestCreated(Guid creationKey, int actorUserId, ChangeRequest request, DateTimeOffset occurredAtUtc) =>
+        Request(creationKey, ChangeRequestCreated, actorUserId, request, occurredAtUtc);
+
+    public static AuditEntry RequestVersionAdded(Guid creationKey, int actorUserId, ChangeRequest request, DateTimeOffset occurredAtUtc) =>
+        Request(creationKey, ChangeRequestVersionAdded, actorUserId, request, occurredAtUtc);
+
+    public static AuditEntry RequestSubmitted(Guid creationKey, int actorUserId, ChangeRequest request, DateTimeOffset occurredAtUtc) =>
+        Request(creationKey, ChangeRequestSubmitted, actorUserId, request, occurredAtUtc);
+
+    public static AuditEntry RequestCancelled(Guid creationKey, int actorUserId, ChangeRequest request, DateTimeOffset occurredAtUtc) =>
+        Request(creationKey, ChangeRequestCancelled, actorUserId, request, occurredAtUtc);
+
+    public static AuditEntry RequestApproved(Guid creationKey, ChangeRequestDecision decision, DateTimeOffset occurredAtUtc) =>
+        Decision(creationKey, ChangeRequestApproved, ChangeRequestOutcome.Approved, decision, occurredAtUtc);
+
+    public static AuditEntry RequestRejected(Guid creationKey, ChangeRequestDecision decision, DateTimeOffset occurredAtUtc) =>
+        Decision(creationKey, ChangeRequestRejected, ChangeRequestOutcome.Rejected, decision, occurredAtUtc);
 
     /// <param name="creationKey">The command's own key: a retried command finds the entry its first attempt wrote.</param>
     public static AuditEntry ProjectChange(Guid creationKey, string action, int actorUserId, AuditSubject subject, int subjectId, string changeJson, DateTimeOffset occurredAtUtc)
@@ -137,6 +178,49 @@ public sealed class AuditEntry
             RemovalHash = refusal.RemovalHash,
             RemovedGroups = refusal.RemovedGroups,
             InventoryRunId = inventoryRunId,
+        };
+    }
+
+    private static AuditEntry Request(Guid creationKey, string action, int actorUserId, ChangeRequest request, DateTimeOffset occurredAtUtc)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return ChangeRequestEntry(creationKey, action, actorUserId, request.Id, request.VersionCount == 0 ? null : request.VersionCount, request.LatestBundleHash, occurredAtUtc);
+    }
+
+    private static AuditEntry Decision(Guid creationKey, string action, ChangeRequestOutcome outcome, ChangeRequestDecision decision, DateTimeOffset occurredAtUtc)
+    {
+        ArgumentNullException.ThrowIfNull(decision);
+        if (decision.Outcome != outcome)
+        {
+            throw new ArgumentException($"Not a decision with the outcome {outcome}.", nameof(decision));
+        }
+
+        return ChangeRequestEntry(creationKey, action, decision.ApproverUserId, decision.ChangeRequestId, decision.VersionNumber, decision.BundleHash, occurredAtUtc);
+    }
+
+    private static AuditEntry ChangeRequestEntry(Guid creationKey, string action, int actorUserId, int changeRequestId, int? version, string? bundleHash, DateTimeOffset occurredAtUtc)
+    {
+        if (creationKey == Guid.Empty)
+        {
+            throw new DomainException("audit.creation_key_required", DomainErrorKind.Validation, "An audit entry needs a creation key.");
+        }
+
+        if (!ChangeRequestActions.Contains(action))
+        {
+            throw new ArgumentException("Not a change request audit action.", nameof(action));
+        }
+
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(actorUserId);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(changeRequestId);
+        return new AuditEntry
+        {
+            CreationKey = creationKey,
+            Action = action,
+            ActorUserId = actorUserId,
+            OccurredAtUtc = occurredAtUtc.ToUniversalTime(),
+            ChangeRequestId = changeRequestId,
+            ChangeRequestVersion = version,
+            BundleHash = bundleHash,
         };
     }
 }

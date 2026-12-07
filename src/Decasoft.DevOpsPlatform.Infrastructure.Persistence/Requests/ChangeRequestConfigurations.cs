@@ -1,0 +1,99 @@
+using Decasoft.DevOpsPlatform.Domain.Projects;
+using Decasoft.DevOpsPlatform.Domain.Requests;
+using Decasoft.DevOpsPlatform.Domain.Users;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+
+namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Requests;
+
+internal sealed class ChangeRequestConfiguration : IEntityTypeConfiguration<ChangeRequest>
+{
+    public void Configure(EntityTypeBuilder<ChangeRequest> builder)
+    {
+        builder.ToTable("ChangeRequests", table => table.IsTemporal(history => history.UseHistoryTable("ChangeRequestsHistory")));
+        builder.HasKey(r => r.Id);
+
+        builder.Property(r => r.StackName).HasMaxLength(Domain.Deployments.StackName.MaxLength).IsRequired();
+        builder.Property(r => r.StackKey).HasMaxLength(Domain.Deployments.StackName.MaxLength).UseCollation(Collations.Binary).IsRequired();
+        builder.Property(r => r.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(r => r.LatestBundleHash).HasMaxLength(ChangeRequestVersion.BundleHashLength).IsFixedLength().IsUnicode(false);
+        builder.Property(r => r.Version).IsConcurrencyToken();
+
+        builder.HasIndex(r => r.CreationKey).IsUnique().HasDatabaseName("UX_ChangeRequests_CreationKey");
+        builder.HasIndex(r => new { r.ProjectId, r.Id }).HasDatabaseName("IX_ChangeRequests_ProjectId_Id");
+
+        // One open request per stack (docs/18 #12). Any session writing the table needs QUOTED_IDENTIFIER ON, as SqlClient sets it.
+        builder.HasIndex(r => r.StackKey)
+            .IsUnique()
+            .HasFilter($"[Status] IN ({string.Join(", ", ChangeRequest.OpenStatuses.Select(s => $"N'{s}'"))})")
+            .HasDatabaseName("UX_ChangeRequests_StackKey_Open");
+
+        // The target of the decisions' foreign key: a decision's copy of the requester is the request's requester.
+        builder.HasAlternateKey(r => new { r.Id, r.RequesterUserId }).HasName("AK_ChangeRequests_Id_RequesterUserId");
+
+        builder.HasMany(r => r.Versions).WithOne().HasForeignKey(v => v.ChangeRequestId).OnDelete(DeleteBehavior.Restrict);
+        builder.Navigation(r => r.Versions).HasField("_versions");
+        builder.HasMany(r => r.Decisions).WithOne()
+            .HasForeignKey(d => new { d.ChangeRequestId, d.RequesterUserId })
+            .HasPrincipalKey(r => new { r.Id, r.RequesterUserId })
+            .OnDelete(DeleteBehavior.Restrict);
+        builder.Navigation(r => r.Decisions).HasField("_decisions");
+
+        builder.HasOne<Project>().WithMany().HasForeignKey(r => r.ProjectId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<ProjectEnvironment>().WithMany().HasForeignKey(r => r.EnvironmentId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<User>().WithMany().HasForeignKey(r => r.RequesterUserId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<User>().WithMany().HasForeignKey(r => r.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<User>().WithMany().HasForeignKey(r => r.ModifiedByUserId).OnDelete(DeleteBehavior.Restrict);
+    }
+}
+
+internal sealed class ChangeRequestVersionConfiguration : IEntityTypeConfiguration<ChangeRequestVersion>
+{
+    public void Configure(EntityTypeBuilder<ChangeRequestVersion> builder)
+    {
+        builder.ToTable("ChangeRequestVersions");
+        builder.HasKey(v => v.Id);
+
+        builder.Property(v => v.BundleHash).HasMaxLength(ChangeRequestVersion.BundleHashLength).IsFixedLength().IsUnicode(false).IsRequired();
+
+        builder.HasIndex(v => v.CreationKey).IsUnique().HasDatabaseName("UX_ChangeRequestVersions_CreationKey");
+        builder.HasIndex(v => new { v.ChangeRequestId, v.Number }).IsUnique().HasDatabaseName("UX_ChangeRequestVersions_ChangeRequestId_Number");
+
+        builder.HasMany(v => v.Parameters).WithOne().HasForeignKey(p => p.ChangeRequestVersionId).OnDelete(DeleteBehavior.Restrict);
+        builder.Navigation(v => v.Parameters).HasField("_parameters");
+
+        builder.HasOne<User>().WithMany().HasForeignKey(v => v.AuthorUserId).OnDelete(DeleteBehavior.Restrict);
+    }
+}
+
+internal sealed class ChangeRequestParameterConfiguration : IEntityTypeConfiguration<ChangeRequestParameter>
+{
+    public void Configure(EntityTypeBuilder<ChangeRequestParameter> builder)
+    {
+        builder.ToTable("ChangeRequestParameters");
+        builder.HasKey(p => p.Id);
+
+        builder.Property(p => p.Name).HasMaxLength(ChangeRequestParameter.NameMaxLength).UseCollation(Collations.Binary).IsRequired();
+        builder.Property(p => p.Provenance).HasConversion<string>().HasMaxLength(32).IsRequired();
+
+        builder.HasIndex(p => new { p.ChangeRequestVersionId, p.Name }).IsUnique().HasDatabaseName("UX_ChangeRequestParameters_ChangeRequestVersionId_Name");
+    }
+}
+
+/// <summary>The table is an append-only ledger created with raw SQL in its migration; EF has no ledger API (docs/20 §1).</summary>
+internal sealed class ChangeRequestDecisionConfiguration : IEntityTypeConfiguration<ChangeRequestDecision>
+{
+    public void Configure(EntityTypeBuilder<ChangeRequestDecision> builder)
+    {
+        // The requester never decides on their own request, whatever wrote the row (docs/18 #14): a constraint, not a trigger.
+        builder.ToTable("ChangeRequestDecisions", table => table.HasCheckConstraint("CK_ChangeRequestDecisions_ApproverIsNotRequester", "[ApproverUserId] <> [RequesterUserId]"));
+        builder.HasKey(d => d.Id);
+
+        builder.Property(d => d.Outcome).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(d => d.BundleHash).HasMaxLength(ChangeRequestVersion.BundleHashLength).IsFixedLength().IsUnicode(false).IsRequired();
+
+        builder.HasIndex(d => d.CreationKey).IsUnique().HasDatabaseName("UX_ChangeRequestDecisions_CreationKey");
+
+        builder.HasOne<User>().WithMany().HasForeignKey(d => d.ApproverUserId).OnDelete(DeleteBehavior.Restrict);
+    }
+}

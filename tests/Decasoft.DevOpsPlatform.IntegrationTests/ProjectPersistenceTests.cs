@@ -464,11 +464,22 @@ public sealed class ProjectPersistenceTests
     public async Task TheSharedGroupsMigrationKeepsExistingEnvironmentsAndLeavesAGroupSeek()
     {
         await InScopeAsync<PlatformDbContext>(db => db.Database.MigrateAsync("20261206205615_GroupKeysAsciiFold", TestContext.CancellationToken));
-        var payments = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
-        var billing = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "billing", "Billing"), ct));
-        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), payments, 0, "Production", Subscription, "rg-pay"), ct));
-        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), payments, 1, "Test", Subscription, "rg-pay-test"), ct));
-        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), billing, 0, "Production", Subscription, "rg-bill"), ct));
+        // Written for that schema: today's model writes columns later migrations add.
+        await InScopeAsync<PlatformDbContext>(db => db.Database.ExecuteSqlInterpolatedAsync(
+            $"""
+            DECLARE @payments int, @billing int;
+            INSERT INTO [Projects] ([CreationKey], [Key], [Name], [NameKey], [CreatedAtUtc], [CreatedByUserId], [Version])
+            VALUES (NEWID(), N'payments', N'Payments', N'PAYMENTS', SYSDATETIMEOFFSET(), {_adminId}, 1);
+            SET @payments = SCOPE_IDENTITY();
+            INSERT INTO [Projects] ([CreationKey], [Key], [Name], [NameKey], [CreatedAtUtc], [CreatedByUserId], [Version])
+            VALUES (NEWID(), N'billing', N'Billing', N'BILLING', SYSDATETIMEOFFSET(), {_adminId}, 0);
+            SET @billing = SCOPE_IDENTITY();
+            INSERT INTO [Environments] ([ProjectId], [CreationKey], [Name], [SubscriptionId], [ResourceGroup], [ResourceGroupKey], [CreatedAtUtc], [CreatedByUserId], [Version])
+            VALUES (@payments, NEWID(), N'Production', {Subscription}, N'rg-pay', N'RG-PAY', SYSDATETIMEOFFSET(), {_adminId}, 0),
+                   (@payments, NEWID(), N'Test', {Subscription}, N'rg-pay-test', N'RG-PAY-TEST', SYSDATETIMEOFFSET(), {_adminId}, 0),
+                   (@billing, NEWID(), N'Production', {Subscription}, N'rg-bill', N'RG-BILL', SYSDATETIMEOFFSET(), {_adminId}, 0);
+            """,
+            TestContext.CancellationToken));
 
         await InScopeAsync<PlatformDbContext>(db => db.Database.MigrateAsync(TestContext.CancellationToken));
 
