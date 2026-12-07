@@ -703,7 +703,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             var end = text.IndexOf('\n', start);
             end = end < 0 ? text.Length : end;
             var line = text.AsSpan(start, end - start);
-            var tagged = line.Contains('<') && HoldsMarkup(text, start, end);
+            var tagged = line.Contains('<') && HtmlTag().Match(text, start, end - start).Success;
             if (tagged)
             {
                 if (clock.Spend())
@@ -731,21 +731,20 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         return blocks;
     }
 
-    // Terraform prints "db_password = <sensitive>": that placeholder is not a tag, and a block laid out as HTML would join it to
-    // the next assignment ("db_password = storage_key ="). Any other tag after a label ("Password: <code>") wraps a value.
-    private static bool HoldsMarkup(string text, int start, int end)
+    // Terraform prints "db_password = <sensitive>": laid out as a line break, not a blank, the next assignment is not joined to
+    // it ("db_password = storage_key ="), while a tagged value under it is still read as the value on the line after the "=".
+    private static bool IsSensitivePlaceholder(string text, Match tag)
     {
-        for (var tag = HtmlTag().Match(text, start, end - start); tag.Success; tag = tag.NextMatch())
+        if (!tag.ValueSpan.Equals("<sensitive>", StringComparison.OrdinalIgnoreCase))
         {
-            if (!(tag.ValueSpan.Equals("<sensitive>", StringComparison.OrdinalIgnoreCase)
-                && text.AsSpan(tag.Index + tag.Length, end - tag.Index - tag.Length).IsWhiteSpace()
-                && text.AsSpan(start, tag.Index - start).TrimEnd() is [.., '=']))
-            {
-                return true;
-            }
+            return false;
         }
 
-        return false;
+        var lineStart = tag.Index == 0 ? 0 : text.LastIndexOf('\n', tag.Index - 1) + 1;
+        var lineEnd = text.IndexOf('\n', tag.Index);
+        lineEnd = lineEnd < 0 ? text.Length : lineEnd;
+        return text.AsSpan(tag.Index + tag.Length, lineEnd - tag.Index - tag.Length).IsWhiteSpace()
+            && text.AsSpan(lineStart, tag.Index - lineStart).TrimEnd() is [.., '='];
     }
 
     private static void LayOutHtml(string text, int start, int end, MappedText into, CopyClock clock)
@@ -764,7 +763,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             }
 
             AppendContent(text, at, tag.Index, into);
-            var lead = tag.Groups["name"].Value.ToLowerInvariant() switch
+            var lead = IsSensitivePlaceholder(text, tag) ? '\n' : tag.Groups["name"].Value.ToLowerInvariant() switch
             {
                 "td" or "th" => '\t',
                 "dd" => ':',

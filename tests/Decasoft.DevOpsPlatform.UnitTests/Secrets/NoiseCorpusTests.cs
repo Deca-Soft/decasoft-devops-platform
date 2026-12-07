@@ -219,6 +219,10 @@ public sealed class NoiseCorpusTests
         ["r16 terraform outputs marked sensitive, read together", "Outputs:\ndb_password = <sensitive>\nstorage_key = <sensitive>"],
         ["r16 a key vault read that does not print the value, then the next command", "Get-AzKeyVaultSecret -VaultName kv-billing -Name db-password -AsPlainText:$false\nConnect-AzAccount -Identity"],
         ["r16 two calls passing a password variable, read together", "DriverManager.getConnection(url, user, password)\nnew PDO($dsn, $user, $password);"],
+        ["r19 a count after pass used as a verb, after builds", "the builds pass: 42 green on Linux runs"],
+        ["r19 a windows path to a password file, then a token on the next line", "see C:\\secrets\\password.txt for details\nXk9!mP2vLq"],
+        ["r19 a relative windows path to a password file, then a token on the next line", "see secrets\\password.txt\nXk9!mP2vLq"],
+        ["r19 a json line with a password profile and a password flag, then a json line", "{\"passwordProfile\":{\"forceChangePasswordNextSignIn\":true},\"accountEnabled\":true}\n{\"tokenType\":\"Bearer\",\"expiresOn\":\"2026-12-06T11:15:22Z\",\"tenant\":\"00000000-0000-0000-0000-000000000000\"}"],
     ];
 
     // Ordinary text the scanner still flags, kept on purpose because the rule that would clear it also dropped real secrets

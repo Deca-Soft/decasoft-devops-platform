@@ -841,7 +841,7 @@ public sealed class EvasionCorpusTests
         ["r17 label line naming when a pwd was last set, then a password", "pwd_last_set yesterday; admin password\n", "Xk9!mP2vLq", ""],
         ["r17 label line naming a password's last change, then a new password", "password_last_changed and the new password\n", "Xk9!mP2vLq", ""],
 
-        // "pass" as a verb is a lower-case word after a blank, before ":"; a name holding pass is still a label.
+        // "pass" as a verb is a lower-case word after a word that passes ("tests pass:"); a name holding pass is still a label.
         ["r17 camel-case pass label before a passphrase led by a number", "dbPass: ", "42 correct horse " + "battery", ""],
         ["r17 upper-case pass label before a passphrase led by a number", "DB_PASS: ", "42 correct horse " + "battery", ""],
         ["r17 snake-case pass label before a passphrase led by a number", "db_pass: ", "42 correct horse " + "battery", ""],
@@ -882,6 +882,39 @@ public sealed class EvasionCorpusTests
         ["r18 semicolon-separated header with a column of owners, a word in the password column", "Name;Owner(s);Password\nsql;team;", "sunshine", ""],
         ["r18 csv header with a column of owners, a word in the password column", "Name,Owner(s),Password\nsql,team,", "sunshine", ""],
         ["r18 fixed-width header with a creation time in UTC", "Name    Created(UTC)  Password\n----    ------------  --------\nsql     2026-11-02    ", "Xk9mP2vLq" + "7!", ""],
+        ["r18 a value in a code tag on the line after a sensitive placeholder", "password = <sensitive>\n<code>", "Xk9!mP2vLq" + "7", "</code>"],
+        ["r18 a value in a cell tag on the line after a sensitive placeholder", "password = <sensitive>\n<td>", "Xk9!mP2vLq" + "7", "</td>"],
+
+        // DOP-124: an ordered-list marker before "pass:" is not a word the verb follows.
+        ["r19 numbered list item pass label before a passphrase led by a number", "1. pass: ", "42 correct horse " + "battery", ""],
+        ["r19 second numbered list item pass label before a passphrase led by a number", "2. pass: ", "7 blue ocean " + "tango", ""],
+        ["r19 lettered list item pass label before a passphrase led by a number", "a) pass: ", "42 correct horse " + "battery", ""],
+        ["r19 roman numeral list item pass label before a passphrase led by a number", "iv. pass: ", "42 correct horse " + "battery", ""],
+        ["r19 hash-numbered list item pass label before a passphrase led by a number", "#1 pass: ", "42 correct horse " + "battery", ""],
+
+        // "pass:" after a word that is not a subject that passes is a label.
+        ["r19 pass label after a login pair before a passphrase led by a number", "login: admin pass: ", "7 blue ocean " + "tango", ""],
+        ["r19 pass label after an ssid assignment before a passphrase led by a number", "ssid=home pass: ", "42 correct horse " + "battery", ""],
+        ["r19 pass label after a word before a passphrase led by a number", "wifi pass: ", "42 correct horse " + "battery", ""],
+        ["r19 pass label after a word, no blank before a passphrase led by a number", "wifi pass:", "42 correct horse " + "battery", ""],
+
+        // A value in a tag under Terraform's placeholder is still read as the placeholder's value.
+        ["r19 a value in a bold tag on the line after a sensitive placeholder", "password = <sensitive>\n<b>", "Xk9!mP2vLq" + "7", "</b>"],
+        ["r19 a value in a span on the line after a sensitive placeholder", "password = <sensitive>\n<span>", "Xk9!mP2vLq" + "7", "</span>"],
+        ["r19 a value in a pre tag on the line after a sensitive placeholder", "password = <sensitive>\n<pre>", "Xk9!mP2vLq" + "7", "</pre>"],
+        ["r19 a value in a code tag on the line after a db_password placeholder", "db_password = <sensitive>\n<code>", "Xk9!mP2vLq" + "7", "</code>"],
+
+        // A label line naming a password's state, then a password word joined to a name.
+        ["r19 label line naming when a pwd was last set, then a kebab-case password name", "pwd_last_set yesterday; db-password\n", "Xk9!mP2vLq", ""],
+        ["r19 label line naming when a pwd was last set, then a snake-case password name", "pwd_last_set yesterday; db_password\n", "Xk9!mP2vLq", ""],
+        ["r19 label line naming when a pwd was last set, then a dotted password name", "pwd_last_set yesterday; admin.password\n", "Xk9!mP2vLq", ""],
+        ["r19 label line naming when a pwd was last set, then a password path", "pwd_last_set yesterday; secrets/password\n", "Xk9!mP2vLq", ""],
+        ["r19 label line naming when a pwd was last set, then an upper-case password name", "pwd_last_set yesterday; ADMIN_PASSWORD\n", "Xk9!mP2vLq", ""],
+        ["r19 label line naming when a pwd was last set, then a new password name", "pwd_last_set yesterday; new-password\n", "Xk9!mP2vLq", ""],
+        ["r19 label line naming when a pwd was last set, then a password led by a digit", "pwd_last_set yesterday; 1password\n", "Xk9!mP2vLq", ""],
+        ["r19 label line naming a password's last change, then a kebab-case password name", "password_last_changed and db-password\n", "Xk9!mP2vLq", ""],
+        ["r19 label line naming a password's last change, then an upper-case password name", "password_last_changed and ADMIN_PASSWORD\n", "Xk9!mP2vLq", ""],
+        ["r19 label line naming a password's last change, then a password path", "password_last_changed and secrets/password\n", "Xk9!mP2vLq", ""],
     ];
 
     // Technical lines the scanner does not catch yet, listed in docs/23 §9 "Known gaps". A row moves to Rows when its gap is
@@ -897,8 +930,7 @@ public sealed class EvasionCorpusTests
         ["r14 env table row whose name holds a lower-case article and fills its column, past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\nSQL Admin Password for the DBs ", "sunshine", ""],
         ["r14 narrow env table row whose name holds a zero-width space and a lower-case article, one blank before a word", NarrowEnvTable + "the Admin\u200B Password ", "sunshine", ""],
         ["r15 narrow env table row whose kebab-case name holds a zero-width space, two blanks before a word", NarrowEnvTable + "db-admin\u200B-password  ", "sunshine", ""],
-        ["r18 a value in a code tag on the line after a sensitive placeholder", "password = <sensitive>\n<code>", "Xk9!mP2vLq" + "7", "</code>"],
-        ["r18 a value in a cell tag on the line after a sensitive placeholder", "password = <sensitive>\n<td>", "Xk9!mP2vLq" + "7", "</td>"],
+        ["r19 pass label after a word that passes, a passphrase led by a number", "tests pass: ", "7 blue ocean " + "tango", ""],
     ];
 
     [TestMethod]
@@ -926,13 +958,13 @@ public sealed class EvasionCorpusTests
     [TestMethod]
     public void TheCorpusHasEveryRow()
     {
-        Assert.IsGreaterThanOrEqualTo(733, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
+        Assert.IsGreaterThanOrEqualTo(758, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
     }
 
     [TestMethod]
     public void TheKnownGapsAreTheOnesDocs23Lists()
     {
-        Assert.HasCount(11, KnownGaps);
+        Assert.HasCount(10, KnownGaps);
     }
 
     private static SecretScanner Scanner() => new(CanarySet.None, new FakeTimeProvider());

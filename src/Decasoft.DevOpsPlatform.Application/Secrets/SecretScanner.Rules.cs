@@ -227,6 +227,14 @@ public sealed partial class SecretScanner
         "percentage", "created", "until", "used", "hashing",
     ];
 
+    // The NameSuffixes that name when a password was set, changed or expires ("pwd_last_set"), not the field holding something
+    // about it ("passwordProfile", "password_policy").
+    private static readonly string[] StateSuffixes =
+    [
+        "expiry", "expires", "expiresat", "expiration", "lifetime", "reset", "changed", "expired", "ttl", "lastset", "age", "created",
+        "until", "used", "date", "time", "timestamp",
+    ];
+
     private static readonly HashSet<string> PlaceholderWords = new(StringComparer.OrdinalIgnoreCase)
     {
         "changeme", "change-me", "password", "passwd", "secret", "token", "none", "null", "nil", "empty", "redacted", "todo",
@@ -297,6 +305,14 @@ public sealed partial class SecretScanner
         "they", "our", "your", "my", "his", "her", "their", "its", "not", "no", "never", "do", "does", "did", "don't", "has",
         "have", "had", "please", "el", "la", "los", "las", "un", "una", "es", "son", "fue", "era", "se", "lo", "nunca", "mi",
         "tu", "su", "nuestra", "nuestro",
+    };
+
+    // A closed list, not any plural: "jenkins pass:" or "users pass:" may still label a password, and a label read as the verb
+    // drops a passphrase led by a number.
+    private static readonly HashSet<string> PassingSubjects = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "tests", "builds", "checks", "rules", "runs", "suites", "jobs", "pipelines", "specs", "cases", "steps", "stages", "gates", "scans",
+        "they", "both", "all",
     };
 
     private static readonly System.Buffers.SearchValues<char> TableSeparators = System.Buffers.SearchValues.Create("|\t;,");
@@ -758,7 +774,7 @@ public sealed partial class SecretScanner
     }
 
     // "the rules pass: 123 asks on harmless text": "pass" is also a verb, and the words after it, led by a number, a count. A year
-    // ("wifi pass: 2024 summer sale tango") reads as part of a passphrase.
+    // ("tests pass: 2024 summer sale tango") reads as part of a passphrase.
     private static bool IsPassphrase(string value, ValueContext context) =>
         !(context.HasFlag(ValueContext.AfterPass) && StartsWithCount(value)) && IsPassphrase(value);
 
@@ -769,28 +785,32 @@ public sealed partial class SecretScanner
             && !(first.Length == 4 && first[..2] is "19" or "20");
     }
 
-    // The verb, as in "tests pass: 606", is a lower-case word after a blank, with a letter or digit earlier on the line, then ":"
-    // and the value on the same line. "dbPass:", "DB_PASS:", an indented or "- " listed "pass:", "pass =" and "wifi pass:" above
-    // its value are labels; an ordered-list marker ("1. pass:", "a) pass:") counts as that letter or digit, so it reads as the verb.
+    // The verb, as in "tests pass: 606", is a lower-case "pass" straight after a word that passes (PassingSubjects), then ":", a
+    // blank and the value. Any other word before it ("wifi pass:", "login: admin pass:", "1. pass:") makes a label.
     private static bool IsPassVerb(Match match, CopyText copy)
     {
+        var colon = match.Groups["explicit"];
         if (!match.Groups["pw"].Value.Equals("pass", StringComparison.Ordinal) || match.Groups["suffix"].Length > 0
-            || match.Groups["explicit"].Value != ":" || match.Groups["next"].Success
+            || colon.Value != ":" || match.Groups["next"].Success
+            || colon.Index + 1 >= copy.Text.Length || copy.Text[colon.Index + 1] is not (' ' or '\t')
             || match.Index == 0 || copy.Text[match.Index - 1] is not (' ' or '\t'))
         {
             return false;
         }
 
-        var lineStart = copy.LineStart(match.Index);
-        foreach (var character in copy.Text.AsSpan(lineStart, match.Index - lineStart))
+        var end = match.Index - 1;
+        while (end > 0 && copy.Text[end - 1] is ' ' or '\t')
         {
-            if (char.IsLetterOrDigit(character))
-            {
-                return true;
-            }
+            end--;
         }
 
-        return false;
+        var start = end;
+        while (start > 0 && !char.IsWhiteSpace(copy.Text[start - 1]))
+        {
+            start--;
+        }
+
+        return PassingSubjects.Contains(copy.Text[start..end]);
     }
 
     // "password: correct horse battery 42 staple": three to eight words standing alone after an explicit password label, one
@@ -1831,17 +1851,30 @@ public sealed partial class SecretScanner
             return false;
         }
 
-        // "pwd_last_set yesterday; admin password": a later password word can still name the password, past one naming its
-        // state; inside an identifier or a path ("forceChangePasswordNextSignIn", "secrets/db-password") it names neither.
+        // "pwd_last_set yesterday; db-password": past a password word naming when it was set or changed, a later one names the
+        // password, joined to a name or not. Otherwise one inside an identifier or a path ("forceChangePasswordNextSignIn" after
+        // "passwordProfile", "secrets/db-password", "C:\secrets\password.txt") names neither.
         var first = KeywordInNameMatch(line);
+        var pastState = false;
         for (var keyword = first; keyword.Success; keyword = keyword.NextMatch())
         {
-            if (keyword.Groups["pw"].Success
-                && (keyword == first || !(char.IsLetterOrDigit(line[keyword.Index - 1]) || line[keyword.Index - 1] is '-' or '_' or '/' or '.'))
-                && !IsNameSuffix(AttachedName(line, keyword.Index + keyword.Length))
-                && !NameSuffixSet.Contains(NextWord(line, keyword.Index + keyword.Length).ToLowerInvariant()))
+            if (!keyword.Groups["pw"].Success)
             {
-                return !words.Any(IsStrictToken);
+                continue;
+            }
+
+            var attached = AttachedName(line, keyword.Index + keyword.Length);
+            var next = NextWord(line, keyword.Index + keyword.Length).ToLowerInvariant();
+            if (!IsNameSuffix(attached) && !NameSuffixSet.Contains(next))
+            {
+                if (keyword == first || pastState || !(char.IsLetterOrDigit(line[keyword.Index - 1]) || line[keyword.Index - 1] is '-' or '_' or '/' or '\\' or '.'))
+                {
+                    return !words.Any(IsStrictToken);
+                }
+            }
+            else
+            {
+                pastState |= EndsWithAny(attached, StateSuffixes) || StateSuffixes.Contains(next);
             }
         }
 
@@ -2142,7 +2175,9 @@ public sealed partial class SecretScanner
     private static bool IsTemplateName(string inner) =>
         PlaceholderWords.Contains(inner) || (inner.Length < 12 && TemplateName().IsMatch(inner));
 
-    private static bool IsNameSuffix(string suffix)
+    private static bool IsNameSuffix(string suffix) => EndsWithAny(suffix, NameSuffixes);
+
+    private static bool EndsWithAny(string suffix, string[] words)
     {
         if (suffix.Length == 0)
         {
@@ -2156,7 +2191,7 @@ public sealed partial class SecretScanner
             return false;
         }
 
-        foreach (var word in NameSuffixes)
+        foreach (var word in words)
         {
             if (bare.EndsWith(word, StringComparison.OrdinalIgnoreCase))
             {
