@@ -40,6 +40,7 @@ internal sealed class EfUnitOfWork(PlatformDbContext context) : IUnitOfWork
                     return true;
                 }
             },
+            // Not needed: after a commit whose answer was lost, the re-run operation finds its own key or finished state and returns.
             verifySucceeded: null,
             cancellationToken);
     }
