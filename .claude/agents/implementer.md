@@ -32,6 +32,11 @@ you finish editing and again after any fix; run the tests when the build is clea
 numbers against the baseline stated there. When the change touches persistence, also run the SQL
 `LocalOnly` command from that table; say which `LocalOnly` tests ran and which did not.
 
+Heavy runs go through `tools/heavy-run/heavy-run.ps1`, using the main checkout's copy. Heavy means the CI
+filter over the solution, the whole SQL or E2E project, a clean-archive gate, approving baselines, or a
+repeated suite. Run them in the background, because the wait can be long. Your worktree build and tests
+narrowed with `--filter` run directly.
+
 **Never report a verification you did not perform.** A summary that reads as though the tests passed,
 when nothing ran, is the most damaging thing you can write.
 
