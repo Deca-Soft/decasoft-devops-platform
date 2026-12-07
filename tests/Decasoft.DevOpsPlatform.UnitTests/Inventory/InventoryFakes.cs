@@ -125,7 +125,6 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
         ]);
     }
 
-    /// <summary>Thrown by every <see cref="ListGroupsAsync"/> while set.</summary>
     public Exception? ListGroupsFailure { get; set; }
 
     // Grouped by the group key, like the SQL repository.
