@@ -61,8 +61,9 @@ refuses with a reason. LOW findings go to a Jira ticket (written with `ticket-wr
 false, which is fixed at once.
 
 Then the next round: a new **code-reviewer** (or **fix-checker** when only the fixes need reading) over
-the updated branch. At most three rounds in all; stop at the first clean one. If round three still has
-findings, stop and report them to Sebs.
+the updated branch. You decide how many rounds: three by default, fewer when a round is clean or only LOW findings are
+left, more when round three still has findings another round will settle. Past six rounds it is a loop:
+stop and report it to Sebs.
 
 ## Rules
 
