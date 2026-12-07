@@ -567,3 +567,6 @@ All public, none needed a login. Model files came from the models' own Hugging F
   gate (§6.5, §7.3, §8); licences (§3); a low score is no clearance (§7.2); line breaks (§7.1, probe); arena p95,
   the 12-run p95, the 200-row parity, the 256-token training cut, noise near-duplicates, the hard-negative count;
   README steps; comments in the probe.
+- **Round 2, 2026-12-07.** A fresh fix check found all 14 round 1 findings fixed, rebuilt the per-template recall table
+  from the result files, and scanned the committed files clean. The B1 figures (one core, 1.75 GB) were checked on
+  Learn: https://learn.microsoft.com/azure/app-service/wordpress-faq. Ready for Sebs.
