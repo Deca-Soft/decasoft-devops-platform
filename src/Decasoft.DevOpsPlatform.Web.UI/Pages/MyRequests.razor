@@ -1,5 +1,6 @@
 @page "/requests"
 @attribute [Authorize(Roles = RequestRoles.Drafting)]
+@implements IDisposable
 @using Decasoft.DevOpsPlatform.Application.Operations
 @using Decasoft.DevOpsPlatform.Application.Requests
 @using Decasoft.DevOpsPlatform.Domain.Common
@@ -9,6 +10,7 @@
 @using Microsoft.Extensions.Logging
 @inject IOperationRunner Runner
 @inject IUserTimeZone TimeZone
+@inject IRequestEvents RequestEvents
 @inject ILogger<MyRequests> Logger
 
 <PageTitle>My requests · Decasoft Agentic DevOps Platform</PageTitle>
@@ -70,21 +72,72 @@ else
 }
 
 @code {
+    private readonly CoalescedReads reads;
     private IReadOnlyList<RequestListItem> items = [];
+    private Dictionary<int, int> listedVersions = [];
+    private IDisposable? eventSubscription;
+    private bool disposed;
     private bool loaded;
     private bool moreThanListed;
     private string? error;
     private UserMessage? blocked;
 
-    protected override async Task OnInitializedAsync()
+    public MyRequests() => reads = new CoalescedReads(LoadAndRenderAsync);
+
+    // Before the first load: a change committed while it reads is read again.
+    protected override void OnInitialized() => eventSubscription = RequestEvents.Subscribe(OnRequestEvent);
+
+    protected override Task OnInitializedAsync() => reads.ReadAsync();
+
+    public void Dispose()
     {
+        disposed = true;
+        eventSubscription?.Dispose();
+        GC.SuppressFinalize(this);
+    }
+
+    // Called on the publisher's thread: it must neither wait for this circuit nor touch the page's state there.
+    private void OnRequestEvent(RequestEvent requestEvent) => _ = InvokeAsync(() => Hear(requestEvent));
+
+    // The list is its reader's newest requests by id, so another person's change never brings one into it, and it shows no
+    // preview. Until a load succeeds the page can't tell what it lists, so any change reads.
+    private void Hear(RequestEvent requestEvent)
+    {
+        if (disposed || blocked is not null || requestEvent is not { Kind: RequestEventKind.RequestChanged, Version: { } version }
+            || (loaded && !(listedVersions.TryGetValue(requestEvent.ChangeRequestId, out var listed) && version > listed)))
+        {
+            return;
+        }
+
+        reads.Queue();
+    }
+
+    // Shown after each read: a steady stream of events must not hold back what was already read.
+    private async Task LoadAndRenderAsync()
+    {
+        await LoadAsync();
+        if (!disposed)
+        {
+            StateHasChanged();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        if (disposed || blocked is not null)
+        {
+            return;
+        }
+
         try
         {
             var listed = await Runner.RunAsync<ChangeRequestDrafts, ChangeRequestListDto>((s, ct) => s.ListMineAsync(ct), CancellationToken.None);
             var environmentIds = RequestNames.EnvironmentIdsOf(listed);
             var names = new RequestNames(await Runner.RunAsync<ChangeRequestViews, RequestListNamesDto>((s, ct) => s.GetListNamesAsync(environmentIds, ct), CancellationToken.None));
             items = [.. listed.Requests.Select(names.Item)];
+            listedVersions = listed.Requests.ToDictionary(r => r.ChangeRequestId, r => r.Version);
             moreThanListed = listed.MoreThanListed;
+            error = null;
             loaded = true;
         }
         catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
@@ -92,7 +145,7 @@ else
             RequestsLog.Refused(Logger, exception.Code);
             blocked = message;
         }
-#pragma warning disable CA1031 // An exception escaping a lifecycle method would end the user's circuit.
+#pragma warning disable CA1031 // An exception escaping a lifecycle method or handler would end the user's circuit.
         catch (Exception exception)
 #pragma warning restore CA1031
         {
@@ -115,7 +168,7 @@ else
             RequestsLog.TimeZoneReadFailed(Logger, errorType);
         }
 
-        if (read.BecameKnown)
+        if (read.BecameKnown && !disposed)
         {
             StateHasChanged();
         }

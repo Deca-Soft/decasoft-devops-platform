@@ -1,7 +1,7 @@
 namespace Decasoft.DevOpsPlatform.Application.Requests;
 
 /// <summary>
-/// Says only which request changed, never what changed: a request page reads the request again through its own operation
+/// Says only which request changed, never what changed: a request page or a request list reads again through its own operation
 /// runner, with its user's authorization.
 /// </summary>
 public interface IRequestEvents
