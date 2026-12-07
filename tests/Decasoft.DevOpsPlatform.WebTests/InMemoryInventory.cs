@@ -274,11 +274,21 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
     public Task<IReadOnlyList<InventoryGroupCount>> CountPerGroupAsync(CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
-    public Task<IReadOnlyList<string>> ListTypesAsync(InventoryScope scope, bool includeHidden, CancellationToken cancellationToken)
+    /// <summary>Runs inside the next type list read, before it answers: what the page does meanwhile happens first.</summary>
+    public Func<Task>? DuringNextTypeList { get; set; }
+
+    public async Task<IReadOnlyList<string>> ListTypesAsync(InventoryScope scope, bool includeHidden, CancellationToken cancellationToken)
     {
         Reads++;
-        return Task.FromResult<IReadOnlyList<string>>([.. Visible(new InventoryItemFilter(IncludeHidden: includeHidden), scope).Select(i => i.Type).Distinct(StringComparer.OrdinalIgnoreCase)
-            .Order(StringComparer.OrdinalIgnoreCase).Take(InventoryItem.TypesMaxCount)]);
+        IReadOnlyList<string> types = [.. Visible(new InventoryItemFilter(IncludeHidden: includeHidden), scope).Select(i => i.Type).Distinct(StringComparer.OrdinalIgnoreCase)
+            .Order(StringComparer.OrdinalIgnoreCase).Take(InventoryItem.TypesMaxCount)];
+        if (DuringNextTypeList is { } action)
+        {
+            DuringNextTypeList = null;
+            await action();
+        }
+
+        return types;
     }
 
     public Task<int> DeleteGroupAsync(Guid subscriptionId, string resourceGroup, CancellationToken cancellationToken) =>

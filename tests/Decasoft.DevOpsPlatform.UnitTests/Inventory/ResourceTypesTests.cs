@@ -82,11 +82,13 @@ public sealed class ResourceTypesTests
     }
 
     [TestMethod]
-    [DataRow("Contoso.Widgets/gadgets", "Gadgets")]
-    [DataRow("microsoft.newservice/somethings", "Somethings")]
-    [DataRow("Microsoft.NewService/someThings", "Some things")]
-    [DataRow("Microsoft.NewService/parents/childThings", "Child things")]
-    public void AnUnknownTypeIsNamedAfterItsLastSegmentInOtherAndVisible(string type, string friendlyName)
+    [DataRow("Contoso.Widgets/gadgets", "Gadgets (Contoso.Widgets)")]
+    [DataRow("microsoft.newservice/somethings", "Somethings (microsoft.newservice)")]
+    [DataRow("Microsoft.NewService/someThings", "Some things (Microsoft.NewService)")]
+    [DataRow("Microsoft.NewService/parents/childThings", "Child things (Microsoft.NewService)")]
+    [DataRow("microsoft.compute/virtualmachines/extensions", "Extensions (microsoft.compute)")]
+    [DataRow("microsoft.hybridcompute/machines/extensions", "Extensions (microsoft.hybridcompute)")]
+    public void AnUnknownTypeIsNamedAfterItsLastSegmentAndItsProviderInOtherAndVisible(string type, string friendlyName)
     {
         var info = ResourceTypes.Of(type);
 

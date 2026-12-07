@@ -1,3 +1,4 @@
+using System.Globalization;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Web.UI.Projects;
@@ -46,8 +47,11 @@ public static class InventoryViewModelMapper
             dto.Sharing is { } sharing ? SharedGroupText.ForInventory(sharing) : null);
     }
 
-    /// <summary>What an empty list says, in the user's own terms: why their scope holds nothing, or that the filters match nothing.</summary>
-    public static InventoryEmptyState DescribeEmpty(InventoryVisibilityDto visibility, bool filtered)
+    /// <summary>
+    /// What an empty list says, in the user's own terms: why their scope holds nothing, that only hidden types are there
+    /// (<paramref name="hiddenRows"/>), or that the filters match nothing.
+    /// </summary>
+    public static InventoryEmptyState DescribeEmpty(InventoryVisibilityDto visibility, bool filtered, int hiddenRows = 0)
     {
         ArgumentNullException.ThrowIfNull(visibility);
         if (visibility.Kind == InventoryScopeKind.Member && !visibility.SeesAnyEnvironment)
@@ -60,6 +64,14 @@ public static class InventoryViewModelMapper
         {
             return new("No resource group is mapped yet",
                 "You see the resources of every project's environments, and no project has one yet. Ask an Admin to add an environment.", OffersClear: false);
+        }
+
+        if (hiddenRows > 0)
+        {
+            var text = hiddenRows == 1
+                ? "There is 1 resource of a hidden type here. Tick Show hidden types to list it."
+                : string.Create(CultureInfo.InvariantCulture, $"There are {hiddenRows} resources of hidden types here. Tick Show hidden types to list them.");
+            return new(filtered ? "Only hidden types match these filters" : "Only hidden types here", text, OffersClear: filtered);
         }
 
         return filtered
@@ -176,7 +188,7 @@ public static class InventoryViewModelMapper
                 InventoryStatusKind.Missed),
         };
 
-    public static TimedText? DescribeLatestRemoval(IReadOnlyList<InventoryScanDto> latestRemovalRun, bool isConfigured, string? timeZoneId)
+    public static TimedText? DescribeLatestRemoval(IReadOnlyList<InventoryScanDto> latestRemovalRun, bool isConfigured, string? timeZoneId, bool hidingTypes = false)
     {
         ArgumentNullException.ThrowIfNull(latestRemovalRun);
         if (!isConfigured)
@@ -203,8 +215,12 @@ public static class InventoryViewModelMapper
             names += $" and {atLeast}{run.Count - RemovedGroupsNamedMax} more";
         }
 
-        return TimedText.Of($"Removed {atLeast}{run.Sum(s => s.ItemsRemoved)} resources of {names} at {LocalTimeFormatter.Format(at, timeZoneId)} (no longer configured in Inventory:ResourceGroups).");
+        return TimedText.Of($"Removed {atLeast}{run.Sum(s => s.ItemsRemoved)} resources of {names} at {LocalTimeFormatter.Format(at, timeZoneId)} (no longer configured in Inventory:ResourceGroups).{HiddenTypesHint(hidingTypes)}");
     }
+
+    /// <summary>For a count that took in rows of hidden types while the list leaves them out; empty otherwise.</summary>
+    public static string HiddenTypesHint(bool hidingTypes) =>
+        hidingTypes ? " The count may include hidden types; tick Show hidden types to list them." : string.Empty;
 
     // "rg-a" and "RG-A" in two subscriptions are the same name twice, so each is labelled with its subscription.
     private static HashSet<string> RepeatedNames(IEnumerable<string> resourceGroups) =>

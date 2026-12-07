@@ -20,11 +20,7 @@ public enum ResourceTypeCategory
 /// <param name="Hidden">Left out of the grid, the counts and the Type filter unless the user shows hidden types.</param>
 public sealed record ResourceTypeInfo(string FriendlyName, ResourceTypeCategory Category, bool Hidden);
 
-/// <summary>
-/// The resource types the inventory names. Names follow Learn's resource table where it lists the type
-/// (https://learn.microsoft.com/azure/cloud-adoption-framework/ready/azure-best-practices/resource-abbreviations).
-/// Azure publishes no list of the types the portal hides: the hidden flags are ours (docs/17 "Grids and large reads").
-/// </summary>
+/// <summary>Names follow Learn's resource abbreviations table; the hidden flags are ours (docs/17 "Grids and large reads").</summary>
 public static class ResourceTypes
 {
     // Azure resource types ignore case, and Resource Graph returns them lower case while ARM returns them in camel case.
@@ -94,26 +90,35 @@ public static class ResourceTypes
         ["Microsoft.AppConfiguration/configurationStores"] = new("App Configuration store", ResourceTypeCategory.Other, false),
     };
 
-    /// <summary>The hidden types, lower case, in ordinal order: the list the database queries leave out.</summary>
     public static IReadOnlyList<string> HiddenTypes { get; } =
         [.. Known.Where(entry => entry.Value.Hidden).Select(entry => entry.Key.ToLowerInvariant()).Order(StringComparer.Ordinal)];
 
-    /// <summary>A type the catalog doesn't know is named after its last segment, in <see cref="ResourceTypeCategory.Other"/>, and never hidden.</summary>
+    /// <summary>
+    /// A type the catalog doesn't know is named after its last segment and its provider, so two providers' "extensions" differ;
+    /// it goes in <see cref="ResourceTypeCategory.Other"/> and is never hidden.
+    /// </summary>
     public static ResourceTypeInfo Of(string type)
     {
         ArgumentNullException.ThrowIfNull(type);
-        return Known.TryGetValue(type, out var info) ? info : new(NameOfLastSegment(type), ResourceTypeCategory.Other, Hidden: false);
+        return Known.TryGetValue(type, out var info) ? info : new(NameOfUnknown(type), ResourceTypeCategory.Other, Hidden: false);
     }
 
-    // "someThings" reads "Some things"; Resource Graph's lower-case "somethings" can only read "Somethings".
-    private static string NameOfLastSegment(string type)
+    private static string NameOfUnknown(string type)
     {
+        var providerEnd = type.IndexOf('/', StringComparison.Ordinal);
         var segment = type[(type.LastIndexOf('/') + 1)..];
-        if (segment.Length == 0 || segment.Length == type.Length)
+        if (providerEnd < 0 || segment.Length == 0)
         {
             return type;
         }
 
+        var name = Words(segment);
+        return providerEnd == 0 ? name : $"{name} ({type[..providerEnd]})";
+    }
+
+    // "someThings" reads "Some things"; Resource Graph's lower-case "somethings" can only read "Somethings".
+    private static string Words(string segment)
+    {
         var name = new StringBuilder(segment.Length + 4);
         for (var i = 0; i < segment.Length; i++)
         {

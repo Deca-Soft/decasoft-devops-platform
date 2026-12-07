@@ -247,12 +247,13 @@ else
     private InventoryVisibilityDto? visibility;
     private InventoryEmptyState? empty;
     private bool loadedEmpty;
+    private int hiddenRows;
 
     // The grid can load before the visibility does, so both call this.
     private void DescribeEmpty() =>
         empty = loadedEmpty && visibility is { } seen
             ? InventoryViewModelMapper.DescribeEmpty(seen, filtered: !string.IsNullOrWhiteSpace(appliedFilter.ResourceGroup)
-                || !string.IsNullOrWhiteSpace(appliedFilter.Type) || !string.IsNullOrWhiteSpace(appliedFilter.NameContains))
+                || !string.IsNullOrWhiteSpace(appliedFilter.Type) || !string.IsNullOrWhiteSpace(appliedFilter.NameContains), hiddenRows)
             : null;
 
     protected override async Task OnInitializedAsync()
@@ -322,6 +323,7 @@ else
         {
             pageRows = result.Rows;
             loadedEmpty = result is { Outcome: InventoryGridOutcome.Loaded, Total: 0 };
+            hiddenRows = result.HiddenTotal;
             DescribeEmpty();
             await InvokeAsync(StateHasChanged);
         }
@@ -356,6 +358,7 @@ else
         error = null;
         visibility = null;
         loadedEmpty = false;
+        hiddenRows = 0;
         empty = null;
     }
 
@@ -399,6 +402,11 @@ else
 
         var appliedType = appliedFilter.Type is { } type && !showHidden && ResourceTypes.Of(type).Hidden ? null : appliedFilter.Type;
         appliedFilter = appliedFilter with { Type = appliedType, IncludeHidden = showHidden };
+        if (status is { } loaded)
+        {
+            ShowStatus(loaded, keepScanLine: true);
+        }
+
         await ReloadGridAsync();
         if (blocked is null)
         {
@@ -412,11 +420,7 @@ else
         try
         {
             var types = await Runner.RunAsync<InventoryQueries, IReadOnlyList<string>>((q, ct) => q.ListTypesAsync(includeHidden, ct), CancellationToken.None);
-            // A second click while this read ran asked for the other list; its own read sets that one.
-            if (includeHidden == showHidden)
-            {
-                typeGroups = ResourceTypeLooks.FilterOptionsFor(types);
-            }
+            ShowTypes(includeHidden, types);
         }
         catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
         {
@@ -428,7 +432,19 @@ else
 #pragma warning restore CA1031
         {
             InventoryLog.LoadFailed(Logger, exception.GetType().Name);
-            error = "The resource types couldn't be loaded. Try again in a moment.";
+            if (includeHidden == showHidden)
+            {
+                error = "The resource types couldn't be loaded. Try again in a moment.";
+            }
+        }
+    }
+
+    // The only writer of the list: a read answered after a click asked for the other list, which that click's own read sets.
+    private void ShowTypes(bool includeHidden, IReadOnlyList<string> types)
+    {
+        if (includeHidden == showHidden)
+        {
+            typeGroups = ResourceTypeLooks.FilterOptionsFor(types);
         }
     }
 
@@ -492,10 +508,11 @@ else
             var failed = await Runner.RunAsync<InventoryQueries, IReadOnlyList<InventoryScanDto>>((q, ct) => q.ListLatestFailedScanPerGroupAsync(ct), CancellationToken.None);
             var removalRun = await Runner.RunAsync<InventoryQueries, IReadOnlyList<InventoryScanDto>>((q, ct) => q.ListLatestRemovalRunAsync(ct), CancellationToken.None);
             var unscanned = await Runner.RunAsync<InventoryScanRequests, InventoryUnscannedGroupsDto>((s, ct) => s.ListUnscannedGroupsAsync(ct), CancellationToken.None);
-            var types = await Runner.RunAsync<InventoryQueries, IReadOnlyList<string>>((q, ct) => q.ListTypesAsync(showHidden, ct), CancellationToken.None);
+            var includeHidden = showHidden;
+            var types = await Runner.RunAsync<InventoryQueries, IReadOnlyList<string>>((q, ct) => q.ListTypesAsync(includeHidden, ct), CancellationToken.None);
             var open = await Runner.RunAsync<InventoryRemovalApprovals, InventoryRemovalRefusalsDto>((s, ct) => s.ListOpenAsync(ct), CancellationToken.None);
             access = scanAccess;
-            typeGroups = ResourceTypeLooks.FilterOptionsFor(types);
+            ShowTypes(includeHidden, types);
             accessLoaded = true;
             visibility = seen;
             status = new LoadedStatus(seen, scanAccess.IsConfigured, scan, failed, removalRun, unscanned, open);
@@ -533,7 +550,7 @@ else
     private void ShowStatus(LoadedStatus loaded, bool keepScanLine)
     {
         var timeZoneId = TimeZone.TimeZoneId;
-        refusals = [.. loaded.Open.Refusals.Select(r => r.ToViewModel(loaded.Open.CanApprove, loaded.Open.AsOfUtc, timeZoneId))];
+        refusals = [.. loaded.Open.Refusals.Select(r => r.ToViewModel(loaded.Open.CanApprove, loaded.Open.AsOfUtc, timeZoneId, hidingTypes: !showHidden))];
         if (!keepScanLine)
         {
             // With no group to see, the scan status would describe nothing of theirs; the empty state explains instead.
@@ -542,7 +559,7 @@ else
         }
 
         groupLines = InventoryViewModelMapper.DescribeOtherGroups(loaded.Scan, loaded.Failed, loaded.Unscanned, loaded.IsConfigured, timeZoneId);
-        removalLine = InventoryViewModelMapper.DescribeLatestRemoval(loaded.RemovalRun, loaded.IsConfigured, timeZoneId);
+        removalLine = InventoryViewModelMapper.DescribeLatestRemoval(loaded.RemovalRun, loaded.IsConfigured, timeZoneId, hidingTypes: !showHidden);
     }
 
     private async Task ApproveAsync(InventoryRemovalRefusalViewModel refusal)

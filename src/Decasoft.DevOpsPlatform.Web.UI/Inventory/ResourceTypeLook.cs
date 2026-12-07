@@ -33,7 +33,7 @@ public static class ResourceTypeLooks
 
     /// <summary>
     /// The Type filter's options for the types in the inventory: one group per category in the catalog's order, friendly
-    /// names as text in text order, raw types as values; a name two types share carries the raw type too.
+    /// names as text in text order, raw types as values; a name two types share gives way to their raw types.
     /// </summary>
     public static IReadOnlyList<ResourceTypeOptionGroup> FilterOptionsFor(IEnumerable<string> types)
     {
@@ -47,7 +47,7 @@ public static class ResourceTypeLooks
             .GroupBy(option => option.Info.Category)
             .OrderBy(group => group.Key)
             .Select(group => new ResourceTypeOptionGroup(group.Key.ToString(), [.. group
-                .Select(option => new ResourceTypeOption(option.Type, shared.Contains(option.Info.FriendlyName) ? $"{option.Info.FriendlyName} ({option.Type})" : option.Info.FriendlyName))
+                .Select(option => new ResourceTypeOption(option.Type, shared.Contains(option.Info.FriendlyName) ? option.Type : option.Info.FriendlyName))
                 .OrderBy(option => option.Text, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(option => option.Type, StringComparer.Ordinal)]))];
     }

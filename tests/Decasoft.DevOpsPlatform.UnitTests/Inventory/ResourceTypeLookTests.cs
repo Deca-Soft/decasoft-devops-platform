@@ -31,9 +31,9 @@ public sealed class ResourceTypeLookTests
     }
 
     [TestMethod]
-    [DataRow("Contoso.Widgets/gadgets", "C", "Gadgets")]
-    [DataRow("Microsoft.NewService/someThings", "N", "Some things")]
-    public void AnUnknownTypeIsNamedAfterItsLastSegmentAndTakesItsProvidersFirstLetter(string type, string letter, string friendlyName)
+    [DataRow("Contoso.Widgets/gadgets", "C", "Gadgets (Contoso.Widgets)")]
+    [DataRow("Microsoft.NewService/someThings", "N", "Some things (Microsoft.NewService)")]
+    public void AnUnknownTypeIsNamedAfterItsLastSegmentAndProviderAndTakesItsProvidersFirstLetter(string type, string letter, string friendlyName)
     {
         var look = ResourceTypeLooks.Of(type);
 
@@ -63,17 +63,17 @@ public sealed class ResourceTypeLookTests
             "Compute: Microsoft.Web/serverFarms=App Service plan, Microsoft.Web/sites=Web or function app"
             + " | Monitoring: microsoft.insights/components=Application Insights, microsoft.operationalinsights/workspaces=Log Analytics workspace"
             + " | Security: microsoft.keyvault/vaults=Key vault"
-            + " | Other: Contoso.Widgets/gadgets=Gadgets",
+            + " | Other: Contoso.Widgets/gadgets=Gadgets (Contoso.Widgets)",
             Describe(groups));
     }
 
     [TestMethod]
-    public void TwoTypesWithTheSameNameAreToldApartByTheirRawType()
+    public void TwoTypesWithTheSameNameAreShownByTheirRawType()
     {
-        var groups = ResourceTypeLooks.FilterOptionsFor(["Contoso.Widgets/gadgets", "Fabrikam.Tools/gadgets"]);
+        var groups = ResourceTypeLooks.FilterOptionsFor(["Contoso.Widgets/gadgets", "Contoso.Widgets/parents/gadgets", "Fabrikam.Tools/gadgets"]);
 
         Assert.AreEqual(
-            "Other: Contoso.Widgets/gadgets=Gadgets (Contoso.Widgets/gadgets), Fabrikam.Tools/gadgets=Gadgets (Fabrikam.Tools/gadgets)",
+            "Other: Contoso.Widgets/gadgets=Contoso.Widgets/gadgets, Contoso.Widgets/parents/gadgets=Contoso.Widgets/parents/gadgets, Fabrikam.Tools/gadgets=Gadgets (Fabrikam.Tools)",
             Describe(groups));
     }
 

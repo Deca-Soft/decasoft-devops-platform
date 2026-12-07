@@ -20,11 +20,12 @@ public static class InventoryRemovalRefusalMapper
 {
     private const int GroupsNamedMax = 5;
 
-    public static InventoryRemovalRefusalViewModel ToViewModel(this InventoryRemovalRefusalDto dto, bool canApprove, DateTimeOffset nowUtc, string? timeZoneId)
+    public static InventoryRemovalRefusalViewModel ToViewModel(this InventoryRemovalRefusalDto dto, bool canApprove, DateTimeOffset nowUtc, string? timeZoneId, bool hidingTypes = false)
     {
         ArgumentNullException.ThrowIfNull(dto);
         var lapsed = dto.Status == InventoryRemovalRefusalStatus.Approved && nowUtc >= dto.ApprovalExpiresAtUtc;
         var refusedAt = LocalTimeFormatter.Format(dto.RefusedAtUtc, timeZoneId);
+        var hint = InventoryViewModelMapper.HiddenTypesHint(hidingTypes);
         var text = (dto.Guard, dto.Reason) switch
         {
             (InventoryRemovalGuard.UnconfiguredGroups, InventoryRemovalRefusalReason.NoGroupConfigured) =>
@@ -32,13 +33,13 @@ public static class InventoryRemovalRefusalMapper
             (InventoryRemovalGuard.UnconfiguredGroups, InventoryRemovalRefusalReason.TooManyGroups) =>
                 TimedText.Of($"Removing the resource groups no longer configured was refused at {refusedAt}: there are too many resource groups to judge it. Nothing was deleted."),
             (InventoryRemovalGuard.UnconfiguredGroups, _) =>
-                TimedText.Of($"Removing the resource groups no longer configured in Inventory:ResourceGroups ({NameGroups(dto.RemovedGroups)}) was refused at {refusedAt}: it would delete {dto.Removing} of {dto.Total} resources, which looks like a configuration mistake. Nothing was deleted."),
-            _ => TimedText.FromText($"The last scan of {dto.ResourceGroup} would remove {dto.Removing} of its {dto.Total} resources, which usually means lost read access. Nothing was deleted."),
+                TimedText.Of($"Removing the resource groups no longer configured in Inventory:ResourceGroups ({NameGroups(dto.RemovedGroups)}) was refused at {refusedAt}: it would delete {dto.Removing} of {dto.Total} resources, which looks like a configuration mistake. Nothing was deleted.{hint}"),
+            _ => TimedText.FromText($"The last scan of {dto.ResourceGroup} would remove {dto.Removing} of its {dto.Total} resources, which usually means lost read access. Nothing was deleted.{hint}"),
         };
         var approval = dto switch
         {
             { Status: InventoryRemovalRefusalStatus.Approved, ApprovedAtUtc: { } at, ApprovalExpiresAtUtc: { } until } when !lapsed =>
-                TimedText.Of($"An Admin approved this removal at {LocalTimeFormatter.Format(at, timeZoneId)}. The next run deletes exactly these {dto.Removing} resources if they are still the ones to go; the approval ends with that run or at {LocalTimeFormatter.Format(until, timeZoneId)}."),
+                TimedText.Of($"An Admin approved this removal at {LocalTimeFormatter.Format(at, timeZoneId)}. The next run deletes exactly these {dto.Removing} resources if they are still the ones to go; the approval ends with that run or at {LocalTimeFormatter.Format(until, timeZoneId)}.{hint}"),
             { ApprovedAtUtc: { } at } when lapsed => TimedText.Of($"The approval given at {LocalTimeFormatter.Format(at, timeZoneId)} expired unused."),
             _ => null,
         };
