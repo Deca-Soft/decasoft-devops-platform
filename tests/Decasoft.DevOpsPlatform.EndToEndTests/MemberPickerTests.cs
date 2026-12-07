@@ -120,7 +120,6 @@ public sealed class MemberPickerTests : BrowserTest
         await Expect(dialog).ToHaveCountAsync(0);
     }
 
-    // The list on screen belongs to the term in the box: typing another one takes it away before the directory answers.
     [TestMethod]
     public async Task TypingAnotherTermTakesTheOldListAwayAndEnterPicksNobodyFromTheNewOne()
     {
@@ -144,7 +143,6 @@ public sealed class MemberPickerTests : BrowserTest
         await AssertStaysAbsentAsync(dialog.GetByTestId(TestIds.MemberPicked), TimeSpan.FromSeconds(1));
     }
 
-    // The search runs in the page's circuit; one answered after the page went away must not end that circuit.
     [TestMethod]
     public async Task AnAnswerArrivingAfterThePageWentAwayLeavesTheCircuitWorking()
     {

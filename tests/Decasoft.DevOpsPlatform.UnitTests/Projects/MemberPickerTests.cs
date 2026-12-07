@@ -150,7 +150,6 @@ public sealed class MemberPickerTests
         Assert.IsNull(form.Search.Pick(Andrés), "A person of the old list can't be picked from the new one.");
     }
 
-    // Escape closes the list; the answer of the search it was waiting for must not open it again.
     [TestMethod]
     public async Task AnAnswerArrivingAfterTheListWasClosedStaysClosed()
     {
