@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
@@ -35,6 +37,20 @@ public sealed class LayerReferenceTests
     [TestMethod]
     public void WebUiReferencesOnlyApplication() =>
         AssertReferences("src", "Web.UI", "Application");
+
+    [TestMethod]
+    public async Task ComponentTestsReferenceOnlyWebUiAndApplication()
+    {
+        AssertReferences("tests", "ComponentTests", "Application", "Web.UI");
+
+        var root = RepositoryRoot();
+        var project = Path.Combine(root, "tests", Prefix + "ComponentTests", Prefix + "ComponentTests.csproj");
+        string[] reachable = [.. ((string[])["Application", "Web.UI", "Domain"]).Select(name => Path.Combine(root, "src", Prefix + name, Prefix + name + ".csproj"))];
+        var offenders = new List<string>(await ProductionBuildFiles.CodeFromOutsideTestProjectAsync(root, project, reachable, TestContext.CancellationToken));
+        offenders.AddRange(BuiltComponentTestsOffenders(root));
+
+        Assert.IsEmpty(offenders, string.Join(Environment.NewLine, offenders));
+    }
 
     [TestMethod]
     public void NoProjectUsesLazyLoadingProxies()
@@ -175,6 +191,48 @@ public sealed class LayerReferenceTests
             allowed.Order(StringComparer.Ordinal).ToArray(),
             actual,
             $"{project} may reference only [{string.Join(", ", allowed)}] but references [{string.Join(", ", actual)}].");
+    }
+
+    // The output of the last build in this test's configuration; a build older than the .csproj or any of its sources is read as it stands.
+    private static IEnumerable<string> BuiltComponentTestsOffenders(string root)
+    {
+        var output = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar));
+        var folder = Path.Combine(root, "tests", Prefix + "ComponentTests", "bin", output.Parent!.Name, output.Name);
+        var assembly = Path.Combine(folder, Prefix + "ComponentTests.dll");
+        if (!File.Exists(assembly))
+        {
+            yield return $"{assembly} is missing: build the solution before this test.";
+            yield break;
+        }
+
+        var applicationBringsDomain = ReadAssembly(Path.Combine(folder, Prefix + "Application.dll")).References.Contains(Prefix + "Domain");
+        string[] allowed = [Prefix + "Application", Prefix + "Web.UI", .. applicationBringsDomain ? (string[])[Prefix + "Domain"] : []];
+        var repositoryAssemblies = Directory.EnumerateFiles(root, "*.csproj", SearchOption.AllDirectories)
+            .Select(Path.GetFileNameWithoutExtension)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var (references, types) = ReadAssembly(assembly);
+        foreach (var reference in references.Where(name =>
+            (name.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase) || repositoryAssemblies.Contains(name)) && !allowed.Contains(name)))
+        {
+            yield return $"ComponentTests.dll references {reference}: of the app's assemblies it may name only {string.Join(", ", allowed)}.";
+        }
+
+        foreach (var (space, name) in types.Where(type => type.Namespace != Prefix + "ComponentTests" && !type.Name.StartsWith('<')))
+        {
+            yield return $"ComponentTests.dll defines {space}.{name}: a type outside its own namespace came from a file of another project.";
+        }
+    }
+
+    private static (string[] References, (string Namespace, string Name)[] Types) ReadAssembly(string path)
+    {
+        using var stream = File.OpenRead(path);
+        using var image = new PEReader(stream);
+        var reader = image.GetMetadataReader();
+        return (
+            [.. reader.AssemblyReferences.Select(handle => reader.GetString(reader.GetAssemblyReference(handle).Name))],
+            [.. reader.TypeDefinitions.Select(reader.GetTypeDefinition)
+                .Where(type => type.GetDeclaringType().IsNil)
+                .Select(type => (reader.GetString(type.Namespace), reader.GetString(type.Name)))]);
     }
 
     private static string RepositoryRoot()
