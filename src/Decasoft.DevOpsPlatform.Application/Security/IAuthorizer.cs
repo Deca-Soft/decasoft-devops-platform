@@ -10,6 +10,11 @@ public enum AppAction
     ManageProjects = 5,
     SearchPeople = 6,
     ListAzureScopes = 7,
+    RequestPreview = 8,
+    ReadPreviews = 9,
+
+    /// <summary>Read the previews of a request the user didn't make.</summary>
+    ReadAnyRequestPreview = 10,
 }
 
 /// <summary>Decides for the operation's current user. Deny by default: an action with no row, or a user with no listed role, is refused.</summary>

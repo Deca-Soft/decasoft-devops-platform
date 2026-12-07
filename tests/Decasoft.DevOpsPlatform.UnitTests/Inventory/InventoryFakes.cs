@@ -151,6 +151,9 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
         _ => false,
     });
 
+    Task<TResult?> IProjectEnvironmentRepository.GetVisibleAsync<TResult>(int environmentId, InventoryScope scope, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken)
+        where TResult : default => throw new NotSupportedException();
+
     void IProjectEnvironmentRepository.Add(ProjectEnvironment environment) => throw new NotSupportedException();
 
     void IProjectEnvironmentRepository.Remove(ProjectEnvironment environment) => throw new NotSupportedException();

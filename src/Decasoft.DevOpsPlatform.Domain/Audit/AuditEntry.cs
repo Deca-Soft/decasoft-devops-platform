@@ -1,5 +1,6 @@
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 
 namespace Decasoft.DevOpsPlatform.Domain.Audit;
@@ -43,11 +44,13 @@ public sealed class AuditEntry
 
     public const string ChangeRequestMarkedRun = "change_request.marked_run";
 
+    public const string ChangeRequestPreviewQueued = "change_request.preview_queued";
+
     private static readonly HashSet<string> ProjectActions =
         [ProjectCreated, ProjectRenamed, ProjectDeleted, EnvironmentAdded, EnvironmentChanged, EnvironmentRemoved, MemberAdded, MemberRemoved];
 
     private static readonly HashSet<string> ChangeRequestActions =
-        [ChangeRequestCreated, ChangeRequestVersionAdded, ChangeRequestSubmitted, ChangeRequestApproved, ChangeRequestRejected, ChangeRequestCancelled, ChangeRequestMarkedRun];
+        [ChangeRequestCreated, ChangeRequestVersionAdded, ChangeRequestSubmitted, ChangeRequestApproved, ChangeRequestRejected, ChangeRequestCancelled, ChangeRequestMarkedRun, ChangeRequestPreviewQueued];
 
     private AuditEntry()
     {
@@ -96,6 +99,8 @@ public sealed class AuditEntry
 
     public string? BundleHash { get; private set; }
 
+    public int? PreviewRunId { get; private set; }
+
     public static AuditEntry RequestCreated(Guid creationKey, int actorUserId, ChangeRequest request, DateTimeOffset occurredAtUtc) =>
         Request(creationKey, ChangeRequestCreated, actorUserId, request, occurredAtUtc);
 
@@ -116,6 +121,16 @@ public sealed class AuditEntry
 
     public static AuditEntry RequestRejected(Guid creationKey, ChangeRequestDecision decision, DateTimeOffset occurredAtUtc) =>
         Decision(creationKey, ChangeRequestRejected, ChangeRequestOutcome.Rejected, decision, occurredAtUtc);
+
+    /// <param name="run">The saved run: the entry names its id, its request version and its bundle hash.</param>
+    public static AuditEntry PreviewQueued(Guid creationKey, PreviewRun run, DateTimeOffset occurredAtUtc)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(run.Id);
+        var entry = ChangeRequestEntry(creationKey, ChangeRequestPreviewQueued, run.RequestedByUserId, run.ChangeRequestId, run.VersionNumber, run.BundleHash, occurredAtUtc);
+        entry.PreviewRunId = run.Id;
+        return entry;
+    }
 
     /// <param name="creationKey">The command's own key: a retried command finds the entry its first attempt wrote.</param>
     public static AuditEntry ProjectChange(Guid creationKey, string action, int actorUserId, AuditSubject subject, int subjectId, string changeJson, DateTimeOffset occurredAtUtc)

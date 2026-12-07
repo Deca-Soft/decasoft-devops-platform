@@ -16,11 +16,17 @@ public static class AuthorizationTable
         [AppAction.ManageProjects] = new[] { AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
         [AppAction.SearchPeople] = new[] { AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
         [AppAction.ListAzureScopes] = new[] { AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
+        [AppAction.RequestPreview] = new[] { AppRoles.Requester, AppRoles.Approver, AppRoles.BackupApprover }.ToFrozenSet(StringComparer.Ordinal),
+        [AppAction.ReadPreviews] = new[] { AppRoles.Requester, AppRoles.Approver, AppRoles.BackupApprover, AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
+        [AppAction.ReadAnyRequestPreview] = new[] { AppRoles.Approver, AppRoles.BackupApprover, AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
     }.ToFrozenDictionary();
 
     /// <summary>Every other action is a write, so a new action left off this list gets the Entra check (fails closed).</summary>
     public static FrozenSet<AppAction> Reads { get; } =
-        new[] { AppAction.ReadInventory, AppAction.ReadProjects, AppAction.SearchPeople, AppAction.ListAzureScopes }.ToFrozenSet();
+        new[]
+        {
+            AppAction.ReadInventory, AppAction.ReadProjects, AppAction.SearchPeople, AppAction.ListAzureScopes, AppAction.ReadPreviews, AppAction.ReadAnyRequestPreview,
+        }.ToFrozenSet();
 
     public static bool IsWrite(AppAction action) => !Reads.Contains(action);
 }

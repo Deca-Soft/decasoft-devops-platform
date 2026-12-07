@@ -240,6 +240,16 @@ internal sealed class InMemoryProjects : IProjectRepository, IProjectEnvironment
             _ => false,
         }));
 
+    public Task<TResult?> GetVisibleAsync<TResult>(int environmentId, InventoryScope scope, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult(Locked(() => _environments
+            .Where(e => e.Id == environmentId && scope.Kind switch
+            {
+                InventoryScopeKind.All or InventoryScopeKind.Mapped => true,
+                InventoryScopeKind.Member => IsMember(scope, e.ProjectId),
+                _ => false,
+            })
+            .AsQueryable().Select(selector).FirstOrDefault()));
+
     public Task<IReadOnlyList<InventoryGroupKey>> ListGroupsAsync(CancellationToken cancellationToken) =>
         Task.FromResult(Locked<IReadOnlyList<InventoryGroupKey>>(() =>
         [
