@@ -32,7 +32,8 @@ internal sealed class WebHostFactory(
     ISignInAuthority? signInAuthority = null,
     Action<IServiceCollection>? configureServices = null,
     IServiceProviderFactory<IServiceCollection>? serviceProviderFactory = null,
-    bool useGraphDirectory = false) : WebApplicationFactory<Program>
+    bool useGraphDirectory = false,
+    string? allowedHubOrigin = "https://localhost") : WebApplicationFactory<Program>
 {
     public const string TestingEnvironment = "Testing";
     public const string TenantId = "11111111-2222-3333-4444-555555555555";
@@ -63,6 +64,11 @@ internal sealed class WebHostFactory(
         // Outside Development previews need their own identity; a managed identity is only built when a preview runs, and none runs here.
         builder.UseSetting("Azure:Preview:Credential", "ManagedIdentity");
         builder.UseSetting("Azure:Preview:ClientId", "00000000-0000-0000-0000-0000000000c2");
+        if (allowedHubOrigin is not null)
+        {
+            builder.UseSetting("CircuitHub:AllowedOrigins:0", allowedHubOrigin);
+        }
+
         foreach (var (key, value) in settings ?? new Dictionary<string, string>())
         {
             builder.UseSetting(key, value);

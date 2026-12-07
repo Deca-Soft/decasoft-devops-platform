@@ -30,3 +30,15 @@ Before every write action the Web host asks Microsoft Graph whether the person's
 | The Web host's identity (the user-assigned managed identity named by `Azure__ClientId`) holds the Microsoft Graph **application** permissions `User.Read.All` and `Application.Read.All`, granted with admin consent (for a managed identity: an app role assignment on the Microsoft Graph service principal, which is itself the consent). `User.Read.All` also covers the people search of Add member on Projects (`GET /users?$search`, DOP-78): it is the least privileged application permission for listing users ([user-list](https://learn.microsoft.com/graph/api/user-list)); no other permission is needed | Without them Graph answers 403 and every write is refused (`auth.account_unverified`); nobody is signed out. Without `User.Read.All` the Add member dialog also says "Directory search is unavailable", and a member can still be added by pasting the object ID |
 | The Web host's identity is in the same tenant as `AzureAd__TenantId` | Graph answers only for the identity's own tenant: in another one the service principal isn't found and every write is refused. The host checks the tenant at start-up only for the Azure CLI and certificate credentials, not for a managed identity |
 | People get their app roles assigned to them directly, not through a group | The check sees only assignments to the account itself; someone whose role comes through a group is refused and signed out at their first write |
+
+## Session cookie (DOP-125)
+
+Deploying the first version with DOP-125 signs everyone out once: the session cookie's name changes from `.AspNetCore.Cookies` to `__Host-DevopsApp`, so the old cookie is no longer read.
+
+## Circuit hub origin (DOP-125)
+
+The Web host refuses a connection to its circuit hub (`/_blazor`) from any origin not in `CircuitHub:AllowedOrigins` (`docs/17-code-architecture.md`, "Security patterns in code"). `CircuitHub__AllowedOrigins__*` may also be read by value: it holds the app's public addresses.
+
+| Check | Why |
+| --- | --- |
+| `CircuitHub__AllowedOrigins__0` is present and is the app's own address, `https://<app-name>.azurewebsites.net`, with nothing after the host, no `:443`, and a custom domain with non-ASCII letters in its punycode form (`xn--...`), as browsers send it; one more numbered entry per other address people open the app at (a custom domain) | Unset, the host refuses to start outside `Development`. An address missing from the list still signs in, but its pages never get their live connection: the hub answers 403 and logs a Warning, at most one a minute |

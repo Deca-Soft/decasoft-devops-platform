@@ -241,6 +241,7 @@ $env:EntraCheck__ServicePrincipalId = '<service-principal-id>'
 | `Azure:Preview:TenantId` | The service principal's tenant; it must equal `AzureAd:TenantId`. A managed identity takes none | For `CertificateFromUserStore` |
 | `Azure:Preview:CertificateThumbprint` | Thumbprint of the service principal's certificate in `CurrentUser\My`, its private key not exportable (Windows) | For `CertificateFromUserStore` |
 | `Previews:LeaseDuration`, `Previews:LeaseRenewAfter` | The preview job's lease: how long another instance waits for a pass whose process died (default 10 minutes; 1 minute to 1 day), and how often a pass renews it and a held lease is tried again (default 1 minute; 5 seconds to half the duration) | No |
+| `CircuitHub:AllowedOrigins:<n>` | The https origins the browser may open the app's live connection from, `<n>` counting from 0: the app's own address written as browsers send it: scheme and host, a port only when it is not 443, nothing after it, and an internationalized host in its punycode form (`xn--...`), such as `https://<app-name>.azurewebsites.net`. Unset in `Development`, the app accepts the address it is opened at; set there, only the listed addresses | Locally no; outside `Development` yes |
 
 **What the inventory scans.** From DOP-86 on, the inventory scans the resource group of every project environment, plus each group in `Inventory:ResourceGroups`; an Admin adds environments on the Projects page. Before DOP-86, it scans only `Inventory:ResourceGroups`, so at least one entry is needed there. Either way, your Azure CLI account needs Reader on each group.
 
@@ -260,7 +261,8 @@ $env:Inventory__ResourceGroups__0__ResourceGroup = '<resource-group>'
 - an `Inventory:ResourceGroups` entry has no valid subscription ID or group name;
 - `Azure:Preview:Credential` is unset outside `Development`;
 - `Azure:Preview:Credential` is set without `Azure:Preview:ClientId` or with the client ID of `Azure:ClientId`, as `CertificateFromUserStore` without `Azure:Preview:TenantId` or `Azure:Preview:CertificateThumbprint`, or with an `Azure:Preview:TenantId` other than `AzureAd:TenantId`;
-- `Previews:LeaseDuration` or `Previews:LeaseRenewAfter` is out of its range.
+- `Previews:LeaseDuration` or `Previews:LeaseRenewAfter` is out of its range;
+- `CircuitHub:AllowedOrigins` is empty outside `Development`, or one of its entries is empty, is not an https origin, names port 443, or holds a host that is not ASCII (the message gives the form to write).
 
 These gaps never stop it:
 
