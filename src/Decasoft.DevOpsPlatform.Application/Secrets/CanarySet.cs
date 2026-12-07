@@ -76,12 +76,15 @@ public sealed class CanarySet
     internal void Search(string text, Action<int, int> found) => Search(text, _written, found);
 
     /// <summary>Finds every canary in a text reduced to its lower-case letters and digits.</summary>
-    internal void SearchSkeleton(string projection, Action<int, int> found) => Search(projection, _skeleton, found);
+    internal void SearchSkeleton(ReadOnlySpan<char> projection, Action<int, int> found) => Search(projection, _skeleton, found);
 
     internal static bool IsSkeletonCharacter(char character) => char.IsAsciiLetterOrDigit(character);
 
+    internal bool HasCanaries { get; private set; }
+
     private void AddForms(string canary)
     {
+        HasCanaries = true;
         var bytes = Encoding.UTF8.GetBytes(canary);
         var hex = Convert.ToHexString(bytes);
         var skeleton = string.Concat(canary.Where(IsSkeletonCharacter)).ToLowerInvariant();
@@ -156,7 +159,7 @@ public sealed class CanarySet
         whole.Add((form.Length, Digest(form)));
     }
 
-    private void Search(string text, Forms forms, Action<int, int> found)
+    private void Search(ReadOnlySpan<char> text, Forms forms, Action<int, int> found)
     {
         if (forms.ByGram.Count == 0 || text.Length < Gram)
         {
@@ -164,14 +167,15 @@ public sealed class CanarySet
         }
 
         var hash = 0UL;
+        var (hashBase, gramPower, prefilter) = (_base, _gramPower, forms.Prefilter);
         for (var index = 0; index < text.Length; index++)
         {
             if (index >= Gram)
             {
-                hash = unchecked(hash - (text[index - Gram] * _gramPower));
+                hash = unchecked(hash - (text[index - Gram] * gramPower));
             }
 
-            hash = unchecked((hash * _base) + text[index]);
+            hash = unchecked((hash * hashBase) + text[index]);
 
             var start = index - Gram + 1;
             if (start < 0)
@@ -179,16 +183,16 @@ public sealed class CanarySet
                 continue;
             }
 
-            var bucket = Bucket(hash);
-            if ((forms.Prefilter[bucket >> 6] & (1UL << (int)(bucket & 63))) == 0
-                || !forms.ByGram.TryGetValue(Digest(text.AsSpan(start, Gram)), out var whole))
+            var bucket = hash >> (64 - PrefilterBits);
+            if ((prefilter[bucket >> 6] & (1UL << (int)(bucket & 63))) == 0
+                || !forms.ByGram.TryGetValue(Digest(text.Slice(start, Gram)), out var whole))
             {
                 continue;
             }
 
             foreach (var (length, digest) in whole)
             {
-                if (start + length <= text.Length && Digest(text.AsSpan(start, length)) == digest)
+                if (start + length <= text.Length && Digest(text.Slice(start, length)) == digest)
                 {
                     found(start, length);
                 }

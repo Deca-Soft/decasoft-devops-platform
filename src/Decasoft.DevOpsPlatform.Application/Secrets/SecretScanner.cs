@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -23,6 +24,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
     private const int UnescapeRounds = 3;
     private const int UnpackDepth = 2;
     private const int MinimumBase64RunLength = 40;
+    private const int MinimumCharacterCodes = 8;
     private const int MinimumBase64FieldLength = 16;
     private const int LongestFieldName = 64;
     private const int LongestDecodedRun = 400;
@@ -45,18 +47,33 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             return new SecretScan(hits);
         }
 
-        var copies = Copies(text);
-        SearchCanaries(text, copies, hits);
+        // The budget covers the whole scan: building the copies, the canary search and the detectors. Wall-clock time also
+        // counts a pause the scan did not cause (a GC, a busy machine), so the copies and the detectors are each retried once
+        // before failing closed.
+        var started = timeProvider.GetTimestamp();
+        var clock = new CopyClock(() => OutOfTime(started));
+        var copies = Copies(text, clock);
+        if (clock.Stopped)
+        {
+            started = timeProvider.GetTimestamp();
+            clock = new CopyClock(() => OutOfTime(started));
+            copies = Copies(text, clock);
+        }
 
-        if (text.Length > MaxTextLength)
+        SearchCanaries(text, copies, hits);
+        if (clock.Stopped)
+        {
+            hits.Add(new SecretHit(SecretKind.CanarySearchIncomplete, 0, text.Length));
+            hits.Add(new SecretHit(SecretKind.ScanIncomplete, 0, text.Length));
+        }
+        else if (text.Length > MaxTextLength)
         {
             hits.Add(new SecretHit(SecretKind.ScanIncomplete, 0, text.Length));
         }
         else
         {
-            // Wall-clock time also counts a pause the scan did not cause (a GC, a busy machine), so one retry comes before failing closed.
             var found = new List<SecretHit>();
-            if (!RunDetectors(copies, found) && !RunDetectors(copies, found = []))
+            if (!RunDetectors(copies, found, started) && !RunDetectors(copies, found = [], timeProvider.GetTimestamp()))
             {
                 found.Add(new SecretHit(SecretKind.ScanIncomplete, 0, text.Length));
             }
@@ -91,6 +108,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
                         var keyword = Keyword.OfName(property.Name)
                             ?? (siblingName is not null && unnamed ? siblingName : null)
                             ?? (unnamed ? inherited : null);
+                        var passedDown = EndsWithKeyword(property.Name) ? keyword : null;
 
                         if (property.Value.ValueKind == JsonValueKind.Object && keyword is not null
                             && property.Value.TryGetProperty("value", out var wrapped) && wrapped.ValueKind == JsonValueKind.String)
@@ -103,7 +121,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
                         }
                         else
                         {
-                            Walk(property.Value, keyword ?? inherited);
+                            Walk(property.Value, passedDown ?? inherited);
                         }
                     }
 
@@ -166,6 +184,11 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         }
     }
 
+    // "passwords", "credentials", "functionKeys" name what they hold; "tokenSettings" and "passwordPolicy" name settings.
+    private static bool EndsWithKeyword(string name) =>
+        HasKeywordStem(name) && KeywordInName().Matches(name).LastOrDefault() is { } keyword && name.Length - (keyword.Index + keyword.Length) <= 1
+        && (keyword.Index + keyword.Length == name.Length || char.ToLowerInvariant(name[^1]) == 's');
+
     private static bool IsUnnamedValue(string name) =>
         name is "value" or "Value" or "defaultValue" or "DefaultValue" or "default" or "Default" or "data" or "Data";
 
@@ -199,7 +222,15 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
 
     private void SearchCanaries(string text, List<Copy> copies, List<SecretHit> hits)
     {
-        foreach (var copy in copies.Prepend(new Copy(text, (start, length) => (start, length), DetectorSet.None)))
+        if (!canaries.HasCanaries)
+        {
+            return;
+        }
+
+        // A readable copy that is the text itself (nothing to make readable) is the same search, so it is not run twice; nor is a
+        // skeleton equal to one already searched (joining lines drops no letter or digit).
+        var skeletons = new List<(string Skeleton, List<(int Start, int Length)> Found)>();
+        foreach (var copy in copies.Where(copy => !ReferenceEquals(copy.Text, text)).Prepend(new Copy(text, (start, length) => (start, length), DetectorSet.None)))
         {
             if (copy.Text.Length > MaxCanarySearchLength)
             {
@@ -209,49 +240,84 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
 
             canaries.Search(copy.Text, (start, length) => hits.Add(copy.Hit(SecretKind.Canary, start, length)));
 
-            var projection = new StringBuilder(copy.Text.Length);
-            var origins = new List<int>(copy.Text.Length);
-            for (var index = 0; index < copy.Text.Length; index++)
+            var projection = ArrayPool<char>.Shared.Rent(copy.Text.Length);
+            var origins = ArrayPool<int>.Shared.Rent(copy.Text.Length);
+            try
             {
-                if (CanarySet.IsSkeletonCharacter(copy.Text[index]))
+                var count = 0;
+                for (var index = 0; index < copy.Text.Length; index++)
                 {
-                    projection.Append(char.ToLowerInvariant(copy.Text[index]));
-                    origins.Add(index);
+                    var character = copy.Text[index];
+                    if (CanarySet.IsSkeletonCharacter(character))
+                    {
+                        // Letters and digits of ASCII only: setting the 0x20 bit is their lower case.
+                        projection[count] = (char)(character | 0x20);
+                        origins[count++] = index;
+                    }
+                }
+
+                var skeleton = projection.AsSpan(0, count);
+                List<(int Start, int Length)>? searched = null;
+                foreach (var earlier in skeletons)
+                {
+                    if (skeleton.SequenceEqual(earlier.Skeleton))
+                    {
+                        searched = earlier.Found;
+                        break;
+                    }
+                }
+                if (searched is null)
+                {
+                    searched = [];
+                    canaries.SearchSkeleton(skeleton, (start, length) => searched.Add((start, length)));
+                    skeletons.Add((skeleton.ToString(), searched));
+                }
+
+                foreach (var (start, length) in searched)
+                {
+                    hits.Add(copy.Hit(SecretKind.Canary, origins[start], origins[start + length - 1] - origins[start] + 1));
                 }
             }
-
-            canaries.SearchSkeleton(projection.ToString(), (start, length) =>
-                hits.Add(copy.Hit(SecretKind.Canary, origins[start], origins[start + length - 1] - origins[start] + 1)));
+            finally
+            {
+                ArrayPool<char>.Shared.Return(projection);
+                ArrayPool<int>.Shared.Return(origins);
+            }
         }
     }
 
     /// <summary>The readings of the text the detectors and the canary search read, each knowing how to place a hit in the text.</summary>
-    private static List<Copy> Copies(string text)
+    private static List<Copy> Copies(string text, CopyClock clock)
     {
         var whole = (int _, int _) => (0, text.Length);
         var readable = ReadableText.From(text);
         var copies = new List<Copy> { new(readable.Text, readable.Original, DetectorSet.All) };
 
-        if (text.Any(character => character < 0x20 ? character is not ('\t' or '\n' or '\r') : character is >= '\u007F' and <= '\u009F'))
+        if (text.AsSpan().IndexOfAny(ControlCharacters) >= 0)
         {
             var stripped = ReadableText.From(text, parseEscapes: false);
             copies.Add(new Copy(stripped.Text, stripped.Original, DetectorSet.All));
         }
 
-        var decoded = Decodings(text);
+        var decoded = Decodings(text, clock);
         if (decoded.Count > 0)
         {
             AddNew(copies, new Copy(decoded.Text, decoded.ToOriginal, DetectorSet.All));
         }
 
-        if (HtmlBlocks(readable.Text) is { } html)
+        if (HtmlBlocks(readable.Text, clock) is { } html)
         {
             AddNew(copies, new Copy(html.Text, (start, length) => OriginalOf(readable, html, start, length), DetectorSet.All));
         }
 
-        if (KeywordSpellings(readable.Text) is { } spelled)
+        if (KeywordSpellings(readable.Text, clock) is { } spelled)
         {
             AddNew(copies, new Copy(spelled.Text, (start, length) => OriginalOf(readable, spelled, start, length), DetectorSet.All));
+        }
+
+        if (clock.Stopped)
+        {
+            return copies;
         }
 
         var joined = Joined().Replace(readable.Text, string.Empty);
@@ -261,7 +327,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         }
 
         var unpacked = new Segments();
-        Unpack(readable.Text, readable.Original, unpacked, depth: 0);
+        Unpack(readable.Text, readable.Original, unpacked, depth: 0, clock);
         if (unpacked.Count > 0)
         {
             copies.Add(new Copy(unpacked.Text, unpacked.ToOriginal, DetectorSet.All));
@@ -283,16 +349,21 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
     /// Each line holding an escape, URL- and HTML-decoded up to twice and string-unescaped, each reading placed on its own
     /// line: a decoded copy costs about what its lines cost, not a whole copy of the text per way of decoding.
     /// </summary>
-    private static Segments Decodings(string text)
+    private static Segments Decodings(string text, CopyClock clock)
     {
         var segments = new Segments();
         for (var start = 0; start <= text.Length;)
         {
             var end = text.IndexOf('\n', start);
             end = end < 0 ? text.Length : end;
-            var line = text[start..end];
-            if (line.AsSpan().IndexOfAny('%', '&', '\\') >= 0)
+            if (text.AsSpan(start, end - start).IndexOfAny('%', '&', '\\') >= 0)
             {
+                if (clock.Spend())
+                {
+                    break;
+                }
+
+                var line = text[start..end];
                 foreach (var reading in LineDecodings(line))
                 {
                     segments.Add(ReadableText.From(reading).Text, (start, end - start));
@@ -347,11 +418,16 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
 
     // Base64 runs (the first 400 characters of a longer one), short base64 values under a name, and lists of character codes,
     // decoded; what they decode to is unpacked once more (.dockerconfigjson holds "auth" fields).
-    private static void Unpack(string text, Func<int, int, (int Start, int Length)> toOriginal, Segments into, int depth)
+    private static void Unpack(string text, Func<int, int, (int Start, int Length)> toOriginal, Segments into, int depth, CopyClock clock)
     {
         var found = new List<(string Text, (int Start, int Length) Original)>();
         foreach (var (start, length) in Base64Runs(text))
         {
+            if (clock.Spend())
+            {
+                return;
+            }
+
             var name = FieldNameBefore(text, start);
             if ((length < MinimumBase64RunLength && name is null)
                 || Base64Text(text.Substring(start, Math.Min(length, LongestDecodedRun))) is not { } decoded)
@@ -371,7 +447,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             found.Add((StringEscape().Replace(escapes.Value, Unescape), toOriginal(escapes.Index, escapes.Length)));
         }
 
-        foreach (Match codes in CharacterCodes().Matches(text))
+        foreach (var codes in CharacterCodeLists(text))
         {
             if (CharacterCodesText(codes.Value) is { } decoded)
             {
@@ -384,32 +460,40 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             into.Add(decoded, original);
             if (depth + 1 < UnpackDepth)
             {
-                Unpack(decoded, (_, _) => original, into, depth + 1);
+                Unpack(decoded, (_, _) => original, into, depth + 1, clock);
             }
         }
     }
 
     /// <summary>
     /// Runs of base64 characters (either alphabet) long enough to decode, with their padding: one pass over the text, as a
-    /// pattern tried at every position costs more than the rest of the unpacking.
+    /// pattern tried at every position costs more than the rest of the unpacking. A run that counts has 14 characters or more
+    /// before its padding, so only every 14th character is looked at until one is in a run.
     /// </summary>
     private static IEnumerable<(int Start, int Length)> Base64Runs(string text)
     {
-        for (var at = 0; at < text.Length;)
+        const int shortest = MinimumBase64FieldLength - 2;
+        for (var probe = shortest - 1; probe < text.Length;)
         {
-            if (!IsBase64Character(text[at]))
+            if (!IsBase64Character(text[probe]))
             {
-                at++;
+                probe += shortest;
                 continue;
             }
 
-            var start = at;
-            while (at < text.Length && IsBase64Character(text[at]))
+            var start = probe;
+            while (start > 0 && IsBase64Character(text[start - 1]))
             {
-                at++;
+                start--;
             }
 
-            var end = at;
+            var end = probe + 1;
+            while (end < text.Length && IsBase64Character(text[end]))
+            {
+                end++;
+            }
+
+            var at = end;
             while (at < text.Length && at - end < 2 && text[at] == '=')
             {
                 at++;
@@ -420,6 +504,8 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             {
                 yield return (start, at - start);
             }
+
+            probe = (at == end ? end + 1 : at) + shortest - 1;
         }
     }
 
@@ -454,7 +540,62 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         return end - at > 1 ? text[(at + 1)..end] : null;
     }
 
-    private static bool IsBase64Character(char character) => char.IsAsciiLetterOrDigit(character) || character is '+' or '/' or '_' or '-';
+    private static bool IsBase64Character(char character) => Base64Characters.Contains(character);
+
+    // A list of character codes holds eight or more numbers: the pattern is tried only at the first digit of such a stretch
+    // (numbers in hex letters and digits, between blanks and commas), since trying it at every digit costs more than the rest
+    // of the unpacking.
+    private static IEnumerable<Match> CharacterCodeLists(string text)
+    {
+        var next = 0;
+        for (var at = text.AsSpan().IndexOfAnyInRange('0', '9'); at >= 0;)
+        {
+            if (at >= next && (at == 0 || !(char.IsLetterOrDigit(text[at - 1]) || text[at - 1] is '_' or '.')) && NumbersFrom(text, at) >= MinimumCharacterCodes)
+            {
+                var codes = CharacterCodesAt().Match(text, at);
+                if (codes.Success)
+                {
+                    yield return codes;
+                    next = codes.Index + codes.Length;
+                }
+            }
+
+            var skip = at + 1 < text.Length ? text.AsSpan(at + 1).IndexOfAnyInRange('0', '9') : -1;
+            at = skip < 0 ? -1 : at + 1 + skip;
+        }
+    }
+
+    private static int NumbersFrom(string text, int at)
+    {
+        var numbers = 0;
+        while (at < text.Length && numbers < MinimumCharacterCodes)
+        {
+            var start = at;
+            while (at < text.Length && (char.IsAsciiHexDigit(text[at]) || text[at] is 'x' or 'X'))
+            {
+                at++;
+            }
+
+            if (at == start)
+            {
+                break;
+            }
+
+            numbers++;
+            start = at;
+            while (at < text.Length && (char.IsWhiteSpace(text[at]) || text[at] == ','))
+            {
+                at++;
+            }
+
+            if (at == start)
+            {
+                break;
+            }
+        }
+
+        return numbers;
+    }
 
     private static string? CharacterCodesText(string list)
     {
@@ -495,27 +636,36 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
     /// definition's description, the blanks between tags dropped. Only those lines are copied, so one tag in a long text
     /// costs one line.
     /// </summary>
-    private static MappedText? HtmlBlocks(string text)
+    private static MappedText? HtmlBlocks(string text, CopyClock clock)
     {
         if (!text.Contains('<', StringComparison.Ordinal))
         {
             return null;
         }
 
+        // A blank line does not end a block: a table often has one between its header row and its data.
         MappedText? blocks = null;
         var blockStart = -1;
+        var blockEnd = -1;
         for (var start = 0; start <= text.Length;)
         {
             var end = text.IndexOf('\n', start);
             end = end < 0 ? text.Length : end;
-            var tagged = text.AsSpan(start, end - start).Contains('<') && HtmlTag().Match(text, start, end - start).Success;
-            if (tagged && blockStart < 0)
+            var line = text.AsSpan(start, end - start);
+            var tagged = line.Contains('<') && HtmlTag().Match(text, start, end - start).Success;
+            if (tagged)
             {
-                blockStart = start;
+                if (clock.Spend())
+                {
+                    return blocks;
+                }
+
+                blockStart = blockStart < 0 ? start : blockStart;
+                blockEnd = end;
             }
-            else if (!tagged && blockStart >= 0)
+            else if (blockStart >= 0 && !line.IsWhiteSpace())
             {
-                LayOutHtml(text, blockStart, start, blocks ??= new MappedText());
+                LayOutHtml(text, blockStart, blockEnd, blocks ??= new MappedText());
                 blockStart = -1;
             }
 
@@ -524,7 +674,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
 
         if (blockStart >= 0)
         {
-            LayOutHtml(text, blockStart, text.Length, blocks ??= new MappedText());
+            LayOutHtml(text, blockStart, blockEnd, blocks ??= new MappedText());
         }
 
         return blocks;
@@ -585,11 +735,16 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
     /// Spanish "contra" where it means the password, leader dots ("Password.......... X"), and a code fence between a label
     /// and its value.
     /// </summary>
-    private static MappedText? KeywordSpellings(string text)
+    private static MappedText? KeywordSpellings(string text, CopyClock clock)
     {
         var edits = new List<(int Start, int End, string Replacement)>();
         foreach (Match spelling in KeywordSpelling().Matches(text))
         {
+            if (clock.Spend())
+            {
+                return null;
+            }
+
             var end = spelling.Index + spelling.Length;
             var spaced = spelling.Groups["spaced"].Success;
             var word = spaced ? spelling.Value.Replace(" ", string.Empty, StringComparison.Ordinal) : spelling.Value;
@@ -599,26 +754,69 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
                 edits.Add((spelling.Index, end, rewritten));
             }
 
-            if ((rewritten is not null || KeywordInName().IsMatch(word)) && LeaderDots().Match(text, end) is { Success: true } dots)
+            if (DotsAhead(text, end) && (rewritten is not null || HasKeywordInName(word)) && LeaderDots().Match(text, end) is { Success: true } dots
+                && IsPassword(ValueToken(text, dots.Index + dots.Length)))
             {
                 edits.Add((dots.Index, dots.Index + dots.Length, ": "));
             }
         }
 
-        for (var fence = text.IndexOf("```", StringComparison.Ordinal); fence >= 0; fence = text.IndexOf("```", fence + 3, StringComparison.Ordinal))
+        if (text.Contains("```", StringComparison.Ordinal) || text.Contains("~~~", StringComparison.Ordinal))
         {
-            var lineStart = fence == 0 ? 0 : text.LastIndexOf('\n', fence - 1) + 1;
-            var lineEnd = text.IndexOf('\n', fence);
-            lineEnd = lineEnd < 0 ? text.Length : lineEnd + 1;
-            if (lineStart > 0 && CodeFence().IsMatch(text[lineStart..lineEnd]) && text.AsSpan(0, lineStart - 1).TrimEnd().EndsWith(":", StringComparison.Ordinal))
-            {
-                var labelStart = lineStart < 2 ? 0 : text.LastIndexOf('\n', lineStart - 2) + 1;
-                edits.Add((labelStart, labelStart, string.Empty));
-                edits.Add((lineStart, lineEnd, string.Empty));
-            }
+            AddFencesUnderLabels(text, edits);
         }
 
         return edits.Count == 0 ? null : RewrittenLines(text, edits);
+    }
+
+    // A code fence right under a label ("Password:") is dropped, so the value inside it is the label's next line.
+    private static void AddFencesUnderLabels(string text, List<(int Start, int End, string Replacement)> edits)
+    {
+        var labelStart = -1;
+        for (var start = 0; start < text.Length;)
+        {
+            var end = text.IndexOf('\n', start);
+            end = end < 0 ? text.Length : end;
+            var line = text.AsSpan(start, end - start);
+            if (labelStart >= 0 && IsFence(line))
+            {
+                edits.Add((labelStart, labelStart, string.Empty));
+                edits.Add((start, Math.Min(text.Length, end + 1), string.Empty));
+            }
+
+            labelStart = line.TrimEnd().EndsWith(":", StringComparison.Ordinal) ? start : -1;
+            start = end + 1;
+        }
+    }
+
+    private static bool IsFence(ReadOnlySpan<char> line)
+    {
+        var trimmed = line.Trim();
+        if (!trimmed.StartsWith("```", StringComparison.Ordinal) && !trimmed.StartsWith("~~~", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var rest = trimmed.TrimStart(trimmed[0]);
+        foreach (var character in rest)
+        {
+            if (!char.IsAsciiLetterOrDigit(character) && character is not ('+' or '-' or '_'))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool DotsAhead(string text, int at)
+    {
+        while (at < text.Length && text[at] is ' ' or '\t')
+        {
+            at++;
+        }
+
+        return at < text.Length && text[at] is '.' or '\u2026';
     }
 
     private static string? SpelledKeyword(string text, string word, int start, int end, bool spaced)
@@ -630,19 +828,41 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             return IsKeywordWord(plain) || IsMisspelledPassword(plain) ? "password" : null;
         }
 
+        // "contra" is also a word of argument ("en contra", "Pros: \u2026 Contra: \u2026"): only before a separator, "es" or
+        // qualifying words and ":", and only with a value strong enough to be a password.
         if (lower == "contra")
         {
             var before = Math.Max(0, start - ContraContext);
             var lineStart = text.LastIndexOf('\n', Math.Max(0, start - 1), start - before) + 1;
-            var next = NextToken(text, end);
             return !ContraOpponent().IsMatch(text[Math.Max(before, lineStart)..start]) && !ContraPhrase().IsMatch(text, end)
-                && (ContraFollower().IsMatch(text, end) || IsStrictToken(next))
+                && !InProsAndCons(text, start)
+                && ContraFollower().Match(text, end) is { Success: true } follower
+                && IsPassword(ValueToken(text, follower.Index + follower.Length))
                 ? "password"
                 : null;
         }
 
-        return (IsMisspelledPassword(lower) || ShortPasswordForms.Contains(lower)) && SeparatorAfterWord().IsMatch(text, end) ? "password" : null;
+        // A typo or a short form is a keyword only before a separator and a value strong enough to be a password.
+        return (IsMisspelledPassword(lower) || ShortPasswordForms.Contains(lower)) && SeparatorAfterWord().Match(text, end) is { Success: true } separator
+            && IsPassword(ValueToken(text, separator.Index + separator.Length))
+            ? "password"
+            : null;
     }
+
+    private static bool InProsAndCons(string text, int at)
+    {
+        var from = at;
+        for (var line = 0; line <= LinesBeforeContra && from > 0; line++)
+        {
+            from = text.LastIndexOf('\n', from - 1);
+            from = from < 0 ? 0 : from;
+        }
+
+        var lineEnd = text.IndexOf('\n', at);
+        return ProsAndCons().IsMatch(text[from..(lineEnd < 0 ? text.Length : lineEnd)]);
+    }
+
+    private static string ValueToken(string text, int at) => NextToken(text, at).Trim('"', '\'', '`', ',', '}', ')', ']', ';');
 
     private static string NextToken(string text, int at)
     {
@@ -672,46 +892,26 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
     private static bool IsKeywordWord(string word) =>
         word is "password" or "passwd" or "passphrase" or "contrase\u00F1a" or "contrasena" or "clave" or "secret" or "token";
 
-    // One letter added, dropped, changed or swapped in "password", "contrase\u00F1a" or "contrasena", but not the word itself.
+    // Two neighbouring letters of "password", "contrase\u00F1a" or "contrasena" swapped, or a misspelling seen in the wild. A
+    // wider edit distance takes the same word in other languages (Passwort) as a typo.
     private static bool IsMisspelledPassword(string word) =>
-        word.Length >= MinimumMisspelledLength
-        && word is not ("password" or "passwords" or "contrase\u00F1a" or "contrasena" or "contrase\u00F1as" or "contrasenas")
-        && word.All(char.IsLetter)
-        && (EditDistance(word, "password") == 1 || EditDistance(word, "contrase\u00F1a") == 1 || EditDistance(word, "contrasena") == 1);
+        KnownMisspellings.Contains(word) || IsSwapOf(word, "password") || IsSwapOf(word, "contrase\u00F1a") || IsSwapOf(word, "contrasena");
 
-    // Optimal string alignment distance: a swap of two neighbours is one edit.
-    private static int EditDistance(string first, string second)
+    private static bool IsSwapOf(string word, string target)
     {
-        if (Math.Abs(first.Length - second.Length) > 1)
+        if (word.Length != target.Length || string.Equals(word, target, StringComparison.Ordinal))
         {
-            return 2;
+            return false;
         }
 
-        var distances = new int[first.Length + 1, second.Length + 1];
-        for (var row = 0; row <= first.Length; row++)
+        var first = 0;
+        while (word[first] == target[first])
         {
-            distances[row, 0] = row;
+            first++;
         }
 
-        for (var column = 0; column <= second.Length; column++)
-        {
-            distances[0, column] = column;
-        }
-
-        for (var row = 1; row <= first.Length; row++)
-        {
-            for (var column = 1; column <= second.Length; column++)
-            {
-                var cost = first[row - 1] == second[column - 1] ? 0 : 1;
-                distances[row, column] = Math.Min(Math.Min(distances[row - 1, column] + 1, distances[row, column - 1] + 1), distances[row - 1, column - 1] + cost);
-                if (row > 1 && column > 1 && first[row - 1] == second[column - 2] && first[row - 2] == second[column - 1])
-                {
-                    distances[row, column] = Math.Min(distances[row, column], distances[row - 2, column - 2] + 1);
-                }
-            }
-        }
-
-        return distances[first.Length, second.Length];
+        return first + 1 < word.Length && word[first] == target[first + 1] && word[first + 1] == target[first]
+            && word.AsSpan(first + 2).SequenceEqual(target.AsSpan(first + 2));
     }
 
     /// <summary>Each line holding an edit and the lines after it, with the edits applied and every character knowing its origin.</summary>
@@ -825,9 +1025,8 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         return decoded.Length > 0 && decoded.Count(character => character is >= ' ' and <= '~' or '\t' or '\n' or '\r') >= decoded.Length * 0.9 ? decoded : null;
     }
 
-    private bool RunDetectors(List<Copy> copies, List<SecretHit> hits)
+    private bool RunDetectors(List<Copy> copies, List<SecretHit> hits, long started)
     {
-        var started = timeProvider.GetTimestamp();
         try
         {
             foreach (var copy in copies)
@@ -890,6 +1089,28 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         {
             var (originalStart, originalLength) = ToOriginal(start, length);
             return new SecretHit(kind, originalStart, originalLength);
+        }
+    }
+
+    /// <summary>
+    /// The scan's clock while the copies are built: read once per <see cref="WorkPerClockReading"/> pieces of work, and
+    /// stopped for good once the budget has passed.
+    /// </summary>
+    private sealed class CopyClock(Func<bool> outOfTime)
+    {
+        private int _work;
+
+        public bool Stopped { get; private set; }
+
+        public bool Spend()
+        {
+            if (++_work >= WorkPerClockReading)
+            {
+                _work = 0;
+                Stopped |= outOfTime();
+            }
+
+            return Stopped;
         }
     }
 

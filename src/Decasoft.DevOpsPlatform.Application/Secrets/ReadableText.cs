@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Text;
 
@@ -15,14 +16,16 @@ internal sealed class ReadableText
 
     private static readonly Dictionary<int, char> Skeletons = BuildSkeletons();
 
-    private readonly int[]? _starts;
-    private readonly int[]? _ends;
+    // Printable ASCII, tab and line feed: characters that read as they are written. The confusables table folds no ASCII.
+    private static readonly SearchValues<char> Plain = SearchValues.Create("\t\n" + string.Concat(Enumerable.Range(' ', '~' - ' ' + 1).Select(code => (char)code)));
+    private static readonly SearchValues<char> PlainOrReturn = SearchValues.Create("\r\t\n" + string.Concat(Enumerable.Range(' ', '~' - ' ' + 1).Select(code => (char)code)));
 
-    private ReadableText(string text, int[]? starts, int[]? ends)
+    private readonly Built? _places;
+
+    private ReadableText(string text, Built? places)
     {
         Text = text;
-        _starts = starts;
-        _ends = ends;
+        _places = places;
     }
 
     public string Text { get; }
@@ -30,18 +33,25 @@ internal sealed class ReadableText
     /// <param name="parseEscapes">False drops every control character and keeps the bytes of a terminal escape sequence as text.</param>
     public static ReadableText From(string original, bool parseEscapes = true)
     {
-        if (!original.Any(NeedsWork) && !HasLoneCarriageReturn(original))
+        if (original.AsSpan().IndexOfAnyExcept(PlainOrReturn) < 0 && !HasLoneCarriageReturn(original))
         {
-            return new ReadableText(original, null, null);
+            return new ReadableText(original, null);
         }
 
-        var text = new StringBuilder(original.Length);
-        var starts = new List<int>(original.Length);
-        var ends = new List<int>(original.Length);
+        var built = new Built(original.Length);
         var terminators = parseEscapes ? OperatingSystemCommandEnds(original) : null;
 
         for (var index = 0; index < original.Length;)
         {
+            var run = original.AsSpan(index).IndexOfAnyExcept(Plain);
+            run = run < 0 ? original.Length - index : run;
+            if (run > 0)
+            {
+                built.AppendSame(original.AsSpan(index, run), index);
+                index += run;
+                continue;
+            }
+
             var character = original[index];
             if (character == Escape && terminators is not null)
             {
@@ -55,13 +65,20 @@ internal sealed class ReadableText
 
             if (codePoint is '\u0085' or '\u2028' or '\u2029' || (character == '\r' && (end >= original.Length || original[end] != '\n')))
             {
-                Append(text, starts, ends, '\n', index, end);
+                built.Append('\n', index, end);
+            }
+            else if (codePoint < 0x80)
+            {
+                if (!IsInvisible(codePoint))
+                {
+                    built.Append(character, index, end);
+                }
             }
             else if (!IsInvisible(codePoint))
             {
                 var unit = original.Substring(index, width);
                 var lone = width == 1 && char.IsSurrogate(character);
-                var normalized = codePoint < 0x80 || lone ? unit : unit.Normalize(NormalizationForm.FormKC);
+                var normalized = lone ? unit : unit.Normalize(NormalizationForm.FormKC);
                 for (var at = 0; at < normalized.Length; at++)
                 {
                     var pair = char.IsHighSurrogate(normalized[at]) && at + 1 < normalized.Length && char.IsLowSurrogate(normalized[at + 1]);
@@ -70,14 +87,14 @@ internal sealed class ReadableText
                     {
                         if (Skeletons.TryGetValue(folded, out var skeleton))
                         {
-                            Append(text, starts, ends, skeleton, index, end);
+                            built.Append(skeleton, index, end);
                         }
                         else
                         {
-                            Append(text, starts, ends, normalized[at], index, end);
+                            built.Append(normalized[at], index, end);
                             if (pair)
                             {
-                                Append(text, starts, ends, normalized[at + 1], index, end);
+                                built.Append(normalized[at + 1], index, end);
                             }
                         }
                     }
@@ -89,19 +106,19 @@ internal sealed class ReadableText
             index = end;
         }
 
-        return new ReadableText(text.ToString(), [.. starts], [.. ends]);
+        return built.IsSameAs(original) ? new ReadableText(original, null) : built.ToReadableText();
     }
 
     /// <summary>The place in the original text of a stretch of this one, hidden characters inside it included.</summary>
     public (int Start, int Length) Original(int start, int length)
     {
-        if (_starts is null || _ends is null || length == 0)
+        if (_places is null || length == 0)
         {
             return (start, length);
         }
 
-        var first = _starts[start];
-        return (first, _ends[start + length - 1] - first);
+        var first = _places.StartOf(start);
+        return (first, _places.EndOf(start + length - 1) - first);
     }
 
     // Default_Ignorable_Code_Point (Unicode DerivedCoreProperties), every Format character, combining marks, the braille
@@ -125,11 +142,90 @@ internal sealed class ReadableText
             || (codePoint is not (>= 0xD800 and <= 0xDFFF) && CharUnicodeInfo.GetUnicodeCategory(codePoint)
                 is UnicodeCategory.Format or UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark));
 
-    private static void Append(StringBuilder text, List<int> starts, List<int> ends, char character, int start, int end)
+    private static bool HasLoneCarriageReturn(string text)
     {
-        text.Append(character);
-        starts.Add(start);
-        ends.Add(end);
+        for (var at = text.IndexOf('\r', StringComparison.Ordinal); at >= 0; at = text.IndexOf('\r', at + 1))
+        {
+            if (at + 1 >= text.Length || text[at + 1] != '\n')
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The readable characters and the stretch of the original each stands for, kept as pieces: a run of characters copied
+    /// as they are, or one character standing for a stretch of its own.
+    /// </summary>
+    private sealed class Built(int capacity)
+    {
+        private readonly StringBuilder _text = new(capacity);
+        private readonly List<(int At, int Start, int End, bool Run)> _pieces = [];
+
+        public void Append(char character, int start, int end)
+        {
+            _pieces.Add((_text.Length, start, end, false));
+            _text.Append(character);
+        }
+
+        public void AppendSame(ReadOnlySpan<char> run, int start)
+        {
+            _pieces.Add((_text.Length, start, start + run.Length, true));
+            _text.Append(run);
+        }
+
+        public ReadableText ToReadableText() => new(_text.ToString(), this);
+
+        public bool IsSameAs(string original)
+        {
+            if (_text.Length != original.Length)
+            {
+                return false;
+            }
+
+            foreach (var (at, start, end, run) in _pieces)
+            {
+                if (at != start || (!run && end != start + 1))
+                {
+                    return false;
+                }
+            }
+
+            return _text.Equals(original.AsSpan());
+        }
+
+        public int StartOf(int at)
+        {
+            var piece = _pieces[Piece(at)];
+            return piece.Run ? piece.Start + (at - piece.At) : piece.Start;
+        }
+
+        public int EndOf(int at)
+        {
+            var piece = _pieces[Piece(at)];
+            return piece.Run ? piece.Start + (at - piece.At) + 1 : piece.End;
+        }
+
+        private int Piece(int at)
+        {
+            var (low, high) = (0, _pieces.Count - 1);
+            while (low < high)
+            {
+                var middle = (low + high + 1) / 2;
+                if (_pieces[middle].At <= at)
+                {
+                    low = middle;
+                }
+                else
+                {
+                    high = middle - 1;
+                }
+            }
+
+            return low;
+        }
     }
 
     // A complete CSI (ESC [ parameters final), a terminated OSC (ESC ] ... BEL or ESC \) and any other complete sequence
@@ -201,7 +297,5 @@ internal sealed class ReadableText
         return skeletons;
     }
 
-    private static bool HasLoneCarriageReturn(string text) => text.Select((character, at) => character == '\r' && (at + 1 >= text.Length || text[at + 1] != '\n')).Any(lone => lone);
 
-    private static bool NeedsWork(char character) => character >= 0x7F || (character < 0x20 && character is not ('\t' or '\n' or '\r'));
 }

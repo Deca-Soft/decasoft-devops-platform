@@ -12,7 +12,7 @@ public sealed partial class SecretScanner
 
     // English and Spanish only (Sebs, 2026-12-06). "pass" and "pw" stand alone or end a camelCase name, so "passed" is not one.
     private const string PasswordWords =
-        @"password|passwd|passphrase|passcode|pswd|psw|pwd|contrase(?:\u00F1|n)a|contrasenia|clave(?![ \t]+(?:primaria|for(?:a|\u00E1)nea|(?:u|\u00FA)nica|compuesta|natural|candidata|sustituta)\b)"
+        @"password|passwd|passphrase|passcode|pswd|psw|pwd|contrase(?:\u00F1|n)a|contrasenia|(?<!\b(?:palabra|concepto|factor|momento|punto|idea|pieza|dato)[ \t]{1,4})clave(?![ \t]+(?:primaria|for(?:a|\u00E1)nea|(?:u|\u00FA)nica|compuesta|natural|candidata|sustituta)\b)(?![ \t]+de[ \t]+[\p{L}_][\p{L}\p{N}_-]{0,40}[ \t]*:)"
         + @"|(?<![A-Za-z])pass(?![A-Za-z]|-?through)|(?-i:(?<=[a-z])Pass)(?![a-z])|(?<![A-Za-z])pw(?![A-Za-z])|(?-i:(?<=[a-z])Pw)(?![a-z])";
 
     private const string SecretWords =
@@ -30,14 +30,14 @@ public sealed partial class SecretScanner
 
     private const string ArgumentValue = @"""(?<value>(?:[^""\\\r\n]|\\.)*)""|'(?<value>(?:[^'\r\n]|'')*)'|(?<value>[^\s""']+)";
 
-    private const string Word = @"(?>[\p{L}\p{N}_'@(`][\p{L}\p{N}_'@.()`-]{0,39})";
+    private const string Word = @"(?>[\p{L}\p{N}_'@(`\[][\p{L}\p{N}_'@.()`\[\]-]{0,39})";
 
     private const string Base64Left = @"(?<![A-Za-z0-9+/_-])";
 
     private const string Base64Right = @"(?![A-Za-z0-9+/_=-])";
 
     // An unterminated block is still a key: the rest of the text is taken.
-    [GeneratedRegex(@"-----BEGIN[ \t]+(?:[A-Z0-9]+[ \t]+)*PRIVATE[ \t]+KEY(?:[ \t]+BLOCK)?-----[\s\S]*?(?:-----END[ \t]+(?:[A-Z0-9]+[ \t]+)*PRIVATE[ \t]+KEY(?:[ \t]+BLOCK)?-----|\z)|PuTTY-User-Key-File-[0-9]+:[\s\S]*?(?:Private-MAC:[ \t]*[0-9A-F]+|\z)", IgnoreCase, RegexTimeoutMilliseconds)]
+    [GeneratedRegex(@"-----BEGIN[ \t]+(?:[A-Z0-9]+[ \t]+)*PRIVATE[ \t]+KEY(?:[ \t]+BLOCK)?-----[\s\S]*?(?:-----END[ \t]+(?:[A-Z0-9]+[ \t]+)*PRIVATE[ \t]+KEY(?:[ \t]+BLOCK)?-----|\z)|PuTTY-User-Key-File-[0-9]+:[\s\S]*?(?:Private-MAC:[ \t]*[0-9A-F]+|\z)|-----BEGIN[ \t]+OpenVPN[ \t]+Static[ \t]+key[ \t]+V1-----[\s\S]*?(?:-----END[ \t]+OpenVPN[ \t]+Static[ \t]+key[ \t]+V1-----|\z)|----[ \t]*BEGIN[ \t]+SSH2[ \t]+ENCRYPTED[ \t]+PRIVATE[ \t]+KEY[ \t]*----[\s\S]*?(?:----[ \t]*END[ \t]+SSH2[ \t]+ENCRYPTED[ \t]+PRIVATE[ \t]+KEY[ \t]*----|\z)", IgnoreCase, RegexTimeoutMilliseconds)]
     private static partial Regex PrivateKeyBlock();
 
     [GeneratedRegex(@"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{5,}\.eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*", Options, RegexTimeoutMilliseconds)]
@@ -102,7 +102,8 @@ public sealed partial class SecretScanner
     private static partial Regex LegacyStorageKey();
 
     // The length of Azure's 64-byte keys; a SHA-512 after "sha512-" (npm integrity) or an HMAC after "Signature:" is the same shape.
-    [GeneratedRegex(@"(?<![A-Za-z0-9+/=-])(?<!sha512-)(?<![Ss]ignature:[ \t]{0,4})[A-Za-z0-9+/]{86}==(?![A-Za-z0-9+/=])", Options, RegexTimeoutMilliseconds)]
+    // Tried 86 characters before each "==", hence \G.
+    [GeneratedRegex(@"\G(?<![A-Za-z0-9+/=-])(?<!sha512-)(?<![Ss]ignature:[ \t]{0,4})[A-Za-z0-9+/]{86}==(?![A-Za-z0-9+/=])", Options, RegexTimeoutMilliseconds)]
     private static partial Regex BareAccountKey();
 
     [GeneratedRegex(@"(?<![A-Za-z0-9_])code=(?<value>[A-Za-z0-9_%=/+-]{20,256})", IgnoreCase, RegexTimeoutMilliseconds)]
@@ -118,9 +119,9 @@ public sealed partial class SecretScanner
     private static partial Regex WebhookUrl();
 
     // Prefixes GitHub secret scanning names for Slack, SendGrid, Stripe, OpenAI, PyPI, Docker Hub, Google, Atlassian, GitLab,
-    // Vault, Hugging Face, Grafana, Postman and Terraform Cloud.
+    // Vault, Hugging Face, Grafana, Postman and Terraform Cloud. Tried only where a prefix starts (VendorTokenPrefixes), hence \G.
     [GeneratedRegex(
-        @"(?<![A-Za-z0-9-])xox[abpre]-[A-Za-z0-9-]{10,250}"
+        @"\G(?:(?<![A-Za-z0-9-])xox[abpre]-[A-Za-z0-9-]{10,250}"
         + @"|(?<![A-Za-z0-9_.-])SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])"
         + @"|(?<![A-Za-z0-9_])[sr]k_(?:live|test)_[A-Za-z0-9]{24,247}(?![A-Za-z0-9])"
         + @"|(?<![A-Za-z0-9_-])ATATT3[A-Za-z0-9_=-]{150,}"
@@ -129,18 +130,24 @@ public sealed partial class SecretScanner
         + @"|(?<![A-Za-z0-9_-])hf_[A-Za-z0-9]{30,}"
         + @"|(?<![A-Za-z0-9_-])glsa_[A-Za-z0-9]{32}_[A-Fa-f0-9]{8}"
         + @"|(?<![A-Za-z0-9_-])PMAK-[a-f0-9]{24}-[a-f0-9]{34}"
-        + @"|(?<![A-Za-z0-9])[A-Za-z0-9]{14}\.atlasv1\.[A-Za-z0-9_=-]{60,}"
         + @"|(?<![A-Za-z0-9_-])sk-(?!ant-)(?:proj-|svcacct-|admin-)?(?=[A-Za-z0-9_-]{0,255}[0-9])[A-Za-z0-9_-]{32,256}"
         + @"|(?<![A-Za-z0-9_-])pypi-AgEI[A-Za-z0-9_-]{50,}"
         + @"|(?<![A-Za-z0-9_-])dckr_pat_[A-Za-z0-9_-]{20,}"
-        + @"|(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])",
+        + @"|(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-]))",
         Options,
         RegexTimeoutMilliseconds)]
     private static partial Regex VendorToken();
 
-    // Written from each vendor's documented token format: SonarQube, JFrog, Octopus, Pulumi, Google OAuth, Slack app tokens,
+    // Terraform Cloud: tried 14 characters before each ".atlasv1.", hence \G.
+    [GeneratedRegex(@"\G(?<![A-Za-z0-9])[A-Za-z0-9]{14}\.atlasv1\.[A-Za-z0-9_=-]{60,}", Options, RegexTimeoutMilliseconds)]
+    private static partial Regex TerraformCloudToken();
+
+    // Written from each vendor's published token format: SonarQube, JFrog, Octopus, Pulumi, Google OAuth, Slack app tokens,
     // Buildkite, CircleCI, Bitbucket, Doppler, Heroku, Shopify, Mailgun, Mailchimp, DigitalOcean, Linear, Notion, New Relic,
-    // Sentry, Groq, RubyGems, Telegram bots, age and Square.
+    // Sentry, Groq, RubyGems, Telegram bots, age and Square. Written from memory, not yet checked against the vendors'
+    // documents: GitLab runner, deploy, trigger, CI and registration tokens, Stripe webhook secrets, Tailscale, Dynatrace,
+    // Fly, Netlify, Supabase, PlanetScale, Render, Contentful, Figma, Airtable, Brevo, JFrog reference tokens, Harness,
+    // Infisical, 1Password service accounts, Mapbox, Firebase Cloud Messaging and LaunchDarkly.
     [GeneratedRegex(
         @"\G(?:(?<![A-Za-z0-9_])(?:squ|sqp|sqa)_[a-f0-9]{40}(?![A-Za-z0-9_])"
         + @"|(?<![A-Za-z0-9])AKCp[A-Za-z0-9]{69}(?![A-Za-z0-9])"
@@ -165,7 +172,30 @@ public sealed partial class SecretScanner
         + @"|(?<![A-Za-z0-9_])gsk_[A-Za-z0-9]{52}(?![A-Za-z0-9_])"
         + @"|(?<![A-Za-z0-9_])rubygems_[a-f0-9]{48}(?![A-Za-z0-9_])"
         + @"|(?<![A-Za-z0-9-])AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}(?![A-Za-z0-9])"
-        + @"|(?<![A-Za-z0-9_-])(?:sq0csp-[A-Za-z0-9_-]{43}|EAAA[A-Za-z0-9_-]{60})(?![A-Za-z0-9_-]))",
+        + @"|(?<![A-Za-z0-9_-])(?:sq0csp-[A-Za-z0-9_-]{43}|EAAA[A-Za-z0-9_-]{60})(?![A-Za-z0-9_-])"
+        + @"|(?<![A-Za-z0-9_-])(?:glrt-|gldt-)[A-Za-z0-9_-]{20,}"
+        + @"|(?<![A-Za-z0-9_-])glptt-[0-9a-f]{40}(?![A-Za-z0-9_-])"
+        + @"|(?<![A-Za-z0-9_-])glcbt-[0-9a-fA-F]{1,5}_[0-9A-Za-z_-]{20}(?![A-Za-z0-9_-])"
+        + @"|(?<![A-Za-z0-9_-])GR1348941[A-Za-z0-9_-]{20,}"
+        + @"|(?<![A-Za-z0-9_])whsec_[A-Za-z0-9+/=]{32,}"
+        + @"|(?<![A-Za-z0-9_-])tskey-(?:[a-z]{2,12}-)?[A-Za-z0-9]{5,}-[A-Za-z0-9]{20,}"
+        + @"|(?<![A-Za-z0-9_.-])dt0c01\.[A-Z0-9]{24}\.[A-Z0-9]{64}(?![A-Za-z0-9])"
+        + @"|FlyV1[ \t]+fm[12]_[A-Za-z0-9+/=,_-]{40,}"
+        + @"|(?<![A-Za-z0-9_])nfp_[A-Za-z0-9]{36}(?![A-Za-z0-9_])"
+        + @"|(?<![A-Za-z0-9_])sbp_[a-f0-9]{40}(?![A-Za-z0-9_])"
+        + @"|(?<![A-Za-z0-9_])pscale_(?:tkn|pw|oauth)_[A-Za-z0-9_.-]{32,64}"
+        + @"|(?<![A-Za-z0-9_])rnd_[A-Za-z0-9]{32}(?![A-Za-z0-9_])"
+        + @"|(?<![A-Za-z0-9_-])CFPAT-[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])"
+        + @"|(?<![A-Za-z0-9_])figd_[A-Za-z0-9_-]{40,}"
+        + @"|(?<![A-Za-z0-9_])pat[A-Za-z0-9]{14}\.[a-f0-9]{64}(?![A-Za-z0-9])"
+        + @"|(?<![A-Za-z0-9_-])xkeysib-[a-f0-9]{64}-[A-Za-z0-9]{16}(?![A-Za-z0-9])"
+        + @"|(?<![A-Za-z0-9+/])cmVmdGtuOjAxOj[A-Za-z0-9]{40,}"
+        + @"|(?<![A-Za-z0-9_.])pat\.[A-Za-z0-9_-]{22}\.[a-f0-9]{24}\.[A-Za-z0-9]{20}(?![A-Za-z0-9])"
+        + @"|(?<![A-Za-z0-9_.])st\.[a-f0-9]{24}\.[a-f0-9]{32}\.[a-f0-9]{32}(?![A-Za-z0-9])"
+        + @"|(?<![A-Za-z0-9_])ops_eyJ[A-Za-z0-9+/=_-]{100,}"
+        + @"|(?<![A-Za-z0-9_.])sk\.eyJ[A-Za-z0-9_-]{40,}\.[A-Za-z0-9_-]{20,}"
+        + @"|(?<![A-Za-z0-9_-])AAAA[A-Za-z0-9_-]{7}:APA91b[A-Za-z0-9_-]{100,}"
+        + @"|(?<![A-Za-z0-9_-])sdk-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}(?![A-Za-z0-9_-]))",
         Options,
         RegexTimeoutMilliseconds)]
     private static partial Regex MoreVendorTokens();
@@ -175,8 +205,8 @@ public sealed partial class SecretScanner
     private static partial Regex NumberedVendorTokens();
 
     // A private key without its PEM armour: OpenSSH, PKCS#1 RSA, PKCS#8 and SEC 1 EC keys start with these base64 bytes, and
-    // a PKCS#12 bundle (a .pfx in base64) with its version 3 and its content.
-    [GeneratedRegex(@"(?<![A-Za-z0-9+/])(?:b3BlbnNzaC1rZXktdjE|MII[A-Za-z0-9+/]{2,3}IBAAK(?:CAQEA|CAgEA|CAYEA)|MII[A-Za-z0-9+/]{2,3}IBADANBgkqhkiG9w0BAQEFAAS|MHcCAQEEI|MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHB|MII[A-Za-z0-9+/]{2,3}AgEDMII)[A-Za-z0-9+/=]{60,}", Options, RegexTimeoutMilliseconds)]
+    // a PKCS#12 bundle (a .pfx in base64: its length, then version 3 and the content's sequence).
+    [GeneratedRegex(@"(?<![A-Za-z0-9+/])(?:b3BlbnNzaC1rZXktdjE|MII[A-Za-z0-9+/]{2,3}IBAAK(?:CAQEA|CAgEA|CAYEA)|MII[A-Za-z0-9+/]{2,3}IBADANBgkqhkiG9w0BAQEFAAS|MHcCAQEEI|MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHB|MII[A-Za-z0-9+/]{2,3}AgEDMII|MII[A-Za-z0-9+/]{3}IBAzCC)[A-Za-z0-9+/=]{60,}", Options, RegexTimeoutMilliseconds)]
     private static partial Regex UnarmoredPrivateKey();
 
     // A JSON Web Key holding a private member: "d" (RSA, EC, OKP), the RSA primes and exponents, or an "oct" key's "k".
@@ -194,8 +224,9 @@ public sealed partial class SecretScanner
         RegexTimeoutMilliseconds)]
     private static partial Regex RecoveryCodes();
 
-    // ODBC quotes a value in braces and escapes a closing brace by doubling it.
-    [GeneratedRegex(@"(?<lead>;\s*)?(?:Password|Pwd|AccountKey|SharedAccessKey)\s*=\s*(?:""(?<value>[^""]*)""|'(?<value>[^']*)'|\{(?<braced>)(?<value>(?:[^}\r\n]|\}\}){0,512})\}|(?<value>[^;""'{\r\n][^;\r\n]{0,511}))(?<trail>\s*;)?", IgnoreCase, RegexTimeoutMilliseconds)]
+    // ODBC quotes a value in braces and escapes a closing brace by doubling it. Tried only at a ";" or a field name, where
+    // every match starts, hence \G.
+    [GeneratedRegex(@"\G(?<lead>;\s*)?(?:Password|Pwd|AccountKey|SharedAccessKey)\s*=\s*(?:""(?<value>[^""]*)""|'(?<value>[^']*)'|\{(?<braced>)(?<value>(?:[^}\r\n]|\}\}){0,512})\}|(?<value>[^;""'{\r\n][^;\r\n]{0,511}))(?<trail>\s*;)?", IgnoreCase, RegexTimeoutMilliseconds)]
     private static partial Regex ConnectionStringSecret();
 
     [GeneratedRegex(@"(?<![A-Za-z0-9_])sig=(?<value>[A-Za-z0-9%+/=]{16,})", IgnoreCase, RegexTimeoutMilliseconds)]
@@ -209,13 +240,13 @@ public sealed partial class SecretScanner
     // line, up to six words then ":" or an arrow, up to sixteen then a verb, "new password", or a quote straight after the
     // keyword (SQL's PASSWORD 'x'). A bare "key" counts only before ":", "is" or "es".
     [GeneratedRegex(
-        @"\G(?<lead>(?<=;[ \t]{0,8}))?(?:(?<pw>" + PasswordWords + @")|(?<secret>" + SecretWords + @")|(?<bare>(?<![A-Za-z])key(?=[*_`]{0,2}[ \t]*:(?![/\\])|[ \t]+(?:is|es)[ \t])))"
+        @"\G(?<lead>(?<=;[ \t]{0,8}))?(?:(?<pw>" + PasswordWords + @")|(?<secret>" + SecretWords + @")|(?<bare>(?<![A-Za-z])key(?=[*_`]{0,2}[ \t]*:(?![/\\])|[ \t]+(?:is|es)[ \t]))|(?<barepat>(?<![A-Za-z])pat(?=[*_`]{0,2}[ \t]*[:=](?![/\\])|[ \t]+(?:is|es)[ \t])))"
         + @"(?<suffix>(?>(?:[A-Za-z0-9_.]|-(?!>)){0,32}))(?:\([^()\r\n]{0,32}\)|[ \t]*\[[^\[\]\r\n]{0,32}\])?"
-        + @"(?:[*_`""'\]]{0,3}[ \t]*(?:(?<explicit>:=|=>|[:=](?![/\\]))|->|(?<pipe>\|)|[\u2192\u2014\u00BB\u21D2\u27A1]|\uD83D\uDC49|(?<loose>\?|'s|,))[ \t]*[*_`]{0,3}[ \t]*"
+        + @"(?:[*_`""'\]]{0,3}[ \t]*(?:(?<explicit>:=|=>|[:=](?![/\\]))|->|(?<pipe>\|)|[\u2192\u2014\u00BB\u21D2\u27A1]|\uD83D\uDC49|(?<loose>\?|'s|,))[ \t]*(?>[*_`]{0,3})[ \t]*"
         + @"|(?:[*_`""'\]]{0,3}[ \t]*(?<explicit>[:=])[ \t]*[*_`]{0,3}|\*\*)[ \t]*\r?\n[ \t]{0,64}(?<next>)"
-        + @"|[ \t]+(?:[-\u2192\u2014\u2013\u21D2\u27A1]|\uD83D\uDC49)[ \t]+"
-        + @"|(?<prose>(?:[ \t]+(?<word>" + Word + @")){0,16}?[ \t]+(?<verb>is|are|was|were|will[ \t]+be|be|es|era|ser[a\u00E1]|ser[i\u00ED]a|to|en|a|como|remains|stays|became|reads|now|sigue[ \t]+siendo|queda|qued[o\u00F3])[ \t]*[:=]?[ \t]+)"
-        + @"|(?:[ \t]+(?<word>" + Word + @")){1,6}?[ \t]*[*_`]{0,3}[ \t]*(?:(?<explicit>[:=](?![/\\]))|->|[\u2192\u2014])[ \t]*[*_`]{0,3}[ \t]*"
+        + @"|[ \t]+(?:--|<-|[-\u2192\u2014\u2013\u21D2\u27A1]|\uD83D\uDC49)[ \t]+"
+        + @"|(?<prose>(?:[ \t]+(?<word>" + Word + @")){0,16}?[ \t]+(?<verb>is|are|was|were|will[ \t]+be|be|es|son|era|fue|ser[a\u00E1]|ser[i\u00ED]a|to|en|a|como|remains|stays|became|reads|now|sigue[ \t]+siendo|queda|qued[o\u00F3])[ \t]*[:=]?[ \t]+)"
+        + @"|(?:[ \t]+(?<word>" + Word + @")){1,6}?[ \t]*[*_`]{0,3}[ \t]*(?:(?<explicit>[:=](?![/\\]))|->|[\u2192\u2014])[ \t]*(?>[*_`]{0,3})[ \t]*"
         + @"|(?<prose>(?<=\b(?:new|nueva|nuevo)[ \t]{1,4}\w{2,24})[ \t]+(?=\S))"
         + @"|[ \t]+(?=N?['""]))"
         + @"(?:ConvertTo-SecureString[ \t]+(?:-String[ \t]+)?|N(?=['""]))?"
@@ -226,7 +257,7 @@ public sealed partial class SecretScanner
 
     // "password X", "contrase\u00F1a temporal X", "y pass X": a keyword, an optional adjective, then the value, with no separator.
     [GeneratedRegex(
-        @"(?<![\w-])(?:password|passwd|passphrase|pwd|pswd|psw|pw|contrase(?:\u00F1|n)a|clave|(?<=[\p{L}\p{N}][ \t]+|[(/])pass)"
+        @"(?<![\w-])(?:password|passwd|passphrase|pwd|pswd|psw|pw|contrase(?:\u00F1|n)a|clave|(?<=\b(?:the|a|an|el|la|y|and|your|my|tu|mi)[ \t]+|[(/]|[:=][ \t]*[\w.@-]{1,64}[ \t]+)pass)"
         + @"(?:[ \t]+(?:temp|temporal|temporary|initial|inicial|provisoria|provisional|new|nueva|nuevo|old|vieja|viejo|default))?"
         + @"[ \t]+(?<value>[^\s]{8,64})(?=[\s,;]|\.?$)",
         IgnoreCase | RegexOptions.Multiline,
@@ -298,8 +329,49 @@ public sealed partial class SecretScanner
     private static partial Regex NetworkCredentialPassword();
 
     // The next non-empty line after a command that prints one secret.
-    [GeneratedRegex(@"(?:Get-AzKeyVaultSecret\b[^\r\n]{0,1024}-AsPlainText\b|\bkubectl\b[^\r\n]{0,1024}\|[ \t]*base64[ \t]+(?:-d|--decode)\b|\bterraform[ \t]+output[ \t]+(?:-raw|-json)[ \t]+\w|\bpulumi\b[^\r\n]{0,1024}--show-secrets\b|\bvault[ \t]+kv[ \t]+get\b[^\r\n]{0,1024}-field[= ]|\baws[ \t]+secretsmanager[ \t]+get-secret-value\b[^\r\n]{0,1024}--output[ \t]+text\b|\bgcloud[ \t]+secrets[ \t]+versions[ \t]+access\b|\bop[ \t]+read[ \t]+[""']?op://|\bcat[ \t]+/run/secrets/\w|\baz[ \t]+[\w \t-]{0,64}\bkeys[ \t]+list\b[^\r\n]{0,1024}(?:-o|--output)[ \t]+tsv\b|--query[ \t]+[""']?[\w.\[\]]*(?:key|password|secret|token|value)[\w.\[\]]*[""']?[ \t]+(?:-o|--output)[ \t]+tsv\b)[^\r\n]{0,1024}\r?\n(?:[ \t]*\r?\n){0,4}[ \t]*(?<value>[^\s]{1,512})", IgnoreCase, RegexTimeoutMilliseconds)]
+    [GeneratedRegex(@"(?:Get-AzKeyVaultSecret\b[^\r\n]{0,1024}-AsPlainText\b|\bkubectl\b[^\r\n]{0,1024}\|[ \t]*base64[ \t]+(?:-d|--decode)\b|\bterraform[ \t]+output[ \t]+(?:-raw|-json)[ \t]+[\w.-]{0,64}(?:pass|pwd|secret|token|key|cred)[\w.-]{0,64}|\bpulumi[ \t]+stack[ \t]+output[ \t]+[\w.-]{0,64}(?:pass|pwd|secret|token|key|cred)[\w.-]{0,64}[^\r\n]{0,256}--show-secrets\b|\bvault[ \t]+kv[ \t]+get\b[^\r\n]{0,1024}-field[= ][\w.-]{0,64}(?:pass|pwd|secret|token|key|cred)|\baws[ \t]+secretsmanager[ \t]+get-secret-value\b[^\r\n]{0,1024}--output[ \t]+text\b|\bgcloud[ \t]+secrets[ \t]+versions[ \t]+access\b|\bop[ \t]+read[ \t]+[""']?op://[^\s""']{0,256}/[\w.-]{0,64}(?:pass|pwd|secret|token|key|cred|credential)[\w.-]{0,64}[""']?(?=[ \t]|\r?$)|\bPlease[ \t]+use[ \t]+the[ \t]+following[ \t]+password\b|\bcat[ \t]+/run/secrets/\w|\baz[ \t]+[\w \t-]{0,64}\bkeys[ \t]+list\b[^\r\n]{0,1024}(?:-o|--output)[ \t]+tsv\b|--query[ \t]+[""']?[\w.\[\]]*(?:key|password|secret|token|value)[\w.\[\]]*[""']?[ \t]+(?:-o|--output)[ \t]+tsv\b)[^\r\n]{0,1024}\r?\n(?:[ \t]*\r?\n){0,4}[ \t]*(?<value>[^\s]{1,512})", IgnoreCase, RegexTimeoutMilliseconds)]
     private static partial Regex PrintedSecret();
+
+    [GeneratedRegex(@"""(?:contentHash|sha512|sha384|sha256|sha1|integrity|hash|checksum|digest)""\s*:\s*""$", IgnoreCase, RegexTimeoutMilliseconds)]
+    private static partial Regex HashFieldBefore();
+
+    // Secrets a tool prints once: Vault's unseal keys and the password Elasticsearch's reset tool sets.
+    [GeneratedRegex(@"(?m:^)[ \t]*Unseal[ \t]+Key[ \t]+[0-9]{1,2}:[ \t]*(?<value>\S{20,})|\bpassword\b[^\r\n]{0,256}\r?\n[ \t]*New[ \t]+value:[ \t]*(?<value>\S+)", IgnoreCase, RegexTimeoutMilliseconds)]
+    private static partial Regex GeneratedSecretLine();
+
+    [GeneratedRegex(@"(?<![\w/])/(?:tp|sp|TargetPassword|SourcePassword):(?:" + ArgumentValue + ")", IgnoreCase, RegexTimeoutMilliseconds)]
+    private static partial Regex SqlpackagePassword();
+
+    [GeneratedRegex(@"\bsqlpackage\b", IgnoreCase, RegexTimeoutMilliseconds)]
+    private static partial Regex SqlpackageCommand();
+
+    [GeneratedRegex(@"--from-literal[= ][""']?(?<name>[\w.-]{1,253})=(?<value>[^\s""']+)", IgnoreCase, RegexTimeoutMilliseconds)]
+    private static partial Regex LiteralFromCommandLine();
+
+    [GeneratedRegex(@"[""']Basic[ \t]+\{0\}[""'][ \t]*-f[ \t]*[""'](?<value>[A-Za-z0-9+/]{8,}={0,2})[""']", IgnoreCase, RegexTimeoutMilliseconds)]
+    private static partial Regex BasicFormat();
+
+    // mysql -p <<EOF: the line under the command, given to its password prompt.
+    [GeneratedRegex(@"\b(?:mysql|mariadb)\b[^\r\n]{0,256}?(?<![\w-])-p[ \t]*<<-?[ \t]*[""']?\w{1,32}[""']?[ \t]*\r?\n[ \t]*(?<value>\S+)", IgnoreCase, RegexTimeoutMilliseconds)]
+    private static partial Regex HereDocumentPassword();
+
+    // "le cambi\u00E9 la contrase\u00F1a por X".
+    [GeneratedRegex(@"\bcambi(?:\u00E9|e|\u00F3|o|amos|aron)[ \t]+(?:(?:la|el|tu|su|mi)[ \t]+)?(?:contrase(?:\u00F1|n)a|clave|password)[ \t]+(?:(?:de|del)[ \t]+\S+[ \t]+)?por[ \t]+(?<value>\S+)", IgnoreCase, RegexTimeoutMilliseconds)]
+    private static partial Regex ChangedPasswordFor();
+
+    // "login: admin / X", "logon: svc:X".
+    [GeneratedRegex(@"(?<![\w-])(?:login|logon)[ \t]*:?[ \t]+[^\s/:]{1,64}[ \t]*(?:/|:)[ \t]*(?<value>\S+)", IgnoreCase, RegexTimeoutMilliseconds)]
+    private static partial Regex LoginWithPassword();
+
+    // Go's MySQL DSN ("user:X@tcp(host)/db", "@unix(") and Oracle's thin URL ("jdbc:oracle:thin:user/X@host").
+    [GeneratedRegex(@"(?<![\w.:/-])[\w.-]{1,64}:(?<value>[^\s@:/'""]{1,256})@(?:tcp|unix)\(|jdbc:oracle:thin:[\w.$#-]{1,64}/(?<value>[^\s@/'""]{1,256})@", Options, RegexTimeoutMilliseconds)]
+    private static partial Regex DriverDsn();
+
+    [GeneratedRegex(@"\b(?:new[ \t]+(?<name>AzureKeyCredential|AzureNamedKeyCredential|AzureSasCredential|ClientSecretCredential|PDO|mysqli)|(?<name>DriverManager\.getConnection|mysqli_connect))[ \t]*\(", Options, RegexTimeoutMilliseconds)]
+    private static partial Regex CredentialCall();
+
+    [GeneratedRegex(@"\bpros?\b[ \t]*[:/]|\bpros[ \t]+y[ \t]+contras\b|\bventajas\b", IgnoreCase, RegexTimeoutMilliseconds)]
+    private static partial Regex ProsAndCons();
 
     [GeneratedRegex(@"\bkeys[ \t]+list\b[^\r\n]{0,1024}(?:-o|--output)[ \t]+tsv\b[^\r\n]{0,1024}", IgnoreCase, RegexTimeoutMilliseconds)]
     private static partial Regex KeysListAsTsv();
@@ -343,7 +415,7 @@ public sealed partial class SecretScanner
     [GeneratedRegex(@"(?:value|key)\w{0,24}[""']?[ \t]*[:=][ \t]*[""']?(?<value>[A-Za-z0-9+/]{86}==|[A-Za-z0-9+/]{43}=|[A-Za-z0-9+/]{64})(?![A-Za-z0-9+/=])", IgnoreCase, RegexTimeoutMilliseconds)]
     private static partial Regex AzureKey();
 
-    [GeneratedRegex(@"Authorization[""']?\s*[:=]\s*[""']?(?:Basic|Bearer|Token|Digest|SharedKey|(?-i:[A-Z][\w-]{1,31}))[ \t]+(?<value>[^\s""',;()]{16,})", IgnoreCase, RegexTimeoutMilliseconds)]
+    [GeneratedRegex(@"Authorization[""']?\s*[:=]\s*[""']?(?:Bearer|Basic|Digest|ApiKey|SSWS|Token|Key|SharedAccessSignature|SharedKey|Negotiate|NTLM|AWS4-HMAC-SHA256)[ \t]+(?<value>[^\s""',;()<>]{16,})(?![^\s""',;()<>])", IgnoreCase, RegexTimeoutMilliseconds)]
     private static partial Regex AuthorizationHeader();
 
     [GeneratedRegex(@"\bBasic\s+(?<value>[A-Za-z0-9+/]{8,}={0,2})", IgnoreCase, RegexTimeoutMilliseconds)]
@@ -376,7 +448,7 @@ public sealed partial class SecretScanner
     [GeneratedRegex(@"(?<![\w-])-p[ \t]+(?:" + ArgumentValue + ")", Options, RegexTimeoutMilliseconds)]
     private static partial Regex SpacedPasswordFlag();
 
-    [GeneratedRegex(@"\b(?:mysql|mysqldump|mysqladmin|mariadb|sshpass|mongodump|mongorestore|mongoexport|mongoimport|cqlsh|racadm|rdesktop|twine|docker[ \t]+login|podman[ \t]+login|az(?:[ \t]+[\w-]+){0,3}?[ \t]+login|az[ \t]+sql|az[ \t]+(?:postgres|mysql)[ \t]+flexible-server|certutil|signtool|dotnet[ \t]+(?:dev-certs|nuget)|nuget|mongosh|mongo|psexec(?:64)?)\b", IgnoreCase, RegexTimeoutMilliseconds)]
+    [GeneratedRegex(@"\b(?:mysql|mysqldump|mysqladmin|mariadb|sshpass|mongodump|mongorestore|mongoexport|mongoimport|cqlsh|racadm|rdesktop|twine|docker[ \t]+login|podman[ \t]+login|[\w-]+(?:[ \t]+[\w-]+){0,2}?[ \t]+login|az[ \t]+sql|az[ \t]+(?:postgres|mysql)[ \t]+flexible-server|certutil|signtool|dotnet[ \t]+(?:dev-certs|nuget)|nuget|mongosh|mongo|psexec(?:64)?)\b", IgnoreCase, RegexTimeoutMilliseconds)]
     private static partial Regex PasswordFlagCommand();
 
     // signtool /p, FreeRDP /p:, cmdkey /pass: and PsExec's /p.
@@ -424,11 +496,12 @@ public sealed partial class SecretScanner
         RegexTimeoutMilliseconds)]
     private static partial Regex NamedVariableValue();
 
-    // printf '%s' 'X' | \u2026 login, \u2026 login \u2026 <<< 'X', and PowerShell's 'X' | ConvertTo-SecureString.
+    // printf '%s' 'X' | \u2026 login, \u2026 login \u2026 <<< 'X', and PowerShell's 'X' | ConvertTo-SecureString. Tried only where a
+    // match can start (a command word or a quote), hence \G.
     [GeneratedRegex(
-        @"\bprintf[ \t]+(?:(?:'[^'\r\n]*%s[^'\r\n]*'|""[^""\r\n]*%s[^""\r\n]*"")[ \t]+)?(?:" + ArgumentValue + @")[ \t]*\|[^\r\n|]{0,160}?(?:\blogin\b|--password-stdin|ConvertTo-SecureString)"
+        @"\G(?:\bprintf[ \t]+(?:(?:'[^'\r\n]*%s[^'\r\n]*'|""[^""\r\n]*%s[^""\r\n]*"")[ \t]+)?(?:" + ArgumentValue + @")[ \t]*\|[^\r\n|]{0,160}?(?:\blogin\b|--password-stdin|ConvertTo-SecureString)"
         + @"|(?:\blogin\b|--password-stdin)[^\r\n]{0,160}?<<<[ \t]*(?:" + ArgumentValue + ")"
-        + @"|(?<![^\s;(=])(?:""(?<value>[^""\r\n]{1,256})""|'(?<value>[^'\r\n]{1,256})')[ \t]*\|[ \t]*(?:ConvertTo-SecureString\b|[^\r\n|]{0,128}?--password-stdin)",
+        + @"|(?<![^\s;(=])(?:""(?<value>[^""\r\n]{1,256})""|'(?<value>[^'\r\n]{1,256})')[ \t]*\|[ \t]*(?:ConvertTo-SecureString\b|[^\r\n|]{0,128}?--password-stdin))",
         IgnoreCase,
         RegexTimeoutMilliseconds)]
     private static partial Regex PipedPassword();
@@ -443,8 +516,15 @@ public sealed partial class SecretScanner
     private static partial Regex OpensslCommand();
 
     // curl -u and --user take "user:password"; smbclient -U takes "user%password".
-    [GeneratedRegex(@"(?<![\w-])(?:-u|-U|--user|--proxy-user|-a|--auth)(?:[ \t]+|=)[""']?[^\s:'""]{0,128}:(?<value>[^\s'""]+)", Options, RegexTimeoutMilliseconds)]
+    [GeneratedRegex(@"(?<![\w-])(?:-u|--user)(?:[ \t]+|=)[""']?[^\s:'""]{0,128}:(?<value>[^\s'""]+)", Options, RegexTimeoutMilliseconds)]
     private static partial Regex UserColonPassword();
+
+    // -a, --auth, -U and --proxy-user take "user:password" only in tools whose option means that.
+    [GeneratedRegex(@"(?<![\w-])(?:-a|--auth|-U|--proxy-user)(?:[ \t]+|=)[""']?[^\s:'""]{0,128}:(?<value>[^\s'""]+)", Options, RegexTimeoutMilliseconds)]
+    private static partial Regex AuthColonPassword();
+
+    [GeneratedRegex(@"\b(?:curl|https?(?=[ \t])|wget|svn|hg)\b(?!://)", Options, RegexTimeoutMilliseconds)]
+    private static partial Regex AuthOptionCommand();
 
     [GeneratedRegex(@"(?<![\w-])(?:-U|--user(?:name)?)(?:[ \t]+|=)[""']?[^\s%'""]{1,128}%(?<value>[^\s'""]+)", Options, RegexTimeoutMilliseconds)]
     private static partial Regex UserPercentPassword();
@@ -478,9 +558,8 @@ public sealed partial class SecretScanner
     [GeneratedRegex(@"=\r?\n|[""'][ \t]*\+[ \t]*\r?\n?[ \t]*[""']|\\\r?\n[ \t]*|\r?\n[ \t]*", Options, RegexTimeoutMilliseconds)]
     private static partial Regex Joined();
 
-
-    [GeneratedRegex(@"(?<![\w.])(?:(?:0x[0-9A-Fa-f]{1,2}|[0-9]{1,3})(?:[ \t]*,\s*|[ \t]*\r?\n[ \t]*|[ \t]+)){7,4096}(?:0x[0-9A-Fa-f]{1,2}|[0-9]{1,3})(?![\w.])", Options, RegexTimeoutMilliseconds)]
-    private static partial Regex CharacterCodes();
+    [GeneratedRegex(@"\G(?<![\w.])(?:(?:0x[0-9A-Fa-f]{1,2}|[0-9]{1,3})(?:[ \t]*,\s*|[ \t]*\r?\n[ \t]*|[ \t]+)){7,4096}(?:0x[0-9A-Fa-f]{1,2}|[0-9]{1,3})(?![\w.])", Options, RegexTimeoutMilliseconds)]
+    private static partial Regex CharacterCodesAt();
 
     // A run of character escapes ("\143\141\156\u2026", "\x63\x61\u2026") decoded on its own, so a hit lands on the run.
     [GeneratedRegex(@"(?:\\(?:u[0-9A-Fa-f]{4}|x[0-9A-Fa-f]{2}|[0-7]{2,3})){4,4096}", Options, RegexTimeoutMilliseconds)]
@@ -531,7 +610,7 @@ public sealed partial class SecretScanner
     // Templates and variables, ARM expressions and masks, code that reads a secret from somewhere rather than holding it,
     // App Service Key Vault references, resource types, e-mail addresses, YAML tags, word lists and a word ending a sentence.
     [GeneratedRegex(
-        @"^(?![A-Za-z]+\([0-9]+\)[!?.]?$)(?:\{\{.*\}\}|<[A-Za-z_][A-Za-z _.-]{0,40}>|\$\(.*\)|\$\{.*\}|#\{[^}]*\}#|%[A-Za-z_]\w*%|\$\$?(?:env:)?[A-Za-z_][A-Za-z_]*|\[.*\]|\*+"
+        @"^(?![A-Za-z]+\([0-9]+\)[!?.]?$)(?:\{\{.*\}\}|<[A-Za-z_][A-Za-z _.-]{0,40}>|<[A-Za-z_][\w.]{0,20}[ _-][\w _.-]{0,40}>|\$\(.*\)|\$\{.*\}|#\{[^}]*\}#|%[A-Za-z_]\w*%|\$\$?(?:env:)?[A-Za-z_][A-Za-z_]*|\[.*\]|\*+"
         + @"|[a-z_][A-Za-z_]*(?:\.[A-Za-z_][A-Za-z_]*)+(?:\[[^\]]*\]|\([^)]*\))*[;,]?|[A-Za-z_][\w.]*\(.*\)[;,]?"
         + @"|@Microsoft\.KeyVault\(.*\)|[A-Za-z]+\.[A-Za-z]+/[\w/.-]+@[0-9]{4}-[0-9]{2}-[0-9]{2}(?:-preview)?|[\w.+-]+@[A-Za-z][\w-]*(?:\.[A-Za-z][\w-]*)+"
         + @"|!(?:vault|Ref|Sub|GetAtt|ImportValue|Join|Select|Split|If|Equals|Not|And|Or|FindInMap|Base64|Cidr|GetAZs|Condition|include|env|unsafe|encrypted)\b(?:[ \t].*)?"
@@ -562,8 +641,11 @@ public sealed partial class SecretScanner
         + @"|\blftp\b[^\r\n]{0,256}?(?<![\w-])-u[ \t]+[""']?[^\s,""']{1,128},(?<value>[^\s""']+)"
         + @"|\b(?:sqlplus|expdp|impdp|rman|exp|imp)(?:[ \t]+-\w+)*[ \t]+(?:(?:target|catalog|auxiliary)[ \t]+)?[""']?[\w$#]{1,30}/(?<value>[^\s@/""']+)(?=@|[""']?(?:[ \t]|$))"
         + @"|(?<![\w-])(?:requirepass|masterauth)[ \t]+(?:" + ArgumentValue + ")"
-        + @"|(?<=(?m:^)[ \t]*(?:[\w.-]{1,253}(?::[0-9]{1,5})?(?:\[[0-9]{1,2}\])?>[ \t]*)?)auth[ \t]+(?:[\w-]{1,64}[ \t]+)?(?:" + ArgumentValue + ")"
-        + @"|\bopenssl[ \t]+passwd\b(?:[ \t]+-[\w-]+)*[ \t]+(?:" + ArgumentValue + ")"
+        + @"|(?<=(?m:^)[ \t]*)(?-i:AUTH)[ \t]+(?:[\w-]{1,64}[ \t]+)?(?:" + ArgumentValue + ")"
+        + @"|(?<=(?m:^)[ \t]*[\w.-]{1,253}(?::[0-9]{1,5})?(?:\[[0-9]{1,2}\])?>[ \t]*)auth[ \t]+(?:[\w-]{1,64}[ \t]+)?(?:" + ArgumentValue + ")"
+        + @"|\bopenssl[ \t]+passwd\b(?:[ \t]+(?:-salt[ \t]+\S+|-[\w-]+))*[ \t]+(?:" + ArgumentValue + ")"
+        + @"|\bnuget(?:\.exe)?[ \t]+setapikey[ \t]+(?:" + ArgumentValue + ")"
+        + @"|\bngrok[ \t]+(?:config[ \t]+add-authtoken|authtoken)[ \t]+(?:" + ArgumentValue + ")"
         + @"|\bwinrs\b[^\r\n]{0,256}?(?<![\w-])-p(?:assword)?:(?:" + ArgumentValue + ")"
         + @"|\b(?:rar|winrar|unrar)\b[^\r\n]{0,256}?(?<![\w-])-hp(?<value>[^\s""']+)"
         + @"|\brabbitmqctl[ \t]+(?:add_user|change_password)[ \t]+(?:""[^""\r\n]*""|'[^'\r\n]*'|\S+)[ \t]+(?:" + ArgumentValue + ")"
@@ -588,8 +670,9 @@ public sealed partial class SecretScanner
     [GeneratedRegex(@"\G(?:(?<![A-Za-z0-9_])(?:login|simple_bind_s|bind_s|bind|Authenticate(?:Async)?|changeUserPassword|auth[ \t]*=[ \t]*)|BasicAuth)[ \t]*\([ \t]*(?:""[^""\r\n]{0,256}""|'[^'\r\n]{0,256}')[ \t]*,[ \t]*(?:" + DoubleQuotedValue + "|" + SingleQuotedValue + ")", Options, RegexTimeoutMilliseconds)]
     private static partial Regex PositionalCredential();
 
-    // .setPassword("X"), .WithPassword("X"), .password('X'): a method named for a secret, called with a literal.
-    [GeneratedRegex(@"\.(?<name>[A-Za-z_]\w{0,63})[ \t]*\([ \t]*(?:""(?<q>(?:[^""\\\r\n]|\\.)*)""|'(?<q>(?:[^'\\\r\n]|\\.)*)')[ \t]*\)", Options, RegexTimeoutMilliseconds)]
+    // .setPassword("X"), .WithPassword("X"), .password('X'): a setter called with a literal. GetSecret("x") and
+    // AddUserSecrets("x") take a name.
+    [GeneratedRegex(@"\.(?<name>(?i:set|with)\w{0,32}(?i:password|passwd|pwd)|(?i:password|passwd))[ \t]*\([ \t]*(?:""(?<q>(?:[^""\\\r\n]|\\.)*)""|'(?<q>(?:[^'\\\r\n]|\\.)*)')[ \t]*\)", Options, RegexTimeoutMilliseconds)]
     private static partial Regex SecretSetterCall();
 
     // A Dockerfile's ENV NAME value (the older form, without "=").
@@ -609,7 +692,7 @@ public sealed partial class SecretScanner
     private static partial Regex DevicePassword();
 
     // Postfix's sasl_passwd ("[host]:587 user:X") and a .pgpass line ("host:port:db:user:X").
-    [GeneratedRegex(@"^[ \t]*\[[\w.-]{1,253}\](?::[0-9]{1,5})?[ \t]+[^\s:]{1,128}:(?<value>\S+)[ \t]*\r?$|^[ \t]*[\w.*-]{1,253}:(?:[0-9]{1,5}|\*):[\w*.-]{1,128}:[\w*.@-]{1,128}:(?<value>\S+)[ \t]*\r?$", RegexOptions.Multiline | Options, RegexTimeoutMilliseconds)]
+    [GeneratedRegex(@"^[ \t]*\[[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}\](?::[0-9]{1,5})?[ \t]+[^\s:]{1,128}:(?<value>\S+)[ \t]*\r?$|^[ \t]*[\w.*-]{1,253}:(?:[0-9]{1,5}|\*):[\w*.-]{1,128}:[\w*.@-]{1,128}:(?<value>\S+)[ \t]*\r?$", RegexOptions.Multiline | Options, RegexTimeoutMilliseconds)]
     private static partial Regex CredentialFileLine();
 
     // sp_addlogin 'name', 'X'; sp_password 'old', 'X'; SET PASSWORD FOR 'u'@'%' = 'X'.
@@ -621,7 +704,7 @@ public sealed partial class SecretScanner
         RegexTimeoutMilliseconds)]
     private static partial Regex SqlProcedurePassword();
 
-    [GeneratedRegex(@"\bINSERT[ \t]+INTO[ \t]+[\w.\[\]""`]{1,256}[ \t]*\((?<columns>[^()\r\n]{1,1024})\)\s{0,16}VALUES[ \t]*\((?<values>(?:[^()'\r\n]|'(?:[^'\r\n]|'')*'){1,4096})\)", IgnoreCase, RegexTimeoutMilliseconds)]
+    [GeneratedRegex(@"\bINSERT[ \t]+INTO[ \t]+[\w.\[\]""`]{1,256}[ \t]*\((?<columns>[^()\r\n]{1,1024})\)\s{0,16}VALUES[ \t]*", IgnoreCase, RegexTimeoutMilliseconds)]
     private static partial Regex SqlInsert();
 
     // "token X", "client secret X": a machine token straight after its word, with no separator.
@@ -631,7 +714,7 @@ public sealed partial class SecretScanner
     [GeneratedRegex(@"(?<![\w-])(?:Set-)?Cookie[""']?[ \t]*:[ \t]*(?<pairs>[^\r\n]{1,4096})", IgnoreCase, RegexTimeoutMilliseconds)]
     private static partial Regex CookieHeader();
 
-    [GeneratedRegex(@"(?<![\w.-])[\w.-]{1,64}=(?<value>[^;\s""',]{20,4096})", Options, RegexTimeoutMilliseconds)]
+    [GeneratedRegex(@"(?<![\w.-])(?<name>[\w.-]{1,64})=(?<value>[^;\s""',]{20,4096})", Options, RegexTimeoutMilliseconds)]
     private static partial Regex CookiePair();
 
     // Candidate keyword spellings for the rewritten copy: a word starting like "password", "contrase\u00F1a", "clave" or
@@ -639,7 +722,7 @@ public sealed partial class SecretScanner
     [GeneratedRegex(@"(?<![\p{L}\p{N}_@$/-])(?:(?<word>[pPcC][\p{L}\p{N}@$]{1,11})|(?<word>[pP]/[wW])|(?<spaced>[pPcC](?: [\p{L}@$0-9]){3,11}))(?![\p{L}\p{N}_@$/-])", Options, RegexTimeoutMilliseconds)]
     private static partial Regex KeywordSpelling();
 
-    [GeneratedRegex(@"\G(?:[*_`]{0,2}[ \t]*(?:[:=?]|\.{3,}|\u2026)|[ \t]+(?:is|es)[ \t])", IgnoreCase, RegexTimeoutMilliseconds)]
+    [GeneratedRegex(@"\G(?:[*_`""']{0,2}[ \t]*(?:[:=?]|\.{3,}|\u2026)|[ \t]+(?:is|es)[ \t])", IgnoreCase, RegexTimeoutMilliseconds)]
     private static partial Regex SeparatorAfterWord();
 
     [GeneratedRegex(@"\G(?:[ \t]*[:=]|[ \t]+es[ \t]|(?:[ \t]+[\p{L}\p{N}_-]{1,24}){1,3}[ \t]*:)", IgnoreCase, RegexTimeoutMilliseconds)]

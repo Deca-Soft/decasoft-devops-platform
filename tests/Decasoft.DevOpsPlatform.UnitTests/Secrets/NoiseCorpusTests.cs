@@ -1,3 +1,4 @@
+using System.Text;
 using Decasoft.DevOpsPlatform.Application.Secrets;
 using Microsoft.Extensions.Time.Testing;
 using static Decasoft.DevOpsPlatform.UnitTests.Secrets.FakeSecrets;
@@ -176,6 +177,14 @@ public sealed class NoiseCorpusTests
         ["r5 pw abbreviation", "pw reset done for the service account"],
         ["r5 auth at a line start", "auth token expired for the service connection"],
         ["r5 auth failure", "AUTH failed: invalid password"],
+        ["r6 fence then a label", "Password:\n```\nsee the vault\n```"],
+        ["r6 html table blank line of names", "<table>\n<tr><th>Secret</th><th>Owner</th></tr>\n\n<tr><td>db-password</td><td>team-data</td></tr>\n</table>"],
+        ["r6 jenkins words", "Please use the following password to proceed to installation:\n\nsee the log"],
+        ["r6 elasticsearch words", "Password for the [elastic] user successfully reset.\nNew value: hidden"],
+        ["r6 printed username", "$ vault kv get -field=username secret/db\nsvc-deploy-2026"],
+        ["r6 printed resource group", "$ terraform output -raw resource_group_name\nrg-billing-prod-01"],
+        ["r6 pgpass outside a pgpass file", "inet6 fe80:1234:5678:9abc:def0:abcd\nroute 2001:5432:app:admin:" + Chars(Alphanumeric, 12, "ipv6") + " metric 5"],
+        ["r6 sql second row of names", "INSERT INTO Users (Name, Role) VALUES ('a', 'Owner'), ('b', 'Reader2026');"],
     ];
 
     // Ordinary lines of the kinds the chat carries, every one of which must stay clean (round 3 false-positive sample).
@@ -183,6 +192,187 @@ public sealed class NoiseCorpusTests
 
     // A second sample of ordinary lines (round 4), measured on its own.
     public static IEnumerable<object[]> SecondSampleLines => SecondOrdinary.Select((line, index) => new object[] { index, line });
+
+    // A fourth sample (round 6): the shapes round 5's broad rules flagged, and their neighbours, measured on its own.
+    public static IEnumerable<object[]> FourthSampleLines => FourthOrdinary.Select((line, index) => new object[] { index, line });
+
+    private static readonly string[] FourthOrdinary =
+    [
+        "t('settings.password', 'Contrase\u00F1a')",
+        "t('login.password', 'Password')",
+        "i18n.t('auth.passwordHint', 'Use at least 12 characters')",
+        "Auth provider AzureAD2",
+        "Auth mode ManagedIdentity2",
+        "The password remains valid until Friday.",
+        "The password was reset yesterday.",
+        "The token was revoked this morning!",
+        "Was the password rotated?",
+        "Password: rotate monthly please",
+        "Password: whatever Juan set last week",
+        "Password: ask Mart\u00EDn tomorrow morning",
+        "Password: same as staging",
+        "Password: unchanged",
+        "Password: Unchanged",
+        "password v1.2.3-beta",
+        "password AES256-GCM",
+        "password hashing Argon2id",
+        "{\"tokenSettings\":{\"data\":\"lifetime-60m\"}}",
+        "{\"passwordPolicy\":{\"value\":\"Complexity3\"}}",
+        "pss: 3 pods pending",
+        "pss: 2 replicas ready",
+        "https://api.fake.invalid/search?token=&key=",
+        "https://api.fake.invalid/items?key=&page=2",
+        "Authorization: Bearer <access-token-from-step-2>",
+        "Authorization: Bearer <token-from-step-3>",
+        "Authorization: Policy RequireAdminRole2026",
+        "Authorization: AzureAD Group PlatformAdmins",
+        "Authorization: Role Contributor2026Reader",
+        "Build20261206 changed the password policy",
+        "Release-2026.12 rotated the admin password",
+        "Sprint49b: reset the password for svc-deploy",
+        "KB5034441 changes how the password is stored",
+        "Windows2022 agents store the password in the vault",
+        "Ubuntu2204 images read the password from Key Vault",
+        "PR-4512 moves the password check to the API",
+        "Pros: fast. Contra: expensive",
+        "Pros: simple, cheap. Contra: needs downtime",
+        "- Pro: one click. - Contra: Windows2022 only",
+        "Contra: requiere downtime",
+        "contra: m\u00E1s caro",
+        "Contras: Windows2022 only, no rollback",
+        "Pros y contras del cambio a Sql2022",
+        "Votamos en contra del cambio a Sql2022",
+        "all stages pass Windows2022",
+        "stages pass Windows2022",
+        "checks pass on Ubuntu2204",
+        "tests pass with Net10Preview7",
+        "builds pass Linux2025 and Windows2022",
+        "idempotency key 3f2c9a1e4b7d4c0e9a8b7c6d5e4f3a2b",
+        "idempotency key Order-2026-12-06-0001-retry",
+        "cache key user:42:profile:v3-2026",
+        "primary key OrderId_LineId_2026",
+        "foreign key FK_Orders_Customers_2026",
+        "host key SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8",
+        "partition key tenantId_region_2026",
+        "imported key ImportedKey2026_Backup",
+        "sort key createdAt#2026-12-06T10:15",
+        "row key 2026-12-06T10:15:23Z_8f2c9a1e",
+        "public key AAAAC3NzaC1lZDI1NTE5AAAAIOb3cTh9mR2tFZ1Kp",
+        "ssh-host key ecdsa-sha2-nistp256-AAAAE2VjZHNh2026",
+        "key SHA256:Qm9vdHN0cmFwS2V5Rmlu2026Abcd",
+        "key 3f2c9a1e-0000-4000-8000-000000000001",
+        "key 3f2c9a1e4b7d4c0e9a8b",
+        "token 3f2c9a1e-0000-4000-8000-000000000001",
+        "Cookie: ARRAffinity=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "Cookie: ARRAffinitySameSite=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "Set-Cookie: ai_session=Abc123Def456Ghi789Jkl0|1733480123456|1733480123456",
+        "Set-Cookie: ai_user=Xy12Zw34Ab56Cd78Ef90Gh|2026-12-06T10:15:23.000Z",
+        "Cookie: _ga=GA1.2.1234567890.1733480123; _gid=GA1.2.987654321.1733480123",
+        "Cookie: _gat=GA1.2.1234567890.1733480123",
+        "Cookie: MicrosoftApplicationsTelemetryDeviceId=3f2c9a1e-0000-4000-8000-000000000001",
+        "Cookie: .AspNetCore.Culture=c%3Den-US%7Cuic%3Den-US%7Cextra2026; theme=dark-high-contrast-2026",
+        "Cookie: culture=es-AR-variant-2026-12; lang=es-AR-variant-2026-12",
+        "skopeo copy -a docker://registry.fake.invalid/app:v2026.12-build7 dir:/tmp/app",
+        "crane copy -a registry.fake.invalid/app:v2026.12-build7 registry2.fake.invalid/app:v2026.12-build7",
+        "[build] rustflags:-Ctarget-cpu=native2026",
+        "[build] target:x86_64-unknown-linux-gnu2026",
+        "inet6 fe80:1234:5678:9abc:def0:1234 prefixlen 64",
+        "fe80:1234:5678:9abc:def0:abcd",
+        "var secret = await client.GetSecretAsync(\"kv-billing-2026\");",
+        "var value = client.GetSecret(\"db-password-2026\").Value;",
+        "builder.Configuration.AddUserSecrets(\"3f2c9a1e-0000-4000-8000-000000000001\");",
+        "config.AddUserSecrets<Program>();",
+        "await store.GetSecretValueAsync(\"app-config-2026\");",
+        "vault kv get -field=username secret/db",
+        "terraform output -raw resource_group_name",
+        "op read op://Platform/db/username",
+        "The password change moved to Sprint49b",
+        "La clave qued\u00F3 en SqlProd01",
+        "The token was moved to Vault2026",
+        "Clave............ primaria",
+        "Passwords........... 4 reset",
+        "Password policy.............. Strict2026",
+        "Passwort: siehe Tresor",
+        "Passwort \u00E4ndern: Einstellungen",
+        "senha: veja o cofre",
+        "Palavra-passe: no cofre",
+        "Passord: se hvelvet",
+        "Clave: primaria",
+        "Clave: deploy",
+        "La palabra clave: deploy2026",
+        "Concepto clave: idempotencia",
+        "Factor clave: rendimiento2026",
+        "Momento clave: despliegue",
+        "Punto clave: Sql2022",
+        "Idea clave: rotar",
+        "Pieza clave: Gateway2026",
+        "Dato clave: Region2",
+        "Clave de partici\u00F3n: tenantId",
+        "Clave de idempotencia: Order-2026-001",
+        "Clave de ordenaci\u00F3n: createdAt2026",
+        "\"contentHash\": \"Zm9vYmFyYmF6cXV4cXV1eHF1dXpxdXV6cXV1enF1dXpxdXV6cXV1enF1dXpxdXV6cXV1enF1dXpxdXV6cXV1enE=\",",
+        "\"sha512\": \"Zm9vYmFyYmF6cXV4cXV1eHF1dXpxdXV6cXV1enF1dXpxdXV6cXV1enF1dXpxdXV6cXV1enF1dXpxdXV6cXV1enE=\",",
+        "\"checksum\": \"Zm9vYmFyYmF6cXV4cXV1eHF1dXpxdXV6cXV1enF1dXpxdXV6cXV1enF1dXpxdXV6cXV1enF1dXpxdXV6cXV1enE=\",",
+        "The service principal secret expires in 30 days.",
+        "Rotate the storage key before Friday.",
+        "The API key is shown once in the portal.",
+        "Use the API key from the variable group.",
+        "We store the token in Key Vault, never in the repo.",
+        "The client secret for app-billing expires on 2027-01-01.",
+        "Remember to rotate the PAT before it expires.",
+        "The pat expired yesterday.",
+        "pat: expired",
+        "PAT: see the variable group",
+        "Our PAT scope is Code (Read).",
+        "Credentials are in the vault.",
+        "credenciales: las del vault",
+        "Las credenciales son las del equipo de datos.",
+        "login: use your Entra account",
+        "logon: interactive only",
+        "login: admin / see the vault",
+        "The password -- as discussed -- stays in the vault.",
+        "password <- read from Key Vault",
+        "Password for the [elastic] user: see the vault",
+        "New value: 42",
+        "New value: true",
+        "Unseal Key 1: see the runbook",
+        "Please use the following password to proceed: see the vault",
+        "mysql -u root -p <<EOF",
+        "openssl passwd -help",
+        "openssl passwd -1 -salt xyz",
+        "nuget setapikey -help",
+        "sqlpackage /Action:Publish /SourceFile:app.dacpac /TargetServerName:db",
+        "kubectl create secret generic app --from-literal=MODE=production",
+        "kubectl create secret generic app --from-literal=REGION=westeurope",
+        "helm registry login registry.fake.invalid -u admin --password-stdin",
+        "oras login registry.fake.invalid -u admin --password-stdin",
+        "new AzureKeyCredential(Environment.GetEnvironmentVariable(\"SEARCH_KEY\"))",
+        "new ClientSecretCredential(tenantId, clientId, clientSecret)",
+        "new AzureNamedKeyCredential(accountName, accountKey)",
+        "DriverManager.getConnection(url, user, password)",
+        "new PDO($dsn, $user, $password);",
+        "mysqli_connect($host, $user, $password, $db);",
+        "dsn := fmt.Sprintf(\"%s:%s@tcp(%s)/%s\", user, pass, host, db)",
+        "jdbc:oracle:thin:@db.fake.invalid:1521/ORCL",
+        "\"Basic {0}\" -f $encoded",
+        "FlyV1 tokens are created with fly tokens create.",
+        "sk.eyJ tokens are Mapbox secret tokens.",
+        "Use glrt- tokens for new runners.",
+        "dt0c01 tokens belong to Dynatrace.",
+        "la contrase\u00F1a fue cambiada ayer",
+        "le cambi\u00E9 la contrase\u00F1a por la nueva",
+        "la clave ahora es la del vault",
+        "la contrase\u00F1a fue rotada por el equipo",
+        "The password was used to log in yesterday.",
+        "The password used is the one from the vault.",
+        "The password used to log in is in the vault.",
+        "Gracias, lo reviso ma\u00F1ana.",
+        "El pipeline de release qued\u00F3 en verde.",
+        "Ma\u00F1ana rotamos las claves de la storage.",
+        "Revis\u00E1 el PR 62 cuando puedas.",
+        "The nightly run passed on Ubuntu.",
+        "Deploy to staging finished in 4m12s.",
+    ];
 
     // A third sample of ordinary lines (round 5), measured on its own.
     public static IEnumerable<object[]> ThirdSampleLines => ThirdOrdinary.Select((line, index) => new object[] { index, line });
@@ -1113,6 +1303,40 @@ public sealed class NoiseCorpusTests
         var scan = new SecretScanner(CanarySet.None, new FakeTimeProvider()).Scan(line);
 
         Assert.IsEmpty(scan.Hits, $"line {index}: {string.Join(", ", scan.Hits)}");
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(FourthSampleLines))]
+    public void FourthSampleLinesStayClean(int index, string line)
+    {
+        var scan = new SecretScanner(CanarySet.None, new FakeTimeProvider()).Scan(line);
+
+        Assert.IsEmpty(scan.Hits, $"line {index}: {string.Join(", ", scan.Hits)}");
+    }
+
+    [TestMethod]
+    public void TheFourthSampleHasAtLeastOneHundredAndSeventyLines()
+    {
+        Assert.IsGreaterThanOrEqualTo(170, FourthOrdinary.Length);
+    }
+
+    // packages.lock.json and package-lock.json hold 64-byte hashes in base64, the length of an Azure key.
+    [TestMethod]
+    public void AQuarterMegabyteOfLockFilesStaysClean()
+    {
+        var text = new StringBuilder();
+        for (var index = 0; text.Length < 250 * 1024; index++)
+        {
+            var hash = Chars(Base64, 86, "lock" + index) + "==";
+            text.Append("      \"Package.").Append(index).Append("\": {\n        \"type\": \"Transitive\",\n        \"resolved\": \"1.2.").Append(index % 10)
+                .Append("\",\n        \"contentHash\": \"").Append(hash).Append("\"\n      },\n");
+            text.Append("    \"node_modules/package-").Append(index).Append("\": {\n      \"version\": \"1.0.0\",\n      \"integrity\": \"").Append(hash)
+                .Append("\",\n      \"sha512\": \"").Append(hash).Append("\"\n    },\n");
+        }
+
+        var scan = new SecretScanner(CanarySet.None, new FakeTimeProvider()).Scan(text.ToString());
+
+        Assert.IsEmpty(scan.Hits, string.Join(", ", scan.Hits.Take(5)));
     }
 
     [TestMethod]

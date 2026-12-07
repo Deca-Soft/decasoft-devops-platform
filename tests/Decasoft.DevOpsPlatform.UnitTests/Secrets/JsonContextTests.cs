@@ -38,7 +38,7 @@ public sealed class JsonContextTests
     [TestMethod]
     public void NamesUnderASecretParentAreNotSecrets()
     {
-        using var document = JsonDocument.Parse("{\"secrets\":{\"owner\":\"team-billing-01\",\"expires\":\"2027-01-01\"},\"credentials\":[\"kv-billing-01\"]}");
+        using var document = JsonDocument.Parse("{\"secrets\":{\"owner\":\"team-billing-01\",\"expires\":\"2027-01-01\"},\"credentials\":[\"kv-billing-01\"],\"tokenSettings\":{\"data\":\"lifetime-60m\"},\"passwordPolicy\":{\"value\":\"Complexity3\"}}");
 
         Assert.IsFalse(Scanner().ScanJson(document.RootElement).Found);
     }
