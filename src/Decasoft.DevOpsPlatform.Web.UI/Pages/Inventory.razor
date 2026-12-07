@@ -10,7 +10,9 @@
 @using Microsoft.Extensions.Logging
 @using QuickGrids = Microsoft.AspNetCore.Components.QuickGrid
 @inject IOperationRunner Runner
+@inject IUserTimeZone TimeZone
 @inject ILogger<Inventory> Logger
+@implements IDisposable
 
 <PageTitle>Inventory · Decasoft Agentic DevOps Platform</PageTitle>
 
@@ -42,13 +44,13 @@ else
                              data-testid="@TestIds.InventoryNotConfigured" />
             }
         </div>
-        @if (scanLine.Length > 0)
+        @if (scanLine is not null)
         {
-            <p class="sub" data-testid="@TestIds.InventoryScanLine">@scanLine</p>
+            <p class="sub" data-testid="@TestIds.InventoryScanLine"><TimedTextView Value="scanLine" /></p>
         }
         @if (removalLine is not null)
         {
-            <p class="sub" data-testid="@TestIds.InventoryRemovalLine">@removalLine</p>
+            <p class="sub" data-testid="@TestIds.InventoryRemovalLine"><TimedTextView Value="removalLine" /></p>
         }
     </header>
 
@@ -75,17 +77,17 @@ else
         @foreach (var line in groupLines.OrderBy(line => line.Kind))
         {
             <FluentMessageBar Intent="@IntentOf(line.Kind)" AllowDismiss="false" Class="@(line.Kind == InventoryStatusKind.Missed ? "attn" : null)"
-                              data-testid="@TestIds.InventoryFailedScanLine">@line.Text</FluentMessageBar>
+                              data-testid="@TestIds.InventoryFailedScanLine"><TimedTextView Value="line.Text" /></FluentMessageBar>
         }
         @foreach (var refusal in refusals)
         {
             <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" Layout="MessageBarLayout.MultiLine"
                               data-testid="@TestIds.InventoryRemovalRefusal">
                 <ChildContent>
-                    @refusal.Text
+                    <TimedTextView Value="refusal.Text" />
                     @if (refusal.ApprovalText is not null)
                     {
-                        <br />@refusal.ApprovalText
+                        <br /><TimedTextView Value="refusal.ApprovalText" />
                     }
                 </ChildContent>
                 <ActionsTemplate>
@@ -136,7 +138,9 @@ else
                     <span class="group-cell">@context.ResourceGroup@UnmappedChip(context)</span>
                 </Microsoft.AspNetCore.Components.QuickGrid.TemplateColumn>
                 <Microsoft.AspNetCore.Components.QuickGrid.PropertyColumn Title="Location" Property="r => r.Location" Sortable="false" />
-                <Microsoft.AspNetCore.Components.QuickGrid.PropertyColumn @ref="lastSeenColumn" Title="Last seen" Property="r => r.LastSeen" Sortable="true" />
+                <Microsoft.AspNetCore.Components.QuickGrid.TemplateColumn @ref="lastSeenColumn" Title="Last seen" SortBy="ByLastSeen" Sortable="true">
+                    <LocalTime Value="context.LastSeen" />
+                </Microsoft.AspNetCore.Components.QuickGrid.TemplateColumn>
             </QuickGrid>
         </div>
         <ul class="cards" aria-label="Resource cards" data-testid="@TestIds.InventoryCards">
@@ -145,7 +149,7 @@ else
                 <li class="card">
                     <span class="name-cell">@TypeChip(row.Type)<span class="card-name" title="@row.Name">@row.Name</span></span>
                     <span class="card-meta" title="@row.Type">@ResourceTypeLooks.Of(row.Type).FriendlyName</span>
-                    <span class="card-meta">@row.ResourceGroup · @row.Location · @row.LastSeen</span>
+                    <span class="card-meta">@row.ResourceGroup · @row.Location · <LocalTime Value="row.LastSeen" /></span>
                     @if (row.Unmapped)
                     {
                         <span class="card-chip">@UnmappedChip(row)</span>
@@ -178,6 +182,7 @@ else
     // The provider sorts on the server through MapSort; QuickGrid only needs this to make the template column sortable.
     private static readonly QuickGrids.GridSort<InventoryRowViewModel> ByName = QuickGrids.GridSort<InventoryRowViewModel>.ByAscending(r => r.Name);
     private static readonly QuickGrids.GridSort<InventoryRowViewModel> ByResourceGroup = QuickGrids.GridSort<InventoryRowViewModel>.ByAscending(r => r.ResourceGroup);
+    private static readonly QuickGrids.GridSort<InventoryRowViewModel> ByLastSeen = QuickGrids.GridSort<InventoryRowViewModel>.ByAscending(r => r.LastSeen.UtcAttribute);
 
     private static RenderFragment UnmappedChip(InventoryRowViewModel row) => row.Unmapped
         ? @<FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Informative" Content="Unmapped" Class="unmapped" data-testid="@TestIds.InventoryUnmapped" />
@@ -195,7 +200,7 @@ else
     }
 
     private QuickGrids.TemplateColumn<InventoryRowViewModel>? resourceGroupColumn;
-    private QuickGrids.PropertyColumn<InventoryRowViewModel, string>? lastSeenColumn;
+    private QuickGrids.TemplateColumn<InventoryRowViewModel>? lastSeenColumn;
 
     // Page size stays under the repository cap (PageRequest.MaxCount), so the page never shows fewer rows than promised.
     private readonly QuickGrids.PaginationState pagination = new() { ItemsPerPage = 50 };
@@ -208,9 +213,11 @@ else
     private string? nameText;
     private string? resourceGroupText;
     private string? typeText = string.Empty;
-    private string scanLine = string.Empty;
+    private TimedText? scanLine;
     private IReadOnlyList<InventoryStatusLine> groupLines = [];
-    private string? removalLine;
+    private TimedText? removalLine;
+    private LoadedStatus? status;
+    private bool disposed;
     private IReadOnlyList<InventoryRemovalRefusalViewModel> refusals = [];
     private InventoryScanAccess access = new(IsConfigured: false, CanRequest: false);
     private bool accessLoaded;
@@ -236,10 +243,45 @@ else
         await LoadScanLineAsync();
     }
 
+    // Everything loaded so far was mapped in UTC.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        var read = await TimeZone.ReadAsync();
+        if (read.FailedWith is { } errorType)
+        {
+            InventoryLog.TimeZoneReadFailed(Logger, errorType);
+        }
+
+        // A refusal or a closed page while the browser answered: the grid it would read again is gone.
+        if (!read.BecameKnown || disposed || blocked is not null)
+        {
+            return;
+        }
+
+        if (status is { } loaded)
+        {
+            ShowStatus(loaded, keepScanLine: scanRequested);
+        }
+
+        if (grid is not null)
+        {
+            await grid.RefreshDataAsync();
+        }
+
+        StateHasChanged();
+    }
+
+    public void Dispose() => disposed = true;
+
     private async ValueTask<QuickGrids.GridItemsProviderResult<InventoryRowViewModel>> LoadPageAsync(QuickGrids.GridItemsProviderRequest<InventoryRowViewModel> request)
     {
         var page = new PageRequest<InventoryItemSort>(request.StartIndex, request.Count, MapSort(request.SortByColumn), !request.SortByAscending);
-        var result = await gridSource.LoadAsync(appliedFilter, page, request.CancellationToken);
+        var result = await gridSource.LoadAsync(appliedFilter, page, TimeZone.TimeZoneId, request.CancellationToken);
         switch (result)
         {
             case { Outcome: InventoryGridOutcome.Loaded }:
@@ -280,7 +322,8 @@ else
     private void Block(UserMessage message)
     {
         blocked = message;
-        scanLine = string.Empty;
+        status = null;
+        scanLine = null;
         groupLines = [];
         removalLine = null;
         typeOptions = [AllTypes];
@@ -349,7 +392,7 @@ else
         {
             await Runner.RunAsync<InventoryScanRequests>((s, ct) => s.RequestScanAsync(ct), CancellationToken.None);
             scanRequested = true;
-            scanLine = "Scan requested. Press Refresh in a minute to see the result.";
+            scanLine = TimedText.FromText("Scan requested. Press Refresh in a minute to see the result.");
         }
         catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
         {
@@ -388,14 +431,10 @@ else
             var open = await Runner.RunAsync<InventoryRemovalApprovals, InventoryRemovalRefusalsDto>((s, ct) => s.ListOpenAsync(ct), CancellationToken.None);
             access = scanAccess;
             typeOptions = [AllTypes, .. ResourceTypeLooks.FilterOptionsFor(types)];
-            refusals = [.. open.Refusals.Select(r => r.ToViewModel(open.CanApprove, open.AsOfUtc))];
             accessLoaded = true;
             visibility = seen;
-            // With no group to see, the scan status would describe nothing of theirs; the empty state explains instead.
-            var seesNothing = seen.Kind != InventoryScopeKind.All && !seen.SeesAnyEnvironment;
-            scanLine = seesNothing ? string.Empty : InventoryViewModelMapper.DescribeScan(scan, unscanned, scanAccess.IsConfigured);
-            groupLines = InventoryViewModelMapper.DescribeOtherGroups(scan, failed, unscanned, scanAccess.IsConfigured);
-            removalLine = InventoryViewModelMapper.DescribeLatestRemoval(removalRun, scanAccess.IsConfigured);
+            status = new LoadedStatus(seen, scanAccess.IsConfigured, scan, failed, removalRun, unscanned, open);
+            ShowStatus(status, keepScanLine: false);
             DescribeEmpty();
         }
         catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
@@ -408,11 +447,37 @@ else
 #pragma warning restore CA1031
         {
             InventoryLog.LoadFailed(Logger, exception.GetType().Name);
-            scanLine = "The scan status couldn't be loaded.";
+            status = null;
+            scanLine = TimedText.FromText("The scan status couldn't be loaded.");
             groupLines = [];
             removalLine = null;
             refusals = [];
         }
+    }
+
+    private sealed record LoadedStatus(
+        InventoryVisibilityDto Seen,
+        bool IsConfigured,
+        InventoryScanDto? Scan,
+        IReadOnlyList<InventoryScanDto> Failed,
+        IReadOnlyList<InventoryScanDto> RemovalRun,
+        InventoryUnscannedGroupsDto Unscanned,
+        InventoryRemovalRefusalsDto Open);
+
+    // A re-map keeps "Scan requested": the user is told the scan was taken until they press Refresh.
+    private void ShowStatus(LoadedStatus loaded, bool keepScanLine)
+    {
+        var timeZoneId = TimeZone.TimeZoneId;
+        refusals = [.. loaded.Open.Refusals.Select(r => r.ToViewModel(loaded.Open.CanApprove, loaded.Open.AsOfUtc, timeZoneId))];
+        if (!keepScanLine)
+        {
+            // With no group to see, the scan status would describe nothing of theirs; the empty state explains instead.
+            var seesNothing = loaded.Seen.Kind != InventoryScopeKind.All && !loaded.Seen.SeesAnyEnvironment;
+            scanLine = seesNothing ? null : InventoryViewModelMapper.DescribeScan(loaded.Scan, loaded.Unscanned, loaded.IsConfigured, timeZoneId);
+        }
+
+        groupLines = InventoryViewModelMapper.DescribeOtherGroups(loaded.Scan, loaded.Failed, loaded.Unscanned, loaded.IsConfigured, timeZoneId);
+        removalLine = InventoryViewModelMapper.DescribeLatestRemoval(loaded.RemovalRun, loaded.IsConfigured, timeZoneId);
     }
 
     private async Task ApproveAsync(InventoryRemovalRefusalViewModel refusal)

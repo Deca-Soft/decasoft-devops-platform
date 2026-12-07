@@ -1,0 +1,6 @@
+<time datetime="@Value.UtcAttribute" title="@Value.UtcTitle">@Value.Text</time>
+
+@code {
+    [Parameter, EditorRequired]
+    public required DisplayTime Value { get; set; }
+}

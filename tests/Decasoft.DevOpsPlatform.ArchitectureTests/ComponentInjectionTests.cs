@@ -1,6 +1,7 @@
 using System.Reflection;
 using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.ArchitectureTests.Probes;
+using Decasoft.DevOpsPlatform.Web.UI.Time;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.Logging;
 using Microsoft.FluentUI.AspNetCore.Components;
@@ -11,7 +12,7 @@ namespace Decasoft.DevOpsPlatform.ArchitectureTests;
 /// <summary>
 /// A service injected straight into a component runs outside the runner's per-operation scope, and
 /// OperationAuthorizationTests never sees it; components reach services only through IOperationRunner.
-/// The UI-only Fluent services are the exception docs/17 "UI component library" allows.
+/// The UI-only Fluent services and the viewer's time zone are the exceptions docs/17 "UI component library" allows.
 /// </summary>
 [TestClass]
 public sealed class ComponentInjectionTests
@@ -29,10 +30,11 @@ public sealed class ComponentInjectionTests
         typeof(IDialogService),
         typeof(INotificationService),
         typeof(IThemeService),
+        typeof(IUserTimeZone),
     ];
 
     [TestMethod]
-    public void ComponentsTakeNoConstructorArgumentsAndInjectOnlyTheRunnerNavigationLoggersAndTheUiOnlyFluentServices()
+    public void ComponentsTakeNoConstructorArgumentsAndInjectOnlyTheRunnerNavigationLoggersTheTimeZoneAndTheUiOnlyFluentServices()
     {
         var components = ComponentAssemblies.SelectMany(assembly => assembly.GetTypes()).Where(IsComponent).ToList();
 
@@ -41,7 +43,7 @@ public sealed class ComponentInjectionTests
         Assert.IsTrue(components.Any(component => InjectedProperties(component).Any(property => property.PropertyType == typeof(IOperationRunner))),
             "No component injects IOperationRunner: the check no longer sees the components.");
         Assert.IsEmpty(offenders,
-            $"Components may take no constructor arguments and may inject only IOperationRunner, NavigationManager, ILogger<T>, IDialogService, INotificationService and IThemeService; found: {string.Join(", ", offenders)}.");
+            $"Components may take no constructor arguments and may inject only IOperationRunner, NavigationManager, ILogger<T>, IUserTimeZone, IDialogService, INotificationService and IThemeService; found: {string.Join(", ", offenders)}.");
     }
 
     [TestMethod]

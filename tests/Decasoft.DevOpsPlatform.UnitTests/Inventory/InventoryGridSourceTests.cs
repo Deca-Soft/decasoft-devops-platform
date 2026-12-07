@@ -23,9 +23,9 @@ public sealed class InventoryGridSourceTests
     public async Task TheNextPageOfTheSameFilterReusesTheCount()
     {
         var (grid, runner, _) = await GridOverAsync(60);
-        await grid.LoadAsync(AllRows, Page(0), CancellationToken.None);
+        await grid.LoadAsync(AllRows, Page(0), timeZoneId: null, CancellationToken.None);
 
-        var second = await grid.LoadAsync(AllRows, Page(50), CancellationToken.None);
+        var second = await grid.LoadAsync(AllRows, Page(50), timeZoneId: null, CancellationToken.None);
 
         Assert.AreEqual(InventoryGridOutcome.Loaded, second.Outcome);
         Assert.HasCount(10, second.Rows);
@@ -34,12 +34,24 @@ public sealed class InventoryGridSourceTests
     }
 
     [TestMethod]
+    public async Task TheRowsShowLastSeenInTheZoneTheComponentGives()
+    {
+        var (grid, _, _) = await GridOverAsync(1);
+
+        var page = await grid.LoadAsync(AllRows, Page(0), timeZoneId: "America/UTC/Buenos_Aires", CancellationToken.None);
+
+        var lastSeen = Assert.ContainsSingle(page.Rows).LastSeen;
+        Assert.AreEqual("Dec 5, 05:00", lastSeen.Text);
+        Assert.AreEqual("2026-12-05 08:00:00 UTC", lastSeen.UtcTitle);
+    }
+
+    [TestMethod]
     public async Task AnotherFilterIsCountedAgain()
     {
         var (grid, runner, _) = await GridOverAsync(60);
-        await grid.LoadAsync(AllRows, Page(0), CancellationToken.None);
+        await grid.LoadAsync(AllRows, Page(0), timeZoneId: null, CancellationToken.None);
 
-        var filtered = await grid.LoadAsync(new InventoryItemFilter(NameContains: "rg-a-1"), Page(0), CancellationToken.None);
+        var filtered = await grid.LoadAsync(new InventoryItemFilter(NameContains: "rg-a-1"), Page(0), timeZoneId: null, CancellationToken.None);
 
         Assert.AreEqual(11, filtered.Total, "rg-a-1 and rg-a-10 to rg-a-19.");
         Assert.AreEqual(2, runner.Counts);
@@ -49,11 +61,11 @@ public sealed class InventoryGridSourceTests
     public async Task AShortPageBeforeTheCountedEndCountsAgain()
     {
         var (grid, runner, store) = await GridOverAsync(60);
-        await grid.LoadAsync(AllRows, Page(0), CancellationToken.None);
+        await grid.LoadAsync(AllRows, Page(0), timeZoneId: null, CancellationToken.None);
         store.Items.RemoveRange(0, 5);
 
-        var second = await grid.LoadAsync(AllRows, Page(50), CancellationToken.None);
-        var third = await grid.LoadAsync(AllRows, Page(0), CancellationToken.None);
+        var second = await grid.LoadAsync(AllRows, Page(50), timeZoneId: null, CancellationToken.None);
+        var third = await grid.LoadAsync(AllRows, Page(0), timeZoneId: null, CancellationToken.None);
 
         Assert.HasCount(5, second.Rows);
         Assert.AreEqual(55, second.Total, "A scan removed rows since the first count.");
@@ -65,11 +77,11 @@ public sealed class InventoryGridSourceTests
     public async Task AFailedLoadReportsAnErrorAndTheNextLoadCountsAgain()
     {
         var (grid, runner, _) = await GridOverAsync(60);
-        await grid.LoadAsync(AllRows, Page(0), CancellationToken.None);
+        await grid.LoadAsync(AllRows, Page(0), timeZoneId: null, CancellationToken.None);
         runner.BeforeNextOperation = () => throw new TimeoutException("The database did not answer.");
 
-        var failed = await grid.LoadAsync(AllRows, Page(50), CancellationToken.None);
-        var next = await grid.LoadAsync(AllRows, Page(50), CancellationToken.None);
+        var failed = await grid.LoadAsync(AllRows, Page(50), timeZoneId: null, CancellationToken.None);
+        var next = await grid.LoadAsync(AllRows, Page(50), timeZoneId: null, CancellationToken.None);
 
         Assert.AreEqual(InventoryGridOutcome.Failed, failed.Outcome);
         Assert.IsEmpty(failed.Rows);
@@ -81,7 +93,7 @@ public sealed class InventoryGridSourceTests
     public async Task AReplacedRequestThatFailsReportsNoErrorAndKeepsTheCount()
     {
         var (grid, runner, _) = await GridOverAsync(60);
-        await grid.LoadAsync(AllRows, Page(0), CancellationToken.None);
+        await grid.LoadAsync(AllRows, Page(0), timeZoneId: null, CancellationToken.None);
         using var replaced = new CancellationTokenSource();
         runner.BeforeNextOperation = () =>
         {
@@ -89,8 +101,8 @@ public sealed class InventoryGridSourceTests
             throw new TimeoutException("The database did not answer.");
         };
 
-        var failed = await grid.LoadAsync(AllRows, Page(50), replaced.Token);
-        await grid.LoadAsync(AllRows, Page(50), CancellationToken.None);
+        var failed = await grid.LoadAsync(AllRows, Page(50), timeZoneId: null, replaced.Token);
+        await grid.LoadAsync(AllRows, Page(50), timeZoneId: null, CancellationToken.None);
 
         Assert.AreEqual(InventoryGridOutcome.Superseded, failed.Outcome);
         Assert.AreEqual(1, runner.Counts, "Only the current request may forget the count.");
@@ -103,8 +115,8 @@ public sealed class InventoryGridSourceTests
         using var replaced = new CancellationTokenSource();
         runner.AfterNextList = replaced.Cancel;
 
-        await Assert.ThrowsAsync<OperationCanceledException>(() => grid.LoadAsync(AllRows, Page(0), replaced.Token));
-        await grid.LoadAsync(AllRows, Page(0), CancellationToken.None);
+        await Assert.ThrowsAsync<OperationCanceledException>(() => grid.LoadAsync(AllRows, Page(0), timeZoneId: null, replaced.Token));
+        await grid.LoadAsync(AllRows, Page(0), timeZoneId: null, CancellationToken.None);
 
         Assert.AreEqual(2, runner.Counts, "The replaced request's count was never published.");
     }
@@ -114,7 +126,7 @@ public sealed class InventoryGridSourceTests
     {
         var (grid, _, _) = await GridOverAsync(60, roles: []);
 
-        var refused = await grid.LoadAsync(AllRows, Page(0), CancellationToken.None);
+        var refused = await grid.LoadAsync(AllRows, Page(0), timeZoneId: null, CancellationToken.None);
 
         Assert.AreEqual(InventoryGridOutcome.Refused, refused.Outcome);
         Assert.AreEqual(DomainErrorTranslator.Forbidden, refused.Refusal);
@@ -128,7 +140,7 @@ public sealed class InventoryGridSourceTests
         using var replaced = new CancellationTokenSource();
         runner.BeforeNextOperation = replaced.Cancel;
 
-        var refused = await grid.LoadAsync(AllRows, Page(0), replaced.Token);
+        var refused = await grid.LoadAsync(AllRows, Page(0), timeZoneId: null, replaced.Token);
 
         Assert.AreEqual(InventoryGridOutcome.Superseded, refused.Outcome);
         Assert.IsNull(refused.Refusal);
