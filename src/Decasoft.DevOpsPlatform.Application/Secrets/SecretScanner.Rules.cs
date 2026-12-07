@@ -299,8 +299,6 @@ public sealed partial class SecretScanner
         "tu", "su", "nuestra", "nuestro",
     };
 
-    private static readonly HashSet<string> ValueNouns = new(StringComparer.OrdinalIgnoreCase) { "value", "string", "phrase" };
-
     private static readonly System.Buffers.SearchValues<char> TableSeparators = System.Buffers.SearchValues.Create("|\t;,");
 
     private static readonly SearchValues<char> CodeMarks = SearchValues.Create("([?|&;),}]-");
@@ -380,8 +378,7 @@ public sealed partial class SecretScanner
         NextLine = 4,
         Pipe = 8,
         Bare = 16,
-        CompoundBeforeVerb = 32,
-        AfterPass = 64,
+        AfterPass = 32,
     }
 
     private enum TableShape
@@ -576,8 +573,7 @@ public sealed partial class SecretScanner
             | (match.Groups["next"].Success ? ValueContext.NextLine : ValueContext.None)
             | (pipe ? ValueContext.Pipe : ValueContext.None)
             | (match.Groups["explicit"].Success && !match.Groups["word"].Success ? ValueContext.Bare : ValueContext.None)
-            | (match.Groups["verb"].Success && match.Groups["word"].Captures.Count > 0 && StartsCompound(match.Groups["word"].Captures[0].Value) ? ValueContext.CompoundBeforeVerb : ValueContext.None)
-            | (match.Groups["pw"].Value.Equals("pass", StringComparison.OrdinalIgnoreCase) ? ValueContext.AfterPass : ValueContext.None);
+            | (IsPassVerb(match, copy.Text) ? ValueContext.AfterPass : ValueContext.None);
         var keyword = Keyword.Of(match);
         var verb = match.Groups["verb"];
         var value = match.Groups["value"];
@@ -661,14 +657,9 @@ public sealed partial class SecretScanner
             return (quoted.Index, quoted.Length);
         }
 
-        // "the token ids differ \u2026 is `r3 esc ( B inside a token`": when the keyword modifies another noun, quoted words name something else.
         if (quoted.Success)
         {
-            return quoted.Length > 0
-                && !(context.HasFlag(ValueContext.CompoundBeforeVerb) && !keyword.TakesPasswords && quoted.Value.Any(char.IsWhiteSpace))
-                && (keyword.Accepts(quoted.Value) || (explicitly && keyword.AcceptsWord(quoted.Value)))
-                ? (quoted.Index, quoted.Length)
-                : null;
+            return quoted.Length > 0 && (keyword.Accepts(quoted.Value) || (explicitly && keyword.AcceptsWord(quoted.Value))) ? (quoted.Index, quoted.Length) : null;
         }
 
         if (!value.Success)
@@ -766,23 +757,25 @@ public sealed partial class SecretScanner
         return null;
     }
 
-    // "the rules pass: 123 asks on harmless text": "pass" is also a verb, and the words after it, led by a number, a count.
+    // "the rules pass: 123 asks on harmless text": "pass" is also a verb, and the words after it, led by a number, a count. A year
+    // ("wifi pass: 2024 summer sale tango") reads as part of a passphrase.
     private static bool IsPassphrase(string value, ValueContext context) =>
-        !(context.HasFlag(ValueContext.AfterPass) && StartsWithNumber(value)) && IsPassphrase(value);
+        !(context.HasFlag(ValueContext.AfterPass) && StartsWithCount(value)) && IsPassphrase(value);
 
-    private static bool StartsWithNumber(string value)
+    private static bool StartsWithCount(string value)
     {
         var first = value.TrimStart().Split([' ', '\t'], 2)[0];
-        return first.Length > 0 && char.IsAsciiDigit(first[0]) && first.All(character => char.IsAsciiDigit(character) || character is ',' or '.');
+        return first.Length > 0 && char.IsAsciiDigit(first[0]) && first.All(character => char.IsAsciiDigit(character) || character is ',' or '.')
+            && !(first.Length == 4 && first[..2] is "19" or "20");
     }
 
-    // "token ids differ", "secret rotation": a noun after the keyword makes a compound; "the secret for prod is", "the token we
-    // use is" and "the token value is" still name the secret.
-    private static bool StartsCompound(string word)
-    {
-        word = word.Trim('(', ')', '`', '.');
-        return !ProseWords.Contains(word) && !ValueNouns.Contains(word) && !word.Equals("used", StringComparison.OrdinalIgnoreCase);
-    }
+    // The verb, as in "tests pass: 606", is a lower-case word of its own after a blank, then ":". "dbPass:", "DB_PASS:", "pass:" at
+    // the start of a line and "pass =" are labels.
+    private static bool IsPassVerb(Match match, string text) =>
+        match.Groups["pw"].Value.Equals("pass", StringComparison.Ordinal)
+        && match.Groups["suffix"].Length == 0
+        && match.Index > 0 && text[match.Index - 1] is ' ' or '\t'
+        && match.Groups["explicit"].Value == ":";
 
     // "password: correct horse battery 42 staple": three to eight words standing alone after an explicit password label, one
     // of them holding a digit or a symbol. Words alone ("rotate monthly please") read as a sentence; they are left to the
@@ -1284,11 +1277,24 @@ public sealed partial class SecretScanner
     private static List<string>? HeaderNames(string text, List<(int Start, int Length)> cells, TableShape shape)
     {
         var names = cells.ConvertAll(cell => CellText(text, cell).Trim('*', '`', '"', '?', ':').Trim());
-        // "getConnection(url, user, password)" is a call's arguments split at its commas: no column name leaves a bracket open.
-        return names.Count < 2 || !names.All(name => name.Length == 0 || name == "#" || (ColumnName().IsMatch(name) && name.Count(character => character == '(') == name.Count(character => character == ')')))
+        // "getConnection(url, user, password)" is a call's arguments split at its commas; "Notes (see below" is still a column.
+        return names.Count < 2 || !names.All(name => name.Length == 0 || name == "#" || ColumnName().IsMatch(name)) || names.Any(IsCall)
             || (shape == TableShape.Commas && names.Any(name => name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length > MostColumnNameWords))
             ? null
             : names;
+    }
+
+    private static bool IsCall(string name)
+    {
+        for (var open = name.Length > 1 ? name.IndexOf('(', 1) : -1; open > 0; open = name.IndexOf('(', open + 1))
+        {
+            if (char.IsLetterOrDigit(name[open - 1]) || name[open - 1] == '_')
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // Format-Table pads by the characters as written, but a rule led by an invisible character, or a name padded to its visible
@@ -1576,7 +1582,7 @@ public sealed partial class SecretScanner
             || (value.Any(char.IsAsciiLetterUpper) && value.Any(char.IsAsciiLetterLower) && Entropy(value) >= MinimumStrongEntropy && !PascalCaseName().IsMatch(value)));
 
     // With no separator after "token" or "key", only what a machine makes: long, mixed and random, not an id, a name, a
-    // fingerprint ("SHA256:\u2026"), a short hexadecimal digest or a path ("$key D:/models/\u2026" in a shell loop).
+    // fingerprint ("SHA256:…") or a short hexadecimal digest.
     private static bool IsMachineToken(string value)
     {
         value = value.TrimEnd('.', ',', ';', ':');
@@ -1589,8 +1595,7 @@ public sealed partial class SecretScanner
             && !value.StartsWith("SHA256:", StringComparison.OrdinalIgnoreCase)
             && !(value.Length < MinimumHexKeyLength && value.All(char.IsAsciiHexDigit))
             && !value.Contains("://", StringComparison.Ordinal)
-            && !value.Contains('\\', StringComparison.Ordinal)
-            && !(value.Length > 2 && char.IsAsciiLetter(value[0]) && value[1] == ':' && value[2] == '/');
+            && !value.Contains('\\', StringComparison.Ordinal);
     }
 
     // "idempotency key \u2026", "host key SHA256:\u2026": a database, cache or SSH key is named by the word before it.
@@ -1809,11 +1814,21 @@ public sealed partial class SecretScanner
             return false;
         }
 
-        var keyword = KeywordInNameMatch(line);
-        return keyword.Success && keyword.Groups["pw"].Success
-            && !IsNameSuffix(AttachedName(line, keyword.Index + keyword.Length))
-            && !NameSuffixSet.Contains(NextWord(line, keyword.Index + keyword.Length).ToLowerInvariant())
-            && !words.Any(IsStrictToken);
+        // "pwd_last_set yesterday; admin password": a later password word standing alone can still name the password, past one
+        // naming its state; inside an identifier or a path ("forceChangePasswordNextSignIn", "secrets/db-password") it names neither.
+        var first = KeywordInNameMatch(line);
+        for (var keyword = first; keyword.Success; keyword = keyword.NextMatch())
+        {
+            if (keyword.Groups["pw"].Success
+                && (keyword == first || line[keyword.Index - 1] is ' ' or '\t')
+                && !IsNameSuffix(AttachedName(line, keyword.Index + keyword.Length))
+                && !NameSuffixSet.Contains(NextWord(line, keyword.Index + keyword.Length).ToLowerInvariant()))
+            {
+                return !words.Any(IsStrictToken);
+            }
+        }
+
+        return false;
     }
 
     private static string AttachedName(string text, int at)

@@ -216,12 +216,18 @@ public sealed class NoiseCorpusTests
         ["r16 csv header naming a password's last change, then a row with a timestamp", "name,password_last_changed\nkv-billing,2026-11-02T10:15:00Z"],
         ["r16 a count after pass used as a verb", "Multilingual MiniLM-L12, int8, threshold 0.9, on the 1,465 rows the rules pass: 123 asks on harmless text and 6 missed\nsecrets. Every `ProseForAskLayerTests` row scores 0.98 or more."],
         ["r16 a count after pass used as a verb, words only", "On the noise sample the tests pass: 606 green on Linux runs"],
-        ["r16 a quoted row label after a sentence about token ids", "The one row whose token ids differ in both SentencePiece models is `r3 esc ( B inside a token`, which holds a terminal\nescape sequence; its score stays within the gaps above."],
-        ["r16 a shell variable named key before a drive path", "  $PY -I $TOOLS/train.py $key C:/Users/dev/DevopsApp-ml/data D:/DevopsApp-ml/models/$key > D:/DevopsApp-ml/logs/$key-train.log 2>&1 || { echo \"$key train failed\"; exit 1; }"],
-        ["r16 a shell variable named key before a drive path and a variable", "  $PY -I $TOOLS/export_onnx.py $key D:/DevopsApp-ml/models/$key C:/Users/dev/DevopsApp-ml/data > D:/DevopsApp-ml/logs/$key-export.log 2>&1"],
         ["r16 terraform outputs marked sensitive, read together", "Outputs:\ndb_password = <sensitive>\nstorage_key = <sensitive>"],
         ["r16 a key vault read that does not print the value, then the next command", "Get-AzKeyVaultSecret -VaultName kv-billing -Name db-password -AsPlainText:$false\nConnect-AzAccount -Identity"],
         ["r16 two calls passing a password variable, read together", "DriverManager.getConnection(url, user, password)\nnew PDO($dsn, $user, $password);"],
+    ];
+
+    // Ordinary text the scanner still flags, kept on purpose because the rule that would clear it also dropped real secrets
+    // (docs/23 §9 "Known false positives"). A row moves to Rows when it stays clean with no secret lost; it is never deleted.
+    public static IEnumerable<object[]> KnownFalsePositives =>
+    [
+        ["r16 a quoted row label after a sentence about token ids", "The one row whose token ids differ in both SentencePiece models is `r3 esc ( B inside a token`, which holds a terminal\nescape sequence; its score stays within the gaps above."],
+        ["r16 a shell variable named key before a drive path", "  $PY -I $TOOLS/train.py $key C:/Users/dev/DevopsApp-ml/data D:/DevopsApp-ml/models/$key > D:/DevopsApp-ml/logs/$key-train.log 2>&1 || { echo \"$key train failed\"; exit 1; }"],
+        ["r16 a shell variable named key before a drive path and a variable", "  $PY -I $TOOLS/export_onnx.py $key D:/DevopsApp-ml/models/$key C:/Users/dev/DevopsApp-ml/data > D:/DevopsApp-ml/logs/$key-export.log 2>&1"],
     ];
 
     private const string NameValueTable = "Name                           Value\n----                           -----\nPATH                           C:\\Windows\n";
@@ -1370,6 +1376,21 @@ public sealed class NoiseCorpusTests
         var scan = new SecretScanner(CanarySet.None, new FakeTimeProvider()).Scan(text);
 
         Assert.IsEmpty(scan.Hits, $"{label}: {string.Join(", ", scan.Hits)}");
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(KnownFalsePositives))]
+    public void EachKnownFalsePositiveStillHits(string label, string text)
+    {
+        var scan = new SecretScanner(CanarySet.None, new FakeTimeProvider()).Scan(text);
+
+        Assert.IsNotEmpty(scan.Hits, $"{label} stays clean now: move it to Rows and out of docs/23 §9 \"Known false positives\".");
+    }
+
+    [TestMethod]
+    public void TheKnownFalsePositivesAreTheOnesDocs23Lists()
+    {
+        Assert.HasCount(3, KnownFalsePositives);
     }
 
     [TestMethod]

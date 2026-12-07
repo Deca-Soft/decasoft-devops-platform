@@ -731,15 +731,15 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         return blocks;
     }
 
-    // Terraform prints "db_password = <sensitive>": a bare tag ending an assignment is a placeholder, and a block laid out as
-    // HTML would join it to the next assignment ("db_password = storage_key =").
+    // Terraform prints "db_password = <sensitive>": that placeholder is not a tag, and a block laid out as HTML would join it to
+    // the next assignment ("db_password = storage_key ="). Any other tag after a label ("Password: <code>") wraps a value.
     private static bool HoldsMarkup(string text, int start, int end)
     {
         for (var tag = HtmlTag().Match(text, start, end - start); tag.Success; tag = tag.NextMatch())
         {
-            var bare = tag.Length == tag.Groups["name"].Length + 2 && !tag.Groups["name"].Value.StartsWith('/');
-            if (!(bare && text.AsSpan(tag.Index + tag.Length, end - tag.Index - tag.Length).IsWhiteSpace()
-                && text.AsSpan(start, tag.Index - start).TrimEnd() is [.., '=' or ':']))
+            if (!(tag.ValueSpan.Equals("<sensitive>", StringComparison.OrdinalIgnoreCase)
+                && text.AsSpan(tag.Index + tag.Length, end - tag.Index - tag.Length).IsWhiteSpace()
+                && text.AsSpan(start, tag.Index - start).TrimEnd() is [.., '=']))
             {
                 return true;
             }
