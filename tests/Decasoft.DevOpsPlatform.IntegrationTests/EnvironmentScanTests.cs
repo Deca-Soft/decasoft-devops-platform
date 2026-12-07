@@ -9,6 +9,7 @@ using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Application.Users;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -24,6 +25,7 @@ public sealed class EnvironmentScanTests
     private static readonly Guid Subscription = Guid.Parse("99999999-0000-0000-0000-000000000086");
     private static readonly TimeSpan Retention = TimeSpan.FromDays(30);
     private static readonly JobLeaseTiming Timing = new(TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(1));
+    private static readonly DateTimeOffset Start = new(2026, 12, 7, 8, 0, 0, TimeSpan.Zero);
 
     private readonly CountingTrigger _trigger = new();
     private readonly CountingReader _azure = new();
@@ -154,6 +156,103 @@ public sealed class EnvironmentScanTests
         Assert.AreEqual(
             $"{InventoryRemovalGuard.UnconfiguredGroups}|{InventoryRemovalRefusalStatus.Refused}|{InventoryScan.MinRowsForShareCheck}|{InventoryScan.MinRowsForShareCheck + 1}",
             $"{refusal.Guard}|{refusal.Status}|{refusal.Removing}|{refusal.Total}");
+    }
+
+    [TestMethod]
+    public async Task AGroupWhoseNewestCompletedRecordIsARemovalDoesNotReadAsScanned()
+    {
+        await SeedScanAsync(Completed("rg-removed", Start));
+        await SeedScanAsync(InventoryScan.RecordRemoval(Subscription, "rg-removed", 1, Start.AddHours(1)));
+
+        var scanned = await ScannedAmongAsync("rg-removed");
+
+        Assert.IsEmpty(scanned);
+    }
+
+    [TestMethod]
+    public async Task AGroupScannedAgainAfterItsRemovalReadsAsScanned()
+    {
+        await SeedScanAsync(InventoryScan.RecordRemoval(Subscription, "rg-back", 1, Start));
+        await SeedScanAsync(Completed("rg-back", Start.AddHours(1)));
+
+        var scanned = await ScannedAmongAsync("rg-back");
+
+        Assert.AreEqual("rg-back", Assert.ContainsSingle(scanned).ResourceGroup);
+    }
+
+    [TestMethod]
+    public async Task AGroupScannedUnderOneCaseReadsAsScannedWhenAskedInAnother()
+    {
+        await SeedScanAsync(Completed("RG-Case", Start));
+
+        var scanned = await ScannedAmongAsync("rg-case", "rg-never");
+
+        Assert.AreEqual("rg-case", Assert.ContainsSingle(scanned).ResourceGroup, "The group comes back as it was asked for.");
+    }
+
+    [TestMethod]
+    public async Task MoreEnvironmentGroupsThanTheCapListOneMoreSoTheCutIsSeen()
+    {
+        var project = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "many", "Many"), ct));
+        await SeedEnvironmentsAsync(project, Enumerable.Range(0, InventoryItem.GroupsMaxCount + 2).Select(n => $"rg-{n:D4}"));
+
+        var groups = await InScopeAsync<IProjectEnvironmentRepository, IReadOnlyList<InventoryGroupKey>>(r => r.ListGroupsAsync(TestContext.CancellationToken));
+        var listed = await InScopeAsync<InventoryGroups, InventoryGroupList>(g => g.ListAsync(TestContext.CancellationToken));
+
+        Assert.HasCount(InventoryItem.GroupsMaxCount + 1, groups);
+        Assert.AreEqual($"rg-{InventoryItem.GroupsMaxCount:D4}", groups[^1].ResourceGroup, "In key order.");
+        Assert.HasCount(InventoryItem.GroupsMaxCount, listed.Groups);
+        Assert.IsTrue(listed.MoreThanListed);
+    }
+
+    [TestMethod]
+    public async Task AsManyEnvironmentGroupsAsTheCapWithOneSharedInAnotherCaseAreNotCut()
+    {
+        var project = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "many", "Many"), ct));
+        var other = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "other", "Other"), ct));
+        await SeedEnvironmentsAsync(project, Enumerable.Range(0, InventoryItem.GroupsMaxCount).Select(n => $"rg-{n:D4}"));
+        await SeedEnvironmentsAsync(other, ["RG-0000"]);
+
+        var groups = await InScopeAsync<IProjectEnvironmentRepository, IReadOnlyList<InventoryGroupKey>>(r => r.ListGroupsAsync(TestContext.CancellationToken));
+        var listed = await InScopeAsync<InventoryGroups, InventoryGroupList>(g => g.ListAsync(TestContext.CancellationToken));
+
+        Assert.HasCount(InventoryItem.GroupsMaxCount, groups);
+        Assert.IsFalse(listed.MoreThanListed);
+    }
+
+    private static InventoryScan Completed(string resourceGroup, DateTimeOffset at)
+    {
+        var scan = InventoryScan.Start(Subscription, resourceGroup, at);
+        scan.Complete(1, 0, at);
+        return scan;
+    }
+
+    // One record per save, so the identity order is the order of the calls.
+    private async Task SeedScanAsync(InventoryScan scan)
+    {
+        await using var scope = _services!.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
+        db.Set<InventoryScan>().Add(scan);
+        await db.SaveChangesAsync(TestContext.CancellationToken);
+    }
+
+    private Task<IReadOnlyList<InventoryGroupKey>> ScannedAmongAsync(params string[] resourceGroups) =>
+        InScopeAsync<IInventoryScanRepository, IReadOnlyList<InventoryGroupKey>>(r =>
+            r.ListScannedAmongAsync([.. resourceGroups.Select(g => new InventoryGroupKey(Subscription, g))], TestContext.CancellationToken));
+
+    // Straight through the repositories: the service would take one transaction and one Entra check per environment.
+    private async Task SeedEnvironmentsAsync(int projectId, IEnumerable<string> resourceGroups)
+    {
+        await using var scope = _services!.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<ScopeUser>().SignIn(_adminId, AppRoles.Admin, Guid.NewGuid());
+        var project = (await scope.ServiceProvider.GetRequiredService<IProjectRepository>().GetForUpdateAsync(projectId, TestContext.CancellationToken))!;
+        var environments = scope.ServiceProvider.GetRequiredService<IProjectEnvironmentRepository>();
+        foreach (var group in resourceGroups)
+        {
+            environments.Add(project.AddEnvironment(project.Version, Guid.NewGuid(), group, Subscription, group));
+        }
+
+        await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().SaveAsync(TestContext.CancellationToken);
     }
 
     // Two projects, one group each, both scanned once; returns the environment id of the second group.

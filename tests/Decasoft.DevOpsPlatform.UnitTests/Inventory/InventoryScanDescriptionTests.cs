@@ -344,7 +344,7 @@ public sealed class InventoryScanDescriptionTests
     {
         var line = InventoryViewModelMapper.DescribeScan(scan: null, isConfigured: true, BuenosAires);
 
-        Assert.AreEqual("Not scanned yet. The first scan starts with the app.", line.Plain);
+        Assert.AreEqual("Not scanned yet. The first scan runs on Scan now or at the next scheduled run.", line.Plain);
         Assert.IsTrue(line.Parts.All(part => part.Time is null));
     }
 

@@ -30,13 +30,14 @@ stay in memory: it is real loopback https, checked against the ASP.NET Core deve
 backchannel clients refuse any host but the provider, as in `WebTests.LocalOidcFactory`.
 
 Data is in memory: `InMemoryInventory` seeded with ten resources (one per resource-type chip, plus a name long enough to be cut short in the grid) and `InMemoryUserRepository`, both linked from
-WebTests. The inventory scan job is removed. Time comes from a `FakeTimeProvider` that starts at the real time,
+WebTests. The inventory scan job is removed, except in `EnvironmentScanTests`, which keeps it so "Scan now" runs a real scan over an in-memory store. Time comes from a `FakeTimeProvider` that starts at the real time,
 because the browser checks the expiry of the cookies with its own clock.
 
 Nothing leaves the machine, and each test checks it:
 
 - the Azure ports (`IInventoryReader`, `IChangeFeed`, `IPreviewService`) are `RefusedAzure`, which records and
-  fails every call;
+  fails every call; in `EnvironmentScanTests` only, `IInventoryReader` is `FakeGroupsInventoryReader`, which answers from a
+  fixed list in memory;
 - the Entra ID people search of Add member (`IEntraPeopleSearch`) is `DirectoryPeople`, which answers from a fixed
   list of three people, or fails as Graph does when a test sets it unavailable;
 - `Azure:Credential` is pinned to `None` (no credential can be built) and `OTEL_EXPORTER_OTLP_ENDPOINT` to empty,

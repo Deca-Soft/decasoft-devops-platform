@@ -121,6 +121,10 @@ internal sealed partial class InventorySyncJob(
                 var succeeded = result.Outcomes.Count(o => o.Succeeded);
                 LogScanFinished(logger, succeeded, result.Outcomes.Count);
             }
+            else if (result is { End: InventoryRunEnd.NothingToScan, NotGroupNames: [_, ..] notGroupNames })
+            {
+                LogNothingScannable(logger, NameAFew(notGroupNames));
+            }
             else if (result.End == InventoryRunEnd.NothingToScan)
             {
                 LogNothingToScan(logger);
@@ -140,6 +144,14 @@ internal sealed partial class InventorySyncJob(
 
         return null;
     }
+
+    private static string NameAFew(IReadOnlyList<string> names) =>
+        names.Count <= NamedMax ? string.Join(", ", names) : $"{string.Join(", ", names.Take(NamedMax))} and {names.Count - NamedMax} more";
+
+    private const int NamedMax = 5;
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Inventory sync found nothing it can scan: environments map only names Azure never gives a resource group ({ResourceGroups}), and Inventory:ResourceGroups lists none.")]
+    private static partial void LogNothingScannable(ILogger logger, string resourceGroups);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Inventory sync did not run ({End}); it tries once more at {RetryAtUtc}.")]
     private static partial void LogWillRetry(ILogger logger, InventoryRunEnd end, DateTimeOffset retryAtUtc);

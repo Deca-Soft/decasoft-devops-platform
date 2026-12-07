@@ -88,7 +88,7 @@ public static class InventoryViewModelMapper
 
         if (scan is null)
         {
-            return TimedText.FromText("Not scanned yet. The first scan starts with the app.");
+            return TimedText.FromText("Not scanned yet. The first scan runs on Scan now or at the next scheduled run.");
         }
 
         return Describe(scan, scan.ResourceGroup, timeZoneId);

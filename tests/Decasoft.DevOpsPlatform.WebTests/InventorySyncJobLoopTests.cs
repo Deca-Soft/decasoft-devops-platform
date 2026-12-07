@@ -24,7 +24,7 @@ public sealed class InventorySyncJobLoopTests
 {
     private const string Finished = "Inventory sync finished: 1 of 1 resource groups scanned.";
     private const string NothingToScan = "Inventory sync found nothing to scan: no project has an environment and Inventory:ResourceGroups lists no resource group.";
-    private const string HeldAndRetrying ="Inventory sync did not run (LeaseHeldElsewhere); it tries once more at ";
+    private const string HeldAndRetrying = "Inventory sync did not run (LeaseHeldElsewhere); it tries once more at ";
     private static readonly TimeSpan Interval = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan LeaseExpiry = TimeSpan.FromMinutes(5);
     private const int TestTimeout = 60_000;
@@ -89,6 +89,25 @@ public sealed class InventorySyncJobLoopTests
         Assert.AreEqual(Finished, job.Log.Lines[1]);
         Assert.AreEqual("rg-a|Completed", string.Join(';', job.Store.Scans.Select(s => $"{s.ResourceGroup}|{s.Status}")));
         Assert.HasCount(2, job.Store.Items);
+    }
+
+    [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
+    public async Task WhenEveryEnvironmentRowHasANameAzureNeverGivesAGroupTheJobNamesThemInsteadOfSayingThereAreNone()
+    {
+        var ct = TestContext.CancellationToken;
+        await using var job = new JobUnderTest(scanOnStart: false, configured: false);
+        job.Store.Environments.Add((1, new InventoryGroupKey(JobUnderTest.Subscription, "rg with spaces")));
+        await job.StartAsync(ct);
+
+        job.Trigger.RequestScan();
+        await job.Log.WaitForLinesAsync(1, ct);
+        await job.StopAsync(ct);
+
+        Assert.AreEqual(
+            "Inventory sync found nothing it can scan: environments map only names Azure never gives a resource group (rg with spaces), and Inventory:ResourceGroups lists none.",
+            Assert.ContainsSingle(job.Log.Lines));
+        Assert.IsEmpty(job.Store.Runs);
     }
 
     [TestMethod]

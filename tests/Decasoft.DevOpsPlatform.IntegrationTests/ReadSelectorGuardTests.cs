@@ -18,7 +18,6 @@ using Decasoft.DevOpsPlatform.Domain.Users;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
 namespace Decasoft.DevOpsPlatform.IntegrationTests;
@@ -289,7 +288,7 @@ public sealed class ReadSelectorGuardTests
         var members = GuardingRepository.Create<IProjectMemberRepository>(Model);
         var administration = new ProjectAdministration(
             projects, environments, members, GuardingRepository.Create<IAuditEntryRepository>(Model), new ImmediateUnitOfWork(),
-            new InventoryGroups(new InventoryConfiguredGroups([]), environments, NullLogger<InventoryGroups>.Instance), GuardingRepository.Create<IInventoryScanRepository>(Model),
+            new InventoryGroups(new InventoryConfiguredGroups([]), environments), GuardingRepository.Create<IInventoryScanRepository>(Model),
             new AllowEverything(), new ReadsOnlyGuard(), new NoUser(), new FakeTimeProvider(Now));
 
         await administration.ListAsync(TestContext.CancellationToken);

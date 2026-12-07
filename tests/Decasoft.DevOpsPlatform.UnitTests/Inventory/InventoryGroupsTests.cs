@@ -69,18 +69,41 @@ public sealed class InventoryGroupsTests
     }
 
     [TestMethod]
-    public async Task AnEnvironmentRowWhoseNameAzureNeverGivesAGroupIsLeftOutAndLogged()
+    public async Task AnEnvironmentRowWhoseNameAzureNeverGivesAGroupIsLeftOutAndReportedNotLogged()
     {
         _store.Environments.Add((1, new InventoryGroupKey(Subscription, "rg with spaces")));
         _store.Environments.Add((1, new InventoryGroupKey(Subscription, "rg-ok")));
-        var logger = new RecordingLogger<InventoryGroups>();
 
-        var groups = await new InventoryGroups(new InventoryConfiguredGroups([]), _store, logger).ListAsync(CancellationToken.None);
+        var groups = await Groups().ListAsync(CancellationToken.None);
 
         Assert.AreEqual("rg-ok", Assert.ContainsSingle(groups.Groups).ResourceGroupName);
-        var entry = Assert.ContainsSingle(logger.Entries);
-        Assert.AreEqual(LogLevel.Warning, entry.Level);
+        Assert.AreEqual("rg with spaces", Assert.ContainsSingle(groups.NotGroupNames));
+    }
+
+    [TestMethod]
+    public async Task ARunLogsEachEnvironmentRowItCannotScan()
+    {
+        _store.Environments.Add((1, new InventoryGroupKey(Subscription, "rg with spaces")));
+        _store.Environments.Add((1, new InventoryGroupKey(Subscription, "rg-ok")));
+        var logger = new RecordingLogger<InventorySyncCoordinator>();
+
+        var result = await RunAsync(new Dictionary<string, int>(), logger);
+
+        Assert.AreEqual("rg-ok", Assert.ContainsSingle(result.Outcomes).Scope.ResourceGroupName);
+        var entry = Assert.ContainsSingle(logger.Entries.Where(e => e.Level == LogLevel.Warning));
         Assert.AreEqual("rg with spaces", entry.State.Single(p => p.Key == "ResourceGroup").Value);
+    }
+
+    [TestMethod]
+    public async Task WhetherAnythingIsInventoriedIsAskedAsAnExistenceCheckNotByBuildingTheList()
+    {
+        _store.Environments.Add((1, new InventoryGroupKey(Subscription, "rg with spaces")));
+
+        var any = await Groups().AnyAsync(CancellationToken.None);
+        var listed = await Groups().ListAsync(CancellationToken.None);
+
+        Assert.IsTrue(any, "An environment row exists; whether its name can be scanned is the job's to report.");
+        Assert.IsEmpty(listed.Groups);
     }
 
     [TestMethod]
@@ -158,7 +181,103 @@ public sealed class InventoryGroupsTests
         Assert.HasCount(InventoryItem.GroupsMaxCount, result.Outcomes);
         Assert.HasCount(2, _store.Items, "rg-old may be one of the groups past the cut, so it stays.");
         Assert.IsFalse(_store.Scans.Any(s => s.Kind == InventoryScanKind.Removal));
+        Assert.IsEmpty(_store.Refusals, "The step never ran: run over the cut list, it would have refused a removal that keeps no rows.");
         Assert.ContainsSingle(logger.Entries.Where(e => e.Level == LogLevel.Warning && e.State.Any(p => p.Key == "Count")));
+    }
+
+    [TestMethod]
+    public async Task AGroupMappedAgainWhileTheRunScansKeepsItsRows()
+    {
+        _store.Environments.Add((1, new InventoryGroupKey(Subscription, "rg-keep")));
+        _store.Environments.Add((1, new InventoryGroupKey(Subscription, "rg-moved")));
+        var azure = new Dictionary<string, int> { ["rg-keep"] = 3, ["rg-moved"] = 2 };
+        await RunAsync(azure);
+        _store.Environments.RemoveAll(e => e.Group.ResourceGroup == "rg-moved");
+        var mappedAgain = new ReadHook(new FakeGroupsInventoryReader(azure), () => _store.Environments.Add((2, new InventoryGroupKey(Subscription, "rg-moved"))));
+
+        var result = await RunAsync(mappedAgain, NullLogger<InventorySyncCoordinator>.Instance);
+
+        Assert.AreEqual("rg-keep", Assert.ContainsSingle(result.Outcomes).Scope.ResourceGroupName, "The run started without rg-moved.");
+        Assert.AreEqual(2, _store.Items.Count(i => i.ResourceGroup == "rg-moved"));
+        Assert.IsFalse(_store.Scans.Any(s => s.Kind == InventoryScanKind.Removal));
+    }
+
+    [TestMethod]
+    public async Task AGroupUnmappedWhileTheRunScansItKeepsItsRowsUntilTheNextRun()
+    {
+        _store.Environments.Add((1, new InventoryGroupKey(Subscription, "rg-keep")));
+        _store.Environments.Add((1, new InventoryGroupKey(Subscription, "rg-leaving")));
+        var azure = new Dictionary<string, int> { ["rg-keep"] = 3, ["rg-leaving"] = 2 };
+        var unmapped = new ReadHook(new FakeGroupsInventoryReader(azure), () => _store.Environments.RemoveAll(e => e.Group.ResourceGroup == "rg-leaving"));
+
+        await RunAsync(unmapped, NullLogger<InventorySyncCoordinator>.Instance);
+        var keptUntilNow = _store.Items.Count(i => i.ResourceGroup == "rg-leaving");
+        await RunAsync(azure);
+
+        Assert.AreEqual(2, keptUntilNow, "The run that scanned it doesn't remove it.");
+        Assert.AreEqual(0, _store.Items.Count(i => i.ResourceGroup == "rg-leaving"));
+        Assert.AreEqual("rg-leaving", Assert.ContainsSingle(_store.Scans.Where(s => s.Kind == InventoryScanKind.Removal)).ResourceGroup);
+    }
+
+    [TestMethod]
+    public async Task EveryEnvironmentRemovedWhileTheRunScansRemovesNothing()
+    {
+        _store.Environments.Add((1, new InventoryGroupKey(Subscription, "rg-a")));
+        _store.Environments.Add((1, new InventoryGroupKey(Subscription, "rg-b")));
+        var azure = new Dictionary<string, int> { ["rg-a"] = 1, ["rg-b"] = 1 };
+        await RunAsync(azure);
+        _store.Environments.RemoveAll(e => e.Group.ResourceGroup == "rg-b");
+        var logger = new RecordingLogger<InventorySyncCoordinator>();
+
+        await RunAsync(new ReadHook(new FakeGroupsInventoryReader(azure), _store.Environments.Clear), logger);
+
+        Assert.HasCount(2, _store.Items, "rg-b, unmapped since before the run, waits for a run that sees a list.");
+        Assert.IsEmpty(_store.Refusals, "The step never ran.");
+        Assert.IsFalse(_store.Scans.Any(s => s.Kind == InventoryScanKind.Removal));
+        Assert.ContainsSingle(logger.Entries.Where(e => e.Level == LogLevel.Warning));
+    }
+
+    [TestMethod]
+    public async Task AListCutWhenReadAgainBeforeTheRemovalRemovesNothing()
+    {
+        _store.Environments.Add((1, new InventoryGroupKey(Subscription, "rg-a")));
+        _store.Environments.Add((1, new InventoryGroupKey(Subscription, "rg-b")));
+        var azure = new Dictionary<string, int> { ["rg-a"] = 1, ["rg-b"] = 1 };
+        await RunAsync(azure);
+        _store.Environments.RemoveAll(e => e.Group.ResourceGroup == "rg-b");
+        var logger = new RecordingLogger<InventorySyncCoordinator>();
+        var manyMapped = new ReadHook(
+            new FakeGroupsInventoryReader(azure),
+            () => _store.Environments.AddRange(Enumerable.Range(0, InventoryItem.GroupsMaxCount).Select(n => (3, new InventoryGroupKey(Subscription, $"rg-many-{n:D4}")))));
+
+        await RunAsync(manyMapped, logger);
+
+        Assert.AreEqual(1, _store.Items.Count(i => i.ResourceGroup == "rg-b"), "rg-b may be past the cut.");
+        Assert.IsEmpty(_store.Refusals, "The step never ran.");
+        Assert.IsFalse(_store.Scans.Any(s => s.Kind == InventoryScanKind.Removal));
+        Assert.ContainsSingle(logger.Entries.Where(e => e.Level == LogLevel.Warning && e.State.Any(p => p.Key == "Count")));
+    }
+
+    [TestMethod]
+    public async Task AListThatFailsWhenReadAgainBeforeTheRemovalRemovesNothingAndTheRunStillFinishes()
+    {
+        _store.Environments.Add((1, new InventoryGroupKey(Subscription, "rg-a")));
+        _store.Environments.Add((1, new InventoryGroupKey(Subscription, "rg-b")));
+        var azure = new Dictionary<string, int> { ["rg-a"] = 1, ["rg-b"] = 1 };
+        await RunAsync(azure);
+        _store.Environments.RemoveAll(e => e.Group.ResourceGroup == "rg-b");
+        var logger = new RecordingLogger<InventorySyncCoordinator>();
+        var failing = new ReadHook(new FakeGroupsInventoryReader(azure), () => _store.ListGroupsFailure = new TimeoutException("The database did not answer."));
+
+        var result = await RunAsync(failing, logger);
+
+        Assert.AreEqual(InventoryRunEnd.Ran, result.End);
+        Assert.HasCount(2, _store.Items);
+        Assert.IsEmpty(_store.Refusals);
+        Assert.IsFalse(_store.Scans.Any(s => s.Kind == InventoryScanKind.Removal));
+        Assert.IsTrue(_store.Runs.All(r => r.FinishedAtUtc is not null), "The run is finished, so retention can move past it.");
+        var entry = Assert.ContainsSingle(logger.Entries.Where(e => e.Level == LogLevel.Warning));
+        Assert.AreEqual(nameof(TimeoutException), entry.State.Single(p => p.Key == "ErrorType").Value);
     }
 
     private InventoryGroups Groups(params ResourceGroupScope[] configured) => InventoryReads.Groups(_store, configured);
@@ -166,15 +285,30 @@ public sealed class InventoryGroupsTests
     private Task<InventoryRunResult> RunAsync(IReadOnlyDictionary<string, int> azure, params ResourceGroupScope[] configured) =>
         RunAsync(azure, NullLogger<InventorySyncCoordinator>.Instance, configured);
 
-    private Task<InventoryRunResult> RunAsync(IReadOnlyDictionary<string, int> azure, ILogger<InventorySyncCoordinator> logger, params ResourceGroupScope[] configured)
+    private Task<InventoryRunResult> RunAsync(IReadOnlyDictionary<string, int> azure, ILogger<InventorySyncCoordinator> logger, params ResourceGroupScope[] configured) =>
+        RunAsync(new FakeGroupsInventoryReader(azure), logger, configured);
+
+    private Task<InventoryRunResult> RunAsync(IInventoryReader reader, ILogger<InventorySyncCoordinator> logger, params ResourceGroupScope[] configured)
     {
         var runner = new FakeOperationRunner(
             new InventorySync(_store, _store, _store, _store, _store, _store, _time),
-            new InventoryScanner(new FakeGroupsInventoryReader(azure)),
+            new InventoryScanner(reader),
             new InventoryRuns(_store, _store, _time),
             new InventoryRetention(_store, _store, _time),
             TestLeases.For(_time, _leases),
             Groups(configured));
         return new InventorySyncCoordinator(runner, _time, logger).RunAsync(Keep, TestLeases.Timing, CancellationToken.None);
+    }
+
+    // Runs once, on the run's first read of Azure: after the run read its list, before its removal step.
+    private sealed class ReadHook(IInventoryReader inner, Action duringRead) : IInventoryReader
+    {
+        private Action? _duringRead = duringRead;
+
+        public Task<InventoryPage> ReadPageAsync(ResourceGroupScope scope, string? continuationToken, CancellationToken cancellationToken)
+        {
+            Interlocked.Exchange(ref _duringRead, null)?.Invoke();
+            return inner.ReadPageAsync(scope, continuationToken, cancellationToken);
+        }
     }
 }

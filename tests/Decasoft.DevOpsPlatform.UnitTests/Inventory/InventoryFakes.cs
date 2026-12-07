@@ -125,9 +125,13 @@ internal sealed class FakeInventoryStore : IInventoryItemRepository, IInventoryS
         ]);
     }
 
+    /// <summary>Thrown by every <see cref="ListGroupsAsync"/> while set.</summary>
+    public Exception? ListGroupsFailure { get; set; }
+
     // Grouped by the group key, like the SQL repository.
-    public Task<IReadOnlyList<InventoryGroupKey>> ListGroupsAsync(CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyList<InventoryGroupKey>>([.. Environments
+    public Task<IReadOnlyList<InventoryGroupKey>> ListGroupsAsync(CancellationToken cancellationToken) => ListGroupsFailure is { } failure
+        ? Task.FromException<IReadOnlyList<InventoryGroupKey>>(failure)
+        : Task.FromResult<IReadOnlyList<InventoryGroupKey>>([.. Environments
             .GroupBy(e => (e.Group.SubscriptionId, Key: ResourceGroupNames.KeyOf(e.Group.ResourceGroup)))
             .OrderBy(g => g.Key.Key, StringComparer.Ordinal).ThenBy(g => g.Key.SubscriptionId)
             .Take(InventoryItem.GroupsMaxCount + 1)

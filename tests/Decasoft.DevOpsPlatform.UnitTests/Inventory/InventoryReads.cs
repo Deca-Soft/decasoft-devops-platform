@@ -2,7 +2,6 @@ using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.UnitTests.Security;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Inventory;
 
@@ -17,7 +16,7 @@ internal static class InventoryReads
 
     /// <summary>What the sync scans: <paramref name="configured"/> and the store's environments.</summary>
     public static InventoryGroups Groups(FakeInventoryStore store, IReadOnlyList<ResourceGroupScope> configured) =>
-        new(new InventoryConfiguredGroups(configured), store, NullLogger<InventoryGroups>.Instance);
+        new(new InventoryConfiguredGroups(configured), store);
 
     public static InventoryScanRequests ScanRequests(FakeInventoryStore store, IReadOnlyList<ResourceGroupScope> configured, IActionGuard guard, params string[] roles)
     {
