@@ -1,0 +1,216 @@
+.bell {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--appControlHeight);
+    min-height: var(--appControlHeight);
+    margin-left: auto;
+    padding: 0 var(--spacingHorizontalSNudge);
+    border: 0;
+    border-radius: var(--borderRadiusMedium);
+    background-color: transparent;
+    color: var(--colorNeutralForeground2);
+    font: inherit;
+    cursor: pointer;
+}
+
+.bell:hover {
+    background-color: var(--colorSubtleBackgroundHover);
+    color: var(--colorNeutralForeground1);
+}
+
+.bell:focus-visible {
+    outline: var(--strokeWidthThick) solid var(--colorStrokeFocus2);
+    outline-offset: var(--strokeWidthThin);
+}
+
+/* Shifted onto the button's corner so the count leaves the bell's outline readable. */
+.bell ::deep .bell-count {
+    position: absolute;
+    top: 0;
+    right: 0;
+    transform: translate(35%, -25%);
+    pointer-events: none;
+}
+
+/* A popover sits in the top layer, centred by the browser: this pins it under the header's right end. */
+.notification-panel {
+    inset: var(--appHeaderHeight) var(--spacingHorizontalS) auto auto;
+    width: var(--appNotificationPanelWidth);
+    max-width: calc(100vw - 2 * var(--spacingHorizontalS));
+    max-height: var(--appNotificationPanelMaxHeight);
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    border: var(--strokeWidthThin) solid var(--colorNeutralStroke2);
+    border-radius: var(--borderRadiusXLarge);
+    background-color: var(--colorNeutralBackground1);
+    color: var(--colorNeutralForeground1);
+    box-shadow: var(--shadow16);
+}
+
+.notification-panel:popover-open {
+    display: flex;
+    flex-direction: column;
+}
+
+.panel-head {
+    position: sticky;
+    top: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacingHorizontalM);
+    padding: var(--spacingVerticalM) var(--spacingHorizontalL);
+    border-bottom: var(--strokeWidthThin) solid var(--colorNeutralStroke2);
+    background-color: var(--colorNeutralBackground1);
+}
+
+.panel-head h2 {
+    margin: 0;
+    font-size: var(--fontSizeBase400);
+    line-height: var(--lineHeightBase400);
+    font-weight: var(--fontWeightSemibold);
+}
+
+.panel-head h2:focus {
+    outline: none;
+}
+
+.panel-head h2:focus-visible {
+    outline: var(--strokeWidthThick) solid var(--colorStrokeFocus2);
+    outline-offset: var(--strokeWidthThin);
+}
+
+.mark-all {
+    min-height: var(--appControlHeight);
+    padding: 0 var(--spacingHorizontalS);
+    border: 0;
+    border-radius: var(--borderRadiusMedium);
+    background-color: transparent;
+    color: var(--colorBrandForeground1);
+    font: inherit;
+    font-weight: var(--fontWeightSemibold);
+    cursor: pointer;
+}
+
+.mark-all:hover {
+    background-color: var(--colorSubtleBackgroundHover);
+    color: var(--colorBrandForeground2);
+}
+
+.mark-all:focus-visible,
+.item:focus-visible {
+    outline: var(--strokeWidthThick) solid var(--colorStrokeFocus2);
+    outline-offset: calc(-1 * var(--strokeWidthThick));
+}
+
+.panel-message {
+    margin: 0;
+    padding: var(--spacingVerticalL) var(--spacingHorizontalL);
+    color: var(--colorNeutralForeground3);
+}
+
+.items {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.items li + li {
+    border-top: var(--strokeWidthThin) solid var(--colorNeutralStroke3);
+}
+
+.item {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacingVerticalXXS);
+    padding: var(--spacingVerticalS) var(--spacingHorizontalL);
+    color: var(--colorNeutralForeground2);
+    text-decoration: none;
+}
+
+.item:hover {
+    background-color: var(--colorSubtleBackgroundHover);
+    color: var(--colorNeutralForeground1);
+}
+
+.item-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacingHorizontalS);
+}
+
+.item-type {
+    color: var(--colorNeutralForeground1);
+    font-weight: var(--fontWeightSemibold);
+}
+
+.item-state {
+    flex: none;
+    font-size: var(--fontSizeBase200);
+    line-height: var(--lineHeightBase200);
+    color: var(--colorNeutralForeground3);
+}
+
+/* Unread reads stronger and carries a dot, besides its word: never colour alone. */
+.item[data-state="unread"] .item-state {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacingHorizontalXS);
+    color: var(--colorBrandForeground1);
+    font-weight: var(--fontWeightSemibold);
+}
+
+.item[data-state="unread"] .item-state::before {
+    content: "";
+    width: var(--spacingHorizontalS);
+    height: var(--spacingHorizontalS);
+    border-radius: var(--borderRadiusCircular);
+    background-color: var(--colorBrandForeground1);
+}
+
+.item[data-state="stale"] .item-type,
+.item[data-state="stale"] .item-title {
+    color: var(--colorNeutralForeground3);
+}
+
+.item-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.item-reason {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    font-style: italic;
+    overflow-wrap: anywhere;
+}
+
+.item-time {
+    font-size: var(--fontSizeBase200);
+    line-height: var(--lineHeightBase200);
+    color: var(--colorNeutralForeground3);
+}
+
+@media (max-width: 639.98px) {
+    .notification-panel {
+        inset: var(--appHeaderHeight) 0 auto 0;
+        width: 100%;
+        max-width: 100%;
+        border-radius: 0;
+        border-right: 0;
+        border-left: 0;
+    }
+
+    .item,
+    .mark-all {
+        min-height: var(--appTouchTarget);
+    }
+}

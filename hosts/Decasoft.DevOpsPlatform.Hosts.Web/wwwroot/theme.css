@@ -5,6 +5,8 @@
   --appControlHeight: 32px;
   --appTouchTarget: 44px;
   --appProfilePanelWidth: 240px;
+  --appNotificationPanelWidth: 380px;
+  --appNotificationPanelMaxHeight: 480px;
   --appBadgeHeight: 20px;
   --appEnvBadgeFontSize: 11px;
   --appEnvBadgeLetterSpacing: .4px;

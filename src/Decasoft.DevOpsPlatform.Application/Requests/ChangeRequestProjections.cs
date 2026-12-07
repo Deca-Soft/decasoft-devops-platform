@@ -67,12 +67,16 @@ internal static class ChangeRequestProjections
     public static Expression<Func<ChangeRequest, VersionByKey>> VersionWithKey(Guid creationKey) => r =>
         new VersionByKey(r.Versions.Where(v => v.CreationKey == creationKey).Select(v => (int?)v.Number).FirstOrDefault());
 
-    public static readonly Expression<Func<AuditEntry, CommandKeyUse>> KeyUse = a => new CommandKeyUse(a.Action, a.ChangeRequestId, a.ActorUserId);
+    public static readonly Expression<Func<AuditEntry, CommandKeyUse>> KeyUse = a => new CommandKeyUse(a.Id, a.Action, a.ChangeRequestId, a.ActorUserId);
+
+    public static readonly Expression<Func<ChangeRequest, RequestRowVersion>> RowVersion = r => new RequestRowVersion(r.Version);
 }
 
 internal sealed record RequestFacts(int RequesterUserId);
 
-internal sealed record CommandKeyUse(string Action, int? ChangeRequestId, int? ActorUserId);
+internal sealed record CommandKeyUse(int AuditEntryId, string Action, int? ChangeRequestId, int? ActorUserId);
+
+internal sealed record RequestRowVersion(int Version);
 
 /// <param name="Number">Null when no version of the request has the key.</param>
 internal sealed record VersionByKey(int? Number);

@@ -163,6 +163,11 @@
     cursor: pointer;
 }
 
+/* The bell, shown to every role that reads requests, takes the free space before it. */
+.app-shell ::deep .bell ~ .profile-trigger {
+    margin-left: 0;
+}
+
 .profile-trigger:hover {
     background-color: var(--colorSubtleBackgroundHover);
     color: var(--colorNeutralForeground1);

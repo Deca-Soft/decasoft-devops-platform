@@ -2,6 +2,7 @@ using System.Collections;
 using Decasoft.DevOpsPlatform.Application.Azure.Previews;
 using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Application.Jobs;
+using Decasoft.DevOpsPlatform.Application.Notifications;
 using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Audit;
@@ -14,13 +15,14 @@ using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.UnitTests.Blueprints;
 using Decasoft.DevOpsPlatform.UnitTests.Deployments;
 using Decasoft.DevOpsPlatform.UnitTests.Inventory;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Previews;
 
 // The queue command and the job's pass together, over fakes that commit like the database.
 [TestClass]
-public sealed class RequestPreviewTests
+public sealed partial class RequestPreviewTests
 {
     private const int Requester = 7;
     private const int OtherRequester = 8;
@@ -626,7 +628,7 @@ public sealed class RequestPreviewTests
             Store.Members.Add((ProjectId, PreviewUser.ObjectIdOf(Requester)));
             Store.Members.Add((ProjectId, PreviewUser.ObjectIdOf(OtherRequester)));
             Request = AddRequest(DeploymentFixture.RequestId, DeploymentFixture.Inputs());
-            Runs = new PreviewRuns(Store, Store, Time);
+            Runs = new PreviewRuns(Store, Store, new RequestNotifications(Store, new Requests.SignedInUsers(), Time, NullLogger<RequestNotifications>.Instance), Events, Time);
         }
 
         public Project Project { get; }
@@ -677,7 +679,7 @@ public sealed class RequestPreviewTests
         private RequestPreviews Service(PreviewUser user)
         {
             var authorizer = new RoleAuthorizer(user);
-            return new RequestPreviews(Store, Store, Store, Store, Store, BlueprintFiles.Gate(), Trigger, authorizer, new TokenRoleGuard(user), new VisibleScopeResolver(user), user, Time);
+            return new RequestPreviews(Store, Store, Store, Store, Store, BlueprintFiles.Gate(), Trigger, authorizer, new TokenRoleGuard(user), new VisibleScopeResolver(user), user, new RequestNotifications(Store, new Requests.SignedInUsers(), Time, NullLogger<RequestNotifications>.Instance), Events, Time);
         }
 
         private static void SetId(object entity, int id) => typeof(AuditableEntity).GetProperty(nameof(AuditableEntity.Id))!.SetValue(entity, id);

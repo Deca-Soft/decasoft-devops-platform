@@ -62,7 +62,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
         services.AddLogging();
         services.AddApplication();
         services.AddPersistence($"{TestSqlServer.ConnectionString};Database=DevopsAppTest_{Guid.NewGuid():N}");
-        services.ConfigureDbContext<PlatformDbContext>(options => options.AddInterceptors(_commits));
+        services.ConfigureDbContext<PlatformDbContext>(options => options.AddInterceptors(_failingInsert, _commits));
         services.AddSingleton<TimeProvider>(_time);
         services.AddScoped<ScopeUser>();
         services.AddScoped<ICurrentUser>(sp => sp.GetRequiredService<ScopeUser>());
@@ -425,7 +425,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
     private async Task<int> RegisterAsync()
     {
         var objectId = Guid.NewGuid();
-        var userId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(objectId, TestContext.CancellationToken));
+        var userId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(objectId, [], TestContext.CancellationToken));
         _objectIds[userId] = objectId;
         return userId;
     }
@@ -586,6 +586,9 @@ public sealed partial class ChangeRequestServicePersistenceTests
 
         public Task<TResult?> GetVisibleAsync<TResult>(int changeRequestId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
             inner.GetVisibleAsync(changeRequestId, scope, selector, cancellationToken);
+
+        public Task<IReadOnlyList<TResult>> ListVisibleAmongAsync<TResult>(IReadOnlyCollection<int> changeRequestIds, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+            inner.ListVisibleAmongAsync(changeRequestIds, scope, selector, cancellationToken);
 
         public Task<IReadOnlyList<TResult>> ListByProjectAsync<TResult>(int projectId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
             inner.ListByProjectAsync(projectId, selector, cancellationToken);

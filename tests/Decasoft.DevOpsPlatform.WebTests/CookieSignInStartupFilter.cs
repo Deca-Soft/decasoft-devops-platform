@@ -26,7 +26,7 @@ internal sealed class CookieSignInStartupFilter : IStartupFilter
     {
         app.Map(Path, branch => branch.Run(async context =>
         {
-            var userId = await context.RequestServices.GetRequiredService<UserRegistration>().RegisterAsync(Guid.Parse(ObjectId), context.RequestAborted);
+            var userId = await context.RequestServices.GetRequiredService<UserRegistration>().RegisterAsync(Guid.Parse(ObjectId), [], context.RequestAborted);
             var now = context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
             await SignInAsync(context,
             [

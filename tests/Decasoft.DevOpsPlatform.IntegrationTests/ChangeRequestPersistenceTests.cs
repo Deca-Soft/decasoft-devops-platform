@@ -65,8 +65,8 @@ public sealed class ChangeRequestPersistenceTests
             await scope.ServiceProvider.GetRequiredService<PlatformDbContext>().Database.MigrateAsync(TestContext.CancellationToken);
         }
 
-        _requesterId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), TestContext.CancellationToken));
-        _approverId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), TestContext.CancellationToken));
+        _requesterId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), [], TestContext.CancellationToken));
+        _approverId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), [], TestContext.CancellationToken));
         await AsAsync(_requesterId, async scope =>
         {
             var project = Project.Create(Guid.NewGuid(), "payments", "Payments");
@@ -245,7 +245,7 @@ public sealed class ChangeRequestPersistenceTests
             ("CK_ChangeRequestParameters_Provenance", await Assert.ThrowsExactlyAsync<SqlException>(() => SqlAsync($"INSERT INTO [ChangeRequestParameters] ([ChangeRequestVersionId], [Name], [Provenance]) VALUES ({versionId}, N'location', N'Guess');"))),
             ("CK_ChangeRequestParameters_Provenance", await Assert.ThrowsExactlyAsync<SqlException>(() => SqlAsync($"INSERT INTO [ChangeRequestParameters] ([ChangeRequestVersionId], [Name], [Provenance]) VALUES ({versionId}, N'location', N'person');"))),
         ];
-        var secondApproverId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), TestContext.CancellationToken));
+        var secondApproverId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), [], TestContext.CancellationToken));
         var approvers = new Queue<int>([_approverId, secondApproverId]);
         foreach (var status in Enum.GetNames<ChangeRequestStatus>())
         {

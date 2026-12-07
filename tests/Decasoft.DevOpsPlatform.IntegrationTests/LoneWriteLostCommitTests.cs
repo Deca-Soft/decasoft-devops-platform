@@ -1,6 +1,7 @@
 using Decasoft.DevOpsPlatform.Application;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Jobs;
+using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Application.Users;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
@@ -74,11 +75,27 @@ public sealed class LoneWriteLostCommitTests
         var objectId = Guid.NewGuid();
 
         _commits.LoseNextAnswer();
-        var userId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(objectId, TestContext.CancellationToken));
+        var userId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(objectId, [], TestContext.CancellationToken));
 
         var stored = await InScopeAsync<PlatformDbContext, List<int>>(db => db.Set<User>().Where(u => u.ObjectId == objectId).Select(u => u.Id).ToListAsync(TestContext.CancellationToken));
         Assert.AreEqual(1, _commits.Lost);
         Assert.AreEqual($"{userId}", string.Join(',', stored));
+    }
+
+    [TestMethod]
+    public async Task ARolesUpdateAtSignInWhoseCommitAnswerWasLostIsStoredOnceAndReturnsTheUser()
+    {
+        var objectId = Guid.NewGuid();
+        var userId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(objectId, [AppRoles.Requester], TestContext.CancellationToken));
+
+        _commits.LoseNextAnswer();
+        var again = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(objectId, [AppRoles.Approver], TestContext.CancellationToken));
+
+        var stored = await InScopeAsync<PlatformDbContext, List<string>>(async db => (await db.Set<User>().Where(u => u.ObjectId == objectId).ToListAsync(TestContext.CancellationToken))
+            .ConvertAll(u => $"{u.Id}|{u.RolesAtLastSignIn}|{u.Version}"));
+        Assert.AreEqual(1, _commits.Lost);
+        Assert.AreEqual(userId, again);
+        Assert.AreEqual($"{userId}|{UserRoles.Approver}|1", string.Join(';', stored), "Stored once: one Version step from the first sign-in's 0.");
     }
 
     [TestMethod]

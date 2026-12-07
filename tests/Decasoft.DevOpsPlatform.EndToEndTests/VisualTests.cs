@@ -42,6 +42,8 @@ public sealed class VisualTests : BrowserTest
     [DataRow(Screen.RequestRequester, PhoneWidth)]
     [DataRow(Screen.Approvals, DesktopWidth)]
     [DataRow(Screen.Approvals, PhoneWidth)]
+    [DataRow(Screen.Notifications, DesktopWidth)]
+    [DataRow(Screen.Notifications, PhoneWidth)]
     public async Task EachScreenMatchesItsApprovedImage(Screen screen, int width)
     {
         var name = ScreenName(screen, width);

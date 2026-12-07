@@ -28,7 +28,7 @@ namespace Decasoft.DevOpsPlatform.IntegrationTests;
 [TestClass]
 [TestCategory("LocalOnly")]
 [CIOptInCondition(TestSqlServer.EnabledVariable)]
-public sealed class PreviewRunPersistenceTests
+public sealed partial class PreviewRunPersistenceTests
 {
     // SQL Server's error for a CHECK or FOREIGN KEY constraint that refused the statement.
     private const int ConstraintViolation = 547;
@@ -62,6 +62,7 @@ public sealed class PreviewRunPersistenceTests
         services.AddLogging();
         services.AddApplication();
         services.AddPersistence($"{TestSqlServer.ConnectionString};Database=DevopsAppTest_{Guid.NewGuid():N}");
+        services.ConfigureDbContext<PlatformDbContext>(options => options.AddInterceptors(_commits));
         services.AddSingleton<TimeProvider>(_time);
         services.AddScoped<ScopeUser>();
         services.AddScoped<ICurrentUser>(sp => sp.GetRequiredService<ScopeUser>());
@@ -70,7 +71,7 @@ public sealed class PreviewRunPersistenceTests
         // A test database only: production migrations run from a script or bundle, never from code (docs/18).
         await InScopeAsync<PlatformDbContext>(db => db.Database.MigrateAsync(TestContext.CancellationToken));
 
-        _requesterId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), TestContext.CancellationToken));
+        _requesterId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), [], TestContext.CancellationToken));
         await AsAsync(_requesterId, async scope =>
         {
             var unitOfWork = scope.GetRequiredService<IUnitOfWork>();
@@ -398,6 +399,8 @@ public sealed class PreviewRunPersistenceTests
             new RoleGuard(authorizer, user),
             new VisibleScopeResolver(user),
             user,
+            scope.GetRequiredService<Application.Notifications.RequestNotifications>(),
+            scope.GetRequiredService<Application.Requests.IRequestEventPublisher>(),
             _time);
     }
 

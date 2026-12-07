@@ -24,4 +24,10 @@ public interface IAuditEntryRepository
     /// the caller knows when the list is cut. The caller checks first that the request is visible.
     /// </summary>
     Task<IReadOnlyList<TResult>> ListLatestForChangeRequestAsync<TResult>(int changeRequestId, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The change request entries among <paramref name="auditEntryIds"/>, at most <see cref="AuditEntry.RequestHistoryMaxCount"/>.
+    /// The caller checks first that their requests are visible.
+    /// </summary>
+    Task<IReadOnlyList<TResult>> ListRequestEntriesAmongAsync<TResult>(IReadOnlyCollection<int> auditEntryIds, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken);
 }

@@ -5,6 +5,7 @@ using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Blueprints;
 using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Application.Inventory;
+using Decasoft.DevOpsPlatform.Application.Notifications;
 using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Application.Projects;
@@ -16,9 +17,11 @@ using Decasoft.DevOpsPlatform.Domain.Blueprints;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Domain.Notifications;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
+using Decasoft.DevOpsPlatform.Domain.Users;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -85,19 +88,22 @@ public sealed class ServiceRoleCheckTests
         typeof(IPreviewQueueTrigger),
         typeof(IRequestEventPublisher),
         typeof(ScriptDownloadTokens),
+        typeof(INotificationRepository),
+        typeof(IUserRepository),
     ];
 
     // Hold no data a role check protects: the signed-in user the authorizer itself reads, the scope the role table gives
     // that same user, the clock, the groups the host's configuration lists, and the template gate, the secret scanner and the
-    // script generator, which only read or build the text they are handed.
+    // script generator, which only read or build the text they are handed; the notifications' logger only writes.
     private static readonly HashSet<Type> AmbientConstructorParameters =
     [
         typeof(ICurrentUser), typeof(IVisibleScopeResolver), typeof(TimeProvider), typeof(InventoryConfiguredGroups), typeof(TemplateGate),
-        typeof(Application.Secrets.ISecretScanner), typeof(DeploymentScriptGenerator),
+        typeof(Application.Secrets.ISecretScanner), typeof(DeploymentScriptGenerator), typeof(Microsoft.Extensions.Logging.ILogger<RequestNotifications>),
     ];
 
     // Reach data only through what they take, which this test checks in turn.
-    private static readonly HashSet<Type> CountedThroughTheirPorts = [typeof(InventoryGroups)];
+    private static readonly HashSet<Type> CountedThroughTheirPorts =
+        [typeof(InventoryGroups), typeof(RequestNotifications), typeof(RequestDraftNotices), typeof(NotificationItems)];
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -118,6 +124,7 @@ public sealed class ServiceRoleCheckTests
         Assert.Contains(typeof(ChangeRequestApprovals), services);
         Assert.Contains(typeof(ChangeRequestViews), services);
         Assert.Contains(typeof(ChangeRequestDownloads), services);
+        Assert.Contains(typeof(NotificationInbox), services);
     }
 
     [TestMethod]
@@ -145,6 +152,8 @@ public sealed class ServiceRoleCheckTests
         var unitOfWork = new TouchCountingUnitOfWork();
         var previews = new CountingPreviewRuns();
         var requestEvents = new CountingRequestEvents();
+        var notifications = new CountingNotifications();
+        var users = new CountingUsers(new InMemoryUserRepository());
         using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
         await using var factory = new WebHostFactory(localEntra: entra, configureServices: services =>
         {
@@ -158,6 +167,10 @@ public sealed class ServiceRoleCheckTests
             services.AddSingleton<IAzureScopeDirectory>(scopes);
             previews.Replace(services);
             requestEvents.Replace(services);
+            services.RemoveAll<INotificationRepository>();
+            services.AddSingleton<INotificationRepository>(notifications);
+            services.RemoveAll<IUserRepository>();
+            services.AddSingleton<IUserRepository>(users);
             unitOfWork.Wrap(services);
         });
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken, withoutRoles: true);
@@ -179,6 +192,8 @@ public sealed class ServiceRoleCheckTests
         Assert.AreEqual(0, previews.Calls, "No preview is read, queued or woken before the role check.");
         Assert.AreEqual(0, requestEvents.Calls, "No open request page is told to read again before the role check.");
         Assert.AreEqual(tokensBefore, tokens.Count, "No download token is issued before the role check.");
+        Assert.AreEqual(0, notifications.Calls, "No notification is read, added or marked before the role check.");
+        Assert.AreEqual(0, users.Listings, "No approver is looked up before the role check.");
         Assert.AreEqual(unitOfWorkTouchesBefore, unitOfWork.Touches, "Signing in saves the user; the refused call must save nothing.");
     }
 
@@ -371,6 +386,63 @@ public sealed class ServiceRoleCheckTests
         }
     }
 
+    private sealed class CountingNotifications : INotificationRepository
+    {
+        private int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public void Add(Notification notification) => Interlocked.Increment(ref _calls);
+
+        public Task<IReadOnlyList<TResult>> ListLatestVisibleAsync<TResult>(
+            int recipientUserId, RequestScope scope, bool withApprovalItems, Expression<Func<Notification, TResult>> selector, CancellationToken cancellationToken) =>
+            Counted<IReadOnlyList<TResult>>([]);
+
+        public Task<int> CountUnreadVisibleAsync(int recipientUserId, RequestScope scope, bool withApprovalItems, int upTo, CancellationToken cancellationToken) => Counted(0);
+
+        public Task<int> MarkReadAsync(int notificationId, int recipientUserId, DateTimeOffset readAtUtc, CancellationToken cancellationToken) => Counted(0);
+
+        public Task<int> MarkAllReadAsync(int recipientUserId, int upToNotificationId, DateTimeOffset readAtUtc, CancellationToken cancellationToken) => Counted(0);
+
+        public Task<int> DeleteExpiredAsync(DateTimeOffset readBeforeUtc, DateTimeOffset createdBeforeUtc, int maxCount, CancellationToken cancellationToken) => Counted(0);
+
+        public Task<IReadOnlyList<int>> ListRecipientsOfSourceAsync(NotificationSource sourceKind, int sourceId, CancellationToken cancellationToken) =>
+            Counted<IReadOnlyList<int>>([]);
+
+        public Task<IReadOnlyList<int>> ListRecipientsOfRequestAsync(int changeRequestId, NotificationType type, CancellationToken cancellationToken) =>
+            Counted<IReadOnlyList<int>>([]);
+
+        private Task<T> Counted<T>(T value)
+        {
+            Interlocked.Increment(ref _calls);
+            return Task.FromResult(value);
+        }
+    }
+
+    // The sign-in and the runner's session check read users by key; only the listing a notification needs is counted.
+    private sealed class CountingUsers(IUserRepository inner) : IUserRepository
+    {
+        private int _listings;
+
+        public int Listings => Volatile.Read(ref _listings);
+
+        public Task<TResult?> FindByObjectIdAsync<TResult>(Guid objectId, Expression<Func<User, TResult>> selector, CancellationToken cancellationToken) =>
+            inner.FindByObjectIdAsync(objectId, selector, cancellationToken);
+
+        public Task<TResult?> FindByIdAsync<TResult>(int userId, Expression<Func<User, TResult>> selector, CancellationToken cancellationToken) =>
+            inner.FindByIdAsync(userId, selector, cancellationToken);
+
+        public Task<User?> GetForUpdateAsync(int userId, CancellationToken cancellationToken) => inner.GetForUpdateAsync(userId, cancellationToken);
+
+        public void Add(User user) => inner.Add(user);
+
+        public Task<IReadOnlyList<int>> ListIdsSignedInWithAnyAsync(UserRoles roles, int maxCount, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _listings);
+            return inner.ListIdsSignedInWithAnyAsync(roles, maxCount, cancellationToken);
+        }
+    }
+
     private sealed class CountingRequestEvents : IRequestEventPublisher
     {
         private int _calls;
@@ -386,6 +458,14 @@ public sealed class ServiceRoleCheckTests
         public void PublishPreviewFinished(int changeRequestId) => Interlocked.Increment(ref _calls);
 
         public void PublishRequestChanged(int changeRequestId, int version) => Interlocked.Increment(ref _calls);
+
+        public void PublishNotificationsChanged(IReadOnlyCollection<int> recipientUserIds)
+        {
+            if (recipientUserIds.Count > 0)
+            {
+                Interlocked.Increment(ref _calls);
+            }
+        }
     }
 
     private sealed class TouchCountingSyncTrigger : IInventorySyncTrigger

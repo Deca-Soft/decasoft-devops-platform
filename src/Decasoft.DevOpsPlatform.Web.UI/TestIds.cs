@@ -118,6 +118,14 @@ public static class TestIds
     public const string LayoutEnvironment = "layout-environment";
     public const string LayoutNav = "layout-nav";
     public const string LayoutMenuButton = "layout-menu-button";
+    public const string NotificationBell = "notification-bell";
+    public const string NotificationCount = "notification-count";
+    public const string NotificationPanel = "notification-panel";
+    public const string NotificationMarkAll = "notification-mark-all";
+    public const string NotificationItem = "notification-item";
+    public const string NotificationEmpty = "notification-empty";
+    public const string NotificationError = "notification-error";
+    public const string NotificationCapped = "notification-capped";
     public const string ProfileMenu = "profile-menu";
     public const string ThemeChoice = "theme-choice";
     public const string SignOut = "sign-out";

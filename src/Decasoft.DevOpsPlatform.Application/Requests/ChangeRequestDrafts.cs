@@ -36,7 +36,7 @@ public sealed class ChangeRequestDrafts(
     IActionGuard guard,
     IVisibleScopeResolver visibility,
     ICurrentUser user,
-    IRequestEventPublisher events,
+    RequestDraftNotices notices,
     TimeProvider time)
 {
     /// <returns>The request's id; the same id for a command repeated with its key.</returns>
@@ -95,7 +95,7 @@ public sealed class ChangeRequestDrafts(
                         changedVersion = request.Version;
                     },
                     cancellationToken).ConfigureAwait(false);
-                PublishChanged(requestId, changedVersion);
+                notices.Publish(requestId, changedVersion, []);
                 return requestId;
             }
             catch (DomainException error) when (error.Code is PersistenceErrorCodes.DuplicateKey or PersistenceErrorCodes.ConcurrencyConflict)
@@ -146,16 +146,26 @@ public sealed class ChangeRequestDrafts(
         IReadOnlyList<ParameterSource> parameters = [.. prepared.Blueprint.Fields.Select(field => new ParameterSource(field.Name, ParameterProvenance.Person))];
         var scope = visibility.ResolveRequests(roles);
         var actor = user.UserId;
+        var attempts = 0;
         var number = 0;
         int? changedVersion = null;
+        IReadOnlyList<int> asked = [];
         try
         {
             await unitOfWork.ExecuteInTransactionAsync(
                 async ct =>
                 {
+                    attempts++;
+                    changedVersion = null;
+                    asked = [];
                     if (await audit.ExistsAsync(command.CreationKey, ct).ConfigureAwait(false))
                     {
                         number = await AddedVersionAsync(command, scope, ct).ConfigureAwait(false);
+                        if (attempts > 1)
+                        {
+                            (changedVersion, asked) = await notices.ReadAddedVersionReplayAsync(command.ChangeRequestId, scope, ct).ConfigureAwait(false);
+                        }
+
                         return;
                     }
 
@@ -173,6 +183,7 @@ public sealed class ChangeRequestDrafts(
                     var version = request.AddVersion(command.ExpectedVersion, command.CreationKey, actor, bundleHash, parameters, time.GetUtcNow());
                     audit.Add(AuditEntry.RequestVersionAdded(command.CreationKey, actor, request, time.GetUtcNow()));
                     number = version.Number;
+                    asked = await notices.AskedToDecideAsync(command.ChangeRequestId, ct).ConfigureAwait(false);
                     changedVersion = request.Version;
                 },
                 cancellationToken).ConfigureAwait(false);
@@ -189,7 +200,7 @@ public sealed class ChangeRequestDrafts(
             throw VersionConflict();
         }
 
-        PublishChanged(command.ChangeRequestId, changedVersion);
+        notices.Publish(command.ChangeRequestId, changedVersion, asked);
         return number;
     }
 
@@ -207,6 +218,7 @@ public sealed class ChangeRequestDrafts(
             AuditEntry.ChangeRequestSubmitted,
             visibility.ResolveRequests(roles),
             anyRequester: false,
+            endsWait: false,
             async (request, ct) =>
             {
                 request.Submit(command.ExpectedVersion);
@@ -221,6 +233,7 @@ public sealed class ChangeRequestDrafts(
 
                 return AuditEntry.RequestSubmitted(command.CommandKey, user.UserId, request, time.GetUtcNow());
             },
+            notices.AddApprovalNeededAsync,
             cancellationToken).ConfigureAwait(false);
     }
 
@@ -241,11 +254,13 @@ public sealed class ChangeRequestDrafts(
             AuditEntry.ChangeRequestCancelled,
             visibility.ResolveRequests(roles),
             anyRequester: roles.Contains(AppRoles.Admin, StringComparer.Ordinal),
+            endsWait: true,
             (request, _) =>
             {
                 request.Cancel(command.ExpectedVersion);
                 return Task.FromResult(AuditEntry.RequestCancelled(command.CommandKey, user.UserId, request, time.GetUtcNow()));
             },
+            (request, auditEntryId, _) => Task.FromResult(notices.AddCancelled(request, user.UserId, auditEntryId)),
             cancellationToken).ConfigureAwait(false);
     }
 
@@ -265,23 +280,39 @@ public sealed class ChangeRequestDrafts(
             ?? throw ChangeRequest.NotFoundError();
     }
 
+    /// <param name="endsWait">Whether the step ends the request's wait for a decision, so everyone it asked to decide is told.</param>
+    /// <param name="notify">Adds the step's notifications once its audit entry is saved, in the same transaction.</param>
     private async Task StepAsync(
         ChangeRequestStepCommand command,
         string action,
         RequestScope scope,
         bool anyRequester,
+        bool endsWait,
         Func<ChangeRequest, CancellationToken, Task<AuditEntry>> step,
+        Func<ChangeRequest, int, CancellationToken, Task<IReadOnlyList<int>>> notify,
         CancellationToken cancellationToken)
     {
         var actor = user.UserId;
+        var attempts = 0;
         int? changedVersion = null;
+        IReadOnlyList<int> notified = [];
         try
         {
             await unitOfWork.ExecuteInTransactionAsync(
                 async ct =>
                 {
-                    if (await CommandKeys.RanBeforeAsync(audit, command.CommandKey, action, command.ChangeRequestId, actor, ct).ConfigureAwait(false))
+                    attempts++;
+                    changedVersion = null;
+                    notified = [];
+                    if (await CommandKeys.EntryOfAsync(audit, command.CommandKey, action, command.ChangeRequestId, actor, ct).ConfigureAwait(false) is { } entryId)
                     {
+                        // Only a re-run within this call publishes again. A separate repeat publishes nothing: its first call did, unless
+                        // that call's retries gave up after the commit, and then open pages and bells catch up only on their next read.
+                        if (attempts > 1)
+                        {
+                            (changedVersion, notified) = await notices.ReadStepReplayAsync(command.ChangeRequestId, scope, entryId, endsWait, actor, ct).ConfigureAwait(false);
+                        }
+
                         return;
                     }
 
@@ -293,7 +324,11 @@ public sealed class ChangeRequestDrafts(
                     }
 
                     var request = await requests.GetForUpdateAsync(command.ChangeRequestId, ct).ConfigureAwait(false) ?? throw ChangeRequest.NotFoundError();
-                    audit.Add(await step(request, ct).ConfigureAwait(false));
+                    var entry = await step(request, ct).ConfigureAwait(false);
+                    audit.Add(entry);
+                    // The notifications name the entry's id, which its insert gives.
+                    await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
+                    notified = [.. await notify(request, entry.Id, ct).ConfigureAwait(false), .. await notices.WaitEndedAsync(endsWait, command.ChangeRequestId, actor, ct).ConfigureAwait(false)];
                     changedVersion = request.Version;
                 },
                 cancellationToken).ConfigureAwait(false);
@@ -304,18 +339,11 @@ public sealed class ChangeRequestDrafts(
             {
                 throw;
             }
+
+            notified = [];
         }
 
-        PublishChanged(command.ChangeRequestId, changedVersion);
-    }
-
-    // Only once the change committed, and never what changed: an open page of the request reads it again for its own user.
-    private void PublishChanged(int changeRequestId, int? changedVersion)
-    {
-        if (changedVersion is { } version)
-        {
-            events.PublishRequestChanged(changeRequestId, version);
-        }
+        notices.Publish(command.ChangeRequestId, changedVersion, notified);
     }
 
     private async Task<int> AddedVersionAsync(AddRequestVersionCommand command, RequestScope scope, CancellationToken cancellationToken) =>
