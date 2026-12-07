@@ -134,7 +134,8 @@ public sealed class ChangeRequestApprovals(
                     notified = [];
                     if (await CommandKeys.EntryOfAsync(audit, command.CreationKey, action, command.ChangeRequestId, actor, ct).ConfigureAwait(false) is { } entryId)
                     {
-                        // Only a re-run within this call: a separate repeat of the decision was published by its own first call.
+                        // Only a re-run within this call publishes again. A separate repeat publishes nothing: its first call did, unless
+                        // that call's retries gave up after the commit, and then open pages and bells catch up only on their next read.
                         replayedEntryId = attempts > 1 ? entryId : null;
                         return;
                     }
@@ -170,13 +171,15 @@ public sealed class ChangeRequestApprovals(
 
         if (replayedEntryId is { } replayed)
         {
-            await CommandKeys.PublishReplayAsync(requests, notifications, events, command.ChangeRequestId, scope, replayed, cancellationToken).ConfigureAwait(false);
+            var waitEnded = await notifications.WaitEndedAsync(command.ChangeRequestId, actor, cancellationToken).ConfigureAwait(false);
+            await CommandKeys.PublishReplayAsync(requests, notifications, events, command.ChangeRequestId, scope, replayed, waitEnded, cancellationToken).ConfigureAwait(false);
             return;
         }
 
         if (changedVersion is { } version)
         {
             events.PublishRequestChanged(command.ChangeRequestId, version);
+            notified = [.. notified, .. await notifications.WaitEndedAsync(command.ChangeRequestId, actor, cancellationToken).ConfigureAwait(false)];
         }
 
         events.PublishNotificationsChanged(notified);

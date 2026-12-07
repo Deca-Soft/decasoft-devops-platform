@@ -112,6 +112,39 @@ public sealed partial class ChangeRequestServicePersistenceTests
     }
 
     [TestMethod]
+    public async Task AResubmissionAndASecondProductionApprovalEachCountOnceForAnApprover()
+    {
+        await SignInRolesAsync();
+        await MakeProductionAsync();
+        var requestId = await SubmittedAsync();
+        await AddVersionAsync(requestId, Guid.NewGuid());
+        await SucceededPreviewAsync(requestId);
+        await DraftsAsync(_requesterId, async s => await s.SubmitAsync(new(Guid.NewGuid(), requestId, await VersionOfAsync(requestId)), TestContext.CancellationToken));
+        var afterResubmission = await InboxAsync(_secondApproverId, [AppRoles.BackupApprover], s => s.GetBadgeAsync(TestContext.CancellationToken));
+
+        await DecideAsync(_approverId, requestId, Guid.NewGuid(), approve: true);
+        var badge = await InboxAsync(_secondApproverId, [AppRoles.BackupApprover], s => s.GetBadgeAsync(TestContext.CancellationToken));
+        var list = await InboxAsync(_secondApproverId, [AppRoles.BackupApprover], s => s.ListAsync(TestContext.CancellationToken));
+
+        Assert.AreEqual("1|1", $"{afterResubmission.Unread}|{badge.Unread}");
+        Assert.AreEqual(
+            $"{NotificationState.Unread};{NotificationState.NoLongerNeedsYou};{NotificationState.NoLongerNeedsYou}",
+            string.Join(';', list.Items.Select(i => i.State)));
+    }
+
+    [TestMethod]
+    public async Task ADecisionTellsTheBellsOfEveryoneTheRequestAskedToDecideAndOfTheDecider()
+    {
+        await SignInRolesAsync();
+        var requestId = await SubmittedAsync();
+        var (_, heard) = Listen();
+
+        await DecideAsync(_approverId, requestId, Guid.NewGuid(), approve: true);
+
+        CollectionAssert.AreEquivalent(new[] { _requesterId, _approverId, _secondApproverId, _adminId }, Assert.ContainsSingle(heard).ToArray());
+    }
+
+    [TestMethod]
     public async Task MarkingReadKeepsTheFirstTimeTouchesOnlyTheReadersItemsAndStopsAtTheNewestShown()
     {
         var requestId = await CreateAsync(Guid.NewGuid());

@@ -27,9 +27,11 @@ public sealed class PreviewRuns(IPreviewRunRepository runs, IUnitOfWork unitOfWo
         PreviewRun? run = null;
         List<PreviewRun> expiredRuns = [];
         List<int> notified = [];
+        List<(int PreviewRunId, int ChangeRequestId)> expiredByEarlierAttempts = [];
         await unitOfWork.ExecuteInTransactionAsync(
             async ct =>
             {
+                expiredByEarlierAttempts.AddRange(expiredRuns.Select(expired => (expired.Id, expired.ChangeRequestId)));
                 expiredRuns = [];
                 notified = [];
                 run = await runs.GetForUpdateByClaimKeyAsync(claimKey, ct).ConfigureAwait(false);
@@ -51,7 +53,20 @@ public sealed class PreviewRuns(IPreviewRunRepository runs, IUnitOfWork unitOfWo
             },
             cancellationToken).ConfigureAwait(false);
 
-        foreach (var changeRequestId in expiredRuns.Select(expired => expired.ChangeRequestId).Distinct())
+        // Runs an attempt whose commit answer was lost finished: the attempt that ended found them finished and published nothing.
+        // A run's notification exists only if its finish committed.
+        List<int> finishedRequestIds = [.. expiredRuns.Select(expired => expired.ChangeRequestId)];
+        foreach (var (previewRunId, changeRequestId) in expiredByEarlierAttempts.Where(earlier => !expiredRuns.Any(expired => expired.Id == earlier.PreviewRunId)).Distinct())
+        {
+            var told = await notifications.NotifiedByPreviewAsync(previewRunId, cancellationToken).ConfigureAwait(false);
+            if (told.Count > 0)
+            {
+                finishedRequestIds.Add(changeRequestId);
+                notified.AddRange(told);
+            }
+        }
+
+        foreach (var changeRequestId in finishedRequestIds.Distinct())
         {
             events.PublishPreviewFinished(changeRequestId);
         }
@@ -87,14 +102,20 @@ public sealed class PreviewRuns(IPreviewRunRepository runs, IUnitOfWork unitOfWo
     private async Task FinishAsync(int previewRunId, Action<PreviewRun> finish, CancellationToken cancellationToken)
     {
         IReadOnlyList<int> notified = [];
+        var attempts = 0;
+        var finishedByLostCommit = false;
         await unitOfWork.ExecuteInTransactionAsync(
             async ct =>
             {
+                attempts++;
                 notified = [];
+                finishedByLostCommit = false;
                 var run = await runs.GetForUpdateAsync(previewRunId, ct).ConfigureAwait(false)
                     ?? throw new DomainException(PreviewErrorCodes.RunNotFound, DomainErrorKind.NotFound, "The preview doesn't exist.");
                 if (run.Status is PreviewRunStatus.Succeeded or PreviewRunStatus.Failed)
                 {
+                    // As for the request commands, only a re-run within this call publishes again.
+                    finishedByLostCommit = attempts > 1;
                     return;
                 }
 
@@ -102,6 +123,11 @@ public sealed class PreviewRuns(IPreviewRunRepository runs, IUnitOfWork unitOfWo
                 notified = notifications.AddPreviewFinished(run);
             },
             cancellationToken).ConfigureAwait(false);
+        if (finishedByLostCommit)
+        {
+            notified = await notifications.NotifiedByPreviewAsync(previewRunId, cancellationToken).ConfigureAwait(false);
+        }
+
         events.PublishNotificationsChanged(notified);
     }
 }

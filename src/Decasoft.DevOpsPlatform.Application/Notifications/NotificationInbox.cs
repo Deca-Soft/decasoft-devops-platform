@@ -20,7 +20,10 @@ public enum NotificationState
     Unread = 1,
     Read = 2,
 
-    /// <summary>An approval item whose request no longer waits for the reader's decision: it counts as read whatever its row says.</summary>
+    /// <summary>
+    /// An approval item whose request no longer waits for the reader's decision, or that a newer approval item of the same request
+    /// replaced: it counts as read whatever its row says.
+    /// </summary>
     NoLongerNeedsYou = 3,
 }
 
@@ -86,10 +89,13 @@ public sealed class NotificationInbox(
                 .Where(entry => string.Equals(entry.Action, AuditEntry.ChangeRequestRejected, StringComparison.Ordinal))
                 .ToDictionary(entry => entry.AuditEntryId, entry => RejectionReason.FromJson(entry.ChangeJson));
 
+        // Newest first, so a request's newest approval item is listed whenever an older one is; only that one can still need the reader.
+        var newestAsks = shown.Where(n => n.Type == NotificationType.ApprovalNeeded).GroupBy(n => n.ChangeRequestId).Select(asks => asks.Max(n => n.NotificationId)).ToHashSet();
+
         // A request hidden between the two reads drops its items rather than showing them without a title.
         IReadOnlyList<NotificationItemDto> items = [.. shown
             .Where(n => shownRequests.ContainsKey(n.ChangeRequestId))
-            .Select(n => ToDto(n, shownRequests[n.ChangeRequestId], reader, reasons))];
+            .Select(n => ToDto(n, shownRequests[n.ChangeRequestId], reader, newestAsks, reasons))];
         return new NotificationListDto(reader, items, listed.Count > Notification.ListMaxCount);
     }
 
@@ -120,9 +126,10 @@ public sealed class NotificationInbox(
     // The token's roles, as for every read; it only shows or hides the approval items, and deciding still goes through the guard.
     private bool ShowsApprovalItems() => SignInRoles.Decides(user.Roles);
 
-    private static NotificationItemDto ToDto(ListedRow row, RequestRow request, int reader, Dictionary<int, string?> reasons)
+    private static NotificationItemDto ToDto(ListedRow row, RequestRow request, int reader, HashSet<int> newestAsks, Dictionary<int, string?> reasons)
     {
-        var state = row.Type == NotificationType.ApprovalNeeded && !AwaitsDecisionOf(request.Status, request.RequesterUserId, request.FirstApproverUserId, reader)
+        var state = row.Type == NotificationType.ApprovalNeeded
+            && (!newestAsks.Contains(row.NotificationId) || !AwaitsDecisionOf(request.Status, request.RequesterUserId, request.FirstApproverUserId, reader))
             ? NotificationState.NoLongerNeedsYou
             : row.ReadAtUtc is null ? NotificationState.Unread : NotificationState.Read;
         var reason = row is { Type: NotificationType.Rejected, SourceKind: NotificationSource.AuditEntry } ? reasons.GetValueOrDefault(row.SourceId) : null;

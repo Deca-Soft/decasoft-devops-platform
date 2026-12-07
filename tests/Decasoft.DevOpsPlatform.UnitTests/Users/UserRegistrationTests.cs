@@ -103,6 +103,28 @@ public sealed class UserRegistrationTests
     }
 
     [TestMethod]
+    public async Task ASignInWithoutAnAppRoleClearsAKnownUsersStoredRoles()
+    {
+        var store = new FakeUserStore();
+        await Registration(store).RegisterAsync(ObjectId, [AppRoles.Approver], CancellationToken.None);
+
+        await Registration(store).RecordSignInWithoutAppRoleAsync(ObjectId, CancellationToken.None);
+
+        Assert.AreEqual(UserRoles.None, Assert.ContainsSingle(store.Saved).RolesAtLastSignIn);
+    }
+
+    [TestMethod]
+    public async Task ASignInWithoutAnAppRoleAddsNoUserAndWritesNothingForAnUnknownOne()
+    {
+        var store = new FakeUserStore();
+
+        await Registration(store).RecordSignInWithoutAppRoleAsync(ObjectId, CancellationToken.None);
+
+        Assert.IsEmpty(store.Saved);
+        Assert.AreEqual(0, store.SaveCalls);
+    }
+
+    [TestMethod]
     public void TheDecidingRolesAreThoseTheAuthorizationTableLetsApprove() =>
         Assert.AreEqual(SignInRoles.From(AuthorizationTable.Rows[AppAction.ApproveRequest]), SignInRoles.Deciding);
 

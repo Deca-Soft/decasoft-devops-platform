@@ -154,6 +154,104 @@ public sealed class NotificationBellTests : ComponentTest
         Assert.HasCount(1, Runner.CallsTo<NotificationInbox, NotificationBadgeDto>());
     }
 
+    [TestMethod]
+    public void ABellWhoseReadIsStillRunningClaimsNoCount()
+    {
+        var held = new TaskCompletionSource<NotificationBadgeDto>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Runner.AnswerWith<NotificationInbox, NotificationBadgeDto>(() => held.Task);
+        using var context = CreateContext();
+
+        var bell = context.Render<NotificationBell>();
+
+        Assert.AreEqual("Notifications", bell.Find(Bell).GetAttribute("aria-label"));
+        Assert.IsEmpty(bell.FindAll($"[data-testid={TestIds.NotificationCount}]"));
+        held.SetResult(new NotificationBadgeDto(Reader, 2, MoreThanCounted: false));
+        bell.WaitForAssertion(() => Assert.AreEqual("2 unread notifications", bell.Find(Bell).GetAttribute("aria-label")));
+    }
+
+    [TestMethod]
+    public void ABellWhoseReadFailedSaysItsCountIsUnavailableAndDrawsNone()
+    {
+        Runner.Fail<NotificationInbox, NotificationBadgeDto>(new InvalidOperationException("The database is unavailable."));
+        using var context = CreateContext();
+
+        var bell = context.Render<NotificationBell>();
+
+        Assert.AreEqual("Notifications, count unavailable", bell.Find(Bell).GetAttribute("aria-label"));
+        Assert.IsEmpty(bell.FindAll($"[data-testid={TestIds.NotificationCount}]"));
+    }
+
+    [TestMethod]
+    public void WhileTheFirstReadRunsAChangeNamingOnlyOthersReadsNothingMore()
+    {
+        var held = new TaskCompletionSource<NotificationBadgeDto>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        Runner.AnswerWith<NotificationInbox, NotificationBadgeDto>(() =>
+            Interlocked.Increment(ref calls) == 1 ? held.Task : Task.FromResult(new NotificationBadgeDto(Reader, 4, MoreThanCounted: false)));
+        using var context = CreateContext();
+        var bell = context.Render<NotificationBell>();
+
+        RequestEvents.PublishNotificationsChanged([Reader + 1, Reader + 2]);
+        WaitForTheDispatcher(bell);
+        held.SetResult(new NotificationBadgeDto(Reader, 2, MoreThanCounted: false));
+
+        bell.WaitForAssertion(() => Assert.AreEqual("2 unread notifications", bell.Find(Bell).GetAttribute("aria-label")));
+        WaitForTheDispatcher(bell);
+        Assert.HasCount(1, Runner.CallsTo<NotificationInbox, NotificationBadgeDto>(), "Another person's notifications cost a bell nothing, even before it knows its reader.");
+    }
+
+    [TestMethod]
+    public void WhileTheFirstReadRunsAChangeNamingTheReaderReadsOnceMoreAfterIt()
+    {
+        var held = new TaskCompletionSource<NotificationBadgeDto>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        Runner.AnswerWith<NotificationInbox, NotificationBadgeDto>(() =>
+            Interlocked.Increment(ref calls) == 1 ? held.Task : Task.FromResult(new NotificationBadgeDto(Reader, 4, MoreThanCounted: false)));
+        using var context = CreateContext();
+        var bell = context.Render<NotificationBell>();
+
+        RequestEvents.PublishNotificationsChanged([Reader + 1, Reader]);
+        WaitForTheDispatcher(bell);
+        held.SetResult(new NotificationBadgeDto(Reader, 2, MoreThanCounted: false));
+
+        bell.WaitForAssertion(() => Assert.AreEqual("4 unread notifications", bell.Find(Bell).GetAttribute("aria-label")));
+        Assert.HasCount(2, Runner.CallsTo<NotificationInbox, NotificationBadgeDto>());
+    }
+
+    [TestMethod]
+    public void AfterAFailedReadNoChangeReadsAgainButOpeningThePanelDoes()
+    {
+        Runner.Fail<NotificationInbox, NotificationBadgeDto>(new InvalidOperationException("The database is unavailable."));
+        using var context = CreateContext();
+        var bell = context.Render<NotificationBell>();
+
+        RequestEvents.PublishNotificationsChanged([Reader]);
+        RequestEvents.PublishNotificationsChanged([Reader + 1]);
+        WaitForTheDispatcher(bell);
+        var readsAfterChanges = Runner.CallsTo<NotificationInbox, NotificationBadgeDto>().Count;
+        Runner.Answer<NotificationInbox, NotificationBadgeDto>(new NotificationBadgeDto(Reader, 1, MoreThanCounted: false));
+        Runner.Answer<NotificationInbox, NotificationListDto>(new NotificationListDto(Reader, [], MoreThanListed: false));
+        bell.Find(Bell).Click();
+
+        bell.WaitForAssertion(() => Assert.AreEqual("1 unread notification", bell.Find(Bell).GetAttribute("aria-label")));
+        Assert.AreEqual(1, readsAfterChanges, "A bell that doesn't know its reader can't tell whose change it heard.");
+    }
+
+    [TestMethod]
+    public void OpeningThePanelReadsTheCountAgain()
+    {
+        Runner.Answer<NotificationInbox, NotificationBadgeDto>(new NotificationBadgeDto(Reader, 2, MoreThanCounted: false));
+        using var context = CreateContext();
+        var bell = context.Render<NotificationBell>();
+        Runner.Answer<NotificationInbox, NotificationBadgeDto>(new NotificationBadgeDto(Reader, 0, MoreThanCounted: false));
+        Runner.Answer<NotificationInbox, NotificationListDto>(new NotificationListDto(Reader, [], MoreThanListed: false));
+
+        bell.Find(Bell).Click();
+
+        bell.WaitForAssertion(() => Assert.AreEqual("Notifications, none unread", bell.Find(Bell).GetAttribute("aria-label")));
+        Assert.HasCount(2, Runner.CallsTo<NotificationInbox, NotificationBadgeDto>());
+    }
+
     private static string Parts(AngleSharp.Dom.IElement item) =>
         string.Join('|', item.QuerySelectorAll(".item-type, .item-state, .item-title, .item-reason, .item-time").Select(part => part.TextContent.Trim()));
 }

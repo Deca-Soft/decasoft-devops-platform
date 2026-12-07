@@ -94,11 +94,11 @@ public sealed class ServiceRoleCheckTests
 
     // Hold no data a role check protects: the signed-in user the authorizer itself reads, the scope the role table gives
     // that same user, the clock, the groups the host's configuration lists, and the template gate, the secret scanner and the
-    // script generator, which only read or build the text they are handed.
+    // script generator, which only read or build the text they are handed; the notifications' logger only writes.
     private static readonly HashSet<Type> AmbientConstructorParameters =
     [
         typeof(ICurrentUser), typeof(IVisibleScopeResolver), typeof(TimeProvider), typeof(InventoryConfiguredGroups), typeof(TemplateGate),
-        typeof(Application.Secrets.ISecretScanner), typeof(DeploymentScriptGenerator),
+        typeof(Application.Secrets.ISecretScanner), typeof(DeploymentScriptGenerator), typeof(Microsoft.Extensions.Logging.ILogger<RequestNotifications>),
     ];
 
     // Reach data only through what they take, which this test checks in turn.
@@ -406,6 +406,9 @@ public sealed class ServiceRoleCheckTests
         public Task<int> DeleteExpiredAsync(DateTimeOffset readBeforeUtc, DateTimeOffset createdBeforeUtc, int maxCount, CancellationToken cancellationToken) => Counted(0);
 
         public Task<IReadOnlyList<int>> ListRecipientsOfSourceAsync(NotificationSource sourceKind, int sourceId, CancellationToken cancellationToken) =>
+            Counted<IReadOnlyList<int>>([]);
+
+        public Task<IReadOnlyList<int>> ListRecipientsOfRequestAsync(int changeRequestId, NotificationType type, CancellationToken cancellationToken) =>
             Counted<IReadOnlyList<int>>([]);
 
         private Task<T> Counted<T>(T value)

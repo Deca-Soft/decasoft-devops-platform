@@ -352,6 +352,29 @@ public sealed class SessionSecurityTests
         Assert.AreEqual("/access-denied", inventory.Headers.Location?.AbsolutePath);
     }
 
+    [TestMethod]
+    public async Task ASignInWithoutAnAppRoleClearsTheRolesThePersonsEarlierSignInStored()
+    {
+        using var entra = new LocalEntra { Roles = ["Approver"] };
+        await using var factory = new WebHostFactory(localEntra: entra);
+        var users = (InMemoryUserRepository)factory.Services.GetRequiredService<IUserRepository>();
+        var objectId = Guid.Parse(LocalEntra.DefaultObjectId);
+        using (var approver = factory.CreateHttpsClient())
+        {
+            await EntraSignIn.SignInThroughTheCallbackAsync(approver, TestContext.CancellationToken);
+        }
+
+        var stored = await users.FindByObjectIdAsync(objectId, u => u.RolesAtLastSignIn, TestContext.CancellationToken);
+        entra.Roles = [];
+        using var roleless = factory.CreateHttpsClient();
+
+        await EntraSignIn.SignInThroughTheCallbackAsync(roleless, TestContext.CancellationToken);
+
+        Assert.AreEqual(UserRoles.Approver, stored, "Arranged: the first sign-in stored its role.");
+        Assert.AreEqual(UserRoles.None, await users.FindByObjectIdAsync(objectId, u => u.RolesAtLastSignIn, TestContext.CancellationToken));
+        Assert.AreEqual(1, users.Count);
+    }
+
     private sealed class RevokeFails(IUserRepository inner) : IUserRepository
     {
         public Task<TResult?> FindByObjectIdAsync<TResult>(Guid objectId, Expression<Func<User, TResult>> selector, CancellationToken cancellationToken) =>

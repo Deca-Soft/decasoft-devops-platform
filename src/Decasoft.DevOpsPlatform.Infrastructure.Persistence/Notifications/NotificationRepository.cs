@@ -30,9 +30,11 @@ internal sealed class NotificationRepository(PlatformDbContext db) : INotificati
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(upTo);
         var visible = RequestVisibility.Of(db, scope);
+        var notifications = db.Set<Notification>();
 
-        // An approval item counts while its request waits for this reader's decision, as the approver's inbox lists it.
-        return db.Set<Notification>()
+        // An approval item counts while its request waits for this reader's decision, as the approver's inbox lists it, and only
+        // the newest: a resubmission or a first production approval asks the same person again about the same request.
+        return notifications
             .Where(n => n.RecipientUserId == recipientUserId
                 && n.ReadAtUtc == null
                 && visible.Any(r => r.Id == n.ChangeRequestId
@@ -40,7 +42,12 @@ internal sealed class NotificationRepository(PlatformDbContext db) : INotificati
                         || (withApprovalItems
                             && r.Status == ChangeRequestStatus.Submitted
                             && r.RequesterUserId != recipientUserId
-                            && (r.FirstApproverUserId == null || r.FirstApproverUserId != recipientUserId)))))
+                            && (r.FirstApproverUserId == null || r.FirstApproverUserId != recipientUserId))))
+                && (n.Type != NotificationType.ApprovalNeeded
+                    || !notifications.Any(newer => newer.RecipientUserId == recipientUserId
+                        && newer.Id > n.Id
+                        && newer.ChangeRequestId == n.ChangeRequestId
+                        && newer.Type == NotificationType.ApprovalNeeded)))
             .OrderByDescending(n => n.Id)
             .Take(upTo)
             .CountAsync(cancellationToken);
@@ -66,6 +73,17 @@ internal sealed class NotificationRepository(PlatformDbContext db) : INotificati
         await db.Set<Notification>()
             .AsNoTracking()
             .Where(n => n.SourceKind == sourceKind && n.SourceId == sourceId)
+            .Select(n => n.RecipientUserId)
+            .Distinct()
+            .OrderBy(recipientUserId => recipientUserId)
+            .Take(Notification.MaxRecipientsPerSource)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+    public async Task<IReadOnlyList<int>> ListRecipientsOfRequestAsync(int changeRequestId, NotificationType type, CancellationToken cancellationToken) =>
+        await db.Set<Notification>()
+            .AsNoTracking()
+            .Where(n => n.ChangeRequestId == changeRequestId && n.Type == type)
             .Select(n => n.RecipientUserId)
             .Distinct()
             .OrderBy(recipientUserId => recipientUserId)

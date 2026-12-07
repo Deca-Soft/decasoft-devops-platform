@@ -654,7 +654,9 @@ public sealed partial class ChangeRequestServiceTests
         /// <summary>Who signed in last with which roles: the approvers a submission notifies.</summary>
         public SignedInUsers Users { get; } = new();
 
-        public RequestNotifications Notifications => new(Store, Users, Time);
+        public RecordingLogger<RequestNotifications> NotificationLog { get; } = new();
+
+        public RequestNotifications Notifications => new(Store, Users, Time, NotificationLog);
 
         public ScriptDownloadTokens Tokens { get; }
 

@@ -34,7 +34,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
     }
 
     [TestMethod]
-    public async Task AnApprovalWhoseCommitAnswerWasLostNotifiesTheRequesterOnceAndNamesThemWhenItRunsAgain()
+    public async Task AnApprovalWhoseCommitAnswerWasLostNotifiesTheRequesterOnceAndNamesEveryoneItTellsWhenItRunsAgain()
     {
         await SignInRolesAsync();
         var requestId = await SubmittedAsync();
@@ -50,7 +50,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
         Assert.AreEqual(1, _commits.Lost);
         Assert.AreEqual($"{_requesterId} {requestId} {NotificationSource.AuditEntry} {entry.Id}", string.Join(';', approved));
         Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, await VersionOfAsync(requestId)), Assert.ContainsSingle(changes));
-        CollectionAssert.AreEqual(new[] { _requesterId }, Assert.ContainsSingle(heard).ToArray());
+        CollectionAssert.AreEquivalent(new[] { _requesterId, _approverId, _secondApproverId, _adminId }, Assert.ContainsSingle(heard).ToArray());
     }
 
     [TestMethod]

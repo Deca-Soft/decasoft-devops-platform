@@ -62,6 +62,7 @@ public sealed partial class PreviewRunPersistenceTests
         services.AddLogging();
         services.AddApplication();
         services.AddPersistence($"{TestSqlServer.ConnectionString};Database=DevopsAppTest_{Guid.NewGuid():N}");
+        services.ConfigureDbContext<PlatformDbContext>(options => options.AddInterceptors(_commits));
         services.AddSingleton<TimeProvider>(_time);
         services.AddScoped<ScopeUser>();
         services.AddScoped<ICurrentUser>(sp => sp.GetRequiredService<ScopeUser>());

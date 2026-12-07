@@ -41,6 +41,15 @@ public sealed class UserRegistration(IUserRepository users, IUnitOfWork unitOfWo
         }
     }
 
+    /// <summary>A sign-in whose token carries no app role: a known user's stored roles are cleared, and no user is added.</summary>
+    public async Task RecordSignInWithoutAppRoleAsync(Guid objectId, CancellationToken cancellationToken)
+    {
+        if (await FindAsync(objectId, cancellationToken).ConfigureAwait(false) is { } existing)
+        {
+            await RecordRolesAsync(existing, UserRoles.None, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     private async Task RecordRolesAsync(StoredUser stored, UserRoles roles, CancellationToken cancellationToken)
     {
         if (stored.Roles == roles)

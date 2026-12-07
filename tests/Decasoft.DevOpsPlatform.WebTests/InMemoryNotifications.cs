@@ -71,7 +71,10 @@ internal sealed class InMemoryNotifications(InMemoryRequests requests) : INotifi
             return Task.FromResult(_rows
                 .Where(n => n.RecipientUserId == recipientUserId && n.ReadAtUtc is null && visible.TryGetValue(n.ChangeRequestId, out var r)
                     && (n.Type != NotificationType.ApprovalNeeded
-                        || (withApprovalItems && r.Status == ChangeRequestStatus.Submitted && r.RequesterUserId != recipientUserId && r.FirstApproverUserId != recipientUserId)))
+                        || (withApprovalItems && r.Status == ChangeRequestStatus.Submitted && r.RequesterUserId != recipientUserId && r.FirstApproverUserId != recipientUserId))
+                    && (n.Type != NotificationType.ApprovalNeeded
+                        || !_rows.Any(newer => newer.RecipientUserId == recipientUserId && newer.Id > n.Id && newer.ChangeRequestId == n.ChangeRequestId
+                            && newer.Type == NotificationType.ApprovalNeeded)))
                 .Take(upTo)
                 .Count());
         }
@@ -102,6 +105,15 @@ internal sealed class InMemoryNotifications(InMemoryRequests requests) : INotifi
         lock (_lock)
         {
             return Task.FromResult<IReadOnlyList<int>>([.. _rows.Where(n => n.SourceKind == sourceKind && n.SourceId == sourceId)
+                .Select(n => n.RecipientUserId).Distinct().Order().Take(Notification.MaxRecipientsPerSource)]);
+        }
+    }
+
+    public Task<IReadOnlyList<int>> ListRecipientsOfRequestAsync(int changeRequestId, NotificationType type, CancellationToken cancellationToken)
+    {
+        lock (_lock)
+        {
+            return Task.FromResult<IReadOnlyList<int>>([.. _rows.Where(n => n.ChangeRequestId == changeRequestId && n.Type == type)
                 .Select(n => n.RecipientUserId).Distinct().Order().Take(Notification.MaxRecipientsPerSource)]);
         }
     }

@@ -31,6 +31,7 @@ internal static class CommandKeys
     /// For a re-run that found its command committed by an attempt whose answer was lost: that attempt published nothing, so the
     /// request's current version and the people its notifications name are published now. Events carry ids only.
     /// </summary>
+    /// <param name="alsoTold">Whom the command tells without notifying them, as its first commit would have.</param>
     public static async Task PublishReplayAsync(
         IChangeRequestRepository requests,
         RequestNotifications notifications,
@@ -38,6 +39,7 @@ internal static class CommandKeys
         int changeRequestId,
         RequestScope scope,
         int auditEntryId,
+        IReadOnlyCollection<int> alsoTold,
         CancellationToken cancellationToken)
     {
         if (await requests.GetVisibleAsync(changeRequestId, scope, ChangeRequestProjections.RowVersion, cancellationToken).ConfigureAwait(false) is { } current)
@@ -45,7 +47,7 @@ internal static class CommandKeys
             events.PublishRequestChanged(changeRequestId, current.Version);
         }
 
-        events.PublishNotificationsChanged(await notifications.NotifiedByAsync(auditEntryId, cancellationToken).ConfigureAwait(false));
+        events.PublishNotificationsChanged([.. await notifications.NotifiedByAsync(auditEntryId, cancellationToken).ConfigureAwait(false), .. alsoTold]);
     }
 
     public static DomainException InUse() =>

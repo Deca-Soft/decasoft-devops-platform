@@ -16,7 +16,8 @@ public interface INotificationRepository
 
     /// <summary>
     /// The recipient's unread notifications whose request <paramref name="scope"/> sees, counted up to <paramref name="upTo"/>. An
-    /// approval item counts only while its request still waits for the recipient's decision.
+    /// approval item counts only while its request still waits for the recipient's decision, and only the recipient's newest
+    /// approval item of that request.
     /// </summary>
     Task<int> CountUnreadVisibleAsync(int recipientUserId, RequestScope scope, bool withApprovalItems, int upTo, CancellationToken cancellationToken);
 
@@ -30,6 +31,9 @@ public interface INotificationRepository
 
     /// <summary>Whom the notifications of one source name, by id; at most <see cref="Notification.MaxRecipientsPerSource"/>.</summary>
     Task<IReadOnlyList<int>> ListRecipientsOfSourceAsync(NotificationSource sourceKind, int sourceId, CancellationToken cancellationToken);
+
+    /// <summary>Whom the request's notifications of <paramref name="type"/> name, by id; at most <see cref="Notification.MaxRecipientsPerSource"/>.</summary>
+    Task<IReadOnlyList<int>> ListRecipientsOfRequestAsync(int changeRequestId, NotificationType type, CancellationToken cancellationToken);
 
     /// <summary>At most <paramref name="maxCount"/> rows read before <paramref name="readBeforeUtc"/> or left unread since before <paramref name="createdBeforeUtc"/>.</summary>
     Task<int> DeleteExpiredAsync(DateTimeOffset readBeforeUtc, DateTimeOffset createdBeforeUtc, int maxCount, CancellationToken cancellationToken);

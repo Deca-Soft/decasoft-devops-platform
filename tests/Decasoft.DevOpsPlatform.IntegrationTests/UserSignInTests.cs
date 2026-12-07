@@ -275,6 +275,37 @@ public sealed class UserSignInTests
         Assert.IsEmpty(await RowsAsync(objectId));
     }
 
+    [TestMethod]
+    public async Task ASignInWithoutAnAppRoleClearsTheRolesAnEarlierSignInStored()
+    {
+        var connectionString = RequireDatabase();
+        var objectId = Guid.NewGuid();
+        using var entra = new LocalEntra { Roles = ["Approver"], ObjectId = objectId.ToString() };
+        await using var factory = new WebHostFactory(localEntra: entra, sqlConnectionString: connectionString);
+        using (var approver = factory.CreateHttpsClient())
+        {
+            await EntraSignIn.SignInThroughTheCallbackAsync(approver, TestContext.CancellationToken);
+        }
+
+        var stored = await RolesAsync(objectId);
+        entra.Roles = [];
+        using var roleless = factory.CreateHttpsClient();
+
+        await EntraSignIn.SignInThroughTheCallbackAsync(roleless, TestContext.CancellationToken);
+
+        Assert.AreEqual(UserRoles.Approver, stored, "Arranged: the first sign-in stored its role.");
+        Assert.AreEqual(UserRoles.None, await RolesAsync(objectId));
+    }
+
+    private async Task<UserRoles> RolesAsync(Guid objectId)
+    {
+        await using var scope = s_services!.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<PlatformDbContext>().Set<User>()
+            .Where(u => u.ObjectId == objectId)
+            .Select(u => u.RolesAtLastSignIn)
+            .SingleAsync(TestContext.CancellationToken);
+    }
+
     private async Task<IReadOnlyList<(int Id, Guid ObjectId)>> RowsAsync(Guid objectId)
     {
         await using var scope = s_services!.CreateAsyncScope();

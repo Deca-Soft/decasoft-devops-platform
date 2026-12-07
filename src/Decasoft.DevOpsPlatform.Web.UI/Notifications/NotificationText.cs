@@ -25,17 +25,21 @@ public static class NotificationText
         _ => "Read",
     };
 
-    /// <summary>The bell's accessible name: the count is announced, not only drawn.</summary>
-    public static string BellLabel(NotificationBadgeDto? badge) => badge switch
+    /// <summary>The bell's accessible name: the count is announced, not only drawn, and never claimed before a read gave it.</summary>
+    /// <param name="badge">The last count read; null until a read succeeds.</param>
+    /// <param name="unavailable">The last read failed: an earlier count may no longer hold.</param>
+    public static string BellLabel(NotificationBadgeDto? badge, bool unavailable) => (badge, unavailable) switch
     {
-        null or { Unread: 0 } => "Notifications, none unread",
-        { MoreThanCounted: true } => string.Create(CultureInfo.InvariantCulture, $"More than {Notification.BadgeMaxCount} unread notifications"),
-        { Unread: 1 } => "1 unread notification",
+        (_, true) => "Notifications, count unavailable",
+        (null, _) => "Notifications",
+        ({ Unread: 0 }, _) => "Notifications, none unread",
+        ({ MoreThanCounted: true }, _) => string.Create(CultureInfo.InvariantCulture, $"More than {Notification.BadgeMaxCount} unread notifications"),
+        ({ Unread: 1 }, _) => "1 unread notification",
         _ => string.Create(CultureInfo.InvariantCulture, $"{badge.Unread} unread notifications"),
     };
 
-    /// <returns>Null when nothing is unread: the badge is not drawn.</returns>
-    public static string? Count(NotificationBadgeDto? badge) => badge switch
+    /// <returns>Null when nothing is unread or the count is unknown: the badge is not drawn.</returns>
+    public static string? Count(NotificationBadgeDto? badge, bool unavailable) => unavailable ? null : badge switch
     {
         null or { Unread: 0 } => null,
         { MoreThanCounted: true } => string.Create(CultureInfo.InvariantCulture, $"{Notification.BadgeMaxCount}+"),

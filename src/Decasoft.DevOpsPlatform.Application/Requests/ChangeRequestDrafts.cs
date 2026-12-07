@@ -195,6 +195,11 @@ public sealed class ChangeRequestDrafts(
         }
 
         PublishChanged(command.ChangeRequestId, changedVersion);
+        if (changedVersion is not null)
+        {
+            events.PublishNotificationsChanged(await notifications.AskedToDecideAsync(command.ChangeRequestId, cancellationToken).ConfigureAwait(false));
+        }
+
         return number;
     }
 
@@ -212,6 +217,7 @@ public sealed class ChangeRequestDrafts(
             AuditEntry.ChangeRequestSubmitted,
             visibility.ResolveRequests(roles),
             anyRequester: false,
+            endsWait: false,
             async (request, ct) =>
             {
                 request.Submit(command.ExpectedVersion);
@@ -247,6 +253,7 @@ public sealed class ChangeRequestDrafts(
             AuditEntry.ChangeRequestCancelled,
             visibility.ResolveRequests(roles),
             anyRequester: roles.Contains(AppRoles.Admin, StringComparer.Ordinal),
+            endsWait: true,
             (request, _) =>
             {
                 request.Cancel(command.ExpectedVersion);
@@ -274,12 +281,14 @@ public sealed class ChangeRequestDrafts(
             ?? throw ChangeRequest.NotFoundError();
     }
 
+    /// <param name="endsWait">Whether the step ends the request's wait for a decision, so everyone it asked to decide is told.</param>
     /// <param name="notify">Adds the step's notifications once its audit entry is saved, in the same transaction.</param>
     private async Task StepAsync(
         ChangeRequestStepCommand command,
         string action,
         RequestScope scope,
         bool anyRequester,
+        bool endsWait,
         Func<ChangeRequest, CancellationToken, Task<AuditEntry>> step,
         Func<ChangeRequest, int, CancellationToken, Task<IReadOnlyList<int>>> notify,
         CancellationToken cancellationToken)
@@ -300,7 +309,8 @@ public sealed class ChangeRequestDrafts(
                     notified = NoOne;
                     if (await CommandKeys.EntryOfAsync(audit, command.CommandKey, action, command.ChangeRequestId, actor, ct).ConfigureAwait(false) is { } entryId)
                     {
-                        // Only a re-run within this call: a separate repeat of the command was published by its own first call.
+                        // Only a re-run within this call publishes again. A separate repeat publishes nothing: its first call did, unless
+                        // that call's retries gave up after the commit, and then open pages and bells catch up only on their next read.
                         replayedEntryId = attempts > 1 ? entryId : null;
                         return;
                     }
@@ -334,11 +344,17 @@ public sealed class ChangeRequestDrafts(
 
         if (replayedEntryId is { } replayed)
         {
-            await CommandKeys.PublishReplayAsync(requests, notifications, events, command.ChangeRequestId, scope, replayed, cancellationToken).ConfigureAwait(false);
+            var waitEnded = endsWait ? await notifications.WaitEndedAsync(command.ChangeRequestId, actor, cancellationToken).ConfigureAwait(false) : NoOne;
+            await CommandKeys.PublishReplayAsync(requests, notifications, events, command.ChangeRequestId, scope, replayed, waitEnded, cancellationToken).ConfigureAwait(false);
             return;
         }
 
         PublishChanged(command.ChangeRequestId, changedVersion);
+        if (endsWait && changedVersion is not null)
+        {
+            notified = [.. notified, .. await notifications.WaitEndedAsync(command.ChangeRequestId, actor, cancellationToken).ConfigureAwait(false)];
+        }
+
         events.PublishNotificationsChanged(notified);
     }
 

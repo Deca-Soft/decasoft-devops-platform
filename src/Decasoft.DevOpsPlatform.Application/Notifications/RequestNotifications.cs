@@ -3,6 +3,7 @@ using Decasoft.DevOpsPlatform.Domain.Notifications;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Domain.Users;
+using Microsoft.Extensions.Logging;
 
 namespace Decasoft.DevOpsPlatform.Application.Notifications;
 
@@ -11,18 +12,23 @@ namespace Decasoft.DevOpsPlatform.Application.Notifications;
 /// or roll back with its audit entry or result. Not audited itself: the command that makes them is. Each method returns whom it
 /// notified, for the caller to publish once the transaction committed.
 /// </summary>
-public sealed class RequestNotifications(INotificationRepository notifications, IUserRepository users, TimeProvider time)
+public sealed partial class RequestNotifications(INotificationRepository notifications, IUserRepository users, TimeProvider time, ILogger<RequestNotifications> logger)
 {
     /// <summary>
     /// To everyone whose latest sign-in carried a role that decides on requests, except the requester and, for a production
-    /// change's second approval, its first approver.
+    /// change's second approval, its first approver; at most <see cref="Notification.MaxApproversNotified"/>, the lowest ids.
     /// </summary>
     /// <param name="auditEntryId">The saved entry of the submission or of the first approval.</param>
     public async Task<IReadOnlyList<int>> AddApprovalNeededAsync(ChangeRequest request, int auditEntryId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var approvers = await users.ListIdsSignedInWithAnyAsync(SignInRoles.Deciding, Notification.MaxApproversNotified, cancellationToken).ConfigureAwait(false);
-        IReadOnlyList<int> recipients = [.. approvers.Where(userId => userId != request.RequesterUserId && userId != request.FirstApproverUserId)];
+        var approvers = await users.ListIdsSignedInWithAnyAsync(SignInRoles.Deciding, Notification.MaxApproversNotified + 1, cancellationToken).ConfigureAwait(false);
+        if (approvers.Count > Notification.MaxApproversNotified)
+        {
+            LogApproversCut(logger, Notification.MaxApproversNotified);
+        }
+
+        IReadOnlyList<int> recipients = [.. approvers.Take(Notification.MaxApproversNotified).Where(userId => userId != request.RequesterUserId && userId != request.FirstApproverUserId)];
         var now = time.GetUtcNow();
         foreach (var recipient in recipients)
         {
@@ -44,6 +50,21 @@ public sealed class RequestNotifications(INotificationRepository notifications, 
     public Task<IReadOnlyList<int>> NotifiedByAsync(int auditEntryId, CancellationToken cancellationToken) =>
         notifications.ListRecipientsOfSourceAsync(NotificationSource.AuditEntry, auditEntryId, cancellationToken);
 
+    /// <summary>Whom a finished preview's notification names, for a re-run that found the run finished to publish again.</summary>
+    public Task<IReadOnlyList<int>> NotifiedByPreviewAsync(int previewRunId, CancellationToken cancellationToken) =>
+        notifications.ListRecipientsOfSourceAsync(NotificationSource.PreviewRun, previewRunId, cancellationToken);
+
+    /// <summary>
+    /// Everyone the request asked to decide: a committed command that ends or restarts its wait tells them, as their approval
+    /// items stop counting. Nothing is added: their bells read again.
+    /// </summary>
+    public Task<IReadOnlyList<int>> AskedToDecideAsync(int changeRequestId, CancellationToken cancellationToken) =>
+        notifications.ListRecipientsOfRequestAsync(changeRequestId, NotificationType.ApprovalNeeded, cancellationToken);
+
+    /// <summary>As <see cref="AskedToDecideAsync"/>, and whoever ended the wait by deciding or cancelling.</summary>
+    public async Task<IReadOnlyList<int>> WaitEndedAsync(int changeRequestId, int actorUserId, CancellationToken cancellationToken) =>
+        [actorUserId, .. await AskedToDecideAsync(changeRequestId, cancellationToken).ConfigureAwait(false)];
+
     /// <summary>To whoever queued the run, which only the requester does.</summary>
     /// <param name="run">A saved run that has just succeeded or failed.</param>
     public IReadOnlyList<int> AddPreviewFinished(PreviewRun run)
@@ -58,4 +79,7 @@ public sealed class RequestNotifications(INotificationRepository notifications, 
         notifications.Add(Notification.Create(run.RequestedByUserId, type, run.ChangeRequestId, NotificationSource.PreviewRun, run.Id, time.GetUtcNow()));
         return [run.RequestedByUserId];
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "More people than {MaxCount} could decide on requests; only the {MaxCount} with the lowest user ids were told a request needs a decision.")]
+    private static partial void LogApproversCut(ILogger logger, int maxCount);
 }

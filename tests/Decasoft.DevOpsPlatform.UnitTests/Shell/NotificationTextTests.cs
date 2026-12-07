@@ -16,14 +16,24 @@ public sealed class NotificationTextTests
     {
         var badge = new NotificationBadgeDto(UserId: 7, unread, more);
 
-        Assert.AreEqual(name, NotificationText.BellLabel(badge));
-        Assert.AreEqual(drawn, NotificationText.Count(badge));
+        Assert.AreEqual(name, NotificationText.BellLabel(badge, unavailable: false));
+        Assert.AreEqual(drawn, NotificationText.Count(badge, unavailable: false));
     }
 
     [TestMethod]
-    public void ABellNotReadYetNamesNoCount()
+    public void ABellNotReadYetClaimsNoCountNotEvenNone()
     {
-        Assert.AreEqual("Notifications, none unread", NotificationText.BellLabel(null));
-        Assert.IsNull(NotificationText.Count(null));
+        Assert.AreEqual("Notifications", NotificationText.BellLabel(null, unavailable: false));
+        Assert.IsNull(NotificationText.Count(null, unavailable: false));
+    }
+
+    [TestMethod]
+    public void ABellWhoseReadFailedSaysItsCountIsUnavailableWhateverItReadBefore()
+    {
+        var earlier = new NotificationBadgeDto(UserId: 7, 3, MoreThanCounted: false);
+
+        Assert.AreEqual("Notifications, count unavailable", NotificationText.BellLabel(earlier, unavailable: true));
+        Assert.AreEqual("Notifications, count unavailable", NotificationText.BellLabel(null, unavailable: true));
+        Assert.IsNull(NotificationText.Count(earlier, unavailable: true));
     }
 }

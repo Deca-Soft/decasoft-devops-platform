@@ -74,6 +74,45 @@ public sealed class NotificationInboxTests
     }
 
     [TestMethod]
+    public async Task AResubmittedRequestCountsOnceAndItsEarlierApprovalItemNoLongerNeedsTheReader()
+    {
+        var setup = new Setup();
+        var request = setup.Submitted(SeenProjectId, environmentId: 30, "stseen01");
+        var first = setup.Notify(Approver, NotificationType.ApprovalNeeded, request);
+        request.AddVersion(request.Version, Guid.NewGuid(), Requester, BundleHash, [], At);
+        request.Submit(request.Version);
+        var second = setup.Notify(Approver, NotificationType.ApprovalNeeded, request);
+        var reader = new RequestUser(Approver, AppRoles.Approver);
+
+        var badge = await setup.Inbox(reader).GetBadgeAsync(CancellationToken.None);
+        var list = await setup.Inbox(reader).ListAsync(CancellationToken.None);
+
+        Assert.AreEqual(1, badge.Unread);
+        Assert.AreEqual(
+            $"{second} {NotificationState.Unread};{first} {NotificationState.NoLongerNeedsYou}",
+            string.Join(';', list.Items.Select(i => $"{i.NotificationId} {i.State}")));
+    }
+
+    [TestMethod]
+    public async Task ASecondProductionApprovalItemReplacesTheSubmissionsOneInTheCountAndTheList()
+    {
+        var setup = new Setup();
+        var request = setup.Submitted(SeenProjectId, environmentId: 30, "stseen01");
+        var submission = setup.Notify(SecondApprover, NotificationType.ApprovalNeeded, request);
+        request.Approve(request.Version, Guid.NewGuid(), Approver, BundleHash, isProduction: true, At);
+        var firstApproval = setup.Notify(SecondApprover, NotificationType.ApprovalNeeded, request);
+        var reader = new RequestUser(SecondApprover, AppRoles.BackupApprover);
+
+        var badge = await setup.Inbox(reader).GetBadgeAsync(CancellationToken.None);
+        var list = await setup.Inbox(reader).ListAsync(CancellationToken.None);
+
+        Assert.AreEqual(1, badge.Unread);
+        Assert.AreEqual(
+            $"{firstApproval} {NotificationState.Unread};{submission} {NotificationState.NoLongerNeedsYou}",
+            string.Join(';', list.Items.Select(i => $"{i.NotificationId} {i.State}")));
+    }
+
+    [TestMethod]
     public async Task ApprovalItemsAreLeftOutForAReaderWhoseRolesNoLongerDecide()
     {
         var setup = new Setup();

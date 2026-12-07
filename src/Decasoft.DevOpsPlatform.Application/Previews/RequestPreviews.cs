@@ -74,10 +74,14 @@ public sealed class RequestPreviews(
 
         var previewRunId = 0;
         IReadOnlyList<int> notified = [];
+        int? expiredRunId = null;
+        int? expiredByEarlierAttempt = null;
         await unitOfWork.ExecuteInTransactionAsync(
             async ct =>
             {
                 notified = [];
+                expiredByEarlierAttempt = expiredRunId ?? expiredByEarlierAttempt;
+                expiredRunId = null;
                 // A retry after a commit whose answer was lost finds the run the first attempt wrote.
                 if (await runs.GetForUpdateByCreationKeyAsync(command.CreationKey, ct).ConfigureAwait(false) is { } existing)
                 {
@@ -125,6 +129,7 @@ public sealed class RequestPreviews(
 
                     // An expired row still holds the version's one open slot in the database's unique index.
                     open.Fail(open.Version, PreviewFailureCodes.TimedOut, azureErrorCode: null, now);
+                    expiredRunId = open.Id;
                     notified = notifications.AddPreviewFinished(open);
                     await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
                 }
@@ -158,6 +163,13 @@ public sealed class RequestPreviews(
                 previewRunId = run.Id;
             },
             cancellationToken).ConfigureAwait(false);
+
+        // An attempt whose commit answer was lost may have finished the expired run and published nothing; its notification
+        // exists only if that finish committed.
+        if (notified.Count == 0 && expiredByEarlierAttempt is { } earlierExpiry)
+        {
+            notified = await notifications.NotifiedByPreviewAsync(earlierExpiry, cancellationToken).ConfigureAwait(false);
+        }
 
         // Every answer wakes the job, an existing run's too: the pass that should take it may have stopped.
         if (notified.Count > 0)

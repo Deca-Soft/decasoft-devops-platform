@@ -296,7 +296,10 @@ internal sealed class FakeRequestStore :
         Task.FromResult(Notifications
             .Where(n => n.RecipientUserId == recipientUserId && n.ReadAtUtc is null && Visible(scope).Any(r => r.Id == n.ChangeRequestId
                 && (n.Type != NotificationType.ApprovalNeeded
-                    || (withApprovalItems && r.Status == ChangeRequestStatus.Submitted && r.RequesterUserId != recipientUserId && r.FirstApproverUserId != recipientUserId))))
+                    || (withApprovalItems && r.Status == ChangeRequestStatus.Submitted && r.RequesterUserId != recipientUserId && r.FirstApproverUserId != recipientUserId)))
+                && (n.Type != NotificationType.ApprovalNeeded
+                    || !Notifications.Any(newer => newer.RecipientUserId == recipientUserId && newer.Id > n.Id && newer.ChangeRequestId == n.ChangeRequestId
+                        && newer.Type == NotificationType.ApprovalNeeded)))
             .Take(upTo).Count());
 
     public Task<int> MarkReadAsync(int notificationId, int recipientUserId, DateTimeOffset readAtUtc, CancellationToken cancellationToken) =>
@@ -310,6 +313,10 @@ internal sealed class FakeRequestStore :
 
     public Task<IReadOnlyList<int>> ListRecipientsOfSourceAsync(NotificationSource sourceKind, int sourceId, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<int>>([.. Notifications.Where(n => n.SourceKind == sourceKind && n.SourceId == sourceId)
+            .Select(n => n.RecipientUserId).Distinct().Order().Take(Notification.MaxRecipientsPerSource)]);
+
+    public Task<IReadOnlyList<int>> ListRecipientsOfRequestAsync(int changeRequestId, NotificationType type, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<int>>([.. Notifications.Where(n => n.ChangeRequestId == changeRequestId && n.Type == type)
             .Select(n => n.RecipientUserId).Distinct().Order().Take(Notification.MaxRecipientsPerSource)]);
 
     private static int MarkRead(IEnumerable<Notification> rows, DateTimeOffset readAtUtc)

@@ -189,13 +189,18 @@ internal static partial class PlatformSignIn
             return;
         }
 
-        // A tenant account without an app role can only see access-denied and sign out: it gets no platform user.
+        // A tenant account without an app role can only see access-denied and sign out: it gets no platform user, and one it
+        // already has keeps no roles, so it is no longer told a request needs a decision.
+        var registration = context.HttpContext.RequestServices.GetRequiredService<UserRegistration>();
         if (PlatformClaims.HasAppRole(context.Principal))
         {
-            var registration = context.HttpContext.RequestServices.GetRequiredService<UserRegistration>();
             IReadOnlyList<string> roles = [.. PlatformClaims.All(context.Principal, PlatformClaims.Roles).Select(claim => claim.Value)];
             var userId = await registration.RegisterAsync(objectId, roles, context.HttpContext.RequestAborted).ConfigureAwait(false);
             identity.AddClaim(new Claim(PlatformClaims.UserId, userId.ToString(CultureInfo.InvariantCulture), ClaimValueTypes.Integer32));
+        }
+        else
+        {
+            await registration.RecordSignInWithoutAppRoleAsync(objectId, context.HttpContext.RequestAborted).ConfigureAwait(false);
         }
 
         // The user ID comes from the database; the session times from TimeProvider and Session:Lifetime.

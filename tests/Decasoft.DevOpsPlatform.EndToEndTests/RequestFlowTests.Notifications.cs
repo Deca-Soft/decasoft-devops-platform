@@ -70,6 +70,37 @@ public sealed partial class RequestFlowTests
     }
 
     [TestMethod]
+    public async Task OnceOneApproverApprovesBothApproversBellsDropToNoneUnreadWithoutAReload()
+    {
+        var requester = await OpenAsync(DesktopWidth, previews: new ScriptedPreviews());
+        AddDevEnvironment();
+        var approver = await OpenAnotherBrowserAsync(DesktopWidth);
+        await SignInAsync(approver, "approver");
+        var admin = await OpenAnotherBrowserAsync(DesktopWidth);
+        await SignInAsync(admin, "admin");
+        await SignInAsync(requester, "requester");
+        await CreateRequestAsync(requester, "stbellboth01");
+        await WaitForPreviewAsync(requester);
+        await requester.GetByTestId(TestIds.RequestSubmit).ClickAsync();
+        await ExpectStatusAsync(requester, "Awaiting approval");
+        await GoToAsync(approver, new Uri(requester.Url).AbsolutePath);
+        await GoToAsync(admin, "/approvals");
+        await Expect(approver.GetByTestId(TestIds.NotificationBell)).ToHaveAttributeAsync("aria-label", "1 unread notification");
+        await Expect(admin.GetByTestId(TestIds.NotificationBell)).ToHaveAttributeAsync("aria-label", "1 unread notification");
+        await approver.EvaluateAsync("() => window.e2eSamePage = true");
+        await admin.EvaluateAsync("() => window.e2eSamePage = true");
+
+        await approver.GetByTestId(TestIds.RequestApprove).ClickAsync();
+        await ConfirmRequestDialogAsync(approver, "Approve v1");
+        await ExpectStatusAsync(approver, "Approved");
+
+        await Expect(approver.GetByTestId(TestIds.NotificationBell)).ToHaveAttributeAsync("aria-label", "Notifications, none unread");
+        await Expect(admin.GetByTestId(TestIds.NotificationBell)).ToHaveAttributeAsync("aria-label", "Notifications, none unread");
+        Assert.IsTrue(await approver.EvaluateAsync<bool>("() => window.e2eSamePage === true"), "The decider's count dropped in the open page, not a reloaded one.");
+        Assert.IsTrue(await admin.EvaluateAsync<bool>("() => window.e2eSamePage === true"), "The other approver's count dropped in the open page, not a reloaded one.");
+    }
+
+    [TestMethod]
     [DataRow(DesktopWidth)]
     [DataRow(PhoneWidth)]
     public async Task TheKeyboardOpensThePanelIntoItsHeadingAndEscapeReturnsToTheBell(int width)

@@ -88,6 +88,54 @@ public sealed partial class RequestPreviewTests
         Assert.AreEqual(PreviewRunStatus.Queued, setup.Store.Runs.Single().Status, "The expired run's finish rolled back with it.");
     }
 
+    [TestMethod]
+    public async Task AResultWhoseCommitAnswerWasLostTellsTheRequestersBellWhenItIsRecordedAgain()
+    {
+        var setup = new Setup();
+        var previewRunId = await setup.QueueAsync();
+        var claimed = (await setup.Runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken))!;
+        setup.Store.LoseNextCommitAnswer = true;
+
+        await setup.Runs.FailAsync(previewRunId, claimed.Version, PreviewFailureCodes.Error, azureErrorCode: null, TestContext.CancellationToken);
+
+        Assert.AreEqual($"{Requester}|{NotificationType.PreviewFailed}|{DeploymentFixture.RequestId}|{NotificationSource.PreviewRun}|{previewRunId}", Row(setup));
+        Assert.AreEqual(Requester, Assert.ContainsSingle(Assert.ContainsSingle(setup.Events.NotifiedRecipients)));
+    }
+
+    [TestMethod]
+    public async Task AnExpiryFinishedByAClaimWhoseCommitAnswerWasLostIsPublishedWhenTheClaimRunsAgain()
+    {
+        var setup = new Setup();
+        var expired = await setup.QueueAsync();
+        setup.Time.Advance(PreviewRun.Timeout);
+        setup.Store.LoseNextCommitAnswer = true;
+
+        await setup.Runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken);
+
+        Assert.AreEqual($"{Requester}|{NotificationType.PreviewFailed}|{DeploymentFixture.RequestId}|{NotificationSource.PreviewRun}|{expired}", Row(setup));
+        Assert.AreEqual(
+            new Application.Requests.RequestEvent(Application.Requests.RequestEventKind.PreviewFinished, DeploymentFixture.RequestId, Version: null),
+            Assert.ContainsSingle(setup.Events.Published));
+        Assert.AreEqual(Requester, Assert.ContainsSingle(Assert.ContainsSingle(setup.Events.NotifiedRecipients)));
+    }
+
+    [TestMethod]
+    public async Task AnExpiryFinishedByAQueueWhoseCommitAnswerWasLostIsPublishedWhenTheQueueRunsAgain()
+    {
+        var setup = new Setup();
+        var expired = await setup.QueueAsync();
+        setup.Time.Advance(PreviewRun.Timeout);
+        setup.Store.LoseNextCommitAnswer = true;
+
+        await setup.QueueAsync();
+
+        Assert.AreEqual($"{Requester}|{NotificationType.PreviewFailed}|{DeploymentFixture.RequestId}|{NotificationSource.PreviewRun}|{expired}", Row(setup));
+        Assert.AreEqual(
+            new Application.Requests.RequestEvent(Application.Requests.RequestEventKind.PreviewFinished, DeploymentFixture.RequestId, Version: null),
+            Assert.ContainsSingle(setup.Events.Published));
+        Assert.AreEqual(Requester, Assert.ContainsSingle(Assert.ContainsSingle(setup.Events.NotifiedRecipients)));
+    }
+
     private static string Row(Setup setup)
     {
         var notification = Assert.ContainsSingle(setup.Store.Notifications);
