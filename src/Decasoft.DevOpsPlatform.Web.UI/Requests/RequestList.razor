@@ -1,0 +1,51 @@
+@* A list of links at every width: on a phone it is already the card list the fluent-ui skill asks for. *@
+<ul class="requests" aria-label="@Label" data-testid="@TestId">
+    @foreach (var item in Items)
+    {
+        var selected = item.ChangeRequestId == SelectedId;
+        <li @key="item.ChangeRequestId" class="@(selected ? "item selected" : "item")" data-testid="@TestIds.RequestListItem">
+            <a href="@Href(item.ChangeRequestId)" aria-current="@(selected ? "true" : null)">
+                <span class="item-top">
+                    <span>@item.Code · @RequestText.Version(item.VersionCount)</span>
+                    <LocalTime Value="@LocalTimeFormatter.Format(item.CreatedAtUtc, TimeZoneId)" />
+                </span>
+                <span class="item-title">@item.Title</span>
+                <span class="item-meta">@item.Where</span>
+                <span class="item-badges">
+                    @if (item.Status.NeedsAttention)
+                    {
+                        <FluentBadge Appearance="BadgeAppearance.Tint" Color="item.Status.Color" Class="attn" IconStart="@(new Icons.Regular.Size12.Warning())" Content="@item.Status.Text" />
+                    }
+                    else
+                    {
+                        <FluentBadge Appearance="BadgeAppearance.Tint" Color="item.Status.Color" Content="@item.Status.Text" />
+                    }
+                    @if (item.IsProduction == true)
+                    {
+                        <FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Danger" Content="Production" />
+                    }
+                </span>
+            </a>
+        </li>
+    }
+</ul>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<RequestListItem> Items { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public Func<int, string> Href { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public string Label { get; set; } = string.Empty;
+
+    [Parameter, EditorRequired]
+    public string TestId { get; set; } = string.Empty;
+
+    [Parameter]
+    public int? SelectedId { get; set; }
+
+    [Parameter]
+    public string? TimeZoneId { get; set; }
+}

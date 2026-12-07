@@ -1,0 +1,67 @@
+@inherits FluentDialogInstance
+
+<FluentDialogBody>
+    @* As the Projects dialog: the title is text, never the header's sanitized markup. *@
+    <TitleTemplate>@Form.Title</TitleTemplate>
+    <ChildContent>
+        <div class="dialog-content" data-testid="@TestIds.RequestDialog">
+            <p class="dialog-message">@Form.Message</p>
+            @if (Form.Error is not null)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" role="alert">@Form.Error</FluentMessageBar>
+            }
+            @if (Form.ReasonLabel is not null)
+            {
+                <div class="field">
+                    <label for="@ReasonId">@Form.ReasonLabel</label>
+                    <textarea id="@ReasonId" class="reason" rows="4" maxlength="@RequestDialogForm.ReasonMaxLength" autofocus
+                              aria-describedby="@HintId" aria-invalid="@(Form.ReasonError is null ? null : "true")"
+                              @bind="Form.Reason" @bind:event="oninput" data-testid="@TestIds.RequestDialogReason"></textarea>
+                    <span id="@HintId" class="@(Form.ReasonError is null ? "note" : "error")">@(Form.ReasonError ?? "The requester sees this in the request's history.")</span>
+                </div>
+            }
+        </div>
+    </ChildContent>
+</FluentDialogBody>
+
+@code {
+    private readonly string id = $"request-dialog-{Guid.NewGuid():N}";
+    private bool saving;
+
+    [Parameter, EditorRequired]
+    public required RequestDialogForm Form { get; set; }
+
+    private string ReasonId => $"{id}-reason";
+
+    private string HintId => $"{id}-hint";
+
+    protected override async Task OnActionClickedAsync(bool primary)
+    {
+        if (!primary)
+        {
+            await DialogInstance.CancelAsync();
+            return;
+        }
+
+        if (saving || !Form.Validate())
+        {
+            return;
+        }
+
+        saving = true;
+        DialogInstance.Options.Footer.PrimaryAction.Disabled = true;
+        try
+        {
+            Form.Error = await Form.SaveAsync(Form.Reason?.Trim());
+            if (Form.Error is null)
+            {
+                await DialogInstance.CloseAsync();
+            }
+        }
+        finally
+        {
+            saving = false;
+            DialogInstance.Options.Footer.PrimaryAction.Disabled = false;
+        }
+    }
+}

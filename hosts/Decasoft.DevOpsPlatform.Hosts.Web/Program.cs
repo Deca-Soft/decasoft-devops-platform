@@ -228,5 +228,6 @@ app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode()
     .AddAdditionalAssemblies(typeof(Decasoft.DevOpsPlatform.Web.UI.Pages.Home).Assembly);
 app.MapSignOut();
+app.MapRequestScripts();
 
 await app.RunAsync();

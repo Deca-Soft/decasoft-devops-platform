@@ -1,0 +1,102 @@
+using System.Collections.Immutable;
+using Microsoft.Extensions.Logging;
+
+namespace Decasoft.DevOpsPlatform.Application.Requests;
+
+/// <summary>
+/// The request services and the preview job publish here; each open request page of this process subscribes through
+/// <see cref="Events"/>. Publishing calls the handlers in turn and never waits for a circuit, and a handler that throws neither
+/// fails the command nor keeps the others from hearing it.
+/// </summary>
+public sealed partial class RequestEventNotifier : IRequestEventPublisher
+{
+    private readonly ILogger<RequestEventNotifier> _logger;
+    private readonly Lock _lock = new();
+    private ImmutableArray<Subscription> _subscriptions = [];
+
+    public RequestEventNotifier(ILogger<RequestEventNotifier> logger)
+    {
+        _logger = logger;
+        Events = new ReadSide(this);
+    }
+
+    /// <summary>What pages are given: a separate object, so a page can't cast it back to the publisher.</summary>
+    public IRequestEvents Events { get; }
+
+    public int SubscriberCount
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _subscriptions.Length;
+            }
+        }
+    }
+
+    public void PublishPreviewFinished(int changeRequestId) => Publish(new RequestEvent(RequestEventKind.PreviewFinished, changeRequestId, Version: null));
+
+    public void PublishRequestChanged(int changeRequestId, int version) => Publish(new RequestEvent(RequestEventKind.RequestChanged, changeRequestId, version));
+
+    private void Publish(RequestEvent requestEvent)
+    {
+        ImmutableArray<Subscription> subscriptions;
+        lock (_lock)
+        {
+            subscriptions = _subscriptions;
+        }
+
+        foreach (var subscription in subscriptions)
+        {
+            try
+            {
+                subscription.OnEvent(requestEvent);
+            }
+#pragma warning disable CA1031 // A page's failure must never reach the command or the job, nor stop the other pages hearing it.
+            catch (Exception error)
+#pragma warning restore CA1031
+            {
+                LogHandlerFailed(_logger, error.GetType().Name);
+            }
+        }
+    }
+
+    private void Add(Subscription subscription)
+    {
+        lock (_lock)
+        {
+            _subscriptions = _subscriptions.Add(subscription);
+        }
+    }
+
+    private void Remove(Subscription subscription)
+    {
+        lock (_lock)
+        {
+            _subscriptions = _subscriptions.Remove(subscription);
+        }
+    }
+
+    private sealed class ReadSide(RequestEventNotifier notifier) : IRequestEvents
+    {
+        public IDisposable Subscribe(Action<RequestEvent> onEvent)
+        {
+            ArgumentNullException.ThrowIfNull(onEvent);
+            var subscription = new Subscription(notifier, onEvent);
+            notifier.Add(subscription);
+            return subscription;
+        }
+    }
+
+    // A class, not the delegate itself: the same handler subscribed twice is removed only by its own subscription.
+    private sealed class Subscription(RequestEventNotifier notifier, Action<RequestEvent> onEvent) : IDisposable
+    {
+        public Action<RequestEvent> OnEvent { get; } = onEvent;
+
+        public void Dispose() => notifier.Remove(this);
+    }
+
+    // The type only: the message could carry what the page was reading.
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A request page's event handler failed with {ErrorType}; the command and the other pages are unaffected.")]
+    private static partial void LogHandlerFailed(ILogger logger, string errorType);
+}

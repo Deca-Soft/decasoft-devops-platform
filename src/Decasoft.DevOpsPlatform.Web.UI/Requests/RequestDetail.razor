@@ -1,0 +1,297 @@
+@using Decasoft.DevOpsPlatform.Application.Deployments
+@using Decasoft.DevOpsPlatform.Application.Operations
+@using Decasoft.DevOpsPlatform.Application.Previews
+@using Decasoft.DevOpsPlatform.Application.Requests
+@using Decasoft.DevOpsPlatform.Domain.Previews
+@using Decasoft.DevOpsPlatform.Domain.Requests
+@using Microsoft.Extensions.Logging
+@implements IDisposable
+@inject IOperationRunner Runner
+@inject IRequestEvents RequestEvents
+@inject NavigationManager Navigation
+@inject IDialogService Dialogs
+@inject IUserTimeZone TimeZone
+@inject TimeProvider Time
+@inject ILogger<RequestDetail> Logger
+
+@if (blocked is not null)
+{
+    <AccessMessage Message="blocked" />
+}
+else if (notFound)
+{
+    <div class="panel empty" role="status" data-testid="@TestIds.RequestNotFound">
+        @Heading("Request not found")
+        <p>This request doesn't exist, or you can't see it.</p>
+    </div>
+}
+else if (page is null)
+{
+    @if (loadError is not null)
+    {
+        <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" role="alert" data-testid="@TestIds.RequestError">@loadError</FluentMessageBar>
+    }
+    else
+    {
+        <p class="loading" role="status" data-testid="@TestIds.RequestLoading">Loading the request…</p>
+    }
+}
+else
+{
+    var request = page.Request.Summary;
+    var view = View;
+    <section class="panel head" aria-label="@view.Code" data-testid="@TestIds.RequestHeader">
+        <p class="caption">@view.Code · @(page.IsMine ? "requested by you" : "requested by another person")@(page.Target is { } target ? $" · {target.ProjectName} project (key {target.ProjectKey})" : string.Empty)</p>
+        <div class="title-line">
+            @Heading(view.Title)
+            <span class="badges">
+                @Badge(view.Status, TestIds.RequestStatus)
+                @if (page.Target is { } environment)
+                {
+                    <FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Informative" Content="@($"{environment.EnvironmentName} · {RequestText.Kind(environment.Kind)}")" />
+                    @if (environment.IsProduction)
+                    {
+                        <FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Danger" Content="Production" data-testid="@TestIds.RequestProduction" />
+                    }
+                }
+            </span>
+        </div>
+        @if (page.Target is { } scope)
+        {
+            <p class="meta">Resource group <span class="mono">@scope.ResourceGroup</span> · subscription <span class="mono">@scope.SubscriptionId</span></p>
+        }
+        @if (page.Request.Versions.Count > 0)
+        {
+            <ul class="versions" aria-label="Versions" data-testid="@TestIds.RequestVersions">
+                @foreach (var version in page.Request.Versions)
+                {
+                    var current = version.Number == request.VersionCount;
+                    <li class="@(current ? "version current" : "version")" aria-current="@(current ? "true" : null)">@VersionLabel(version, current)</li>
+                }
+            </ul>
+        }
+        @if (page.LatestPreview is { Counts: { } counts })
+        {
+            <ul class="counts" aria-label="What the preview found" data-testid="@TestIds.RequestCounts">
+                <li class="count create"><strong>+@counts.Create</strong> create</li>
+                <li class="count modify"><strong>~@counts.Modify</strong> modify</li>
+                <li class="count delete"><strong>−@counts.Delete</strong> delete</li>
+                <li class="count same"><strong>=@counts.NoChange</strong> no change</li>
+            </ul>
+        }
+    </section>
+
+    <div class="messages">
+        @if (stale)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" role="alert" Class="attn" data-testid="@TestIds.RequestStale">
+                @DomainErrorTranslator.ChangedElsewhere
+                <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Subtle" OnClick="ReloadAsync" data-testid="@TestIds.RequestReload">Reload</FluentButton>
+            </FluentMessageBar>
+        }
+        @if (commandError is not null)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" role="alert" data-testid="@TestIds.RequestError">@commandError</FluentMessageBar>
+        }
+        @if (notice is not null)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Success" AllowDismiss="false" role="status" data-testid="@TestIds.RequestNotice">@notice</FluentMessageBar>
+        }
+        @if (unpreviewed is { } waiting)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" Class="attn">
+                Version @waiting.VersionNumber is saved but has no preview yet.
+                <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Subtle" Disabled="busy" OnClick="RetryPreviewAsync">Preview version @waiting.VersionNumber</FluentButton>
+            </FluentMessageBar>
+        }
+        @if (!page.IsMine && request.Origin == ChangeRequestOrigin.Form)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false" data-testid="@TestIds.RequestNoAiCheck">Created from the form: no AI check. Review the parameters and the preview yourself.</FluentMessageBar>
+        }
+        @if (view.ProductionLine is { } production)
+        {
+            <FluentMessageBar Intent="@ProductionIntent(request.Status)" AllowDismiss="false" Class="@(request.Status == ChangeRequestStatus.Submitted ? "attn" : null)" data-testid="@TestIds.RequestApprovals">@production</FluentMessageBar>
+        }
+        @if (view.SupersededLine is { } superseded)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false" data-testid="@TestIds.RequestSuperseded">@superseded</FluentMessageBar>
+        }
+        @if (page.Request.Decisions.LastOrDefault(d => d.Outcome == ChangeRequestOutcome.Rejected) is not null && request.Status == ChangeRequestStatus.Rejected
+             && page.History.LastOrDefault(h => h.Reason is not null) is { } rejection)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" data-testid="@TestIds.RequestRejection">
+                Rejected: <span class="quote">@rejection.Reason</span>
+            </FluentMessageBar>
+        }
+    </div>
+
+    <div class="columns">
+        <section class="panel" aria-label="Preview" data-testid="@TestIds.RequestPreview">
+            <h2 class="panel-title">Preview (what-if)</h2>
+            @PreviewBody
+        </section>
+
+        <section class="panel" aria-label="Parameters" data-testid="@TestIds.RequestParameters">
+            <h2 class="panel-title">Parameters</h2>
+            @if (!page.ShowsDeployment)
+            {
+                <p class="note">Only the requester and the approvers see this request's parameters, preview and scripts.</p>
+            }
+            else if (page.Deployment is { Values.Count: > 0 } deployment)
+            {
+                <dl class="parameters">
+                    @foreach (var (name, value) in deployment.Values.OrderBy(v => v.Key, StringComparer.Ordinal))
+                    {
+                        <div class="parameter">
+                            <dt>@Label(name)</dt>
+                            <dd class="mono">@value</dd>
+                        </div>
+                    }
+                </dl>
+                <p class="note">Entered on the form by the requester.</p>
+            }
+            else
+            {
+                <p class="note">The parameters show once this version has a preview.</p>
+            }
+        </section>
+    </div>
+
+    <section class="panel" aria-label="Scripts" data-testid="@TestIds.RequestScripts">
+        <div class="panel-head">
+            <h2 class="panel-title">Scripts</h2>
+            @if (Downloadable is not null)
+            {
+                <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Default" IconStart="@(new Icons.Regular.Size16.ArrowDownload())"
+                              Disabled="busy" OnClick="DownloadAsync" data-testid="@TestIds.RequestDownload">Download scripts (.zip)</FluentButton>
+            }
+        </div>
+        @if (!page.ShowsDeployment)
+        {
+            <p class="note">Only the requester and the approvers see this request's scripts.</p>
+        }
+        else if (page.Deployment?.Script is { } script)
+        {
+            <p class="note">Version @script.VersionNumber · bundle <span class="mono">@script.BundleHash</span>. Run deploy.sh or deploy.ps1 beside template.json and params.json; it checks both files, previews, and deploys only after you type deploy.</p>
+            @foreach (var file in script.Files)
+            {
+                <details class="file" open="@(file.Name == DeploymentScriptGenerator.BashFileName)">
+                    <summary>@file.Name</summary>
+                    <pre class="code" tabindex="0" role="region" aria-label="@file.Name"><code>@file.Content.TrimStart('\uFEFF')</code></pre>
+                </details>
+            }
+        }
+        else if (page.Deployment?.ScriptRefusalCode is { } refusal)
+        {
+            <p class="note">@(DomainErrorTranslator.Describe(refusal) ?? "The scripts can't be built for this version.")</p>
+        }
+        else
+        {
+            <p class="note">The scripts show once this version has a preview.</p>
+        }
+    </section>
+
+    <section class="panel" aria-label="History" data-testid="@TestIds.RequestHistory">
+        <h2 class="panel-title">History</h2>
+        @if (page.History.Count == 0)
+        {
+            <p class="note">Nothing recorded yet.</p>
+        }
+        else
+        {
+            <ol class="history">
+                @foreach (var entry in page.History)
+                {
+                    <li class="entry">
+                        <span class="entry-text">@RequestText.History(entry)</span>
+                        @if (entry.Reason is { } reason)
+                        {
+                            <span class="quote">@reason</span>
+                        }
+                        <span class="entry-time"><LocalTime Value="@LocalTimeFormatter.Format(entry.OccurredAtUtc, TimeZone.TimeZoneId)" /></span>
+                    </li>
+                }
+            </ol>
+            @if (page.MoreHistoryThanListed)
+            {
+                <p class="note">Showing the latest @Domain.Audit.AuditEntry.RequestHistoryMaxCount entries.</p>
+            }
+        }
+    </section>
+
+    @if (editing && editValues is not null)
+    {
+        <section class="panel" aria-label="Edit parameters" data-testid="@TestIds.RequestEdit">
+            <h2 class="panel-title">Edit parameters</h2>
+            <p class="note">Saving makes version @(request.VersionCount + 1) and previews it. @(request.Status == ChangeRequestStatus.Approved ? "The approval of the current version will no longer apply." : string.Empty)</p>
+            <div class="fields">
+                <RequestFields Values="editValues" InstanceLocked="true" />
+            </div>
+            <div class="row-buttons">
+                <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Primary" Disabled="busy" OnClick="SaveVersionAsync" data-testid="@TestIds.RequestSaveVersion">Save and preview</FluentButton>
+                <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Subtle" Disabled="busy" OnClick="StopEditing">Discard changes</FluentButton>
+            </div>
+        </section>
+    }
+
+    @if (Actions.Count > 0)
+    {
+        <div class="action-bar" role="group" aria-label="Request actions" data-testid="@TestIds.RequestActions">
+            @foreach (var action in Actions)
+            {
+                @action
+            }
+        </div>
+    }
+}
+
+@code {
+    private RenderFragment Heading(string text) => Standalone
+        ? @<h1 class="title" data-testid="@TestIds.RequestTitle">@text</h1>
+        : @<h2 class="title" data-testid="@TestIds.RequestTitle">@text</h2>;
+
+    private static RenderFragment Badge(RequestBadge badge, string? testId = null) => badge.NeedsAttention
+        ? @<FluentBadge Appearance="BadgeAppearance.Tint" Color="badge.Color" Class="attn" IconStart="@(new Icons.Regular.Size12.Warning())" Content="@badge.Text" data-testid="@testId" />
+        : @<FluentBadge Appearance="BadgeAppearance.Tint" Color="badge.Color" Content="@badge.Text" data-testid="@testId" />;
+
+    private RenderFragment Button(string text, ButtonAppearance appearance, Func<Task> onClick, string testId) =>
+        @<FluentButton Type="ButtonType.Button" Appearance="appearance" Disabled="busy" OnClick="onClick" data-testid="@testId">@text</FluentButton>;
+
+    private RenderFragment PreviewBody => page!.LatestPreview switch
+    {
+        null when !page.ShowsDeployment => @<p class="note">Only the requester and the approvers see this request's preview.</p>,
+        null when page.Request.Summary.VersionCount == 0 => @<p class="note">No version yet. Edit the parameters to save the first one.</p>,
+        null => @<p class="note">No preview of @RequestText.Version(page.Request.Summary.VersionCount) yet.</p>,
+        { Status: PreviewRunStatus.Queued or PreviewRunStatus.Running } => @<p class="note pending" role="status" data-testid="@TestIds.RequestPreviewPending">Previewing @RequestText.Version(page.Request.Summary.VersionCount)… the page updates when it finishes.</p>,
+        { Status: PreviewRunStatus.Failed } failed => @<FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" data-testid="@TestIds.RequestPreviewFailed">@RequestText.PreviewFailure(failed.FailureCode, failed.AzureErrorCode)</FluentMessageBar>,
+        { } succeeded => Changes(succeeded),
+    };
+
+    private RenderFragment Changes(PreviewRunDto preview) =>
+        @<div class="changes-body">
+            @if (preview.HasDelete == true)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false">This change deletes resources. Check the red rows before you decide.</FluentMessageBar>
+            }
+            @if (preview.Changes.Count == 0)
+            {
+                <p class="note">Azure predicts no change to any resource.</p>
+            }
+            else
+            {
+                <ul class="changes" aria-label="Predicted changes" data-testid="@TestIds.RequestChanges">
+                    @foreach (var change in preview.Changes)
+                    {
+                        <li class="change">
+                            @Badge(RequestText.Change(change.Kind))
+                            <span class="resource-id mono" dir="ltr">@RequestText.Visible(change.ResourceId)</span>
+                        </li>
+                    }
+                </ul>
+            }
+            @if (preview.ChangesOmitted > 0)
+            {
+                <p class="note">@preview.ChangesOmitted more changes were counted but aren't listed.</p>
+            }
+        </div>;
+}

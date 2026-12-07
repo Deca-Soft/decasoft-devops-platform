@@ -141,6 +141,26 @@ public sealed class RequestPreviewTests
     }
 
     [TestMethod]
+    public async Task EachRecordedResultTellsTheRequestPagesItsRequestOnlyAndAPassWithNothingToTakeTellsNothing()
+    {
+        var succeeded = new Setup();
+        var failed = new Setup();
+        var idle = new Setup();
+        failed.Preview.Answer = _ => throw new PreviewFailedException(PreviewFailureCodes.AzureError, azureErrorCode: "InvalidTemplateDeployment");
+        await succeeded.QueueAsync();
+        await failed.QueueAsync();
+
+        await succeeded.RunPassAsync(TestContext.CancellationToken);
+        await failed.RunPassAsync(TestContext.CancellationToken);
+        await idle.RunPassAsync(TestContext.CancellationToken);
+
+        var expected = new Application.Requests.RequestEvent(Application.Requests.RequestEventKind.PreviewFinished, DeploymentFixture.RequestId, Version: null);
+        Assert.AreEqual(expected, Assert.ContainsSingle(succeeded.Events.Published));
+        Assert.AreEqual(expected, Assert.ContainsSingle(failed.Events.Published));
+        Assert.IsEmpty(idle.Events.Published);
+    }
+
+    [TestMethod]
     public async Task NoAzureMessageTextIsStoredOrLogged()
     {
         var setup = new Setup();
@@ -629,6 +649,8 @@ public sealed class RequestPreviewTests
 
         public RecordingLogger<PreviewWorker> Log { get; } = new();
 
+        public RecordingRequestEvents Events { get; } = new();
+
         /// <param name="versionInputs">What the request's one version was built from; the request itself is always for environment 7.</param>
         public ChangeRequest AddRequest(int requestId, DeploymentInputs versionInputs, string instanceName = DeploymentFixture.AccountName, StackSettings? settings = null)
         {
@@ -650,7 +672,7 @@ public sealed class RequestPreviewTests
         public Task<PreviewPassResult> RunPassAsync(CancellationToken cancellationToken) => Worker(Preview).RunAsync(TestLeases.Timing, cancellationToken);
 
         public PreviewWorker Worker(IPreviewService preview) =>
-            new(new FakeOperationRunner(Runs, new PreviewExecution(BlueprintFiles.Gate(), preview), new JobLeases(Leases, Leases, Time)), Time, Log);
+            new(new FakeOperationRunner(Runs, new PreviewExecution(BlueprintFiles.Gate(), preview), new JobLeases(Leases, Leases, Time)), Events, Time, Log);
 
         private RequestPreviews Service(PreviewUser user)
         {

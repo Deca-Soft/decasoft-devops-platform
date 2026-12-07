@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Decasoft.DevOpsPlatform.Application.Azure.Previews;
 using Decasoft.DevOpsPlatform.Web.UI;
 using Decasoft.DevOpsPlatform.Web.UI.Projects;
 using Decasoft.DevOpsPlatform.WebTests;
@@ -43,6 +44,18 @@ public enum Screen
 
     /// <summary>The Add environment dialog on the billing project with the resource group list open.</summary>
     ProjectsScopePicker,
+
+    /// <summary>The Requester's two requests (<see cref="BrowserTest.SeedRequestsAsync"/>).</summary>
+    MyRequests,
+
+    /// <summary>The new request form with the platform project's dev environment chosen.</summary>
+    NewRequest,
+
+    /// <summary>The Requester's submitted dev request, as the Requester sees it.</summary>
+    RequestRequester,
+
+    /// <summary>The Approver's inbox with both seeded requests, the oldest open.</summary>
+    Approvals,
 }
 
 /// <summary>
@@ -91,6 +104,7 @@ public abstract partial class BrowserTest : IAsyncDisposable
     private LocalOidcServer? _provider;
     private PlatformHost? _host;
     private InMemoryInventory? _inventory;
+    private FakeTimeProvider? _clock;
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -99,6 +113,9 @@ public abstract partial class BrowserTest : IAsyncDisposable
     internal PlatformHost Host => _host ?? throw new InvalidOperationException("Call OpenAsync first.");
 
     internal InMemoryInventory Inventory => _inventory ?? throw new InvalidOperationException("Call OpenAsync first.");
+
+    /// <summary>The host's clock: it stands still unless a test moves it.</summary>
+    internal FakeTimeProvider Clock => _clock ?? throw new InvalidOperationException("Call OpenAsync first.");
 
     internal IBrowserContext Context => _context ?? throw new InvalidOperationException("Call OpenAsync first.");
 
@@ -199,7 +216,8 @@ public abstract partial class BrowserTest : IAsyncDisposable
         ColorScheme colorScheme = ColorScheme.Light,
         string timeZoneId = "UTC",
         IReadOnlyDictionary<string, string>? settings = null,
-        Action<IServiceCollection>? configureServices = null)
+        Action<IServiceCollection>? configureServices = null,
+        IPreviewService? previews = null)
     {
         var inventory = _inventory = new InMemoryInventory();
         foreach (var (name, type) in Seeded)
@@ -214,7 +232,8 @@ public abstract partial class BrowserTest : IAsyncDisposable
         _provider = new LocalOidcServer();
         _provider.StartServer();
         // Starts at the real time: the browser judges cookie expiry by its own clock.
-        _host = new PlatformHost(_provider, inventory, new FakeTimeProvider(DateTimeOffset.UtcNow), settings, configureServices);
+        _clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        _host = new PlatformHost(_provider, inventory, _clock, settings, configureServices, previews);
         _host.StartServer();
         Assert.AreEqual(string.Empty, _host.UnsafeSettings());
 
@@ -480,6 +499,9 @@ public abstract partial class BrowserTest : IAsyncDisposable
                 await page.GetByTestId(TestIds.SignOut).ClickAsync();
                 await WaitForPathAsync(page, "/signed-out");
                 await Assertions.Expect(page.GetByTestId(TestIds.SignedOutTitle)).ToBeVisibleAsync();
+                break;
+            case Screen.MyRequests or Screen.NewRequest or Screen.RequestRequester or Screen.Approvals:
+                await OpenRequestScreenAsync(page, screen);
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(screen), screen, null);

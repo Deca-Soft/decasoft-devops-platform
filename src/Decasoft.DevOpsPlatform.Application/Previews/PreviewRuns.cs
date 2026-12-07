@@ -6,7 +6,7 @@ using Decasoft.DevOpsPlatform.Domain.Previews;
 namespace Decasoft.DevOpsPlatform.Application.Previews;
 
 /// <summary>A run the job has taken; <see cref="Version"/> is what finishing it expects.</summary>
-public sealed record ClaimedPreview(int PreviewRunId, int Version, string BundleHash, string Deployment, DateTimeOffset ExpiresAtUtc);
+public sealed record ClaimedPreview(int PreviewRunId, int ChangeRequestId, int Version, string BundleHash, string Deployment, DateTimeOffset ExpiresAtUtc);
 
 /// <summary>
 /// The preview job's writes, each in its own transaction and safe to repeat after a lost commit. Job-only: it takes no
@@ -43,7 +43,7 @@ public sealed class PreviewRuns(IPreviewRunRepository runs, IUnitOfWork unitOfWo
             },
             cancellationToken).ConfigureAwait(false);
 
-        return run is null ? null : new ClaimedPreview(run.Id, run.Version, run.BundleHash, run.Deployment, run.ExpiresAtUtc);
+        return run is null ? null : new ClaimedPreview(run.Id, run.ChangeRequestId, run.Version, run.BundleHash, run.Deployment, run.ExpiresAtUtc);
     }
 
     /// <summary>Records the result; a run already finished, by a commit whose answer was lost, is left as it is.</summary>

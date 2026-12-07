@@ -23,6 +23,9 @@ public enum AppAction
     ApproveRequest = 12,
 
     ReadRequests = 13,
+
+    /// <summary>Download an approved request's scripts: written to the audit ledger before a byte leaves.</summary>
+    DownloadRequestScripts = 14,
 }
 
 /// <summary>Decides for the operation's current user. Deny by default: an action with no row, or a user with no listed role, is refused.</summary>

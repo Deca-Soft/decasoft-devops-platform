@@ -2,6 +2,7 @@ using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Application.Requests;
+using Decasoft.DevOpsPlatform.Application.Secrets;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Application.Users;
 using Decasoft.DevOpsPlatform.Domain.Audit;
@@ -21,7 +22,7 @@ namespace Decasoft.DevOpsPlatform.UnitTests.Requests;
 
 // The request services over a fake store that commits and rolls back like the database.
 [TestClass]
-public sealed class ChangeRequestServiceTests
+public sealed partial class ChangeRequestServiceTests
 {
     private const int Requester = 7;
     private const int OtherMember = 8;
@@ -125,7 +126,7 @@ public sealed class ChangeRequestServiceTests
         await drafts.SubmitAsync(new(keys[^1], requestId, setup.Request(requestId).Version), CancellationToken.None);
         keys.Add(Guid.NewGuid());
         await setup.Approvals(new RequestUser(Approver, AppRoles.Approver))
-            .RejectAsync(new(keys[^1], requestId, setup.Request(requestId).Version, setup.Request(requestId).LatestBundleHash!), CancellationToken.None);
+            .RejectAsync(new(keys[^1], requestId, setup.Request(requestId).Version, setup.Request(requestId).LatestBundleHash!, "Use Standard_ZRS."), CancellationToken.None);
 
         var hash = setup.Request(requestId).LatestBundleHash;
         Assert.AreEqual(
@@ -514,7 +515,7 @@ public sealed class ChangeRequestServiceTests
         var other = setup.Drafts(new RequestUser(OtherMember, AppRoles.Requester));
         var decisionKey = Guid.NewGuid();
         await setup.Approvals(new RequestUser(Approver, AppRoles.Approver))
-            .RejectAsync(new(decisionKey, requestId, setup.Request(requestId).Version, setup.Request(requestId).LatestBundleHash!), CancellationToken.None);
+            .RejectAsync(new(decisionKey, requestId, setup.Request(requestId).Version, setup.Request(requestId).LatestBundleHash!, "Use Standard_ZRS."), CancellationToken.None);
         var auditBefore = setup.Store.Audit.Count;
 
         var codes = new[]
@@ -525,7 +526,7 @@ public sealed class ChangeRequestServiceTests
             await CodeAsync(() => setup.Approvals(new RequestUser(Approver, AppRoles.Approver))
                 .ApproveAsync(new(decisionKey, requestId, setup.Request(requestId).Version, setup.Request(requestId).LatestBundleHash!), CancellationToken.None)),
             await CodeAsync(() => setup.Approvals(new RequestUser(SecondApprover, AppRoles.Approver))
-                .RejectAsync(new(decisionKey, requestId, setup.Request(requestId).Version, setup.Request(requestId).LatestBundleHash!), CancellationToken.None)),
+                .RejectAsync(new(decisionKey, requestId, setup.Request(requestId).Version, setup.Request(requestId).LatestBundleHash!, "Use Standard_ZRS."), CancellationToken.None)),
         };
 
         Assert.IsTrue(codes.All(code => code == ChangeRequestErrorCodes.CreationKeyInUse), string.Join(", ", codes));
@@ -632,6 +633,10 @@ public sealed class ChangeRequestServiceTests
             {
                 Store.Members.Add((ProjectId, RequestUser.ObjectIdOf(member)));
             }
+
+            Events = new RequestEventNotifier(NullLogger<RequestEventNotifier>.Instance);
+            Events.Events.Subscribe(Published.Add);
+            Tokens = new ScriptDownloadTokens(Time);
         }
 
         public FakeRequestStore Store { get; } = new();
@@ -639,6 +644,13 @@ public sealed class ChangeRequestServiceTests
         public ProjectEnvironment Environment { get; }
 
         public FakeTimeProvider Time { get; } = new(At);
+
+        /// <summary>What the services published, in order: request id and version.</summary>
+        public List<RequestEvent> Published { get; } = [];
+
+        public RequestEventNotifier Events { get; }
+
+        public ScriptDownloadTokens Tokens { get; }
 
         public ChangeRequest Request(int requestId) => Store.Requests.Single(r => r.Id == requestId);
 
@@ -649,7 +661,7 @@ public sealed class ChangeRequestServiceTests
         {
             var authorizer = new RoleAuthorizer(user);
             return new ChangeRequestDrafts(
-                Store, Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, new TokenRoleGuard(user), new VisibleScopeResolver(user), user, Time);
+                Store, Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, new TokenRoleGuard(user), new VisibleScopeResolver(user), user, Events, Time);
         }
 
         /// <param name="entraRoles">The app roles Entra ID assigns the account now, whatever its token still holds.</param>
@@ -658,15 +670,24 @@ public sealed class ChangeRequestServiceTests
             var authorizer = new RoleAuthorizer(user);
             var guard = new EntraActionGuard(
                 authorizer, user, new ListedRoles(entraRoles), new UserSessions(new NoUsers(), Store, Time), new EntraCheckSettings(EntraApp), NullLogger<EntraActionGuard>.Instance);
-            return new ChangeRequestDrafts(Store, Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, guard, new VisibleScopeResolver(user), user, Time);
+            return new ChangeRequestDrafts(Store, Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, guard, new VisibleScopeResolver(user), user, Events, Time);
         }
 
         public ChangeRequestApprovals Approvals(RequestUser user)
         {
             var authorizer = new RoleAuthorizer(user);
             return new ChangeRequestApprovals(
-                Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, new TokenRoleGuard(user), new VisibleScopeResolver(user), user, Time);
+                Store, Store, Store, Store, Store, BlueprintFiles.Gate(), new SecretScanner(CanarySet.None, new FakeTimeProvider()), authorizer, new TokenRoleGuard(user),
+                new VisibleScopeResolver(user), user, Events, Time);
         }
+
+        public ChangeRequestViews Views(RequestUser user) =>
+            new(Store, Store, Store, Store, Store, BlueprintFiles.Gate(), new DeploymentScriptGenerator(new SecretScanner(CanarySet.None, new FakeTimeProvider())),
+                new RoleAuthorizer(user), new VisibleScopeResolver(user), user, Time);
+
+        public ChangeRequestDownloads Downloads(RequestUser user) =>
+            new(Store, Store, Store, Store, BlueprintFiles.Gate(), new DeploymentScriptGenerator(new SecretScanner(CanarySet.None, new FakeTimeProvider())), Tokens,
+                new RoleAuthorizer(user), new TokenRoleGuard(user), new VisibleScopeResolver(user), user, Time);
 
         public Task<int> CreatedAsync(RequestUser? user = null, string instanceName = DeploymentFixture.AccountName) =>
             Drafts(user ?? new RequestUser(Requester, AppRoles.Requester))
@@ -686,6 +707,13 @@ public sealed class ChangeRequestServiceTests
             var requestId = await DraftWithVersionAsync(user, instanceName);
             SucceededPreview(requestId, instanceName: instanceName);
             await Drafts(user).SubmitAsync(new(Guid.NewGuid(), requestId, Request(requestId).Version), CancellationToken.None);
+            return requestId;
+        }
+
+        public async Task<int> ApprovedAsync()
+        {
+            var requestId = await SubmittedAsync();
+            await ApproveAsync(requestId, new RequestUser(Approver, AppRoles.Approver));
             return requestId;
         }
 

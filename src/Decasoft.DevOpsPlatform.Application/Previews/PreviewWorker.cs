@@ -1,6 +1,7 @@
 using Decasoft.DevOpsPlatform.Application.Azure.Previews;
 using Decasoft.DevOpsPlatform.Application.Jobs;
 using Decasoft.DevOpsPlatform.Application.Operations;
+using Decasoft.DevOpsPlatform.Application.Requests;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Microsoft.Extensions.Logging;
@@ -21,9 +22,10 @@ public sealed record PreviewPassResult(PreviewPassEnd End, int Previewed, DateTi
 /// <summary>
 /// One pass of the preview job: under the job lease, takes queued runs oldest first until none is left, previews each with
 /// the preview identity and records the result. Each step runs in its own scope; a run's Azure call starts only after the
-/// run and its audit entry were committed by <see cref="RequestPreviews.QueueAsync"/>.
+/// run and its audit entry were committed by <see cref="RequestPreviews.QueueAsync"/>. Each recorded result is published to
+/// the open request pages of this process.
 /// </summary>
-public sealed partial class PreviewWorker(IBackgroundOperationRunner runner, TimeProvider time, ILogger<PreviewWorker> logger)
+public sealed partial class PreviewWorker(IBackgroundOperationRunner runner, IRequestEventPublisher events, TimeProvider time, ILogger<PreviewWorker> logger)
 {
     public const string LeaseName = "request-previews";
 
@@ -125,6 +127,7 @@ public sealed partial class PreviewWorker(IBackgroundOperationRunner runner, Tim
             {
                 await runner.RunAsync<PreviewRuns>((runs, ct) => runs.SucceedAsync(claimed.PreviewRunId, claimed.Version, result, ct), cancellationToken).ConfigureAwait(false);
                 LogPreviewed(logger, claimed.PreviewRunId, result.Changes.Count);
+                events.PublishPreviewFinished(claimed.ChangeRequestId);
                 return;
             }
             catch (Exception error) when (!cancellationToken.IsCancellationRequested && !JobRunLease.IsLost(error))
@@ -144,6 +147,7 @@ public sealed partial class PreviewWorker(IBackgroundOperationRunner runner, Tim
         {
             await runner.RunAsync<PreviewRuns>(
                 (runs, ct) => runs.FailAsync(claimed.PreviewRunId, claimed.Version, failureCode, azureErrorCode, ct), cancellationToken).ConfigureAwait(false);
+            events.PublishPreviewFinished(claimed.ChangeRequestId);
         }
         catch (Exception error) when (!cancellationToken.IsCancellationRequested && !JobRunLease.IsLost(error))
         {

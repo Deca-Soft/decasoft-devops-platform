@@ -18,6 +18,8 @@ internal sealed class FakeOperationRunner : IOperationRunner
 
     public IReadOnlyList<RunnerCall> CommandsRunOn<TService>() => [.. calls.Where(call => call.Is<TService>(typeof(void)))];
 
+    public IReadOnlyList<RunnerCall> CallsTo<TService, TResult>() => [.. calls.Where(call => call.Is<TService>(typeof(TResult)))];
+
     public void Answer<TService, TResult>(TResult result) =>
         answers[(typeof(TService), typeof(TResult))] = () => Task.FromResult<object?>(result);
 

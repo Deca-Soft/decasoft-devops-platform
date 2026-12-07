@@ -22,6 +22,10 @@ internal sealed class RenderedPage : IAsyncDisposable
     public static Task<RenderedPage> RenderAsync<TComponent>(TestCircuit circuit, string path)
         where TComponent : IComponent => RenderAsync<TComponent>(circuit, path, ParameterView.Empty);
 
+    /// <summary>For a component that takes its parameters from its parent rather than from the route.</summary>
+    public static Task<RenderedPage> RenderAsync<TComponent>(TestCircuit circuit, string path, IDictionary<string, object?> parameters)
+        where TComponent : IComponent => RenderAsync<TComponent>(circuit, path, ParameterView.FromDictionary(parameters));
+
     /// <summary>Also returns the component, so a test can call the handler a click would run.</summary>
     public static async Task<(RenderedPage Page, TComponent Component)> RenderWithComponentAsync<TComponent>(TestCircuit circuit, string path)
         where TComponent : IComponent
