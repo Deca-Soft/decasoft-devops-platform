@@ -403,6 +403,155 @@ public sealed class RequestPagesTests : ComponentTest
     }
 
     [TestMethod]
+    public void MyRequestsShowsAChangeToOneOfItsRequestsWithoutAReload()
+    {
+        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(new ChangeRequestListDto([Page().Request.Summary], MoreThanListed: false));
+        Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
+        using var context = CreateContext();
+        var page = context.Render<MyRequests>();
+        Assert.Contains("Awaiting approval", page.Find($"[data-testid={TestIds.RequestListItem}]").TextContent, "Arranged: the request waits for a decision.");
+        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(new ChangeRequestListDto([Page(status: ChangeRequestStatus.Approved).Request.Summary with { Version = RequestVersion + 1 }], MoreThanListed: false));
+
+        RequestEvents.PublishRequestChanged(RequestId, RequestVersion + 1);
+
+        page.WaitForAssertion(() => Assert.Contains("Approved", page.Find($"[data-testid={TestIds.RequestListItem}]").TextContent));
+        Assert.HasCount(2, Runner.CallsTo<ChangeRequestDrafts, ChangeRequestListDto>());
+    }
+
+    // The list shows no preview, and holds every request of its reader that another person can change.
+    [TestMethod]
+    public void MyRequestsReadsNothingForAnotherRequestAVersionItShowsOrAFinishedPreview()
+    {
+        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(new ChangeRequestListDto([Page().Request.Summary], MoreThanListed: false));
+        Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
+        using var context = CreateContext();
+        context.Render<MyRequests>();
+
+        RequestEvents.PublishRequestChanged(RequestId + 1, RequestVersion + 1);
+        RequestEvents.PublishRequestChanged(RequestId, RequestVersion);
+        RequestEvents.PublishPreviewFinished(RequestId);
+
+        Assert.HasCount(1, Runner.CallsTo<ChangeRequestDrafts, ChangeRequestListDto>());
+    }
+
+    [TestMethod]
+    public void TheInboxShowsANewlySubmittedRequestByReadingItsListAgain()
+    {
+        Decides(true);
+        Runner.Answer<ChangeRequestApprovals, ChangeRequestListDto>(new ChangeRequestListDto([], MoreThanListed: false));
+        Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page());
+        using var context = CreateContext();
+        var page = context.Render<Approvals>();
+        Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.ApprovalsEmpty}]"), "Arranged: nothing waits.");
+        Runner.Answer<ChangeRequestApprovals, ChangeRequestListDto>(new ChangeRequestListDto([Page().Request.Summary], MoreThanListed: false));
+
+        RequestEvents.PublishRequestChanged(RequestId, RequestVersion);
+
+        page.WaitForAssertion(() => Assert.AreEqual($"/approvals?request={RequestId}", page.Find($"[data-testid={TestIds.RequestListItem}] a").GetAttribute("href")));
+        Assert.HasCount(2, Runner.CallsTo<ChangeRequestApprovals, ChangeRequestListDto>());
+        Assert.IsEmpty(page.FindAll($"[data-testid={TestIds.ApprovalsEmpty}]"));
+    }
+
+    [TestMethod]
+    public void ARequestDecidedElsewhereLeavesTheInboxListButStaysOpenBesideIt()
+    {
+        Decides(true);
+        Runner.Answer<ChangeRequestApprovals, ChangeRequestListDto>(new ChangeRequestListDto([Page().Request.Summary], MoreThanListed: false));
+        Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page());
+        using var context = CreateContext();
+        var page = context.Render<Approvals>();
+        Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.RequestHeader}]"), "Arranged: the oldest request is open beside the list.");
+        Runner.Answer<ChangeRequestApprovals, ChangeRequestListDto>(new ChangeRequestListDto([], MoreThanListed: false));
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(status: ChangeRequestStatus.Approved));
+
+        RequestEvents.PublishRequestChanged(RequestId, RequestVersion + 1);
+
+        page.WaitForAssertion(() => Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.ApprovalsEmpty}]")));
+        Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.RequestHeader}]"));
+        Assert.AreEqual("Approved", page.Find($"[data-testid={TestIds.RequestStatus}]").TextContent.Trim());
+    }
+
+    [TestMethod]
+    public void TheInboxReadsNothingForAVersionItShowsOrAFinishedPreview()
+    {
+        Decides(true);
+        Runner.Answer<ChangeRequestApprovals, ChangeRequestListDto>(new ChangeRequestListDto([Page().Request.Summary], MoreThanListed: false));
+        Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page());
+        using var context = CreateContext();
+        context.Render<Approvals>();
+
+        RequestEvents.PublishRequestChanged(RequestId, RequestVersion);
+        RequestEvents.PublishPreviewFinished(RequestId + 1);
+
+        Assert.HasCount(1, Runner.CallsTo<ChangeRequestApprovals, ChangeRequestListDto>());
+    }
+
+    // Any request may have become one the approver decides, so the inbox can't tell events apart: it must not read once per event.
+    [TestMethod]
+    public void RapidEventsReadTheInboxOneAtATimeWithOneMoreReadQueued()
+    {
+        var counts = new Lock();
+        var reads = 0;
+        var inFlight = 0;
+        var mostAtOnce = 0;
+        Task held = Task.CompletedTask;
+        Runner.AnswerWith<ChangeRequestApprovals, ChangeRequestListDto>(async () =>
+        {
+            Task wait;
+            lock (counts)
+            {
+                reads++;
+                mostAtOnce = Math.Max(mostAtOnce, ++inFlight);
+                wait = held;
+            }
+
+            await wait;
+            lock (counts)
+            {
+                inFlight--;
+            }
+
+            return new ChangeRequestListDto([], MoreThanListed: false);
+        });
+        Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
+        using var context = CreateContext();
+        var page = context.Render<Approvals>();
+        int Reads()
+        {
+            lock (counts)
+            {
+                return reads;
+            }
+        }
+
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (counts)
+        {
+            held = release.Task;
+        }
+
+        for (var i = 1; i <= 5; i++)
+        {
+            RequestEvents.PublishRequestChanged(RequestId + i, 1);
+        }
+
+        var whileHeld = Reads();
+        release.SetResult();
+        page.WaitForState(() => Reads() == 3);
+        page.WaitForAssertion(() => Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.ApprovalsEmpty}]")));
+
+        Assert.AreEqual(2, whileHeld, "The first load, then one read for the first event while the other four wait.");
+        Assert.AreEqual(3, Reads(), "The four events heard during a read make one more read, not four.");
+        lock (counts)
+        {
+            Assert.AreEqual(1, mostAtOnce);
+        }
+    }
+
+    [TestMethod]
     public void WithoutAProjectTheNewRequestFormSaysWhoToAsk()
     {
         Runner.Answer<ChangeRequestViews, RequestFormDto>(new RequestFormDto([], [], MoreThanListed: false));
