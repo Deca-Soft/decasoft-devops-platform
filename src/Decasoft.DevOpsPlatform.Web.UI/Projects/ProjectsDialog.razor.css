@@ -79,7 +79,8 @@
 
 .status,
 .note,
-.error {
+.error,
+.choices-status {
     margin-top: var(--spacingVerticalXXS);
     font-size: var(--fontSizeBase200);
     line-height: var(--lineHeightBase200);
