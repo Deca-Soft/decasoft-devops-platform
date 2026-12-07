@@ -44,7 +44,7 @@ internal static class ScriptShells
             executable,
             ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", checker],
             Path.GetDirectoryName(scriptPath)!,
-            new Dictionary<string, string> { ["DEVOPSAPP_SCRIPT_TO_PARSE"] = scriptPath },
+            new Dictionary<string, string?> { ["DEVOPSAPP_SCRIPT_TO_PARSE"] = scriptPath },
             cancellationToken);
     }
 
@@ -63,7 +63,7 @@ internal static class ScriptShells
         var path = shell == Bash
             ? string.Join(Path.PathSeparator, fakes, OperatingSystem.IsWindows() ? Path.GetDirectoryName(executable)! : "/usr/bin:/bin")
             : fakes;
-        var environment = new Dictionary<string, string>
+        var environment = new Dictionary<string, string?>
         {
             ["PATH"] = path,
             ["FAKE_AZ_LOG"] = ToShellPath(log),
@@ -91,10 +91,13 @@ internal static class ScriptShells
         Directory.CreateDirectory(fakes);
         var log = Path.Combine(folder, "az-calls.log");
         File.WriteAllText(Path.Combine(fakes, "az.ps1"), RecordArguments);
-        var environment = new Dictionary<string, string>
+        var environment = new Dictionary<string, string?>
         {
             ["PATH"] = fakes,
             ["FAKE_AZ_LOG"] = log,
+            // Started from pwsh 7 (as heavy-run starts every gate), 5.1 inherits 7's module path and finds no Get-FileHash;
+            // unset, 5.1 builds its own.
+            ["PSModulePath"] = null,
         };
 
         var run = await RunAsync(executable, RunPowerShellScript(folder), folder, environment, cancellationToken, input);
@@ -123,7 +126,7 @@ internal static class ScriptShells
 
             """.ReplaceLineEndings("\r\n"));
 
-        var environment = new Dictionary<string, string>
+        var environment = new Dictionary<string, string?>
         {
             ["PATH"] = fakes,
             ["FAKE_AZ_LOG"] = log,
@@ -134,7 +137,6 @@ internal static class ScriptShells
         return run with { AzCalls = ReadCalls(log) };
     }
 
-    // Not -NonInteractive: the script's Read-Host would refuse to read the operator's answer from standard input.
     private static string[] RunPowerShellScript(string folder) => ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(folder, "deploy.ps1")];
 
     private const string RecordArguments = """
@@ -196,7 +198,7 @@ internal static class ScriptShells
         string executable,
         string[] arguments,
         string folder,
-        Dictionary<string, string> environment,
+        Dictionary<string, string?> environment,
         CancellationToken cancellationToken,
         string? input = null)
     {
@@ -217,7 +219,14 @@ internal static class ScriptShells
 
         foreach (var (name, value) in environment)
         {
-            start.Environment[name] = value;
+            if (value is null)
+            {
+                start.Environment.Remove(name);
+            }
+            else
+            {
+                start.Environment[name] = value;
+            }
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

@@ -36,6 +36,10 @@ public sealed class DeploymentScriptShellTests
         [ScriptShells.Bash, "no\n"], [ScriptShells.PowerShell, "no\n"],
         [ScriptShells.Bash, "Deploy\n"], [ScriptShells.PowerShell, "Deploy\n"],
         [ScriptShells.Bash, "deploy it\n"], [ScriptShells.PowerShell, "deploy it\n"],
+        [ScriptShells.Bash, "deploy \n"], [ScriptShells.PowerShell, "deploy \n"],
+        [ScriptShells.Bash, " deploy\n"], [ScriptShells.PowerShell, " deploy\n"],
+        [ScriptShells.Bash, "deploy\t\n"], [ScriptShells.PowerShell, "deploy\t\n"],
+        [ScriptShells.Bash, "deploy\r\n"], [ScriptShells.PowerShell, "deploy\r\n"],
         [ScriptShells.Bash, null], [ScriptShells.PowerShell, null],
     ];
 
@@ -262,6 +266,8 @@ public sealed class DeploymentScriptShellTests
         var run = await ScriptShells.RunInWindowsPowerShellAsync(folder.Path, "deploy\n", TestContext.CancellationToken);
 
         Assert.AreNotEqual(0, run.ExitCode);
+        Assert.Contains("ScriptRequiresUnmatchedPSVersion", run.Error, run.Output + run.Error);
+        Assert.DoesNotContain("Approval bundle", run.Output, run.Output + run.Error);
         Assert.IsEmpty(run.AzCalls, run.Output + run.Error);
     }
 

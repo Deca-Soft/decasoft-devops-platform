@@ -22,7 +22,6 @@ internal sealed class ArmWhatIfPreviewService(ArmClient arm) : IPreviewService
         ArgumentNullException.ThrowIfNull(deployment);
         var scope = deployment.Scope;
 
-
         // A fresh name per preview: what-if keeps no deployment record, and names never collide.
         var deploymentName = $"devopsapp-preview-{Guid.NewGuid():N}";
         var deploymentId = ArmDeploymentResource.CreateResourceIdentifier(

@@ -125,6 +125,20 @@ public sealed class ApprovalBundleTests
         Assert.HasCount(other.Length + 1, other.Append(baseline).Distinct());
     }
 
+    // Built without the generator, which refuses every mode but detachAll until a preview can show what the others delete.
+    [TestMethod]
+    public void EachUnmanageActionGivesItsOwnHash()
+    {
+        var prepared = DeploymentFixture.Prepare();
+
+        var hashes = new[] { ActionOnUnmanage.DetachAll, ActionOnUnmanage.DeleteResources, ActionOnUnmanage.DeleteAll }
+            .Select(action => ApprovalBundle.Create(prepared, new StackSettings(action, DenySettingsMode.None), DeploymentScriptGenerator.Version).Sha256)
+            .ToList();
+
+        Assert.AreEqual(GoldenSha256, hashes[0]);
+        Assert.HasCount(3, hashes.Distinct());
+    }
+
     [TestMethod]
     public void TheGeneratorScansTheParametersAgainBeforeABundleExists()
     {
