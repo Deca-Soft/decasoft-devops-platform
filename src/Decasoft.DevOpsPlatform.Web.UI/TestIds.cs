@@ -34,6 +34,9 @@ public static class TestIds
     public const string ProjectAddMember = "project-add-member";
     public const string ProjectNotScanned = "project-not-scanned";
     public const string ProjectSharedGroup = "project-shared-group";
+    public const string EnvironmentKind = "environment-kind";
+    public const string EnvironmentProduction = "environment-production";
+    public const string EnvironmentProductionLocked = "environment-production-locked";
     public const string ProjectHasSharedGroups = "project-has-shared-groups";
     public const string ProjectsUnmappedGroups = "projects-unmapped-groups";
     public const string ProjectsEmpty = "projects-empty";

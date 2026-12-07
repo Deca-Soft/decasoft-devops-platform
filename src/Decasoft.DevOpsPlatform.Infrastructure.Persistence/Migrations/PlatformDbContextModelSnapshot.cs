@@ -112,7 +112,10 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.HasIndex("OccurredAtUtc", "Id")
                         .HasDatabaseName("IX_AuditEntries_OccurredAtUtc_Id");
 
-                    b.ToTable("AuditEntries", (string)null);
+                    b.ToTable("AuditEntries", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_AuditEntries_BundleHash", "[BundleHash] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
+                        });
                 });
 
             modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Changes.ResourceChangeRecord", b =>
@@ -602,6 +605,14 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("CreationKey")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<bool>("IsProduction")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
                     b.Property<DateTimeOffset?>("ModifiedAtUtc")
                         .HasColumnType("datetimeoffset");
 
@@ -646,6 +657,9 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasAlternateKey("Id", "ProjectId")
+                        .HasName("AK_Environments_Id_ProjectId");
+
                     b.HasIndex("CreatedByUserId");
 
                     b.HasIndex("CreationKey")
@@ -664,7 +678,10 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("UX_Environments_ProjectId_SubscriptionId_ResourceGroupKey");
 
-                    b.ToTable("Environments", (string)null);
+                    b.ToTable("Environments", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Environments_ProdIsProduction", "[Kind] <> N'Prod' OR [IsProduction] = 1");
+                        });
 
                     b.ToTable(tb => tb.IsTemporal(ttb =>
                             {
@@ -839,12 +856,12 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("UX_ChangeRequests_CreationKey");
 
-                    b.HasIndex("EnvironmentId")
-                        .HasDatabaseName("IX_ChangeRequests_EnvironmentId");
-
                     b.HasIndex("ModifiedByUserId");
 
                     b.HasIndex("RequesterUserId");
+
+                    b.HasIndex("EnvironmentId", "ProjectId")
+                        .HasDatabaseName("IX_ChangeRequests_EnvironmentId_ProjectId");
 
                     b.HasIndex("EnvironmentId", "StackKey")
                         .IsUnique()
@@ -856,6 +873,8 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                     b.ToTable("ChangeRequests", null, t =>
                         {
+                            t.HasCheckConstraint("CK_ChangeRequests_LatestBundleHash", "[LatestBundleHash] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
+
                             t.HasCheckConstraint("CK_ChangeRequests_RequesterIsCreator", "[RequesterUserId] = [CreatedByUserId]");
                         });
 
@@ -924,6 +943,8 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.ToTable("ChangeRequestDecisions", null, t =>
                         {
                             t.HasCheckConstraint("CK_ChangeRequestDecisions_ApproverIsNotRequester", "[ApproverUserId] <> [RequesterUserId]");
+
+                            t.HasCheckConstraint("CK_ChangeRequestDecisions_BundleHash", "[BundleHash] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
                         });
                 });
 
@@ -1006,7 +1027,10 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("UX_ChangeRequestVersions_ChangeRequestId_Number");
 
-                    b.ToTable("ChangeRequestVersions", (string)null);
+                    b.ToTable("ChangeRequestVersions", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ChangeRequestVersions_BundleHash", "[BundleHash] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
+                        });
                 });
 
             modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Users.User", b =>
@@ -1125,12 +1149,6 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
-                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Projects.ProjectEnvironment", null)
-                        .WithMany()
-                        .HasForeignKey("EnvironmentId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
                     b.HasOne("Decasoft.DevOpsPlatform.Domain.Users.User", null)
                         .WithMany()
                         .HasForeignKey("ModifiedByUserId")
@@ -1147,6 +1165,14 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .HasForeignKey("RequesterUserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Projects.ProjectEnvironment", null)
+                        .WithMany()
+                        .HasForeignKey("EnvironmentId", "ProjectId")
+                        .HasPrincipalKey("Id", "ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_ChangeRequests_Environments_EnvironmentId_ProjectId");
                 });
 
             modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Requests.ChangeRequestDecision", b =>

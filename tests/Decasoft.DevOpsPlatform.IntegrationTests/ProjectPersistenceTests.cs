@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Linq.Expressions;
 using Decasoft.DevOpsPlatform.Application;
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Inventory;
@@ -99,8 +100,8 @@ public sealed class ProjectPersistenceTests
     {
         var projectId = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
         await AdminAsync((s, ct) => s.RenameProjectAsync(new RenameProjectCommand(Guid.NewGuid(), projectId, 0, "Payments team"), ct));
-        var environmentId = await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), projectId, 1, "Production", Subscription, "rg-pay"), ct));
-        await AdminAsync((s, ct) => s.ChangeEnvironmentAsync(new ChangeEnvironmentCommand(Guid.NewGuid(), environmentId, 0, "Prod", Subscription, "rg-pay-prod"), ct));
+        var environmentId = await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), projectId, 1, "Production", Subscription, "rg-pay", EnvironmentKind.Prod, true), ct));
+        await AdminAsync((s, ct) => s.ChangeEnvironmentAsync(new ChangeEnvironmentCommand(Guid.NewGuid(), environmentId, 0, "Prod", Subscription, "rg-pay-prod", EnvironmentKind.Other, true), ct));
         var memberId = await AdminAsync((s, ct) => s.AddMemberAsync(new AddMemberCommand(Guid.NewGuid(), projectId, 2, Guid.Parse("66666666-6666-6666-6666-666666666666")), ct));
         await AdminAsync((s, ct) => s.RemoveMemberAsync(new RemoveMemberCommand(Guid.NewGuid(), memberId, 0), ct));
         await AdminAsync((s, ct) => s.RemoveEnvironmentAsync(new RemoveEnvironmentCommand(Guid.NewGuid(), environmentId, 1), ct));
@@ -114,7 +115,7 @@ public sealed class ProjectPersistenceTests
             string.Join(';', ledger.Select(a => $"{a.Action}|{a.Subject}|{a.SubjectId}")));
         Assert.IsTrue(ledger.All(a => a.ActorUserId == _adminId));
         Assert.AreEqual(
-            """{"before":{"projectId":1,"name":"Production","subscriptionId":"55555555-5555-5555-5555-555555555555","resourceGroup":"rg-pay"},"after":{"projectId":1,"name":"Prod","subscriptionId":"55555555-5555-5555-5555-555555555555","resourceGroup":"rg-pay-prod"}}""",
+            """{"before":{"projectId":1,"name":"Production","subscriptionId":"55555555-5555-5555-5555-555555555555","resourceGroup":"rg-pay","kind":"Prod","isProduction":true},"after":{"projectId":1,"name":"Prod","subscriptionId":"55555555-5555-5555-5555-555555555555","resourceGroup":"rg-pay-prod","kind":"Other","isProduction":true}}""",
             ledger[3].ChangeJson);
         Assert.AreEqual(0, await CountAsync<Project>() + await CountAsync<ProjectEnvironment>() + await CountAsync<ProjectMember>());
         Assert.AreEqual(4, await ScalarAsync<int>("SELECT COUNT(*) AS [Value] FROM [ProjectsHistory]"), "Created, renamed, two children added, deleted: the temporal history keeps every earlier row.");
@@ -128,7 +129,7 @@ public sealed class ProjectPersistenceTests
     public async Task AnEnvironmentWithAChangeRequestIsKeptEvenWhenTheRequestIsClosed()
     {
         var projectId = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
-        var environmentId = await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), projectId, 0, "Production", Subscription, "rg-pay"), ct));
+        var environmentId = await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), projectId, 0, "Production", Subscription, "rg-pay", EnvironmentKind.Prod, true), ct));
         await using (var scope = _services!.CreateAsyncScope())
         {
             scope.ServiceProvider.GetRequiredService<ScopeUser>().SignIn(_adminId, AppRoles.Admin, Guid.NewGuid());
@@ -144,6 +145,40 @@ public sealed class ProjectPersistenceTests
         Assert.AreEqual(ProjectErrorCodes.EnvironmentHasChangeRequests, refused.Code);
         Assert.AreEqual(1, await CountAsync<ProjectEnvironment>());
         Assert.AreEqual(AuditEntry.EnvironmentAdded, (await LedgerAsync())[^1].Action, "A refused removal is not audited.");
+    }
+
+    [TestMethod]
+    public async Task ARequestCreatedAfterTheRemovalsCheckStillKeepsTheEnvironment()
+    {
+        var projectId = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
+        var environmentId = await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), projectId, 0, "Production", Subscription, "rg-pay", EnvironmentKind.Prod, true), ct));
+
+        var refused = await Assert.ThrowsExactlyAsync<DomainException>(async () =>
+        {
+            await using var scope = _services!.CreateAsyncScope();
+            scope.ServiceProvider.GetRequiredService<ScopeUser>().SignIn(_adminId, AppRoles.Admin, Guid.NewGuid());
+            var racing = new RequestCreatedAfterTheCheck(scope.ServiceProvider.GetRequiredService<IChangeRequestRepository>(), () => CreateRequestAsync(projectId, environmentId));
+            var administration = ActivatorUtilities.CreateInstance<ProjectAdministration>(scope.ServiceProvider, racing);
+            await administration.RemoveEnvironmentAsync(new RemoveEnvironmentCommand(Guid.NewGuid(), environmentId, 0), TestContext.CancellationToken);
+        });
+
+        Assert.AreEqual($"{ProjectErrorCodes.EnvironmentHasChangeRequests}|{DomainErrorKind.Rule}", $"{refused.Code}|{refused.Kind}");
+        Assert.AreEqual(1, await CountAsync<ProjectEnvironment>());
+        Assert.AreEqual(1, await CountAsync<ChangeRequest>());
+        Assert.AreEqual(AuditEntry.EnvironmentAdded, (await LedgerAsync())[^1].Action, "A refused removal is not audited.");
+    }
+
+    // The translation is for a removal only: a request naming an environment that is gone is not "an environment with requests".
+    [TestMethod]
+    public async Task ARequestForARemovedEnvironmentIsNotTranslatedAsAnEnvironmentWithRequests()
+    {
+        var projectId = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
+        var environmentId = await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), projectId, 0, "Production", Subscription, "rg-pay", EnvironmentKind.Prod, true), ct));
+        await AdminAsync((s, ct) => s.RemoveEnvironmentAsync(new RemoveEnvironmentCommand(Guid.NewGuid(), environmentId, 0), ct));
+
+        var error = await Assert.ThrowsExactlyAsync<DbUpdateException>(() => CreateRequestAsync(projectId, environmentId));
+
+        Assert.AreEqual(547, Assert.IsInstanceOfType<SqlException>(error.InnerException).Number);
     }
 
     [TestMethod]
@@ -219,7 +254,7 @@ public sealed class ProjectPersistenceTests
     public async Task TheKeyColumnsHoldTheKeysCSharpComputes()
     {
         var project = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Paym\u00EBnts \uFF45\uFF55"), ct));
-        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), project, 0, "Production", Subscription, "rg-stra\u00DFe-\uFF45\uFF55"), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), project, 0, "Production", Subscription, "rg-stra\u00DFe-\uFF45\uFF55", EnvironmentKind.Prod, true), ct));
 
         var keys = await ScalarAsync<string>("SELECT CONCAT(p.[NameKey], N'|', e.[ResourceGroupKey]) AS [Value] FROM [Projects] p JOIN [Environments] e ON e.[ProjectId] = p.[Id]");
 
@@ -263,7 +298,7 @@ public sealed class ProjectPersistenceTests
         await AdminAsync((s, ct) => s.RenameProjectAsync(new RenameProjectCommand(usedKey, projectId, 0, "Payments team"), ct));
 
         await Assert.ThrowsExactlyAsync<DomainException>(() =>
-            AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(usedKey, projectId, 1, "Production", Subscription, "rg-pay"), ct)));
+            AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(usedKey, projectId, 1, "Production", Subscription, "rg-pay", EnvironmentKind.Prod, true), ct)));
 
         Assert.AreEqual(0, await CountAsync<ProjectEnvironment>());
         Assert.AreEqual(1, await InScopeAsync<PlatformDbContext, int>(db => db.Set<Project>().Select(p => p.Version).SingleAsync(TestContext.CancellationToken)));
@@ -344,8 +379,8 @@ public sealed class ProjectPersistenceTests
         var payments = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
         var billing = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "billing", "Billing"), ct));
 
-        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), payments, 0, "Production", Subscription, "Deca"), ct));
-        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), billing, 0, "Production", Subscription, "Deca"), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), payments, 0, "Production", Subscription, "Deca", EnvironmentKind.Prod, true), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), billing, 0, "Production", Subscription, "Deca", EnvironmentKind.Prod, true), ct));
 
         Assert.AreEqual(2, await CountAsync<ProjectEnvironment>());
         Assert.HasCount(4, await LedgerAsync());
@@ -355,13 +390,13 @@ public sealed class ProjectPersistenceTests
     public async Task OneProjectCannotMapAGroupTwiceIgnoringCase()
     {
         var payments = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
-        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), payments, 0, "Production", Subscription, "Deca"), ct));
-        var test = await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), payments, 1, "Test", Subscription, "rg-test"), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), payments, 0, "Production", Subscription, "Deca", EnvironmentKind.Prod, true), ct));
+        var test = await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), payments, 1, "Test", Subscription, "rg-test", EnvironmentKind.Prod, true), ct));
 
         var added = await Assert.ThrowsExactlyAsync<DomainException>(() =>
-            AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), payments, 2, "Staging", Subscription, "DECA"), ct)));
+            AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), payments, 2, "Staging", Subscription, "DECA", EnvironmentKind.Prod, true), ct)));
         var changed = await Assert.ThrowsExactlyAsync<DomainException>(() =>
-            AdminAsync((s, ct) => s.ChangeEnvironmentAsync(new ChangeEnvironmentCommand(Guid.NewGuid(), test, 0, "Test", Subscription, "deca"), ct)));
+            AdminAsync((s, ct) => s.ChangeEnvironmentAsync(new ChangeEnvironmentCommand(Guid.NewGuid(), test, 0, "Test", Subscription, "deca", EnvironmentKind.Prod, true), ct)));
 
         Assert.AreEqual($"{PersistenceErrorCodes.DuplicateKey}|{PersistenceErrorCodes.DuplicateKey}", $"{added.Code}|{changed.Code}");
         Assert.AreEqual(2, await CountAsync<ProjectEnvironment>());
@@ -508,7 +543,8 @@ public sealed class ProjectPersistenceTests
 
         Assert.AreEqual(3, await CountAsync<ProjectEnvironment>());
         Assert.AreEqual(
-            "IX_Environments_CreatedByUserId(CreatedByUserId); IX_Environments_ModifiedByUserId(ModifiedByUserId); IX_Environments_ProjectId(ProjectId); "
+            "AK_Environments_Id_ProjectId(Id,ProjectId) unique; "
+            + "IX_Environments_CreatedByUserId(CreatedByUserId); IX_Environments_ModifiedByUserId(ModifiedByUserId); IX_Environments_ProjectId(ProjectId); "
             + "IX_Environments_SubscriptionId_ResourceGroupKey(SubscriptionId,ResourceGroupKey); PK_Environments(Id) unique; "
             + "UX_Environments_CreationKey(CreationKey) unique; UX_Environments_ProjectId_SubscriptionId_ResourceGroupKey(ProjectId,SubscriptionId,ResourceGroupKey) unique",
             await ScalarAsync<string>("""
@@ -523,13 +559,66 @@ public sealed class ProjectPersistenceTests
                 """));
     }
 
+    // Fail closed (docs/23 §5): an environment mapped before kinds existed counts as production until an Admin says otherwise.
+    [TestMethod]
+    public async Task TheEnvironmentKindsMigrationMakesEveryExistingEnvironmentAProductionOne()
+    {
+        await InScopeAsync<PlatformDbContext>(db => db.Database.MigrateAsync("20261207120704_ChangeRequests", TestContext.CancellationToken));
+        // Written for that schema: today's model writes columns later migrations add.
+        await InScopeAsync<PlatformDbContext>(db => db.Database.ExecuteSqlInterpolatedAsync(
+            $"""
+            DECLARE @payments int;
+            INSERT INTO [Projects] ([CreationKey], [Key], [Name], [NameKey], [CreatedAtUtc], [CreatedByUserId], [Version])
+            VALUES (NEWID(), N'payments', N'Payments', N'PAYMENTS', SYSDATETIMEOFFSET(), {_adminId}, 2);
+            SET @payments = SCOPE_IDENTITY();
+            INSERT INTO [Environments] ([ProjectId], [CreationKey], [Name], [SubscriptionId], [ResourceGroup], [ResourceGroupKey], [CreatedAtUtc], [CreatedByUserId], [Version])
+            VALUES (@payments, NEWID(), N'Development', {Subscription}, N'rg-pay-dev', N'RG-PAY-DEV', SYSDATETIMEOFFSET(), {_adminId}, 0),
+                   (@payments, NEWID(), N'Production', {Subscription}, N'rg-pay', N'RG-PAY', SYSDATETIMEOFFSET(), {_adminId}, 0);
+            """,
+            TestContext.CancellationToken));
+
+        await InScopeAsync<PlatformDbContext>(db => db.Database.MigrateAsync(TestContext.CancellationToken));
+
+        var overview = await AdminAsync((s, ct) => s.ListAsync(ct));
+        Assert.AreEqual("Development Prod True; Production Prod True", string.Join("; ", overview.Environments.OrderBy(e => e.Name, StringComparer.Ordinal).Select(e => $"{e.Name} {e.Kind} {e.IsProduction}")));
+    }
+
+    [TestMethod]
+    public async Task AnEnvironmentsKindAndProductionFlagAreSavedAndReadBack()
+    {
+        var projectId = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
+        var testId = await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), projectId, 0, "Test", Subscription, "rg-pay-test", EnvironmentKind.Test, true), ct));
+        var devId = await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), projectId, 1, "Development", Subscription, "rg-pay-dev", EnvironmentKind.Prod, true), ct));
+        await AdminAsync((s, ct) => s.ChangeEnvironmentAsync(new ChangeEnvironmentCommand(Guid.NewGuid(), devId, 0, "Development", Subscription, "rg-pay-dev", EnvironmentKind.Dev, false), ct));
+
+        var overview = await AdminAsync((s, ct) => s.ListAsync(ct));
+
+        Assert.AreEqual(
+            $"{devId} Dev False; {testId} Test True",
+            string.Join("; ", overview.Environments.OrderBy(e => e.Name, StringComparer.Ordinal).Select(e => $"{e.EnvironmentId} {e.Kind} {e.IsProduction}")));
+        Assert.AreEqual("Dev", await ScalarAsync<string>("SELECT [Kind] AS [Value] FROM [Environments] WHERE [Name] = N'Development'"), "The kind is stored by name.");
+    }
+
+    [TestMethod]
+    public async Task TheDatabaseRefusesAProdEnvironmentThatIsNotProduction()
+    {
+        var projectId = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "payments", "Payments"), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), projectId, 0, "Production", Subscription, "rg-pay", EnvironmentKind.Prod, true), ct));
+
+        var refused = await Assert.ThrowsExactlyAsync<SqlException>(() => SqlAsync("UPDATE [Environments] SET [IsProduction] = 0"));
+
+        Assert.AreEqual(547, refused.Number);
+        Assert.Contains("CK_Environments_ProdIsProduction", refused.Message);
+        Assert.IsTrue(await ScalarAsync<bool>("SELECT [IsProduction] AS [Value] FROM [Environments]"));
+    }
+
     [TestMethod]
     public async Task TheProjectListsTranslateAndComeInTheirStatedOrder()
     {
         var zeta = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "zeta", "Zeta"), ct));
         var alpha = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "alpha", "Alpha"), ct));
-        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), alpha, 0, "Test", Subscription, "rg-configured"), ct));
-        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), alpha, 1, "Production", Subscription, "rg-elsewhere"), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), alpha, 0, "Test", Subscription, "rg-configured", EnvironmentKind.Prod, true), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), alpha, 1, "Production", Subscription, "rg-elsewhere", EnvironmentKind.Prod, true), ct));
         await AdminAsync((s, ct) => s.AddMemberAsync(new AddMemberCommand(Guid.NewGuid(), zeta, 0, Guid.Parse("77777777-7777-7777-7777-777777777777")), ct));
 
         var overview = await AdminAsync((s, ct) => s.ListAsync(ct));
@@ -623,7 +712,7 @@ public sealed class ProjectPersistenceTests
     {
         var member = Guid.Parse("88888888-8888-8888-8888-888888888888");
         var project = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "project-a", "A"), ct));
-        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), project, 0, "Production", Subscription, mapped), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), project, 0, "Production", Subscription, mapped, EnvironmentKind.Prod, true), ct));
         await AdminAsync((s, ct) => s.AddMemberAsync(new AddMemberCommand(Guid.NewGuid(), project, 1, member), ct));
         await SeedGroupAsync(lookAlike, "app-look-alike", failed: true);
 
@@ -652,9 +741,9 @@ public sealed class ProjectPersistenceTests
     public async Task ALookAlikeGroupGetsItsOwnEnvironment(string mapped, string lookAlike)
     {
         var project = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "project-a", "A"), ct));
-        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), project, 0, "Production", Subscription, mapped), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), project, 0, "Production", Subscription, mapped, EnvironmentKind.Prod, true), ct));
 
-        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), project, 1, "Look-alike", Subscription, lookAlike), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), project, 1, "Look-alike", Subscription, lookAlike, EnvironmentKind.Prod, true), ct));
 
         Assert.AreEqual(2, await CountAsync<ProjectEnvironment>());
     }
@@ -734,9 +823,9 @@ public sealed class ProjectPersistenceTests
     {
         var a = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "project-a", "A"), ct));
         var b = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "project-b", "B"), ct));
-        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), a, 0, "Production", Subscription, "rg-a"), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), a, 0, "Production", Subscription, "rg-a", EnvironmentKind.Prod, true), ct));
         await AdminAsync((s, ct) => s.AddMemberAsync(new AddMemberCommand(Guid.NewGuid(), a, 1, member), ct));
-        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), b, 0, "Production", Subscription, "RG-B"), ct));
+        await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), b, 0, "Production", Subscription, "RG-B", EnvironmentKind.Prod, true), ct));
         await InScopeAsync<PlatformDbContext>(async db =>
         {
             var at = new DateTimeOffset(2026, 12, 6, 8, 0, 0, TimeSpan.Zero);
@@ -761,7 +850,7 @@ public sealed class ProjectPersistenceTests
         var audit = await AdminAsync((s, ct) => s.CreateProjectAsync(new CreateProjectCommand(Guid.NewGuid(), "audit", "Audit"), ct));
         foreach (var (project, group, member) in new[] { (payments, "Deca", PaymentsMember), (billing, "DECA", BillingMember), (audit, "rg-other", AuditMember) })
         {
-            await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), project, 0, "Production", Subscription, group), ct));
+            await AdminAsync((s, ct) => s.AddEnvironmentAsync(new AddEnvironmentCommand(Guid.NewGuid(), project, 0, "Production", Subscription, group, EnvironmentKind.Prod, true), ct));
             await AdminAsync((s, ct) => s.AddMemberAsync(new AddMemberCommand(Guid.NewGuid(), project, 1, member), ct));
         }
 
@@ -799,7 +888,7 @@ public sealed class ProjectPersistenceTests
         var environments = scope.ServiceProvider.GetRequiredService<IProjectEnvironmentRepository>();
         foreach (var group in groups)
         {
-            environments.Add(project.AddEnvironment(project.Version, Guid.NewGuid(), group.ResourceGroup, group.SubscriptionId, group.ResourceGroup));
+            environments.Add(project.AddEnvironment(project.Version, Guid.NewGuid(), group.ResourceGroup, group.SubscriptionId, group.ResourceGroup, EnvironmentKind.Prod, true));
         }
 
         await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().SaveAsync(TestContext.CancellationToken);
@@ -870,6 +959,41 @@ public sealed class ProjectPersistenceTests
     {
         await using var scope = _services!.CreateAsyncScope();
         await operation(scope.ServiceProvider.GetRequiredService<TService>());
+    }
+
+    private async Task CreateRequestAsync(int projectId, int environmentId)
+    {
+        await using var scope = _services!.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<ScopeUser>().SignIn(_adminId, AppRoles.Admin, Guid.NewGuid());
+        scope.ServiceProvider.GetRequiredService<IChangeRequestRepository>().Add(ChangeRequest.Create(Guid.NewGuid(), projectId, "payments", environmentId, "storage-private", "data01", _adminId));
+        await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().SaveAsync(TestContext.CancellationToken);
+    }
+
+    // Another session commits a request in the environment right after the removal checked for one.
+    private sealed class RequestCreatedAfterTheCheck(IChangeRequestRepository inner, Func<Task> createRequest) : IChangeRequestRepository
+    {
+        public void Add(ChangeRequest request) => inner.Add(request);
+
+        public Task<ChangeRequest?> GetForUpdateAsync(int changeRequestId, CancellationToken cancellationToken) => inner.GetForUpdateAsync(changeRequestId, cancellationToken);
+
+        public Task<ChangeRequest?> GetForUpdateWithVersionsAsync(int changeRequestId, CancellationToken cancellationToken) =>
+            inner.GetForUpdateWithVersionsAsync(changeRequestId, cancellationToken);
+
+        public Task<ChangeRequest?> GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) =>
+            inner.GetForUpdateByCreationKeyAsync(creationKey, cancellationToken);
+
+        public Task<TResult?> GetAsync<TResult>(int changeRequestId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+            inner.GetAsync(changeRequestId, selector, cancellationToken);
+
+        public Task<IReadOnlyList<TResult>> ListByProjectAsync<TResult>(int projectId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+            inner.ListByProjectAsync(projectId, selector, cancellationToken);
+
+        public async Task<bool> AnyInEnvironmentAsync(int environmentId, CancellationToken cancellationToken)
+        {
+            var any = await inner.AnyInEnvironmentAsync(environmentId, cancellationToken);
+            await createRequest();
+            return any;
+        }
     }
 
     private sealed class NoScans : IInventorySyncTrigger

@@ -103,7 +103,7 @@ else
                     <li class="row" data-testid="@TestIds.ProjectEnvironment">
                         <div class="row-text">
                             <span class="row-name">@environment.Name</span>
-                            <span class="row-meta">@environment.ResourceGroup · subscription @environment.SubscriptionId</span>
+                            <span class="row-meta">@environment.KindLabel · @environment.ResourceGroup · subscription @environment.SubscriptionId</span>
                         </div>
                         @if (!environment.Scanned)
                         {
@@ -281,35 +281,45 @@ else
         });
     }
 
-    private Task AddEnvironmentAsync(ProjectViewModel project) => OpenAsync("Add environment", new DialogForm
+    private Task AddEnvironmentAsync(ProjectViewModel project)
     {
-        Title = $"Add an environment to {project.Name}",
-        Caption = KeyCaption(project),
-        Fields = ProjectsViewModelMapper.EnvironmentFields(name: null, subscriptionId: null, resourceGroup: null),
-        LoadChoicesAsync = LoadScopesAsync,
-        SaveAsync = form =>
+        var kind = EnvironmentKindChoice.ForNew();
+        return OpenAsync("Add environment", new DialogForm
         {
-            var command = new AddEnvironmentCommand(
-                Guid.NewGuid(), project.ProjectId, project.Version, form.Value(ProjectField.Name),
-                ProjectsViewModelMapper.ParseGuid(form.Value(ProjectField.Subscription)), form.Value(ProjectField.ResourceGroup));
-            return SaveAsync((s, ct) => s.AddEnvironmentAsync(command, ct), "That resource group already belongs to an environment of this project.", ProjectField.ResourceGroup);
-        },
-    });
+            Title = $"Add an environment to {project.Name}",
+            Caption = KeyCaption(project),
+            Fields = ProjectsViewModelMapper.EnvironmentFields(name: null, subscriptionId: null, resourceGroup: null),
+            Environment = kind,
+            LoadChoicesAsync = LoadScopesAsync,
+            SaveAsync = form =>
+            {
+                var command = new AddEnvironmentCommand(
+                    Guid.NewGuid(), project.ProjectId, project.Version, form.Value(ProjectField.Name),
+                    ProjectsViewModelMapper.ParseGuid(form.Value(ProjectField.Subscription)), form.Value(ProjectField.ResourceGroup), kind.Kind, kind.IsProduction);
+                return SaveAsync((s, ct) => s.AddEnvironmentAsync(command, ct), "That resource group already belongs to an environment of this project.", ProjectField.ResourceGroup);
+            },
+        });
+    }
 
-    private Task EditEnvironmentAsync(ProjectViewModel project, EnvironmentViewModel environment) => OpenAsync("Save environment", new DialogForm
+    private Task EditEnvironmentAsync(ProjectViewModel project, EnvironmentViewModel environment)
     {
-        Title = $"Edit {environment.Name} of {project.Name}",
-        Caption = KeyCaption(project),
-        Fields = ProjectsViewModelMapper.EnvironmentFields(environment.Name, environment.SubscriptionId, environment.ResourceGroup),
-        LoadChoicesAsync = LoadScopesAsync,
-        SaveAsync = form =>
+        var kind = new EnvironmentKindChoice(environment.Kind, environment.IsProduction);
+        return OpenAsync("Save environment", new DialogForm
         {
-            var command = new ChangeEnvironmentCommand(
-                Guid.NewGuid(), environment.EnvironmentId, environment.Version, form.Value(ProjectField.Name),
-                ProjectsViewModelMapper.ParseGuid(form.Value(ProjectField.Subscription)), form.Value(ProjectField.ResourceGroup));
-            return SaveAsync((s, ct) => s.ChangeEnvironmentAsync(command, ct), "That resource group already belongs to an environment of this project.", ProjectField.ResourceGroup);
-        },
-    });
+            Title = $"Edit {environment.Name} of {project.Name}",
+            Caption = KeyCaption(project),
+            Fields = ProjectsViewModelMapper.EnvironmentFields(environment.Name, environment.SubscriptionId, environment.ResourceGroup),
+            Environment = kind,
+            LoadChoicesAsync = LoadScopesAsync,
+            SaveAsync = form =>
+            {
+                var command = new ChangeEnvironmentCommand(
+                    Guid.NewGuid(), environment.EnvironmentId, environment.Version, form.Value(ProjectField.Name),
+                    ProjectsViewModelMapper.ParseGuid(form.Value(ProjectField.Subscription)), form.Value(ProjectField.ResourceGroup), kind.Kind, kind.IsProduction);
+                return SaveAsync((s, ct) => s.ChangeEnvironmentAsync(command, ct), "That resource group already belongs to an environment of this project.", ProjectField.ResourceGroup);
+            },
+        });
+    }
 
     private Task RemoveEnvironmentAsync(ProjectViewModel project, EnvironmentViewModel environment) => OpenAsync("Remove environment", new DialogForm
     {

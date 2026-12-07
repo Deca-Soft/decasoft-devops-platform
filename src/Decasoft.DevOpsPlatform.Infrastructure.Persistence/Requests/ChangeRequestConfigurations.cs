@@ -8,6 +8,8 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Requests;
 
 internal sealed class ChangeRequestConfiguration : IEntityTypeConfiguration<ChangeRequest>
 {
+    public const string EnvironmentForeignKey = "FK_ChangeRequests_Environments_EnvironmentId_ProjectId";
+
     public void Configure(EntityTypeBuilder<ChangeRequest> builder)
     {
         // Otherwise a creator could name someone else as the requester and then approve their own request.
@@ -15,6 +17,7 @@ internal sealed class ChangeRequestConfiguration : IEntityTypeConfiguration<Chan
         {
             table.IsTemporal(history => history.UseHistoryTable("ChangeRequestsHistory"));
             table.HasCheckConstraint("CK_ChangeRequests_RequesterIsCreator", "[RequesterUserId] = [CreatedByUserId]");
+            table.HasCheckConstraint("CK_ChangeRequests_LatestBundleHash", BundleHashColumn.IsLowerHex("LatestBundleHash"));
         });
         builder.HasKey(r => r.Id);
 
@@ -28,7 +31,7 @@ internal sealed class ChangeRequestConfiguration : IEntityTypeConfiguration<Chan
         builder.HasIndex(r => new { r.ProjectId, r.Id }).HasDatabaseName("IX_ChangeRequests_ProjectId_Id");
 
         // The open-stack index below is filtered, so it serves neither the environment's foreign key nor a check across statuses.
-        builder.HasIndex(r => r.EnvironmentId).HasDatabaseName("IX_ChangeRequests_EnvironmentId");
+        builder.HasIndex(r => new { r.EnvironmentId, r.ProjectId }).HasDatabaseName("IX_ChangeRequests_EnvironmentId_ProjectId");
 
         // One open request per stack (docs/18 #12). Any session writing the table needs QUOTED_IDENTIFIER ON, as SqlClient sets it.
         builder.HasIndex(r => new { r.EnvironmentId, r.StackKey })
@@ -48,7 +51,12 @@ internal sealed class ChangeRequestConfiguration : IEntityTypeConfiguration<Chan
         builder.Navigation(r => r.Decisions).HasField("_decisions");
 
         builder.HasOne<Project>().WithMany().HasForeignKey(r => r.ProjectId).OnDelete(DeleteBehavior.Restrict);
-        builder.HasOne<ProjectEnvironment>().WithMany().HasForeignKey(r => r.EnvironmentId).OnDelete(DeleteBehavior.Restrict);
+        // Through the pair, so a request can't name one project and another project's environment.
+        builder.HasOne<ProjectEnvironment>().WithMany()
+            .HasForeignKey(r => new { r.EnvironmentId, r.ProjectId })
+            .HasPrincipalKey(e => new { e.Id, e.ProjectId })
+            .HasConstraintName(EnvironmentForeignKey)
+            .OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<User>().WithMany().HasForeignKey(r => r.RequesterUserId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<User>().WithMany().HasForeignKey(r => r.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<User>().WithMany().HasForeignKey(r => r.ModifiedByUserId).OnDelete(DeleteBehavior.Restrict);
@@ -59,7 +67,7 @@ internal sealed class ChangeRequestVersionConfiguration : IEntityTypeConfigurati
 {
     public void Configure(EntityTypeBuilder<ChangeRequestVersion> builder)
     {
-        builder.ToTable("ChangeRequestVersions");
+        builder.ToTable("ChangeRequestVersions", table => table.HasCheckConstraint("CK_ChangeRequestVersions_BundleHash", BundleHashColumn.IsLowerHex("BundleHash")));
         builder.HasKey(v => v.Id);
 
         builder.Property(v => v.BundleHash).HasMaxLength(ChangeRequestVersion.BundleHashLength).IsFixedLength().IsUnicode(false).IsRequired();
@@ -97,7 +105,11 @@ internal sealed class ChangeRequestDecisionConfiguration : IEntityTypeConfigurat
     public void Configure(EntityTypeBuilder<ChangeRequestDecision> builder)
     {
         // The requester never decides on their own request, whatever wrote the row (docs/18 #14): a constraint, not a trigger.
-        builder.ToTable("ChangeRequestDecisions", table => table.HasCheckConstraint("CK_ChangeRequestDecisions_ApproverIsNotRequester", "[ApproverUserId] <> [RequesterUserId]"));
+        builder.ToTable("ChangeRequestDecisions", table =>
+        {
+            table.HasCheckConstraint("CK_ChangeRequestDecisions_ApproverIsNotRequester", "[ApproverUserId] <> [RequesterUserId]");
+            table.HasCheckConstraint("CK_ChangeRequestDecisions_BundleHash", BundleHashColumn.IsLowerHex("BundleHash"));
+        });
         builder.HasKey(d => d.Id);
 
         builder.Property(d => d.Outcome).HasConversion<string>().HasMaxLength(16).IsRequired();
@@ -111,4 +123,10 @@ internal sealed class ChangeRequestDecisionConfiguration : IEntityTypeConfigurat
             .OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<User>().WithMany().HasForeignKey(d => d.ApproverUserId).OnDelete(DeleteBehavior.Restrict);
     }
+}
+
+internal static class BundleHashColumn
+{
+    // The hash columns compare case-insensitively: only lower-case hex keeps an upper-cased copy from matching a stored hash.
+    public static string IsLowerHex(string column) => $"[{column}] NOT LIKE '%[^0-9a-f]%' COLLATE {Collations.Binary}";
 }

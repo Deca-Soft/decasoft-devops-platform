@@ -71,7 +71,7 @@ public sealed class ChangeRequestPersistenceTests
             var project = Project.Create(Guid.NewGuid(), "payments", "Payments");
             scope.GetRequiredService<IProjectRepository>().Add(project);
             await scope.GetRequiredService<IUnitOfWork>().SaveAsync(TestContext.CancellationToken);
-            var environment = project.AddEnvironment(project.Version, Guid.NewGuid(), "Production", Subscription, "rg-payments");
+            var environment = project.AddEnvironment(project.Version, Guid.NewGuid(), "Production", Subscription, "rg-payments", EnvironmentKind.Prod, true);
             scope.GetRequiredService<IProjectEnvironmentRepository>().Add(environment);
             await scope.GetRequiredService<IUnitOfWork>().SaveAsync(TestContext.CancellationToken);
             _projectId = project.Id;
@@ -171,6 +171,63 @@ public sealed class ChangeRequestPersistenceTests
         Assert.AreEqual(ConstraintViolation, refused.Number);
         Assert.Contains("CK_ChangeRequests_RequesterIsCreator", refused.Message);
         Assert.AreEqual(0, await CountAsync<ChangeRequest>());
+    }
+
+    [TestMethod]
+    public async Task TheDatabaseRefusesARequestWhoseEnvironmentBelongsToAnotherProject()
+    {
+        var otherProjectId = 0;
+        await AsAsync(_requesterId, async scope =>
+        {
+            var other = Project.Create(Guid.NewGuid(), "billing", "Billing");
+            scope.GetRequiredService<IProjectRepository>().Add(other);
+            await scope.GetRequiredService<IUnitOfWork>().SaveAsync(TestContext.CancellationToken);
+            otherProjectId = other.Id;
+        });
+
+        var error = await Assert.ThrowsExactlyAsync<DbUpdateException>(() => AsAsync(_requesterId, scope =>
+        {
+            scope.GetRequiredService<IChangeRequestRepository>().Add(ChangeRequest.Create(Guid.NewGuid(), otherProjectId, "billing", _environmentId, "storage", "data01", _requesterId));
+            return scope.GetRequiredService<IUnitOfWork>().SaveAsync(TestContext.CancellationToken);
+        }));
+
+        var refused = Assert.IsInstanceOfType<SqlException>(error.InnerException);
+        Assert.AreEqual(ConstraintViolation, refused.Number);
+        Assert.Contains("FK_ChangeRequests_Environments_EnvironmentId_ProjectId", refused.Message);
+        Assert.AreEqual(0, await CountAsync<ChangeRequest>());
+    }
+
+    // The columns compare case-insensitively; only the canonical lower-case form keeps an upper-cased copy from matching a hash.
+    [TestMethod]
+    public async Task EveryBundleHashColumnRefusesAnUpperCasedHash()
+    {
+        var requestId = await CreateAsync(submit: true);
+        var upper = HashA.ToUpperInvariant();
+
+        var decision = await Assert.ThrowsExactlyAsync<SqlException>(() => InsertDecisionAsync(requestId, _approverId, _requesterId, bundleHash: upper));
+        var version = await Assert.ThrowsExactlyAsync<SqlException>(() => InScopeAsync<PlatformDbContext>(db => db.Database.ExecuteSqlInterpolatedAsync(
+            $"""
+            INSERT INTO [ChangeRequestVersions] ([ChangeRequestId], [CreationKey], [Number], [BundleHash], [AuthorUserId], [CreatedAtUtc])
+            VALUES ({requestId}, {Guid.NewGuid()}, 2, {upper}, {_requesterId}, {At});
+            """,
+            TestContext.CancellationToken)));
+        var latest = await Assert.ThrowsExactlyAsync<SqlException>(() => InScopeAsync<PlatformDbContext>(db => db.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE [ChangeRequests] SET [LatestBundleHash] = {upper} WHERE [Id] = {requestId};",
+            TestContext.CancellationToken)));
+        var audit = await Assert.ThrowsExactlyAsync<SqlException>(() => InScopeAsync<PlatformDbContext>(db => db.Database.ExecuteSqlInterpolatedAsync(
+            $"""
+            INSERT INTO [AuditEntries] ([CreationKey], [Action], [OccurredAtUtc], [ChangeRequestId], [ChangeRequestVersion], [BundleHash])
+            VALUES ({Guid.NewGuid()}, N'request.approved', {At}, {requestId}, 1, {upper});
+            """,
+            TestContext.CancellationToken)));
+        await InsertDecisionAsync(requestId, _approverId, _requesterId);
+
+        Assert.AreEqual($"{ConstraintViolation}|{ConstraintViolation}|{ConstraintViolation}|{ConstraintViolation}", $"{decision.Number}|{version.Number}|{latest.Number}|{audit.Number}");
+        Assert.Contains("CK_ChangeRequestDecisions_BundleHash", decision.Message);
+        Assert.Contains("CK_ChangeRequestVersions_BundleHash", version.Message);
+        Assert.Contains("CK_ChangeRequests_LatestBundleHash", latest.Message);
+        Assert.Contains("CK_AuditEntries_BundleHash", audit.Message);
+        Assert.AreEqual(1, await ScalarAsync<int>("SELECT COUNT(*) AS [Value] FROM [ChangeRequestDecisions]"), "The same decision with the hash as stored is accepted.");
     }
 
     [TestMethod]

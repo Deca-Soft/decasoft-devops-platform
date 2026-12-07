@@ -34,6 +34,16 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                 type: "int",
                 nullable: true);
 
+            migrationBuilder.AddCheckConstraint(
+                name: "CK_AuditEntries_BundleHash",
+                table: "AuditEntries",
+                sql: "[BundleHash] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
+
+            migrationBuilder.AddUniqueConstraint(
+                name: "AK_Environments_Id_ProjectId",
+                table: "Environments",
+                columns: new[] { "Id", "ProjectId" });
+
             migrationBuilder.CreateTable(
                 name: "ChangeRequests",
                 columns: table => new
@@ -64,10 +74,10 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     table.PrimaryKey("PK_ChangeRequests", x => x.Id);
                     table.UniqueConstraint("AK_ChangeRequests_Id_RequesterUserId", x => new { x.Id, x.RequesterUserId });
                     table.ForeignKey(
-                        name: "FK_ChangeRequests_Environments_EnvironmentId",
-                        column: x => x.EnvironmentId,
+                        name: "FK_ChangeRequests_Environments_EnvironmentId_ProjectId",
+                        columns: x => new { x.EnvironmentId, x.ProjectId },
                         principalTable: "Environments",
-                        principalColumn: "Id",
+                        principalColumns: new[] { "Id", "ProjectId" },
                         onDelete: ReferentialAction.Restrict);
                     table.ForeignKey(
                         name: "FK_ChangeRequests_Projects_ProjectId",
@@ -93,6 +103,7 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         principalTable: "Users",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Restrict);
+                    table.CheckConstraint("CK_ChangeRequests_LatestBundleHash", "[LatestBundleHash] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
                     table.CheckConstraint("CK_ChangeRequests_RequesterIsCreator", "[RequesterUserId] = [CreatedByUserId]");
                 })
                 .Annotation("SqlServer:IsTemporal", true)
@@ -131,6 +142,7 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         principalTable: "Users",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Restrict);
+                    table.CheckConstraint("CK_ChangeRequestVersions_BundleHash", "[BundleHash] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
                 });
 
             // The same table EF would create, as an append-only ledger: decisions are insert-only and EF has no ledger API
@@ -148,6 +160,7 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     [DecidedAtUtc] datetimeoffset NOT NULL,
                     CONSTRAINT [PK_ChangeRequestDecisions] PRIMARY KEY ([Id]),
                     CONSTRAINT [CK_ChangeRequestDecisions_ApproverIsNotRequester] CHECK ([ApproverUserId] <> [RequesterUserId]),
+                    CONSTRAINT [CK_ChangeRequestDecisions_BundleHash] CHECK ([BundleHash] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2),
                     CONSTRAINT [FK_ChangeRequestDecisions_ChangeRequests_ChangeRequestId_RequesterUserId] FOREIGN KEY ([ChangeRequestId], [RequesterUserId]) REFERENCES [ChangeRequests] ([Id], [RequesterUserId]),
                     CONSTRAINT [FK_ChangeRequestDecisions_ChangeRequestVersions_ChangeRequestId_VersionNumber_BundleHash] FOREIGN KEY ([ChangeRequestId], [VersionNumber], [BundleHash]) REFERENCES [ChangeRequestVersions] ([ChangeRequestId], [Number], [BundleHash]),
                     CONSTRAINT [FK_ChangeRequestDecisions_Users_ApproverUserId] FOREIGN KEY ([ApproverUserId]) REFERENCES [Users] ([Id])
@@ -215,9 +228,9 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                 column: "CreatedByUserId");
 
             migrationBuilder.CreateIndex(
-                name: "IX_ChangeRequests_EnvironmentId",
+                name: "IX_ChangeRequests_EnvironmentId_ProjectId",
                 table: "ChangeRequests",
-                column: "EnvironmentId");
+                columns: new[] { "EnvironmentId", "ProjectId" });
 
             migrationBuilder.CreateIndex(
                 name: "IX_ChangeRequests_ModifiedByUserId",
@@ -285,8 +298,16 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                 .Annotation("SqlServer:TemporalPeriodEndColumnName", "PeriodEnd")
                 .Annotation("SqlServer:TemporalPeriodStartColumnName", "PeriodStart");
 
+            migrationBuilder.DropUniqueConstraint(
+                name: "AK_Environments_Id_ProjectId",
+                table: "Environments");
+
             migrationBuilder.DropIndex(
                 name: "IX_AuditEntries_ChangeRequestId_Id",
+                table: "AuditEntries");
+
+            migrationBuilder.DropCheckConstraint(
+                name: "CK_AuditEntries_BundleHash",
                 table: "AuditEntries");
 
             migrationBuilder.DropColumn(

@@ -37,7 +37,7 @@ internal sealed class InMemoryProjects : IProjectRepository, IProjectEnvironment
         Insert(project);
         foreach (var group in groups)
         {
-            Insert(project.AddEnvironment(project.Version, Guid.NewGuid(), group.ResourceGroup, group.SubscriptionId, group.ResourceGroup));
+            Insert(project.AddEnvironment(project.Version, Guid.NewGuid(), group.ResourceGroup, group.SubscriptionId, group.ResourceGroup, EnvironmentKind.Prod, true));
         }
 
         return project;
