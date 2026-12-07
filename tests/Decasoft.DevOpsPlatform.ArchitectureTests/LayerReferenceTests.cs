@@ -37,6 +37,10 @@ public sealed class LayerReferenceTests
         AssertReferences("src", "Web.UI", "Application");
 
     [TestMethod]
+    public void ComponentTestsReferenceOnlyWebUiAndApplication() =>
+        AssertReferences("tests", "ComponentTests", "Application", "Web.UI");
+
+    [TestMethod]
     public void NoProjectUsesLazyLoadingProxies()
     {
         foreach (var project in Directory.EnumerateFiles(RepositoryRoot(), "*.csproj", SearchOption.AllDirectories))
