@@ -10,6 +10,7 @@
   <ItemGroup>
     <PackageReference Include="MSTest" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+    <PackageReference Include="Microsoft.Security.Utilities.Core" />
   </ItemGroup>
 
   <ItemGroup>
