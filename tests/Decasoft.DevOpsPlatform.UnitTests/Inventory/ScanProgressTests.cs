@@ -73,6 +73,31 @@ public sealed class ScanProgressTests
         await Assert.ThrowsExactlyAsync<DomainException>(() => ProgressAsync(store, role: null, Groups("rg-a")));
     }
 
+    [TestMethod]
+    public async Task TheLatestRunIdIsTheNewestRunsAndZeroBeforeTheFirst()
+    {
+        var store = new FakeInventoryStore();
+        var before = await ScanRequests(store, AppRoles.Viewer).GetLatestRunIdAsync(CancellationToken.None);
+        await RunAsync(store, failing: [], "rg-a");
+        await RunAsync(store, failing: [], "rg-a");
+
+        var after = await ScanRequests(store, AppRoles.Viewer).GetLatestRunIdAsync(CancellationToken.None);
+
+        Assert.AreEqual(0, before);
+        Assert.AreEqual(2, after);
+    }
+
+    [TestMethod]
+    public async Task TheLatestRunIdIsRefusedToAUserWithNoAppRole()
+    {
+        var store = new FakeInventoryStore();
+
+        await Assert.ThrowsExactlyAsync<DomainException>(() => ScanRequests(store, role: null).GetLatestRunIdAsync(CancellationToken.None));
+    }
+
+    private static InventoryScanRequests ScanRequests(FakeInventoryStore store, string? role) =>
+        InventoryReads.ScanRequests(store, Groups("rg-a"), new ReadsOnlyGuard(), role is null ? [] : [role]);
+
     private static ResourceGroupScope[] Groups(params string[] names) => [.. names.Select(n => ResourceGroupScope.Create(Subscription, n))];
 
     private static void Map(FakeInventoryStore store, int projectId, params string[] groups) =>

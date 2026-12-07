@@ -281,6 +281,7 @@ public sealed class InventorySyncJobLoopTests
         await job.StopAsync(ct);
 
         CollectionAssert.AreEqual(new[] { Finished }, pages.LastLineAtEachRunEnd.ToArray());
+        CollectionAssert.AreEqual(new[] { InventoryRunEndKind.Ran }, pages.KindAtEachRunEnd.ToArray());
     }
 
     [TestMethod]
@@ -297,6 +298,7 @@ public sealed class InventorySyncJobLoopTests
         await job.StopAsync(ct);
 
         CollectionAssert.AreEqual(new[] { NothingToScan }, pages.LastLineAtEachRunEnd.ToArray());
+        CollectionAssert.AreEqual(new[] { InventoryRunEndKind.Ran }, pages.KindAtEachRunEnd.ToArray());
     }
 
     [TestMethod]
@@ -315,6 +317,7 @@ public sealed class InventorySyncJobLoopTests
 
         var lastLine = Assert.ContainsSingle(pages.LastLineAtEachRunEnd);
         Assert.StartsWith("Inventory sync stopped with ", lastLine);
+        Assert.AreEqual(InventoryRunEndKind.Ran, Assert.ContainsSingle(pages.KindAtEachRunEnd), "A crash ran; the page's own check says whether its scan finished.");
     }
 
     // A page told while the retry is still to come would stop waiting for the scan it asked for.
@@ -338,6 +341,59 @@ public sealed class InventorySyncJobLoopTests
 
         var lastLine = Assert.ContainsSingle(pages.LastLineAtEachRunEnd);
         Assert.StartsWith("Inventory sync did not run (LeaseHeldElsewhere) on its retry; the next tick runs it.", lastLine);
+        Assert.AreEqual(InventoryRunEndKind.CouldNotRun, Assert.ContainsSingle(pages.KindAtEachRunEnd), "The page that asked must hear its scan was given up.");
+    }
+
+    // The tick takes the place of the request's retry: when it finds the lease held, the request is given up there.
+    [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
+    public async Task ATickThatReplacesARequestsRetryAndFindsTheLeaseHeldTellsThePagesTheScanCouldNotRun()
+    {
+        var ct = TestContext.CancellationToken;
+        await using var job = new JobUnderTest(scanOnStart: false);
+        var otherProcess = Guid.NewGuid();
+        job.Leases.Hold(InventorySyncCoordinator.LeaseName, otherProcess, JobUnderTest.Start + Interval + LeaseExpiry);
+        var pages = job.ListenForRunEnds();
+        await job.StartAsync(ct);
+        job.Trigger.RequestScan();
+        await job.Log.WaitForLinesAsync(1, ct);
+
+        job.Time.Advance(Interval);
+        await pages.WaitForAsync(1, ct);
+        await job.StopAsync(ct);
+
+        Assert.StartsWith(HeldAndRetrying, job.Log.Lines[0]);
+        Assert.AreEqual(InventoryRunEndKind.CouldNotRun, Assert.ContainsSingle(pages.KindAtEachRunEnd));
+        Assert.AreEqual(0, job.Runner.Runs);
+    }
+
+    // A request made while an attempt finds the lease held is still to run: telling the pages it couldn't would be false.
+    [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
+    public async Task ARequestMadeWhileATickFindsTheLeaseHeldIsReportedOnlyWhenItsOwnRetryGivesUp()
+    {
+        var ct = TestContext.CancellationToken;
+        await using var job = new JobUnderTest(scanOnStart: true);
+        var otherProcess = Guid.NewGuid();
+        var pages = job.ListenForRunEnds();
+        await job.StartAsync(ct);
+        await pages.WaitForAsync(1, ct);
+        job.Leases.Hold(InventorySyncCoordinator.LeaseName, otherProcess, JobUnderTest.Start + Interval + LeaseExpiry);
+        job.Runner.BeforeNextGroupList(job.Trigger.RequestScan);
+
+        job.Time.Advance(Interval);
+        await job.Log.WaitForLinesAsync(2, ct);
+        job.Leases.Hold(InventorySyncCoordinator.LeaseName, otherProcess, JobUnderTest.Start + (3 * Interval));
+        job.Time.Advance(LeaseExpiry);
+        await job.Log.WaitForLinesAsync(3, ct);
+        await pages.WaitForAsync(2, ct);
+        await job.StopAsync(ct);
+
+        Assert.AreEqual(Finished, job.Log.Lines[0], "Arranged: the scan on start ran.");
+        Assert.StartsWith(HeldAndRetrying, job.Log.Lines[1]);
+        Assert.StartsWith("Inventory sync did not run (LeaseHeldElsewhere) on its retry; the next tick runs it.", job.Log.Lines[2]);
+        CollectionAssert.AreEqual(new[] { InventoryRunEndKind.Ran, InventoryRunEndKind.CouldNotRun }, pages.KindAtEachRunEnd.ToArray());
+        Assert.StartsWith("Inventory sync did not run (LeaseHeldElsewhere) on its retry", pages.LastLineAtEachRunEnd[1]);
     }
 
     [TestMethod]
@@ -471,6 +527,7 @@ public sealed class InventorySyncJobLoopTests
         private readonly ConcurrentDictionary<int, TaskCompletionSource> _holds = new();
         private readonly ConcurrentDictionary<int, Exception> _failures = new();
         private IBackgroundOperationRunner? _inner;
+        private Action? _beforeGroupList;
         private int _runs;
 
         public int Runs => Volatile.Read(ref _runs);
@@ -489,9 +546,17 @@ public sealed class InventorySyncJobLoopTests
 
         public void Fail(int run, Exception failure) => _failures[run] = failure;
 
+        /// <summary>Runs <paramref name="action"/> inside the next attempt, as it lists the groups: before it tries for the lease.</summary>
+        public void BeforeNextGroupList(Action action) => Volatile.Write(ref _beforeGroupList, action);
+
         public async Task<TResult> RunAsync<TService, TResult>(Func<TService, CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken)
             where TService : notnull
         {
+            if (typeof(TService) == typeof(InventoryGroups) && Interlocked.Exchange(ref _beforeGroupList, null) is { } beforeGroupList)
+            {
+                beforeGroupList();
+            }
+
             if (typeof(TService) == typeof(InventoryScanner))
             {
                 var run = Interlocked.Increment(ref _runs);
@@ -523,6 +588,7 @@ public sealed class InventorySyncJobLoopTests
     {
         private readonly Lock _lock = new();
         private readonly List<string?> _lastLines = [];
+        private readonly List<InventoryRunEndKind> _kinds = [];
         private readonly List<(int Count, TaskCompletionSource Reached)> _waits = [];
 
         public IReadOnlyList<string?> LastLineAtEachRunEnd
@@ -536,12 +602,24 @@ public sealed class InventorySyncJobLoopTests
             }
         }
 
-        public void Heard(long runEnd)
+        public IReadOnlyList<InventoryRunEndKind> KindAtEachRunEnd
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return [.. _kinds];
+                }
+            }
+        }
+
+        public void Heard(InventoryRunEnded runEnd)
         {
             lock (_lock)
             {
                 var lines = log.Lines;
                 _lastLines.Add(lines.Count == 0 ? null : lines[^1]);
+                _kinds.Add(runEnd.Kind);
                 foreach (var wait in _waits.Where(w => w.Count <= _lastLines.Count))
                 {
                     wait.Reached.TrySetResult();

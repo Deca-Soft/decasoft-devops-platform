@@ -9,20 +9,33 @@ public sealed class InventoryRunNotifierTests
     private readonly RecordingLogger<InventoryRunNotifier> _logger = new();
 
     [TestMethod]
-    public void EachRunEndReachesEverySubscriberWithAHigherNumber()
+    public void EachRunEndReachesEverySubscriberWithAHigherNumberAndWhetherItRan()
     {
         var notifier = new InventoryRunNotifier(_logger);
-        var first = new List<long>();
-        var second = new List<long>();
-        using var one = notifier.Subscribe(first.Add);
-        using var two = notifier.Subscribe(second.Add);
+        var first = new List<InventoryRunEnded>();
+        var second = new List<InventoryRunEnded>();
+        using var one = notifier.Events.Subscribe(first.Add);
+        using var two = notifier.Events.Subscribe(second.Add);
 
-        notifier.PublishRunEnded();
-        notifier.PublishRunEnded();
+        notifier.PublishRunEnded(InventoryRunEndKind.Ran);
+        notifier.PublishRunEnded(InventoryRunEndKind.CouldNotRun);
 
-        CollectionAssert.AreEqual(new long[] { 1, 2 }, first);
-        CollectionAssert.AreEqual(new long[] { 1, 2 }, second);
-        Assert.AreEqual(2, notifier.LatestRunEnd);
+        InventoryRunEnded[] expected = [new(1, InventoryRunEndKind.Ran), new(2, InventoryRunEndKind.CouldNotRun)];
+        CollectionAssert.AreEqual(expected, first);
+        CollectionAssert.AreEqual(expected, second);
+        Assert.AreEqual(2, notifier.Events.LatestRunEnd);
+    }
+
+    // A component is given the read side only; casting it must not reach the publish method.
+    [TestMethod]
+    public void TheReadSideIsNotThePublisher()
+    {
+        var notifier = new InventoryRunNotifier(_logger);
+
+        var events = notifier.Events;
+
+        Assert.IsNotInstanceOfType<IInventoryRunPublisher>(events);
+        Assert.IsNotInstanceOfType<InventoryRunNotifier>(events);
     }
 
     [TestMethod]
@@ -30,10 +43,10 @@ public sealed class InventoryRunNotifierTests
     {
         var notifier = new InventoryRunNotifier(_logger);
         var heard = new List<long>();
-        using var failing = notifier.Subscribe(_ => throw new InvalidOperationException("The circuit is gone: Server=sql-secret"));
-        using var listening = notifier.Subscribe(heard.Add);
+        using var failing = notifier.Events.Subscribe(_ => throw new InvalidOperationException("The circuit is gone: Server=sql-secret"));
+        using var listening = notifier.Events.Subscribe(runEnd => heard.Add(runEnd.Number));
 
-        notifier.PublishRunEnded();
+        notifier.PublishRunEnded(InventoryRunEndKind.Ran);
 
         CollectionAssert.AreEqual(new long[] { 1 }, heard);
         var entry = Assert.ContainsSingle(_logger.Entries);
@@ -46,14 +59,14 @@ public sealed class InventoryRunNotifierTests
     public void ADisposedSubscriptionHearsNothingMoreAndDisposingItTwiceRemovesNoOtherSubscriber()
     {
         var notifier = new InventoryRunNotifier(_logger);
-        var gone = new List<long>();
+        var gone = new List<InventoryRunEnded>();
         var staying = new List<long>();
-        var subscription = notifier.Subscribe(gone.Add);
-        using var other = notifier.Subscribe(staying.Add);
+        var subscription = notifier.Events.Subscribe(gone.Add);
+        using var other = notifier.Events.Subscribe(runEnd => staying.Add(runEnd.Number));
 
         subscription.Dispose();
         subscription.Dispose();
-        notifier.PublishRunEnded();
+        notifier.PublishRunEnded(InventoryRunEndKind.Ran);
 
         Assert.IsEmpty(gone);
         CollectionAssert.AreEqual(new long[] { 1 }, staying);
@@ -65,12 +78,12 @@ public sealed class InventoryRunNotifierTests
     {
         var notifier = new InventoryRunNotifier(_logger);
         var heard = new List<long>();
-        Action<long> handler = heard.Add;
-        var first = notifier.Subscribe(handler);
-        using var second = notifier.Subscribe(handler);
+        Action<InventoryRunEnded> handler = runEnd => heard.Add(runEnd.Number);
+        var first = notifier.Events.Subscribe(handler);
+        using var second = notifier.Events.Subscribe(handler);
 
         first.Dispose();
-        notifier.PublishRunEnded();
+        notifier.PublishRunEnded(InventoryRunEndKind.Ran);
 
         CollectionAssert.AreEqual(new long[] { 1 }, heard);
     }
@@ -81,10 +94,10 @@ public sealed class InventoryRunNotifierTests
         var notifier = new InventoryRunNotifier(_logger);
         var heard = new List<long>();
         IDisposable? self = null;
-        self = notifier.Subscribe(_ => self!.Dispose());
-        using var other = notifier.Subscribe(heard.Add);
+        self = notifier.Events.Subscribe(_ => self!.Dispose());
+        using var other = notifier.Events.Subscribe(runEnd => heard.Add(runEnd.Number));
 
-        notifier.PublishRunEnded();
+        notifier.PublishRunEnded(InventoryRunEndKind.Ran);
 
         CollectionAssert.AreEqual(new long[] { 1 }, heard);
         Assert.AreEqual(1, notifier.SubscriberCount);

@@ -93,6 +93,13 @@ public sealed class InventoryScanRequests(
             MoreConfiguredThanChecked: moreThanChecked);
     }
 
+    /// <summary>The newest run's id, finished or not; 0 before the first run. A run that starts later gets a higher one.</summary>
+    public async Task<int> GetLatestRunIdAsync(CancellationToken cancellationToken)
+    {
+        authorizer.Demand(AppAction.ReadInventory);
+        return await runs.GetLatestIdAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>
     /// What a page waits on after Scan now when no run end reaches it, such as a run in another process: the newest run's
     /// id, and each inventoried group the user sees with its newest record.

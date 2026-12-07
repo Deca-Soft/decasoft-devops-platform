@@ -4,16 +4,25 @@ using Microsoft.Extensions.Logging;
 namespace Decasoft.DevOpsPlatform.Application.Inventory;
 
 /// <summary>
-/// The job publishes every run end here; each open Inventory page of this process subscribes. Publishing calls the handlers
-/// in turn and never waits for a circuit, and a handler that throws neither fails the run nor keeps the others from hearing it.
+/// The job publishes every run end here; each open Inventory page of this process subscribes through <see cref="Events"/>.
+/// Publishing calls the handlers in turn and never waits for a circuit, and a handler that throws neither fails the run nor
+/// keeps the others from hearing it.
 /// </summary>
-public sealed partial class InventoryRunNotifier(ILogger<InventoryRunNotifier> logger) : IInventoryRunEvents
+public sealed partial class InventoryRunNotifier : IInventoryRunPublisher
 {
+    private readonly ILogger<InventoryRunNotifier> _logger;
     private readonly Lock _lock = new();
     private ImmutableArray<Subscription> _subscriptions = [];
     private long _latestRunEnd;
 
-    public long LatestRunEnd => Interlocked.Read(ref _latestRunEnd);
+    public InventoryRunNotifier(ILogger<InventoryRunNotifier> logger)
+    {
+        _logger = logger;
+        Events = new ReadSide(this);
+    }
+
+    /// <summary>What pages are given: a separate object, so a page can't cast it back to the publisher.</summary>
+    public IInventoryRunEvents Events { get; }
 
     public int SubscriberCount
     {
@@ -26,21 +35,9 @@ public sealed partial class InventoryRunNotifier(ILogger<InventoryRunNotifier> l
         }
     }
 
-    public IDisposable Subscribe(Action<long> onRunEnded)
+    public void PublishRunEnded(InventoryRunEndKind kind)
     {
-        ArgumentNullException.ThrowIfNull(onRunEnded);
-        var subscription = new Subscription(this, onRunEnded);
-        lock (_lock)
-        {
-            _subscriptions = _subscriptions.Add(subscription);
-        }
-
-        return subscription;
-    }
-
-    public void PublishRunEnded()
-    {
-        var runEnd = Interlocked.Increment(ref _latestRunEnd);
+        var runEnd = new InventoryRunEnded(Interlocked.Increment(ref _latestRunEnd), kind);
         ImmutableArray<Subscription> subscriptions;
         lock (_lock)
         {
@@ -57,8 +54,16 @@ public sealed partial class InventoryRunNotifier(ILogger<InventoryRunNotifier> l
             catch (Exception error)
 #pragma warning restore CA1031
             {
-                LogHandlerFailed(logger, error.GetType().Name);
+                LogHandlerFailed(_logger, error.GetType().Name);
             }
+        }
+    }
+
+    private void Add(Subscription subscription)
+    {
+        lock (_lock)
+        {
+            _subscriptions = _subscriptions.Add(subscription);
         }
     }
 
@@ -70,10 +75,23 @@ public sealed partial class InventoryRunNotifier(ILogger<InventoryRunNotifier> l
         }
     }
 
-    // A class, not the delegate itself: the same handler subscribed twice is removed only by its own subscription.
-    private sealed class Subscription(InventoryRunNotifier notifier, Action<long> onRunEnded) : IDisposable
+    private sealed class ReadSide(InventoryRunNotifier notifier) : IInventoryRunEvents
     {
-        public Action<long> OnRunEnded { get; } = onRunEnded;
+        public long LatestRunEnd => Interlocked.Read(ref notifier._latestRunEnd);
+
+        public IDisposable Subscribe(Action<InventoryRunEnded> onRunEnded)
+        {
+            ArgumentNullException.ThrowIfNull(onRunEnded);
+            var subscription = new Subscription(notifier, onRunEnded);
+            notifier.Add(subscription);
+            return subscription;
+        }
+    }
+
+    // A class, not the delegate itself: the same handler subscribed twice is removed only by its own subscription.
+    private sealed class Subscription(InventoryRunNotifier notifier, Action<InventoryRunEnded> onRunEnded) : IDisposable
+    {
+        public Action<InventoryRunEnded> OnRunEnded { get; } = onRunEnded;
 
         public void Dispose() => notifier.Remove(this);
     }

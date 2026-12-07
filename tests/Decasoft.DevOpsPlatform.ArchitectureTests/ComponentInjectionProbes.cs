@@ -78,6 +78,9 @@ public sealed class RunNotifierProbe : ComponentBase
 {
     [Inject]
     public InventoryRunNotifier Notifier { get; set; } = default!;
+
+    [Inject]
+    public IInventoryRunPublisher Publisher { get; set; } = default!;
 }
 
 public sealed class FluentServicesProbe : ComponentBase

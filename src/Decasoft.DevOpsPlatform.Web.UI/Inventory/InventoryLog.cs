@@ -23,4 +23,7 @@ internal static partial class InventoryLog
 
     [LoggerMessage(EventId = 6, EventName = "InventoryReloadFailed", Level = LogLevel.Warning, Message = "Reloading the inventory page after a scan failed with {ErrorType}.")]
     public static partial void ReloadFailed(ILogger logger, string errorType);
+
+    [LoggerMessage(EventId = 7, EventName = "InventoryScanBaselineFailed", Level = LogLevel.Warning, Message = "Reading the latest run before Scan now failed with {ErrorType}; the scan was still requested, and only a run end of this process ends the wait.")]
+    public static partial void ScanBaselineFailed(ILogger logger, string errorType);
 }

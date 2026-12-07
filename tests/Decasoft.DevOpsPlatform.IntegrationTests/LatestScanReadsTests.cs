@@ -271,6 +271,47 @@ public sealed class LatestScanReadsTests
             Assert.ContainsSingle(lines));
     }
 
+    // What the Inventory page waits on after Scan now: the newest run, finished or not, and each group's newest record, its
+    // group matched by key whatever the case of the stored name.
+    [TestMethod]
+    public async Task ScanProgressGivesTheNewestRunIdAndEachConfiguredGroupsNewestRecordWithItsRunAndState()
+    {
+        var ct = TestContext.CancellationToken;
+        var secondStart = Start.AddHours(6);
+        var first = await SeedRunAsync(Start, finished: true);
+        await SeedAsync([Completed("rg-a", Start, first), Completed("rg-b", Start, first), Completed("RG-C", Start, first)]);
+        var second = await SeedRunAsync(secondStart, finished: false);
+        var failed = InventoryScan.Start(Subscription, "rg-b", secondStart, second);
+        failed.Fail(0, InventoryScan.ScanErrorCode, secondStart);
+        await SeedAsync([InventoryScan.Start(Subscription, "rg-a", secondStart, second)]);
+        await SeedAsync([failed]);
+        _trigger.Configure(Subscription, "rg-a", "rg-b", "rg-c", "rg-d");
+
+        var progress = await ScanRequestsAsync(s => s.GetScanProgressAsync(ct));
+        var latestRunId = await ScanRequestsAsync(s => s.GetLatestRunIdAsync(ct));
+
+        Assert.AreEqual(second, progress.LatestRunId, "The newest run counts while it still runs.");
+        Assert.AreEqual(second, latestRunId);
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                $"rg-a|{second}|{secondStart:O}|Running",
+                $"rg-b|{second}|{secondStart:O}|Failed",
+                $"rg-c|{first}|{Start:O}|Completed",
+                "rg-d|||",
+            },
+            progress.Groups.Select(g => $"{g.ResourceGroup}|{g.InventoryRunId}|{g.StartedAtUtc:O}|{g.Status}").ToArray());
+        Assert.IsFalse(progress.MoreThanChecked);
+    }
+
+    [TestMethod]
+    public async Task BeforeTheFirstRunTheLatestRunIdIsZero()
+    {
+        var latestRunId = await ScanRequestsAsync(s => s.GetLatestRunIdAsync(TestContext.CancellationToken));
+
+        Assert.AreEqual(0, latestRunId);
+    }
+
     [TestMethod]
     public async Task StartingARunAgainWithItsKeyWritesNoSecondRunAndFinishingItAgainChangesNothing()
     {
@@ -364,6 +405,13 @@ public sealed class LatestScanReadsTests
         await using var scope = _services!.CreateAsyncScope();
         scope.ServiceProvider.GetRequiredService<ScopeUser>().SignInAsAdmin();
         return await read(scope.ServiceProvider.GetRequiredService<InventoryQueries>());
+    }
+
+    private async Task<TResult> ScanRequestsAsync<TResult>(Func<InventoryScanRequests, Task<TResult>> read)
+    {
+        await using var scope = _services!.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<ScopeUser>().SignInAsAdmin();
+        return await read(scope.ServiceProvider.GetRequiredService<InventoryScanRequests>());
     }
 
     private async Task<TResult> InScopeAsync<TService, TResult>(Func<TService, Task<TResult>> operation)

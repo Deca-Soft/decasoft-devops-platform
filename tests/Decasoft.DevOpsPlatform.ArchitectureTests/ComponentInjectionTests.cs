@@ -67,6 +67,7 @@ public sealed class ComponentInjectionTests
         string[] expected =
         [
             "RunNotifierProbe.Notifier: InventoryRunNotifier",
+            "RunNotifierProbe.Publisher: IInventoryRunPublisher",
             "ConstructorInjectionProbe: constructor(InventoryQueries)",
             "AttributeListProbe.Queries: InventoryQueries",
             "AttributeListProbe.Sessions: UserSessions",
