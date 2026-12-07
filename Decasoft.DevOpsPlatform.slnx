@@ -14,6 +14,7 @@
   <Folder Name="/tests/">
     <Project Path="tests/Decasoft.DevOpsPlatform.ArchitectureTests/Decasoft.DevOpsPlatform.ArchitectureTests.csproj" />
     <Project Path="tests/Decasoft.DevOpsPlatform.AzureTests/Decasoft.DevOpsPlatform.AzureTests.csproj" />
+    <Project Path="tests/Decasoft.DevOpsPlatform.ComponentTests/Decasoft.DevOpsPlatform.ComponentTests.csproj" />
     <Project Path="tests/Decasoft.DevOpsPlatform.EndToEndTests/Decasoft.DevOpsPlatform.EndToEndTests.csproj" />
     <Project Path="tests/Decasoft.DevOpsPlatform.IntegrationTests/Decasoft.DevOpsPlatform.IntegrationTests.csproj" />
     <Project Path="tests/Decasoft.DevOpsPlatform.TestAuth/Decasoft.DevOpsPlatform.TestAuth.csproj" />
