@@ -97,6 +97,12 @@ public interface IInventoryScanRepository
         CancellationToken cancellationToken);
 
     /// <summary>
+    /// Those of <paramref name="groups"/> (at most <see cref="InventoryScan.LatestPerGroupMaxCount"/>) whose newest completed
+    /// record is a scan, not a removal: read from Azure since they last joined the inventory. In the order given.
+    /// </summary>
+    Task<IReadOnlyList<InventoryGroupKey>> ListScannedAmongAsync(IReadOnlyCollection<InventoryGroupKey> groups, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Deletes at once, not on save, the lowest ids up to <paramref name="maxCount"/> among the records started before
     /// <paramref name="startedBeforeUtc"/> that no read uses any more. Always kept: each group's newest record, the newest
     /// removal that deleted rows, the newest scan, every record of <paramref name="latestFinishedRunId"/> or a later run

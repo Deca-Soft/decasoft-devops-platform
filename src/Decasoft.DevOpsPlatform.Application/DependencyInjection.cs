@@ -19,6 +19,7 @@ public static class DependencyInjection
         services.AddScoped<Azure.Inventory.InventoryScanner>();
         services.AddScoped<Azure.Changes.ChangeFeedIngestion>();
 
+        services.AddScoped<Inventory.InventoryGroups>();
         services.AddScoped<Inventory.InventoryQueries>();
         services.AddScoped<Inventory.InventoryScanRequests>();
         services.AddScoped<Inventory.InventoryRemovalApprovals>();

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using Decasoft.DevOpsPlatform.Web.UI;
 using Decasoft.DevOpsPlatform.WebTests;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.Playwright;
 
@@ -35,6 +36,9 @@ public enum Screen
 
     /// <summary>The Add member dialog on the billing project, "ana" typed and two people found.</summary>
     ProjectsMemberSearch,
+
+    /// <summary>An Admin when no project has an environment and nothing is configured: the rows an earlier scan left stay, unmapped.</summary>
+    InventoryNotConfigured,
 }
 
 /// <summary>
@@ -180,7 +184,11 @@ public abstract partial class BrowserTest : IAsyncDisposable
     }
 
     internal async Task<IPage> OpenAsync(
-        int width, ColorScheme colorScheme = ColorScheme.Light, string timeZoneId = "UTC", IReadOnlyDictionary<string, string>? settings = null)
+        int width,
+        ColorScheme colorScheme = ColorScheme.Light,
+        string timeZoneId = "UTC",
+        IReadOnlyDictionary<string, string>? settings = null,
+        Action<IServiceCollection>? configureServices = null)
     {
         var inventory = _inventory = new InMemoryInventory();
         foreach (var (name, type) in Seeded)
@@ -195,7 +203,7 @@ public abstract partial class BrowserTest : IAsyncDisposable
         _provider = new LocalOidcServer();
         _provider.StartServer();
         // Starts at the real time: the browser judges cookie expiry by its own clock.
-        _host = new PlatformHost(_provider, inventory, new FakeTimeProvider(DateTimeOffset.UtcNow), settings);
+        _host = new PlatformHost(_provider, inventory, new FakeTimeProvider(DateTimeOffset.UtcNow), settings, configureServices);
         _host.StartServer();
         Assert.AreEqual(string.Empty, _host.UnsafeSettings());
 
@@ -343,6 +351,11 @@ public abstract partial class BrowserTest : IAsyncDisposable
                 break;
             case Screen.InventoryViewer:
                 await SignInAsync(page, "viewer");
+                await WaitForInventoryRowsAsync(page);
+                break;
+            case Screen.InventoryNotConfigured:
+                Inventory.Projects.RemoveEnvironments();
+                await SignInAsync(page, "admin");
                 await WaitForInventoryRowsAsync(page);
                 break;
             case Screen.AccessDenied:

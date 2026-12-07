@@ -53,7 +53,7 @@ public sealed class InventoryRemovalApprovalPageTests
         await using var page = await RenderedPage.RenderAsync<Inventory>(circuit, "/inventory");
         var html = WebUtility.HtmlDecode(await page.HtmlAsync());
 
-        Assert.Contains("Removing the resource groups no longer configured in Inventory:ResourceGroups (rg-old) was refused at <time datetime=\"2026-12-05T10:00:00Z\" title=\"2026-12-05 10:00:00 UTC\">Dec 5, 10:00 UTC</time>: it would delete 10 of 11 resources", html);
+        Assert.Contains("Removing the resource groups that are no longer a project environment or in Inventory:ResourceGroups (rg-old) was refused at <time datetime=\"2026-12-05T10:00:00Z\" title=\"2026-12-05 10:00:00 UTC\">Dec 5, 10:00 UTC</time>: it would delete 10 of 11 resources", html);
     }
 
     [TestMethod]

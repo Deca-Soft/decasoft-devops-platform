@@ -8,7 +8,7 @@ using Decasoft.DevOpsPlatform.Domain.Projects;
 namespace Decasoft.DevOpsPlatform.Web.UI.Projects;
 
 /// <param name="SharedTitle">Null unless other projects map the same group.</param>
-public sealed record EnvironmentViewModel(int EnvironmentId, int Version, string Name, string SubscriptionId, string ResourceGroup, bool Inventoried, string? SharedTitle = null);
+public sealed record EnvironmentViewModel(int EnvironmentId, int Version, string Name, string SubscriptionId, string ResourceGroup, bool Scanned, string? SharedTitle = null);
 
 public sealed record MemberViewModel(int ProjectMemberId, int Version, string ObjectId, string? DisplayName = null, string? Email = null)
 {
@@ -158,7 +158,7 @@ public static class ProjectsViewModelMapper
                 p.Key,
                 p.Name,
                 [.. environments[p.ProjectId].Select(e => new EnvironmentViewModel(
-                    e.EnvironmentId, e.Version, e.Name, e.SubscriptionId.ToString("D"), e.ResourceGroup, e.Inventoried,
+                    e.EnvironmentId, e.Version, e.Name, e.SubscriptionId.ToString("D"), e.ResourceGroup, e.Scanned,
                     e.Sharing is { } sharing ? SharedGroupText.ForEnvironment(sharing) : null))],
                 [.. members[p.ProjectId].Select(m => new MemberViewModel(m.ProjectMemberId, m.Version, m.MemberObjectId.ToString("D"), m.DisplayName, m.Email))],
                 environments[p.ProjectId].Select(e => e.Sharing).OfType<SharedGroupDto>().ToList() is { Count: > 0 } shared

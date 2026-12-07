@@ -28,13 +28,21 @@ internal sealed class PlatformHost : WebApplicationFactory<Program>
     private readonly InMemoryInventory _inventory;
     private readonly TimeProvider _time;
     private readonly IReadOnlyDictionary<string, string> _settings;
+    private readonly Action<IServiceCollection>? _configureServices;
 
-    public PlatformHost(LocalOidcServer provider, InMemoryInventory inventory, TimeProvider time, IReadOnlyDictionary<string, string>? settings = null)
+    /// <param name="configureServices">Runs last. When set, the inventory sync job stays, so it must replace what the job reaches.</param>
+    public PlatformHost(
+        LocalOidcServer provider,
+        InMemoryInventory inventory,
+        TimeProvider time,
+        IReadOnlyDictionary<string, string>? settings = null,
+        Action<IServiceCollection>? configureServices = null)
     {
         _provider = provider;
         _inventory = inventory;
         _time = time;
         _settings = settings ?? new Dictionary<string, string>();
+        _configureServices = configureServices;
         Port = EndToEnd.FreeLoopbackPort();
         UseKestrel(kestrel => kestrel.ListenLocalhost(Port, listen => listen.UseHttps()));
     }
@@ -101,7 +109,11 @@ internal sealed class PlatformHost : WebApplicationFactory<Program>
 
         builder.ConfigureTestServices(services =>
         {
-            RemoveInventorySyncJob(services);
+            if (_configureServices is null)
+            {
+                RemoveInventorySyncJob(services);
+            }
+
             _inventory.ReplaceRepositories(services);
             // An Admin's approval runs in a transaction; the in-memory lists need no database for it.
             InMemoryInventory.ReplaceUnitOfWork(services);
@@ -124,6 +136,7 @@ internal sealed class PlatformHost : WebApplicationFactory<Program>
             services.Configure<AadIssuerValidatorOptions>(options => options.HttpClientName = ProviderClientName);
             // Only the network under the factory clients: MSAL keeps the web host's own IMsalHttpClientFactory and its handlers.
             services.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(CreateProviderHandler));
+            _configureServices?.Invoke(services);
         });
     }
 

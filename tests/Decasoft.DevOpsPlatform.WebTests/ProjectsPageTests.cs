@@ -3,6 +3,7 @@ using Decasoft.DevOpsPlatform.Application.Projects;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Hosts.Web.Components;
 using Decasoft.DevOpsPlatform.Web.UI;
@@ -25,7 +26,9 @@ public sealed class ProjectsPageTests
     [TestMethod]
     public async Task TheAdminPageListsProjectsEnvironmentsMembersAndUnmappedGroups()
     {
-        var inventory = new InMemoryInventory().WithProject("payments", ["rg-test", "rg-not-scanned"], Member);
+        var scanned = InventoryScan.Start(InMemoryInventory.Subscription, "rg-test", DateTimeOffset.UnixEpoch);
+        scanned.Complete(itemsSeen: 1, itemsRemoved: 0, DateTimeOffset.UnixEpoch);
+        var inventory = new InMemoryInventory().WithProject("payments", ["rg-test", "rg-not-scanned"], Member).WithScan(scanned);
         using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
         await using var factory = Factory(entra, inventory, settings: Configured("rg-test", "rg-orphan"));
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
@@ -36,7 +39,8 @@ public sealed class ProjectsPageTests
         Assert.Contains($"data-testid=\"{TestIds.ProjectCard}\"", html);
         Assert.Contains("payments", html);
         Assert.Contains("rg-test · subscription 00000000-0000-0000-0000-0000000000a1", html);
-        Assert.AreEqual(1, html.Split($"data-testid=\"{TestIds.ProjectNotInventoried}\"").Length - 1, "Only rg-not-scanned is outside Inventory:ResourceGroups.");
+        Assert.AreEqual(1, html.Split($"data-testid=\"{TestIds.ProjectNotScanned}\"").Length - 1, "Only rg-not-scanned has no completed scan.");
+        Assert.Contains("Not scanned yet", html);
         Assert.Contains(Member.ToString("D"), html);
         Assert.Contains($"data-testid=\"{TestIds.ProjectsUnmappedGroups}\"", html);
         Assert.Contains(">rg-orphan</li>", html);

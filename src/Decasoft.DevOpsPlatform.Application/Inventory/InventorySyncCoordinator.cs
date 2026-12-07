@@ -20,16 +20,47 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
     private static readonly TimeSpan ReleaseTimeout = TimeSpan.FromSeconds(5);
 
     /// <summary>
-    /// Writes only while holding the job lease (docs/17 "Job lease"). Removal follows the scans so the guard counts a
-    /// replacing group's rows; retention runs last and keeps every record of runs after the latest finished.
+    /// Scans what <see cref="InventoryGroups"/> lists when the run starts. With nothing listed it takes no lease and records
+    /// nothing, so no removal can follow from an empty list. The list is read again before the removal step.
     /// </summary>
-    public async Task<InventoryRunResult> RunAsync(IReadOnlyList<ResourceGroupScope> scopes, TimeSpan scanRetention, JobLeaseTiming leaseTiming, CancellationToken cancellationToken)
+    public async Task<InventoryRunResult> RunAsync(TimeSpan scanRetention, JobLeaseTiming leaseTiming, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(scanRetention, InventoryRetention.MinimumKeep);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(scanRetention, InventoryRetention.MaximumKeep);
+        ArgumentNullException.ThrowIfNull(leaseTiming);
+
+        var inventoried = await runner.RunAsync<InventoryGroups, InventoryGroupList>((groups, ct) => groups.ListAsync(ct), cancellationToken).ConfigureAwait(false);
+        if (inventoried.Groups.Count == 0)
+        {
+            return new InventoryRunResult(InventoryRunEnd.NothingToScan, [], RetryAtUtc: null, inventoried.NotGroupNames);
+        }
+
+        foreach (var name in inventoried.NotGroupNames)
+        {
+            LogNotAGroupName(logger, name);
+        }
+
+        return await RunCoreAsync(
+            inventoried.Groups, removeOthers: !inventoried.MoreThanListed, readAgainBeforeRemoval: true, scanRetention, leaseTiming, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>A run over <paramref name="scopes"/> instead of what <see cref="InventoryGroups"/> lists: a test seam, never called by the job.</summary>
+    internal Task<InventoryRunResult> RunAsync(IReadOnlyList<ResourceGroupScope> scopes, TimeSpan scanRetention, JobLeaseTiming leaseTiming, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(scopes);
         ArgumentOutOfRangeException.ThrowIfLessThan(scanRetention, InventoryRetention.MinimumKeep);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(scanRetention, InventoryRetention.MaximumKeep);
         ArgumentNullException.ThrowIfNull(leaseTiming);
+        return RunCoreAsync(scopes, removeOthers: true, readAgainBeforeRemoval: false, scanRetention, leaseTiming, cancellationToken);
+    }
 
+    /// <summary>
+    /// Writes only while holding the job lease (docs/17 "Job lease"). Removal follows the scans so the guard counts a
+    /// replacing group's rows; retention runs last and keeps every record of runs after the latest finished.
+    /// </summary>
+    private async Task<InventoryRunResult> RunCoreAsync(
+        IReadOnlyList<ResourceGroupScope> scopes, bool removeOthers, bool readAgainBeforeRemoval, TimeSpan scanRetention, JobLeaseTiming leaseTiming, CancellationToken cancellationToken)
+    {
         var lease = new RunLease(runner, time, leaseTiming);
         var attempt = await lease.TryAcquireAsync(cancellationToken).ConfigureAwait(false);
         if (!attempt.Acquired)
@@ -45,7 +76,16 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
             var outcomes = await SyncAsync(scopes, run.InventoryRunId, lease, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             await lease.EnsureHeldAsync(cancellationToken).ConfigureAwait(false);
-            await RemoveUnconfiguredGroupsAsync(scopes, run.InventoryRunId, cancellationToken).ConfigureAwait(false);
+            if (removeOthers)
+            {
+                await RemoveGroupsNoLongerInventoriedAsync(scopes, readAgainBeforeRemoval, run.InventoryRunId, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                // The list was cut: a group past the cut is still mapped, and removing it would delete live rows.
+                LogRemovalSkippedListCut(logger, scopes.Count);
+            }
+
             await lease.EnsureHeldAsync(cancellationToken).ConfigureAwait(false);
             await FinishRunAsync(run, cancellationToken).ConfigureAwait(false);
             await lease.EnsureHeldAsync(cancellationToken).ConfigureAwait(false);
@@ -206,6 +246,42 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
         }
     }
 
+    // An environment removed before the run and mapped again while it scanned is in the fresh list only; one removed
+    // meanwhile is in the scanned list only. Keeping both deletes neither; the next run removes what is really gone.
+    private async Task RemoveGroupsNoLongerInventoriedAsync(IReadOnlyList<ResourceGroupScope> scanned, bool readAgain, int inventoryRunId, CancellationToken cancellationToken)
+    {
+        var keep = scanned;
+        if (readAgain)
+        {
+            InventoryGroupList fresh;
+            try
+            {
+                fresh = await runner.RunAsync<InventoryGroups, InventoryGroupList>((groups, ct) => groups.ListAsync(ct), cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception error) when (!cancellationToken.IsCancellationRequested)
+            {
+                LogUnconfiguredRemovalFailed(logger, error.GetType().Name);
+                return;
+            }
+
+            if (fresh.MoreThanListed)
+            {
+                LogRemovalSkippedListCut(logger, fresh.Groups.Count);
+                return;
+            }
+
+            if (fresh.Groups.Count == 0)
+            {
+                LogRemovalSkippedNothingInventoried(logger);
+                return;
+            }
+
+            keep = [.. scanned.Concat(fresh.Groups).DistinctBy(g => (g.SubscriptionId, ResourceGroupNames.KeyOf(g.ResourceGroupName)))];
+        }
+
+        await RemoveUnconfiguredGroupsAsync(keep, inventoryRunId, cancellationToken).ConfigureAwait(false);
+    }
+
     private async Task RemoveUnconfiguredGroupsAsync(IReadOnlyList<ResourceGroupScope> scopes, int inventoryRunId, CancellationToken cancellationToken)
     {
         try
@@ -356,14 +432,23 @@ public sealed partial class InventorySyncCoordinator(IBackgroundOperationRunner 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Inventory of resource group {ResourceGroup}: {Count} resources had values the table can't hold and were skipped.")]
     private static partial void LogSkipped(ILogger logger, string resourceGroup, int count);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Inventory of resource group {ResourceGroup} removed: it is no longer in Inventory:ResourceGroups; {Count} rows deleted.")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Inventory of resource group {ResourceGroup} removed: no project environment maps it and it is not in Inventory:ResourceGroups; {Count} rows deleted.")]
     private static partial void LogUnconfiguredGroupRemoved(ILogger logger, string resourceGroup, int count);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Removing resource groups no longer in Inventory:ResourceGroups was refused with {ErrorCode}; nothing was deleted.")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Removing resource groups that no project environment maps and Inventory:ResourceGroups doesn't list was refused with {ErrorCode}; nothing was deleted.")]
     private static partial void LogUnconfiguredRemovalRefused(ILogger logger, string errorCode);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Removing resource groups no longer in Inventory:ResourceGroups failed with {ErrorType}; nothing was deleted.")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Removing resource groups that no project environment maps and Inventory:ResourceGroups doesn't list failed with {ErrorType}; nothing was deleted.")]
     private static partial void LogUnconfiguredRemovalFailed(ILogger logger, string errorType);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Inventory sync removed no resource group: environments map more groups than the {Count} one run lists.")]
+    private static partial void LogRemovalSkippedListCut(ILogger logger, int count);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Inventory sync removed no resource group: nothing was inventoried any more when the removal step ran.")]
+    private static partial void LogRemovalSkippedNothingInventoried(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "An environment maps {ResourceGroup}, which isn't a valid Azure resource group name; the inventory doesn't scan it.")]
+    private static partial void LogNotAGroupName(ILogger logger, string resourceGroup);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Inventory run {RunId} could not be marked finished: {ErrorType}; the page keeps judging the previous finished run.")]
     private static partial void LogRunNotFinished(ILogger logger, int runId, string errorType);
@@ -391,10 +476,13 @@ public enum InventoryRunEnd
     Ran = 0,
     LeaseHeldElsewhere = 1,
     LeaseLost = 2,
+    NothingToScan = 3,
 }
 
 /// <summary>
 /// <see cref="Outcomes"/> is empty unless the run <see cref="InventoryRunEnd.Ran"/>. <see cref="RetryAtUtc"/>: for a run that
 /// didn't run or stopped, when trying again can get the lease; null when it ran, or when a takeover means another run is under way.
 /// </summary>
-public sealed record InventoryRunResult(InventoryRunEnd End, IReadOnlyList<InventoryScanOutcome> Outcomes, DateTimeOffset? RetryAtUtc);
+/// <param name="NotGroupNames">With <see cref="InventoryRunEnd.NothingToScan"/>: the environment rows left out because Azure never gives a group that name.</param>
+public sealed record InventoryRunResult(
+    InventoryRunEnd End, IReadOnlyList<InventoryScanOutcome> Outcomes, DateTimeOffset? RetryAtUtc, IReadOnlyList<string>? NotGroupNames = null);

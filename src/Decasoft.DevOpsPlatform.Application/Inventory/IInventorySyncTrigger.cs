@@ -1,13 +1,10 @@
-using Decasoft.DevOpsPlatform.Application.Azure;
-
 namespace Decasoft.DevOpsPlatform.Application.Inventory;
 
-/// <summary>Repeated requests never pile up: at most one scan waits behind the running one.</summary>
+/// <summary>
+/// Repeated requests never pile up: at most one scan waits behind the running one. A run reads what to scan when it starts
+/// (<see cref="InventoryGroups"/>), so the trigger holds no list of its own.
+/// </summary>
 public interface IInventorySyncTrigger
 {
-    bool IsConfigured { get; }
-
-    IReadOnlyList<ResourceGroupScope> ConfiguredGroups { get; }
-
     void RequestScan();
 }

@@ -37,6 +37,25 @@ public sealed class InMemoryInventoryTests
         Assert.AreEqual("rg-b", Assert.ContainsSingle(run));
     }
 
+    [TestMethod]
+    public async Task AGroupCountsAsScannedOnlyWhileItsNewestCompletedRecordIsAScan()
+    {
+        var failed = InventoryScan.Start(Subscription, "rg-failed-after", Start.AddHours(1));
+        failed.Fail(0, InventoryScan.ScanErrorCode, Start.AddHours(1));
+        var inventory = new InMemoryInventory()
+            .WithScan(Completed("rg-failed-after", Start))
+            .WithScan(failed)
+            .WithScan(Completed("rg-removed", Start))
+            .WithScan(InventoryScan.RecordRemoval(Subscription, "rg-removed", 3, Start.AddHours(1)))
+            .WithScan(InventoryScan.RecordRemoval(Subscription, "rg-back", 3, Start))
+            .WithScan(Completed("RG-BACK", Start.AddHours(1)));
+        InventoryGroupKey[] groups = [new(Subscription, "rg-back"), new(Subscription, "rg-failed-after"), new(Subscription, "rg-never"), new(Subscription, "rg-removed")];
+
+        var scanned = await inventory.ListScannedAmongAsync(groups, TestContext.CancellationToken);
+
+        Assert.AreEqual("rg-back;rg-failed-after", string.Join(';', scanned.Select(g => g.ResourceGroup)));
+    }
+
     private static InventoryScan Completed(string group, DateTimeOffset at)
     {
         var scan = InventoryScan.Start(Subscription, group, at);

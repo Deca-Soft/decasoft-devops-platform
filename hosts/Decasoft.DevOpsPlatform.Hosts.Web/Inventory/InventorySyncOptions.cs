@@ -11,7 +11,7 @@ internal sealed class InventorySyncOptions
 {
     public const string SectionName = "Inventory";
 
-    // Empty means the job stays idle and the page says so.
+    // Scanned besides every project environment's group; may stay empty.
     public IList<InventoryScopeOptions> ResourceGroups { get; } = [];
 
     // Each scan costs Resource Graph quota, hence the 15-minute minimum.

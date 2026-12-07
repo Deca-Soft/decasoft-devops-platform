@@ -58,6 +58,14 @@ internal sealed class InMemoryProjects : IProjectRepository, IProjectEnvironment
         }
     }
 
+    public void RemoveEnvironments()
+    {
+        lock (_lock)
+        {
+            _environments.Clear();
+        }
+    }
+
     public void ReplaceRepositories(IServiceCollection services)
     {
         services.RemoveAll<IProjectRepository>();
@@ -228,6 +236,16 @@ internal sealed class InMemoryProjects : IProjectRepository, IProjectEnvironment
             InventoryScopeKind.Member => _environments.Any(e => IsMember(scope, e.ProjectId)),
             _ => false,
         }));
+
+    public Task<IReadOnlyList<InventoryGroupKey>> ListGroupsAsync(CancellationToken cancellationToken) =>
+        Task.FromResult(Locked<IReadOnlyList<InventoryGroupKey>>(() =>
+        [
+            .. _environments
+                .GroupBy(e => (e.SubscriptionId, e.ResourceGroupKey))
+                .OrderBy(g => g.Key.ResourceGroupKey, StringComparer.Ordinal).ThenBy(g => g.Key.SubscriptionId)
+                .Take(InventoryItem.GroupsMaxCount + 1)
+                .Select(g => new InventoryGroupKey(g.Key.SubscriptionId, g.First().ResourceGroup)),
+        ]));
 
     Task<ProjectMember?> IProjectMemberRepository.GetForUpdateAsync(int projectMemberId, CancellationToken cancellationToken) =>
         Task.FromResult(Locked(() => _members.FirstOrDefault(m => m.Id == projectMemberId)));

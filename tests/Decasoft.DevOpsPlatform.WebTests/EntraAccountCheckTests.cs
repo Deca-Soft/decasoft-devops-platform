@@ -194,6 +194,8 @@ public sealed class EntraAccountCheckTests
     {
         services.RemoveAll<IInventorySyncTrigger>();
         services.AddSingleton<IInventorySyncTrigger>(trigger);
+        services.RemoveAll<InventoryConfiguredGroups>();
+        services.AddSingleton(new InventoryConfiguredGroups([ResourceGroupScope.Create(Guid.Parse("00000000-0000-0000-0000-0000000000a1"), "rg-test")]));
         services.RemoveAll<IEntraDirectory>();
         services.AddSingleton<IEntraDirectory>(directory);
     }
@@ -221,10 +223,6 @@ public sealed class EntraAccountCheckTests
         private int _requests;
 
         public int Requests => Volatile.Read(ref _requests);
-
-        public bool IsConfigured => true;
-
-        public IReadOnlyList<ResourceGroupScope> ConfiguredGroups { get; } = [ResourceGroupScope.Create(Guid.Parse("00000000-0000-0000-0000-0000000000a1"), "rg-test")];
 
         public void RequestScan() => Interlocked.Increment(ref _requests);
     }

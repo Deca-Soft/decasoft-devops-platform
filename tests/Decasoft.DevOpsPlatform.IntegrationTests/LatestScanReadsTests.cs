@@ -43,6 +43,7 @@ public sealed class LatestScanReadsTests
         services.AddScoped<ScopeUser>();
         services.AddScoped<ICurrentUser>(sp => sp.GetRequiredService<ScopeUser>());
         services.AddSingleton<IInventorySyncTrigger>(_trigger);
+        services.AddScoped(_ => new InventoryConfiguredGroups(_trigger.ConfiguredGroups));
         // These tests only read: the Entra check before a write is not reached.
         services.AddSingleton<IEntraDirectory>(new Decasoft.DevOpsPlatform.WebTests.EntitledEntraDirectory());
         services.AddSingleton(new EntraCheckSettings(Application: null));
@@ -121,7 +122,7 @@ public sealed class LatestScanReadsTests
         var line = InventoryViewModelMapper.DescribeLatestRemoval(run, isConfigured: true, timeZoneId: null)?.Plain;
 
         Assert.AreEqual("rg-zz-removed", Assert.ContainsSingle(run).ResourceGroup, "Not the earlier run, nor an empty removal, nor a group scanned again since.");
-        Assert.AreEqual("Removed 3 resources of rg-zz-removed at Dec 5, 09:00 UTC (no longer configured in Inventory:ResourceGroups).", line);
+        Assert.AreEqual("Removed 3 resources of rg-zz-removed at Dec 5, 09:00 UTC (no longer a project environment or in Inventory:ResourceGroups).", line);
     }
 
     [TestMethod]
@@ -266,7 +267,7 @@ public sealed class LatestScanReadsTests
         var lines = await DescribeOtherGroupsAsync();
 
         Assert.AreEqual(
-            "Only the first 100 configured resource groups are checked for a scan the latest run missed.",
+            "Only the first 100 inventoried resource groups are checked for a scan the latest run missed.",
             Assert.ContainsSingle(lines));
     }
 
@@ -391,8 +392,6 @@ public sealed class LatestScanReadsTests
     private sealed class ConfiguredTrigger : IInventorySyncTrigger
     {
         public IReadOnlyList<ResourceGroupScope> ConfiguredGroups { get; private set; } = [];
-
-        public bool IsConfigured => ConfiguredGroups.Count > 0;
 
         public void Configure(Guid subscriptionId, params string[] resourceGroups) =>
             Configure([.. resourceGroups.Select(g => ResourceGroupScope.Create(subscriptionId, g))]);

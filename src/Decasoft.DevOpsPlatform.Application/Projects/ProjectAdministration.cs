@@ -13,10 +13,10 @@ namespace Decasoft.DevOpsPlatform.Application.Projects;
 
 public sealed record ProjectDto(int ProjectId, int Version, string Key, string Name);
 
-/// <param name="Inventoried">The group is in Inventory:ResourceGroups, so the sync scans it.</param>
+/// <param name="Scanned">The sync has completed a scan of the group since it last joined the inventory.</param>
 /// <param name="Sharing">Set when other projects map the same group; names those other projects.</param>
 public sealed record ProjectEnvironmentDto(
-    int EnvironmentId, int Version, int ProjectId, string Name, Guid SubscriptionId, string ResourceGroup, bool Inventoried = false, SharedGroupDto? Sharing = null);
+    int EnvironmentId, int Version, int ProjectId, string Name, Guid SubscriptionId, string ResourceGroup, bool Scanned = false, SharedGroupDto? Sharing = null);
 
 public sealed record ProjectMemberDto(int ProjectMemberId, int Version, int ProjectId, Guid MemberObjectId, string? DisplayName, string? Email);
 
@@ -62,7 +62,8 @@ public sealed class ProjectAdministration(
     IProjectMemberRepository members,
     IAuditEntryRepository audit,
     IUnitOfWork unitOfWork,
-    IInventorySyncTrigger trigger,
+    InventoryGroups inventoried,
+    IInventoryScanRepository scans,
     IAuthorizer authorizer,
     IActionGuard guard,
     ICurrentUser user,
@@ -77,17 +78,18 @@ public sealed class ProjectAdministration(
         var listedEnvironments = await environments.ListAsync(ProjectProjections.Environment, cancellationToken).ConfigureAwait(false);
         var listedMembers = await members.ListAsync(ProjectProjections.Member, cancellationToken).ConfigureAwait(false);
 
-        var configured = trigger.ConfiguredGroups.Select(g => new InventoryGroupKey(g.SubscriptionId, g.ResourceGroupName)).ToList();
-        var configuredSet = configured.ToHashSet(GroupKeyComparer.Instance);
+        var configured = inventoried.Configured.Select(g => new InventoryGroupKey(g.SubscriptionId, g.ResourceGroupName)).ToList();
         var (unmapped, moreUnmapped) = await UnmappedAsync(configured, cancellationToken).ConfigureAwait(false);
         var shownEnvironments = listedEnvironments.Take(ProjectEnvironment.ListMaxCount).ToList();
-        var shared = await SharedAsync(shownEnvironments, cancellationToken).ConfigureAwait(false);
+        var shownGroups = shownEnvironments.Select(e => new InventoryGroupKey(e.SubscriptionId, e.ResourceGroup)).Distinct(GroupKeyComparer.Instance).ToList();
+        var shared = await SharedAsync(shownGroups, cancellationToken).ConfigureAwait(false);
+        var scanned = await ScannedAsync(shownGroups, cancellationToken).ConfigureAwait(false);
 
         return new ProjectsOverviewDto(
             [.. listedProjects.Take(Project.ListMaxCount)],
             [.. shownEnvironments.Select(e => e with
             {
-                Inventoried = configuredSet.Contains(new InventoryGroupKey(e.SubscriptionId, e.ResourceGroup)),
+                Scanned = scanned.Contains(new InventoryGroupKey(e.SubscriptionId, e.ResourceGroup)),
                 Sharing = shared.TryGetValue(new InventoryGroupKey(e.SubscriptionId, e.ResourceGroup), out var group) ? SharedGroupNames.OtherThan(e.ProjectId, group) : null,
             })],
             [.. listedMembers.Take(ProjectMember.ListMaxCount)],
@@ -339,10 +341,9 @@ public sealed class ProjectAdministration(
             unmapped.Count > InventoryScan.LatestPerGroupMaxCount);
     }
 
-    private async Task<Dictionary<InventoryGroupKey, SharedGroup>> SharedAsync(List<ProjectEnvironmentDto> shown, CancellationToken cancellationToken)
+    private async Task<Dictionary<InventoryGroupKey, SharedGroup>> SharedAsync(List<InventoryGroupKey> groups, CancellationToken cancellationToken)
     {
         var shared = new Dictionary<InventoryGroupKey, SharedGroup>(GroupKeyComparer.Instance);
-        var groups = shown.Select(e => new InventoryGroupKey(e.SubscriptionId, e.ResourceGroup)).Distinct(GroupKeyComparer.Instance).ToList();
         foreach (var chunk in groups.Chunk(InventoryScan.LatestPerGroupMaxCount))
         {
             foreach (var group in await environments.ListSharedAmongAsync(chunk, cancellationToken).ConfigureAwait(false))
@@ -352,6 +353,17 @@ public sealed class ProjectAdministration(
         }
 
         return shared;
+    }
+
+    private async Task<HashSet<InventoryGroupKey>> ScannedAsync(List<InventoryGroupKey> groups, CancellationToken cancellationToken)
+    {
+        var scanned = new HashSet<InventoryGroupKey>(GroupKeyComparer.Instance);
+        foreach (var chunk in groups.Chunk(InventoryScan.LatestPerGroupMaxCount))
+        {
+            scanned.UnionWith(await scans.ListScannedAmongAsync(chunk, cancellationToken).ConfigureAwait(false));
+        }
+
+        return scanned;
     }
 
     private static object Values(Project project) => new { project.Key, project.Name };
