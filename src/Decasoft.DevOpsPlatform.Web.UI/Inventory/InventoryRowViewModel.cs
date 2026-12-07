@@ -1,5 +1,6 @@
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Web.UI.Projects;
 using Decasoft.DevOpsPlatform.Web.UI.Time;
 
 namespace Decasoft.DevOpsPlatform.Web.UI.Inventory;
@@ -11,7 +12,8 @@ public sealed record InventoryRowViewModel(
     string ResourceGroup,
     string Location,
     DisplayTime LastSeen,
-    bool Unmapped = false);
+    bool Unmapped = false,
+    string? SharedTitle = null);
 
 /// <summary>In the order the page stacks them: failures first, information last.</summary>
 public enum InventoryStatusKind
@@ -40,7 +42,8 @@ public static class InventoryViewModelMapper
             dto.ResourceGroup,
             string.IsNullOrEmpty(dto.Location) ? "—" : dto.Location,
             LocalTimeFormatter.Format(dto.LastSeenAtUtc, timeZoneId),
-            dto.Unmapped);
+            dto.Unmapped,
+            dto.Sharing is { } sharing ? SharedGroupText.ForInventory(sharing) : null);
     }
 
     /// <summary>What an empty list says, in the user's own terms: why their scope holds nothing, or that the filters match nothing.</summary>

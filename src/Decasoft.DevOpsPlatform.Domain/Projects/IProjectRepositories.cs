@@ -41,9 +41,26 @@ public interface IProjectEnvironmentRepository
     /// </summary>
     Task<IReadOnlyList<InventoryGroupKey>> ListVisibleAmongAsync(InventoryScope scope, IReadOnlyCollection<InventoryGroupKey> groups, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Those of <paramref name="groups"/> (at most <see cref="InventoryScan.LatestPerGroupMaxCount"/>) that environments of more
+    /// than one project map, matched by <see cref="ResourceGroupNames"/>, in the order given. Not scoped: the caller decides
+    /// who may read the project names.
+    /// </summary>
+    Task<IReadOnlyList<SharedGroup>> ListSharedAmongAsync(IReadOnlyCollection<InventoryGroupKey> groups, CancellationToken cancellationToken);
+
     /// <summary>Whether <paramref name="scope"/> sees any environment at all.</summary>
     Task<bool> AnyVisibleAsync(InventoryScope scope, CancellationToken cancellationToken);
 }
+
+/// <summary>A resource group that environments of more than one project map (DOP-85).</summary>
+/// <param name="Projects">The first <see cref="ProjectsMaxCount"/> of those projects by name.</param>
+/// <param name="MoreProjects">More projects map the group than are listed.</param>
+public sealed record SharedGroup(InventoryGroupKey Group, IReadOnlyList<SharingProject> Projects, bool MoreProjects)
+{
+    public const int ProjectsMaxCount = 5;
+}
+
+public sealed record SharingProject(int ProjectId, string Name);
 
 public interface IProjectMemberRepository
 {

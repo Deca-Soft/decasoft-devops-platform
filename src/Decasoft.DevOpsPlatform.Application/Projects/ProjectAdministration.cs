@@ -14,7 +14,9 @@ namespace Decasoft.DevOpsPlatform.Application.Projects;
 public sealed record ProjectDto(int ProjectId, int Version, string Key, string Name);
 
 /// <param name="Inventoried">The group is in Inventory:ResourceGroups, so the sync scans it.</param>
-public sealed record ProjectEnvironmentDto(int EnvironmentId, int Version, int ProjectId, string Name, Guid SubscriptionId, string ResourceGroup, bool Inventoried = false);
+/// <param name="Sharing">Set when other projects map the same group; names those other projects.</param>
+public sealed record ProjectEnvironmentDto(
+    int EnvironmentId, int Version, int ProjectId, string Name, Guid SubscriptionId, string ResourceGroup, bool Inventoried = false, SharedGroupDto? Sharing = null);
 
 public sealed record ProjectMemberDto(int ProjectMemberId, int Version, int ProjectId, Guid MemberObjectId);
 
@@ -76,11 +78,16 @@ public sealed class ProjectAdministration(
         var configured = trigger.ConfiguredGroups.Select(g => new InventoryGroupKey(g.SubscriptionId, g.ResourceGroupName)).ToList();
         var configuredSet = configured.ToHashSet(GroupKeyComparer.Instance);
         var (unmapped, moreUnmapped) = await UnmappedAsync(configured, cancellationToken).ConfigureAwait(false);
+        var shownEnvironments = listedEnvironments.Take(ProjectEnvironment.ListMaxCount).ToList();
+        var shared = await SharedAsync(shownEnvironments, cancellationToken).ConfigureAwait(false);
 
         return new ProjectsOverviewDto(
             [.. listedProjects.Take(Project.ListMaxCount)],
-            [.. listedEnvironments.Take(ProjectEnvironment.ListMaxCount)
-                .Select(e => e with { Inventoried = configuredSet.Contains(new InventoryGroupKey(e.SubscriptionId, e.ResourceGroup)) })],
+            [.. shownEnvironments.Select(e => e with
+            {
+                Inventoried = configuredSet.Contains(new InventoryGroupKey(e.SubscriptionId, e.ResourceGroup)),
+                Sharing = shared.TryGetValue(new InventoryGroupKey(e.SubscriptionId, e.ResourceGroup), out var group) ? OtherThan(e.ProjectId, group) : null,
+            })],
             [.. listedMembers.Take(ProjectMember.ListMaxCount)],
             unmapped,
             MoreThanListed: listedProjects.Count > Project.ListMaxCount
@@ -330,6 +337,24 @@ public sealed class ProjectAdministration(
             unmapped.Count > InventoryScan.LatestPerGroupMaxCount);
     }
 
+    private async Task<Dictionary<InventoryGroupKey, SharedGroup>> SharedAsync(List<ProjectEnvironmentDto> shown, CancellationToken cancellationToken)
+    {
+        var shared = new Dictionary<InventoryGroupKey, SharedGroup>(GroupKeyComparer.Instance);
+        var groups = shown.Select(e => new InventoryGroupKey(e.SubscriptionId, e.ResourceGroup)).Distinct(GroupKeyComparer.Instance).ToList();
+        foreach (var chunk in groups.Chunk(InventoryScan.LatestPerGroupMaxCount))
+        {
+            foreach (var group in await environments.ListSharedAmongAsync(chunk, cancellationToken).ConfigureAwait(false))
+            {
+                shared[group.Group] = group;
+            }
+        }
+
+        return shared;
+    }
+
+    private static SharedGroupDto OtherThan(int projectId, SharedGroup group) =>
+        new([.. group.Projects.Where(p => p.ProjectId != projectId).Select(p => p.Name)], group.MoreProjects);
+
     private static object Values(Project project) => new { project.Key, project.Name };
 
     private static object Values(ProjectEnvironment environment) =>
@@ -354,7 +379,7 @@ internal static class ProjectProjections
     public static readonly Expression<Func<Project, ProjectDto>> Project = p => new ProjectDto(p.Id, p.Version, p.Key, p.Name);
 
     public static readonly Expression<Func<ProjectEnvironment, ProjectEnvironmentDto>> Environment = e =>
-        new ProjectEnvironmentDto(e.Id, e.Version, e.ProjectId, e.Name, e.SubscriptionId, e.ResourceGroup, false);
+        new ProjectEnvironmentDto(e.Id, e.Version, e.ProjectId, e.Name, e.SubscriptionId, e.ResourceGroup, false, null);
 
     public static readonly Expression<Func<ProjectMember, ProjectMemberDto>> Member = m => new ProjectMemberDto(m.Id, m.Version, m.ProjectId, m.MemberObjectId);
 }

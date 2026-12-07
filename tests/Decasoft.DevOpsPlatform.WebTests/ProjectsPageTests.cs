@@ -44,6 +44,44 @@ public sealed class ProjectsPageTests
     }
 
     [TestMethod]
+    public async Task AGroupTwoProjectsMapIsMarkedOnBothEnvironmentsAndBothCardsWithTheOtherProject()
+    {
+        var inventory = new InMemoryInventory().WithProject("payments", ["rg-test", "rg-pay"]).WithProject("billing", ["RG-TEST"]).WithProject("audit", ["rg-audit"]);
+        using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
+        await using var factory = Factory(entra, inventory);
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+
+        await using var page = await RenderedPage.RenderAsync<Projects>(circuit, "/projects");
+        var html = WebUtility.HtmlDecode(await page.HtmlAsync());
+
+        Assert.AreEqual(2, CountOf(html, $"data-testid=\"{TestIds.ProjectSharedGroup}\""), "Payments' rg-test and billing's RG-TEST; rg-pay and rg-audit are their project's alone.");
+        Assert.AreEqual(2, CountOf(html, $"data-testid=\"{TestIds.ProjectHasSharedGroups}\""), "Payments and billing; audit shares nothing.");
+        Assert.Contains("title=\"Also used by billing\"", html);
+        Assert.Contains("title=\"Also used by payments\"", html);
+        Assert.Contains("title=\"Shares resource groups with billing\"", html);
+        Assert.Contains("title=\"Shares resource groups with payments\"", html);
+    }
+
+    [TestMethod]
+    public async Task AProjectCannotMapItsOwnGroupTwiceButAnotherProjectCan()
+    {
+        var inventory = new InMemoryInventory().WithProject("payments", ["rg-test"]).WithProject("billing", []);
+        using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
+        await using var factory = Factory(entra, inventory);
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+        var payments = inventory.Projects.Projects.Single(p => p.Key == "payments");
+        var billing = inventory.Projects.Projects.Single(p => p.Key == "billing");
+
+        var refused = await Assert.ThrowsExactlyAsync<DomainException>(() => RunAsync(circuit, (s, ct) => s.AddEnvironmentAsync(
+            new AddEnvironmentCommand(Guid.NewGuid(), payments.Id, payments.Version, "Again", InMemoryInventory.Subscription, "RG-TEST"), ct)));
+        await RunAsync(circuit, (s, ct) => s.AddEnvironmentAsync(
+            new AddEnvironmentCommand(Guid.NewGuid(), billing.Id, billing.Version, "Shared", InMemoryInventory.Subscription, "RG-TEST"), ct));
+
+        Assert.AreEqual(PersistenceErrorCodes.DuplicateKey, refused.Code);
+        Assert.AreEqual("payments:rg-test;billing:RG-TEST", string.Join(';', inventory.Projects.Environments.Select(e => $"{inventory.Projects.Projects.Single(p => p.Id == e.ProjectId).Key}:{e.ResourceGroup}")));
+    }
+
+    [TestMethod]
     [DataRow(AppRoles.Viewer)]
     [DataRow(AppRoles.Requester)]
     [DataRow(AppRoles.Approver)]
@@ -237,6 +275,8 @@ public sealed class ProjectsPageTests
             inventory.Projects.Projects.Select(p => $"P{p.Id}:{p.Key}:{p.Name}:{p.Version}")
                 .Concat(inventory.Projects.Environments.Select(e => $"E{e.Id}:{e.Name}:{e.ResourceGroup}:{e.Version}"))
                 .Concat(inventory.Projects.Members.Select(m => $"M{m.Id}:{m.MemberObjectId}:{m.Version}")));
+
+    private static int CountOf(string html, string text) => html.Split(text).Length - 1;
 
     private Task RunAsync(TestCircuit circuit, Func<ProjectAdministration, CancellationToken, Task> change) =>
         circuit.Runner.RunAsync(change, TestContext.CancellationToken);

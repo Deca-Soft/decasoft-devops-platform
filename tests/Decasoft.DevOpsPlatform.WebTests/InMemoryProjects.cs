@@ -121,7 +121,8 @@ internal sealed class InMemoryProjects : IProjectRepository, IProjectEnvironment
     {
         lock (_lock)
         {
-            if (_environments.Any(e => e.CreationKey == environment.CreationKey || SameGroup(e, environment.SubscriptionId, environment.ResourceGroup)))
+            if (_environments.Any(e => e.CreationKey == environment.CreationKey
+                || (e.ProjectId == environment.ProjectId && SameGroup(e, environment.SubscriptionId, environment.ResourceGroup))))
             {
                 throw Duplicate();
             }
@@ -200,6 +201,24 @@ internal sealed class InMemoryProjects : IProjectRepository, IProjectEnvironment
         ArgumentOutOfRangeException.ThrowIfGreaterThan(groups.Count, InventoryScan.LatestPerGroupMaxCount);
         Interlocked.Increment(ref _reads);
         return Task.FromResult<IReadOnlyList<InventoryGroupKey>>([.. groups.Where(g => Sees(scope, g.SubscriptionId, g.ResourceGroup))]);
+    }
+
+    public Task<IReadOnlyList<SharedGroup>> ListSharedAmongAsync(IReadOnlyCollection<InventoryGroupKey> groups, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(groups.Count, InventoryScan.LatestPerGroupMaxCount);
+        return Task.FromResult(Locked<IReadOnlyList<SharedGroup>>(() =>
+        [
+            .. groups
+                .Select(g => (Group: g, Projects: _environments.Where(e => SameGroup(e, g.SubscriptionId, g.ResourceGroup))
+                    .Join(_projects, e => e.ProjectId, p => p.Id, (_, p) => p)
+                    .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.Id)
+                    .ToList()))
+                .Where(g => g.Projects.Count > 1)
+                .Select(g => new SharedGroup(
+                    g.Group,
+                    [.. g.Projects.Take(SharedGroup.ProjectsMaxCount).Select(p => new SharingProject(p.Id, p.Name))],
+                    MoreProjects: g.Projects.Count > SharedGroup.ProjectsMaxCount)),
+        ]));
     }
 
     public Task<bool> AnyVisibleAsync(InventoryScope scope, CancellationToken cancellationToken) =>

@@ -68,7 +68,8 @@ internal sealed class ProjectEnvironmentRepository(PlatformDbContext db) : IProj
             return [.. groups];
         }
 
-        // One seek per pair on the unique (SubscriptionId, ResourceGroupKey) index, joined by UNION ALL, as the scans' latest-per-group read does.
+        // One seek per pair on the (SubscriptionId, ResourceGroupKey) index, joined by UNION ALL, as the scans' latest-per-group read does.
+        // A shared group matches once per project, so the pairs are made distinct before the cap.
         var visible = db.Set<ProjectEnvironment>().Visible(db, scope);
         IQueryable<VisiblePair>? matched = null;
         foreach (var group in groups)
@@ -86,11 +87,55 @@ internal sealed class ProjectEnvironmentRepository(PlatformDbContext db) : IProj
         }
 
         var found = await matched
+            .Distinct()
             .OrderBy(p => p.ResourceGroupKey).ThenBy(p => p.SubscriptionId)
             .Take(InventoryScan.LatestPerGroupMaxCount)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
         return [.. groups.Where(g => found.Any(f => f.SubscriptionId == g.SubscriptionId && f.ResourceGroupKey == ResourceGroupNames.KeyOf(g.ResourceGroup)))];
+    }
+
+    public async Task<IReadOnlyList<SharedGroup>> ListSharedAmongAsync(IReadOnlyCollection<InventoryGroupKey> groups, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(groups);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(groups.Count, InventoryScan.LatestPerGroupMaxCount, nameof(groups));
+
+        // Per pair, the first projects by name plus one to tell "more" apart, so the outer cap can never cut a pair short.
+        const int perGroup = SharedGroup.ProjectsMaxCount + 1;
+        var environments = db.Set<ProjectEnvironment>();
+        var projects = db.Set<Project>();
+        IQueryable<SharingRow>? rows = null;
+        foreach (var (subscriptionId, key) in groups.Select(g => (g.SubscriptionId, ResourceGroupNames.KeyOf(g.ResourceGroup))).Distinct())
+        {
+            var one = environments
+                .Where(e => e.SubscriptionId == subscriptionId && e.ResourceGroupKey == key)
+                .Join(projects, e => e.ProjectId, p => p.Id, (e, p) => new SharingRow { SubscriptionId = e.SubscriptionId, ResourceGroupKey = e.ResourceGroupKey, ProjectId = p.Id, ProjectName = p.Name })
+                .OrderBy(r => r.ProjectName).ThenBy(r => r.ProjectId)
+                .Take(perGroup);
+            rows = rows is null ? one : rows.Concat(one);
+        }
+
+        if (rows is null)
+        {
+            return [];
+        }
+
+        var found = await rows
+            .OrderBy(r => r.ResourceGroupKey).ThenBy(r => r.SubscriptionId).ThenBy(r => r.ProjectName).ThenBy(r => r.ProjectId)
+            .Take(InventoryScan.LatestPerGroupMaxCount * perGroup)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        var byGroup = found.ToLookup(r => (r.SubscriptionId, r.ResourceGroupKey));
+        return
+        [
+            .. groups
+                .Select(g => (Group: g, Projects: byGroup[(g.SubscriptionId, ResourceGroupNames.KeyOf(g.ResourceGroup))].ToList()))
+                .Where(g => g.Projects.Count > 1)
+                .Select(g => new SharedGroup(
+                    g.Group,
+                    [.. g.Projects.Take(SharedGroup.ProjectsMaxCount).Select(r => new SharingProject(r.ProjectId, r.ProjectName))],
+                    MoreProjects: g.Projects.Count > SharedGroup.ProjectsMaxCount)),
+        ];
     }
 
     public Task<bool> AnyVisibleAsync(InventoryScope scope, CancellationToken cancellationToken) =>
@@ -101,6 +146,17 @@ internal sealed class ProjectEnvironmentRepository(PlatformDbContext db) : IProj
         public Guid SubscriptionId { get; init; }
 
         public string ResourceGroupKey { get; init; } = string.Empty;
+    }
+
+    private sealed class SharingRow
+    {
+        public Guid SubscriptionId { get; init; }
+
+        public string ResourceGroupKey { get; init; } = string.Empty;
+
+        public int ProjectId { get; init; }
+
+        public string ProjectName { get; init; } = string.Empty;
     }
 }
 

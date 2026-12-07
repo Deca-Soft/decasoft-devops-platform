@@ -73,6 +73,13 @@ else
                     {
                         <span class="caption">@caption</span>
                     }
+                    @if (project.SharedTitle is { } shares)
+                    {
+                        <span class="title-badge">
+                            <FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Informative" Content="Has shared groups"
+                                         title="@shares" data-testid="@TestIds.ProjectHasSharedGroups" />
+                        </span>
+                    }
                 </div>
                 @Actions($"project-{project.ProjectId}", project.Name, wideCount: 2,
                     new RowAction("Rename", () => RenameAsync(project)),
@@ -102,6 +109,11 @@ else
                         {
                             <FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Informative" Content="Not inventoried"
                                          title="The group isn't in Inventory:ResourceGroups, so the sync doesn't scan it." data-testid="@TestIds.ProjectNotInventoried" />
+                        }
+                        @if (environment.SharedTitle is { } sharedTitle)
+                        {
+                            <FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Informative" Content="Shared group"
+                                         title="@sharedTitle" data-testid="@TestIds.ProjectSharedGroup" />
                         }
                         @Actions($"environment-{environment.EnvironmentId}", environment.Name, wideCount: 2,
                             new RowAction("Edit", () => EditEnvironmentAsync(project, environment)),
@@ -270,7 +282,7 @@ else
             var command = new AddEnvironmentCommand(
                 Guid.NewGuid(), project.ProjectId, project.Version, form.Value(ProjectField.Name),
                 ProjectsViewModelMapper.ParseGuid(form.Value(ProjectField.Subscription)), form.Value(ProjectField.ResourceGroup));
-            return SaveAsync((s, ct) => s.AddEnvironmentAsync(command, ct), "That resource group already belongs to an environment.", ProjectField.ResourceGroup);
+            return SaveAsync((s, ct) => s.AddEnvironmentAsync(command, ct), "That resource group already belongs to an environment of this project.", ProjectField.ResourceGroup);
         },
     });
 
@@ -284,7 +296,7 @@ else
             var command = new ChangeEnvironmentCommand(
                 Guid.NewGuid(), environment.EnvironmentId, environment.Version, form.Value(ProjectField.Name),
                 ProjectsViewModelMapper.ParseGuid(form.Value(ProjectField.Subscription)), form.Value(ProjectField.ResourceGroup));
-            return SaveAsync((s, ct) => s.ChangeEnvironmentAsync(command, ct), "That resource group already belongs to an environment.", ProjectField.ResourceGroup);
+            return SaveAsync((s, ct) => s.ChangeEnvironmentAsync(command, ct), "That resource group already belongs to an environment of this project.", ProjectField.ResourceGroup);
         },
     });
 
@@ -292,7 +304,9 @@ else
     {
         Title = $"Remove {environment.Name} from {project.Name}",
         Caption = KeyCaption(project),
-        Message = $"The environment {environment.Name} goes away. Members of {Named(project)} and approvers stop seeing the resources of {environment.ResourceGroup}; Admins see them as unmapped.",
+        Message = environment.SharedTitle is null
+            ? $"The environment {environment.Name} goes away. Members of {Named(project)} and approvers stop seeing the resources of {environment.ResourceGroup}; Admins see them as unmapped."
+            : $"The environment {environment.Name} goes away. Other projects still map {environment.ResourceGroup}: their members and approvers keep seeing its resources, and members of {Named(project)} see them only through those projects.",
         SaveAsync = _ =>
         {
             var command = new RemoveEnvironmentCommand(Guid.NewGuid(), environment.EnvironmentId, environment.Version);

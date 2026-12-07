@@ -114,19 +114,71 @@ public sealed class ScopeTests : BrowserTest
     }
 
     [TestMethod]
-    public async Task AGroupAlreadyMappedIsRefusedUnderItsFieldAndTheDialogStaysOpen()
+    public async Task AGroupTheProjectAlreadyMapsIsRefusedUnderItsFieldAndTheDialogStaysOpen()
     {
         var page = await OpenScreenAsync(Screen.ProjectsDialog, DesktopWidth);
         var dialog = ProjectsDialog(page);
+        var environments = Inventory.Projects.Environments.Count;
 
-        await FillAsync(dialog, 0, "Shared");
+        await FillAsync(dialog, 0, "Again");
         await FillAsync(dialog, 1, WebTests.InMemoryInventory.Subscription.ToString("D"));
-        await FillAsync(dialog, 2, "RG-TEST");
+        await FillAsync(dialog, 2, "RG-BILLING");
         await FooterButton(dialog, "Add environment").ClickAsync();
 
-        await Expect(dialog).ToContainTextAsync("That resource group already belongs to an environment.");
+        await Expect(dialog).ToContainTextAsync("That resource group already belongs to an environment of this project.");
+        Assert.HasCount(environments, Inventory.Projects.Environments);
         await FooterButton(dialog, "Cancel").ClickAsync();
         await Expect(dialog).ToHaveCountAsync(0);
+    }
+
+    [TestMethod]
+    [DataRow(DesktopWidth)]
+    [DataRow(PhoneWidth)]
+    public async Task ASharedGroupIsMarkedOnBothEnvironmentsAndBothCardsWithTheOtherProject(int width)
+    {
+        var page = await OpenScreenAsync(Screen.Projects, width);
+        var platform = ProjectCard(page, "platform");
+        var billing = ProjectCard(page, "billing");
+
+        await Expect(platform.GetByTestId(TestIds.ProjectHasSharedGroups)).ToBeVisibleAsync();
+        await Expect(platform.GetByTestId(TestIds.ProjectHasSharedGroups)).ToHaveTextAsync("Has shared groups");
+        await Expect(platform.GetByTestId(TestIds.ProjectHasSharedGroups)).ToHaveAttributeAsync("title", "Shares resource groups with billing");
+        await Expect(billing.GetByTestId(TestIds.ProjectHasSharedGroups)).ToHaveAttributeAsync("title", "Shares resource groups with platform");
+        var platformShared = EnvironmentRow(platform, "rg-test").GetByTestId(TestIds.ProjectSharedGroup);
+        await Expect(platformShared).ToBeVisibleAsync();
+        await Expect(platformShared).ToHaveTextAsync("Shared group");
+        await Expect(platformShared).ToHaveAttributeAsync("title", "Also used by billing");
+        await Expect(EnvironmentRow(billing, "rg-test").GetByTestId(TestIds.ProjectSharedGroup)).ToHaveAttributeAsync("title", "Also used by platform");
+        await Expect(EnvironmentRow(billing, "rg-billing").GetByTestId(TestIds.ProjectSharedGroup)).ToHaveCountAsync(0);
+    }
+
+    [TestMethod]
+    [DataRow(DesktopWidth)]
+    [DataRow(PhoneWidth)]
+    public async Task AnAdminSeesASharedGroupOnItsInventoryRowsWithTheProjectsNamed(int width)
+    {
+        var page = await OpenScreenAsync(Screen.InventoryScopeAdmin, width);
+
+        var shared = InventoryItem(page, SeededResources[0]).GetByTestId(TestIds.InventoryShared);
+        await Expect(shared).ToBeVisibleAsync();
+        await Expect(shared).ToHaveTextAsync("Shared group");
+        await Expect(shared).ToHaveAttributeAsync("title", "Used by billing and platform");
+        await Expect(page.GetByTestId(TestIds.InventoryShared).Locator("visible=true")).ToHaveCountAsync(SeededResources.Length);
+        await Expect(InventoryItem(page, OtherProjectResource).GetByTestId(TestIds.InventoryShared)).ToHaveCountAsync(0);
+    }
+
+    [TestMethod]
+    [DataRow(DesktopWidth)]
+    [DataRow(PhoneWidth)]
+    public async Task ARequesterSeesASharedGroupMarkedWithNoProjectName(int width)
+    {
+        var page = await OpenScreenAsync(Screen.InventoryScopeRequester, width);
+
+        await Expect(InventoryItem(page, SeededResources[0]).GetByTestId(TestIds.InventoryShared)).ToBeVisibleAsync();
+        await Expect(page.GetByTestId(TestIds.InventoryShared).Locator("visible=true")).ToHaveCountAsync(SeededResources.Length);
+        var titles = await page.GetByTestId(TestIds.InventoryShared).EvaluateAllAsync<string[]>("badges => badges.map(badge => badge.getAttribute('title'))");
+        Assert.HasCount(2 * SeededResources.Length, titles, "A chip in the grid and one on the card for each row.");
+        Assert.IsTrue(titles.All(title => title == "Also used by other projects"), string.Join(Environment.NewLine, titles));
     }
 
     [TestMethod]
@@ -163,11 +215,14 @@ public sealed class ScopeTests : BrowserTest
         await ChooseProjectActionAsync(page, ProjectCard(page, "billing"), "Delete project");
 
         var dialog = ProjectsDialog(page);
-        await Expect(dialog).ToContainTextAsync("billing (key billing) still has 1 environment and 0 members. Remove them before you delete the project.");
+        await Expect(dialog).ToContainTextAsync("billing (key billing) still has 2 environments and 0 members. Remove them before you delete the project.");
         await AssertStaysAbsentAsync(FooterButton(dialog, "Delete project"), TimeSpan.FromSeconds(1));
         await FooterButton(dialog, "Close").ClickAsync();
         await Expect(page.GetByTestId(TestIds.ProjectCard)).ToHaveCountAsync(2);
     }
+
+    private static ILocator EnvironmentRow(ILocator card, string resourceGroup) =>
+        card.GetByTestId(TestIds.ProjectEnvironment).Filter(new() { HasText = $"{resourceGroup} · subscription" });
 
     // The Fluent text input keeps its native input in its open shadow root; the value reaches the circuit on change, at blur.
     private static async Task FillAsync(ILocator form, int field, string value)

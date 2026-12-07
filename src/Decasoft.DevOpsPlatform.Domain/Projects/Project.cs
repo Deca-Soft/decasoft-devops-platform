@@ -143,8 +143,9 @@ public sealed partial class Project : AuditableEntity
 }
 
 /// <summary>
-/// One Azure resource group of a project. The (subscription, group) pair belongs to one environment at most, compared by
-/// <see cref="ResourceGroupNames"/>. An environment never changes what the sync scans: that stays Inventory:ResourceGroups.
+/// One Azure resource group of a project. A project maps a (subscription, group) pair once, compared by
+/// <see cref="ResourceGroupNames"/>; other projects may map the same pair, which makes it a shared group (DOP-85). An
+/// environment never changes what the sync scans: that stays Inventory:ResourceGroups.
 /// </summary>
 public sealed class ProjectEnvironment : AuditableEntity
 {
@@ -167,7 +168,7 @@ public sealed class ProjectEnvironment : AuditableEntity
 
     public string ResourceGroup { get; private set; } = string.Empty;
 
-    /// <summary><see cref="ResourceGroupNames.KeyOf"/> of <see cref="ResourceGroup"/>: unique per subscription, and what visibility matches.</summary>
+    /// <summary><see cref="ResourceGroupNames.KeyOf"/> of <see cref="ResourceGroup"/>: unique per project and subscription, and what visibility matches.</summary>
     public string ResourceGroupKey { get; private set; } = string.Empty;
 
     internal static ProjectEnvironment Create(int projectId, Guid creationKey, string name, Guid subscriptionId, string resourceGroup)
