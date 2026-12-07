@@ -33,9 +33,34 @@ public sealed class RoleAuthorizerTests
     }
 
     [TestMethod]
+    [DataRow(AppRoles.Requester)]
+    [DataRow(AppRoles.Approver)]
+    [DataRow(AppRoles.BackupApprover)]
+    [DataRow(AppRoles.Viewer)]
+    public void OnlyAnAdminMaySearchPeople(string role)
+    {
+        Assert.IsFalse(new RoleAuthorizer(new FakeCurrentUser(role)).IsAllowed(AppAction.SearchPeople));
+        Assert.ThrowsExactly<DomainException>(() => new RoleAuthorizer(new FakeCurrentUser(role)).Demand(AppAction.SearchPeople));
+        Assert.IsTrue(new RoleAuthorizer(new FakeCurrentUser(role, AppRoles.Admin)).IsAllowed(AppAction.SearchPeople));
+    }
+
+    // A read: demanded through the authorizer alone, so typing in the search box never runs the Entra check.
+    [TestMethod]
+    public void SearchingPeopleIsAReadAnAdminDemandsWithoutTheGuard()
+    {
+        var authorizer = new RoleAuthorizer(new FakeCurrentUser(AppRoles.Admin));
+
+        authorizer.Demand(AppAction.SearchPeople);
+
+        Assert.IsFalse(AuthorizationTable.IsWrite(AppAction.SearchPeople));
+        Assert.IsTrue(AuthorizationTable.IsWrite(AppAction.ManageProjects), "Adding the member stays a write.");
+    }
+
+    [TestMethod]
     [DataRow(AppAction.ReadInventory)]
     [DataRow(AppAction.RequestInventoryScan)]
     [DataRow(AppAction.ApproveInventoryRemoval)]
+    [DataRow(AppAction.SearchPeople)]
     public void AUserWithoutAnAppRoleIsDenied(AppAction action)
     {
         var authorizer = new RoleAuthorizer(new FakeCurrentUser("Guest", "admin", "ADMIN"));

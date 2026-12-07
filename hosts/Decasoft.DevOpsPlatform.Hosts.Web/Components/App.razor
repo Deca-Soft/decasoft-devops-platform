@@ -87,6 +87,16 @@
     <script src="@Assets["_framework/blazor.web.js"]"></script>
     @* An enhanced navigation can replace the attributes the scripts set with the server's markup. *@
     <script>Blazor.addEventListener('enhancedload', () => window.devopsAppTheme.apply());</script>
+    @* Escape in an open combobox closes its list, not the modal dialog around it: the keydown stops here, as Fluent's own
+       PreventDismissOnEscape does, and the component closes the list on keyup. A Blazor preventDefault would stop typing too. *@
+    <script>
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && event.target instanceof Element && event.target.matches('[role="combobox"][aria-expanded="true"]')) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+            }
+        }, true);
+    </script>
     @* FluentLayoutHamburger keeps the drawer's open state in aria-expanded on its wrapper, which nobody focuses; the
        button inside is what a screen reader announces, so it gets the state and the drawer it controls. *@
     <script>

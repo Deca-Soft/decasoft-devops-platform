@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Decasoft.DevOpsPlatform.Application.Azure.Changes;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Azure.Previews;
+using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Users;
 using Decasoft.DevOpsPlatform.WebTests;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
@@ -49,6 +50,8 @@ internal sealed class PlatformHost : WebApplicationFactory<Program>
     public ConcurrentQueue<Uri> ProviderCalls { get; } = new();
 
     public RefusedAzure Azure { get; } = new();
+
+    public DirectoryPeople People { get; } = new();
 
     /// <summary>Empty when the host stayed on this machine: no call outside the provider and none to an Azure port.</summary>
     public string Leaks() =>
@@ -112,6 +115,8 @@ internal sealed class PlatformHost : WebApplicationFactory<Program>
             services.AddSingleton<IInventoryReader>(Azure);
             services.AddSingleton<IChangeFeed>(Azure);
             services.AddSingleton<IPreviewService>(Azure);
+            services.RemoveAll<IEntraPeopleSearch>();
+            services.AddSingleton<IEntraPeopleSearch>(People);
 
             services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, options =>
                 options.BackchannelHttpHandler = CreateProviderHandler());

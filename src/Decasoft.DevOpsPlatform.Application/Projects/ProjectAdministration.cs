@@ -16,7 +16,7 @@ public sealed record ProjectDto(int ProjectId, int Version, string Key, string N
 /// <param name="Inventoried">The group is in Inventory:ResourceGroups, so the sync scans it.</param>
 public sealed record ProjectEnvironmentDto(int EnvironmentId, int Version, int ProjectId, string Name, Guid SubscriptionId, string ResourceGroup, bool Inventoried = false);
 
-public sealed record ProjectMemberDto(int ProjectMemberId, int Version, int ProjectId, Guid MemberObjectId);
+public sealed record ProjectMemberDto(int ProjectMemberId, int Version, int ProjectId, Guid MemberObjectId, string? DisplayName, string? Email);
 
 /// <summary>A configured resource group that no environment maps: only an Admin sees its inventory.</summary>
 public sealed record UnmappedGroupDto(Guid SubscriptionId, string ResourceGroup);
@@ -44,7 +44,9 @@ public sealed record ChangeEnvironmentCommand(Guid CommandKey, int EnvironmentId
 
 public sealed record RemoveEnvironmentCommand(Guid CommandKey, int EnvironmentId, int ExpectedVersion);
 
-public sealed record AddMemberCommand(Guid CommandKey, int ProjectId, int ExpectedProjectVersion, Guid MemberObjectId);
+/// <param name="DisplayName">The name of the person picked from the directory; null when the object ID was pasted.</param>
+/// <param name="Email">The email of the person picked from the directory; null when the object ID was pasted.</param>
+public sealed record AddMemberCommand(Guid CommandKey, int ProjectId, int ExpectedProjectVersion, Guid MemberObjectId, string? DisplayName = null, string? Email = null);
 
 public sealed record RemoveMemberCommand(Guid CommandKey, int ProjectMemberId, int ExpectedVersion);
 
@@ -247,7 +249,7 @@ public sealed class ProjectAdministration(
                 }
 
                 var project = await projects.GetForUpdateAsync(command.ProjectId, ct).ConfigureAwait(false) ?? throw ProjectNotFound();
-                var member = project.AddMember(command.ExpectedProjectVersion, command.CommandKey, command.MemberObjectId);
+                var member = project.AddMember(command.ExpectedProjectVersion, command.CommandKey, command.MemberObjectId, command.DisplayName, command.Email);
                 members.Add(member);
                 await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
                 Audit(command.CommandKey, AuditEntry.MemberAdded, actor, AuditSubject.Member, member.Id, before: null, after: Values(member));
@@ -335,7 +337,7 @@ public sealed class ProjectAdministration(
     private static object Values(ProjectEnvironment environment) =>
         new { environment.ProjectId, environment.Name, environment.SubscriptionId, environment.ResourceGroup };
 
-    // The ledger is append-only and kept for good: the person's object ID stays in the purgeable temporal history only.
+    // The ledger is append-only and kept for good: the person's object ID, name and email stay in the purgeable temporal history only.
     private static object Values(ProjectMember member) => new { member.ProjectId };
 
     private static DomainException ProjectNotFound() =>
@@ -356,5 +358,5 @@ internal static class ProjectProjections
     public static readonly Expression<Func<ProjectEnvironment, ProjectEnvironmentDto>> Environment = e =>
         new ProjectEnvironmentDto(e.Id, e.Version, e.ProjectId, e.Name, e.SubscriptionId, e.ResourceGroup, false);
 
-    public static readonly Expression<Func<ProjectMember, ProjectMemberDto>> Member = m => new ProjectMemberDto(m.Id, m.Version, m.ProjectId, m.MemberObjectId);
+    public static readonly Expression<Func<ProjectMember, ProjectMemberDto>> Member = m => new ProjectMemberDto(m.Id, m.Version, m.ProjectId, m.MemberObjectId, m.DisplayName, m.Email);
 }

@@ -28,6 +28,7 @@ public static class DependencyInjection
         services.AddScoped<Jobs.JobLeases>();
 
         services.AddScoped<Projects.ProjectAdministration>();
+        services.AddScoped<Projects.ProjectMemberSearch>();
 
         services.AddScoped<Users.UserRegistration>();
         services.AddScoped<Users.UserSessions>();
