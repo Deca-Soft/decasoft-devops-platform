@@ -53,9 +53,11 @@ runs is the whole boundary gone. `PlatformDbContext` is `internal`; the compiler
 - Inserts that a retried commit could duplicate go through `IUnitOfWork.ExecuteInTransactionAsync`,
   which runs the whole operation again after a lost commit (no `verifySucceeded`). The operation first
   looks up its client-created key (unique index, never the IDENTITY `Id`) or returns from a state it
-  already reached; a unique violation on that key counts as success only when the key is recorded for the
-  same command. A lone `SaveAsync` is retried on its own with the same tracked changes, so it stays only
-  where that repeat is harmless (docs/17 "Idempotency everywhere").
+  already reached; the key counts as done only for the same command (same action, subject and person, and a
+  row found by its key matching the command), and another command's key is refused. A lone `SaveAsync` or
+  bulk statement (`ExecuteUpdate`, `ExecuteDelete`) is run again on its own by the execution strategy, so it
+  stays only where that repeat is harmless (or in a test seam the job never calls), on the closed list in
+  docs/17 "Idempotency everywhere" that `LoneWriteTests` checks.
 - Async EF methods only, `CancellationToken` passed down. `SaveChanges` (sync) throws by design.
 
 ### Modelling

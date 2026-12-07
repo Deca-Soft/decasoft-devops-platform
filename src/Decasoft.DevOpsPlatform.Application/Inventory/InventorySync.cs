@@ -228,7 +228,7 @@ public sealed class InventorySync(
             if (refusal.CanUse(hash, runId, anotherRun, now))
             {
                 refusal.Use(hash, runId, anotherRun, now);
-                audit.Add(AuditEntry.RemovalApprovalUsed(Guid.NewGuid(), refusal, runId, now));
+                audit.Add(AuditEntry.RemovalApprovalUsed(refusal, runId, now));
                 // The ledger row is written before the delete it records (docs/17 "Security patterns in code").
                 await unitOfWork.SaveAsync(cancellationToken).ConfigureAwait(false);
                 return (true, refusal);
@@ -268,7 +268,7 @@ public sealed class InventorySync(
 
     /// <summary>
     /// Each removed group gets a removal record, so its last failed scan no longer shows, and its refusal closes.
-    /// Repeating it finds nothing left to do.
+    /// Repeating it in the same run removes nothing more and returns what the run removed.
     /// </summary>
     public Task<IReadOnlyList<UnconfiguredGroupRemoval>> RemoveUnconfiguredGroupsAsync(IReadOnlyList<ResourceGroupScope> configured, int inventoryRunId, CancellationToken cancellationToken) =>
         RemoveUnconfiguredGroupsCoreAsync(configured, inventoryRunId, cancellationToken);
@@ -339,6 +339,13 @@ public sealed class InventorySync(
                 {
                     var refusal = await refusals.GetForUpdateByTargetAsync(InventoryRemovalGuard.GroupScan, removal.SubscriptionId, removal.ResourceGroup, ct).ConfigureAwait(false);
                     refusal?.Close(now);
+                }
+
+                // A retry after a commit whose answer was lost finds nothing left to remove: what the run removed is in its records.
+                if (removals.Count == 0 && inventoryRunId is { } runId)
+                {
+                    removals.AddRange(await scans.ListRemovalsInRunAsync(
+                        runId, s => new UnconfiguredGroupRemoval(s.SubscriptionId, s.ResourceGroup, s.ItemsRemoved), ct).ConfigureAwait(false));
                 }
             },
             cancellationToken).ConfigureAwait(false);

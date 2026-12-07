@@ -12,7 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Decasoft.DevOpsPlatform.IntegrationTests;
 
-// The real unit of work and execution strategy run the operation again after a commit whose answer was lost (DOP-136).
+// The real unit of work and execution strategy run the operation again after a commit whose answer was lost.
 public sealed partial class ChangeRequestServicePersistenceTests
 {
     [TestMethod]

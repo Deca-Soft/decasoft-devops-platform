@@ -2,6 +2,7 @@ using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Users;
+using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
@@ -9,7 +10,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Decasoft.DevOpsPlatform.IntegrationTests;
 
-// The sync job's writes after a commit whose answer was lost: the real unit of work and execution strategy run them again (DOP-136).
+// The sync job's writes after a commit whose answer was lost: the real unit of work and execution strategy run them again.
 public sealed partial class RemovalApprovalPersistenceTests
 {
     [TestMethod]
@@ -74,6 +75,65 @@ public sealed partial class RemovalApprovalPersistenceTests
             .Where(r => r.Id == run.InventoryRunId).Select(r => $"{r.FinishedAtUtc != null}|{r.Version}").SingleAsync(ct));
         Assert.AreEqual(1, _commits.Lost);
         Assert.AreEqual($"True|{run.Version + 1}", stored);
+    }
+
+    [TestMethod]
+    public async Task ACompletionWhoseCommitAnswerWasLostUsesItsApprovalOnceAndReturnsWhatItRemoved()
+    {
+        var ct = TestContext.CancellationToken;
+        var adminId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), ct));
+        await RunScanAsync(GroupA, 10);
+        await Assert.ThrowsExactlyAsync<DomainException>(() => RunScanAsync(GroupA, 4));
+        await ApproveAsync(adminId, (await ListAsync()).Refusals.Single());
+        var runId = await StartRunAsync();
+        var scanId = await InScopeAsync<InventorySync, int>(s => s.StartAsync(GroupA, runId, ct));
+        await InScopeAsync<InventorySync, InventoryBatchResult>(s => s.ApplyBatchAsync(scanId, GroupA, Sites(GroupA, 4), ct));
+
+        _commits.LoseNextAnswer();
+        var removed = await InScopeAsync<InventorySync, int>(s => s.CompleteAsync(scanId, GroupA, 4, ct));
+
+        var uses = (await LedgerAsync()).Where(a => a.Action == AuditEntry.InventoryRemovalApprovalUsed).Select(a => a.InventoryRunId).ToList();
+        Assert.AreEqual(1, _commits.Lost);
+        Assert.AreEqual(6, removed);
+        Assert.AreEqual(4, await RowsAsync());
+        Assert.AreEqual($"{runId}", string.Join(',', uses), "One ledger row for the approval's one use.");
+    }
+
+    [TestMethod]
+    public async Task ARemovalApprovalWhoseCommitAnswerWasLostIsRecordedOnce()
+    {
+        var ct = TestContext.CancellationToken;
+        var adminId = await InScopeAsync<UserRegistration, int>(r => r.RegisterAsync(Guid.NewGuid(), ct));
+        await RunScanAsync(GroupA, 10);
+        await Assert.ThrowsExactlyAsync<DomainException>(() => RunScanAsync(GroupA, 4));
+        var seen = (await ListAsync()).Refusals.Single();
+
+        _commits.LoseNextAnswer();
+        await ApproveAsync(adminId, seen);
+
+        var approved = (await ListAsync()).Refusals.Single();
+        Assert.AreEqual(1, _commits.Lost);
+        Assert.AreEqual($"{InventoryRemovalRefusalStatus.Approved}|{seen.Version + 1}", $"{approved.Status}|{approved.Version}");
+        Assert.AreEqual(AuditEntry.InventoryRemovalApproved, Assert.ContainsSingle(await LedgerAsync()).Action);
+    }
+
+    [TestMethod]
+    public async Task AnUnconfiguredRemovalWhoseCommitAnswerWasLostReturnsTheGroupsItRemoved()
+    {
+        var runId = await StartRunAsync();
+        await ScanAsync(GroupA, 10, runId);
+        await ScanAsync(GroupB, 1, runId);
+        var removingIn = await StartRunAsync();
+
+        _commits.LoseNextAnswer();
+        var removals = await RemoveUnconfiguredAsync(removingIn);
+
+        var records = await InScopeAsync<PlatformDbContext, int>(db => db.Set<InventoryScan>()
+            .CountAsync(s => s.Kind == InventoryScanKind.Removal && s.InventoryRunId == removingIn, TestContext.CancellationToken));
+        Assert.AreEqual(1, _commits.Lost);
+        Assert.AreEqual("rg-b:1", string.Join(';', removals.Select(r => $"{r.ResourceGroup}:{r.ItemsRemoved}")), "The coordinator logs what the run removed.");
+        Assert.AreEqual(1, records);
+        Assert.AreEqual(10, await RowsAsync());
     }
 
     private static IReadOnlyList<InventoryResource> Sites(ResourceGroupScope scope, int count) =>

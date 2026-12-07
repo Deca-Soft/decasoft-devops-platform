@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Previews;
@@ -196,10 +198,26 @@ public sealed class AuditEntry
         return Removal(creationKey, InventoryRemovalApproved, refusal, inventoryRunId: null, occurredAtUtc);
     }
 
-    public static AuditEntry RemovalApprovalUsed(Guid creationKey, InventoryRemovalRefusal refusal, int inventoryRunId, DateTimeOffset occurredAtUtc)
+    /// <summary>Keyed by the approval and the run, so the unique key index refuses a second use row for the same run.</summary>
+    public static AuditEntry RemovalApprovalUsed(InventoryRemovalRefusal refusal, int inventoryRunId, DateTimeOffset occurredAtUtc)
     {
         ArgumentNullException.ThrowIfNull(refusal);
-        return Removal(creationKey, InventoryRemovalApprovalUsed, refusal, inventoryRunId, occurredAtUtc);
+        if (refusal.ApprovalKey is not { } approvalKey)
+        {
+            throw new DomainException("audit.removal_not_approved", DomainErrorKind.Rule, "Only an approved removal is audited.");
+        }
+
+        return Removal(ApprovalUseKey(approvalKey, inventoryRunId), InventoryRemovalApprovalUsed, refusal, inventoryRunId, occurredAtUtc);
+    }
+
+    private static Guid ApprovalUseKey(Guid approvalKey, int inventoryRunId)
+    {
+        Span<byte> input = stackalloc byte[20];
+        approvalKey.TryWriteBytes(input);
+        BinaryPrimitives.WriteInt32LittleEndian(input[16..], inventoryRunId);
+        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+        SHA256.HashData(input, hash);
+        return new Guid(hash[..16]);
     }
 
     private static AuditEntry Removal(Guid creationKey, string action, InventoryRemovalRefusal refusal, int? inventoryRunId, DateTimeOffset occurredAtUtc)
