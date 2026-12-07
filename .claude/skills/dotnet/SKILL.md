@@ -73,7 +73,8 @@ Craft for meeting them:
   found or not found. Callers then cannot turn an incomplete check into a clean or a wrong refusal.
 - Let the caller's or the host's cancellation propagate and leave the work resumable; catch only the
   platform's own deadline token (a linked `CancellationTokenSource` you created), filtered with
-  `when (!cancellationToken.IsCancellationRequested)` as `PreviewWorker` does.
+  `when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)` as
+  `PreviewWorker` does, so a cancellation from anywhere else is never taken for a timeout.
 - Split a large class along a seam that already has its own state or loop (a timer follower, a dialog
   flow, a walk over one input). When several services take the same cross-cutting ports, that group is
   the seam.
