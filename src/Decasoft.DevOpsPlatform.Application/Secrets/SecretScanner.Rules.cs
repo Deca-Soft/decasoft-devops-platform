@@ -769,8 +769,9 @@ public sealed partial class SecretScanner
             && !(first.Length == 4 && first[..2] is "19" or "20");
     }
 
-    // The verb, as in "tests pass: 606", is a lower-case word after another word and a blank, then ":" and the value on the same
-    // line. "dbPass:", "DB_PASS:", an indented or listed "pass:", "pass =" and "wifi pass:" above its value are labels.
+    // The verb, as in "tests pass: 606", is a lower-case word after a blank, with a letter or digit earlier on the line, then ":"
+    // and the value on the same line. "dbPass:", "DB_PASS:", an indented or "- " listed "pass:", "pass =" and "wifi pass:" above
+    // its value are labels; an ordered-list marker ("1. pass:", "a) pass:") counts as that letter or digit, so it reads as the verb.
     private static bool IsPassVerb(Match match, CopyText copy)
     {
         if (!match.Groups["pw"].Value.Equals("pass", StringComparison.Ordinal) || match.Groups["suffix"].Length > 0
