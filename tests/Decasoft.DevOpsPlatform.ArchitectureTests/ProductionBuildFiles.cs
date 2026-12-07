@@ -7,8 +7,8 @@ using System.Xml.Linq;
 
 namespace Decasoft.DevOpsPlatform.ArchitectureTests;
 
-// Asks MSBuild what a production project really compiles in Release and which files it imports; a short static check
-// covers what that run cannot see: targets that run tasks, and conditions on properties that differ from the build that ships.
+// Asks MSBuild what a production project or the component test project really compiles in Release and which files it imports;
+// a short static check covers what that run cannot see: targets that run tasks, and conditions on properties that differ in the real build.
 internal static partial class ProductionBuildFiles
 {
     // CI builds on Linux, where SRC/ is not src/.

@@ -193,7 +193,7 @@ public sealed class LayerReferenceTests
             $"{project} may reference only [{string.Join(", ", allowed)}] but references [{string.Join(", ", actual)}].");
     }
 
-    // The output of the last build in this test's configuration; a build older than the .csproj is read as it stands.
+    // The output of the last build in this test's configuration; a build older than the .csproj or any of its sources is read as it stands.
     private static IEnumerable<string> BuiltComponentTestsOffenders(string root)
     {
         var output = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar));
