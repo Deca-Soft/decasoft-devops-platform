@@ -29,6 +29,8 @@ public sealed class TimedText
 [InterpolatedStringHandler]
 public ref struct TimedTextHandler
 {
+    private const string RawTime = "Pass LocalTimeFormatter.Format(value, timeZoneId): a time is shown in the viewer's zone.";
+
     private readonly List<TimedTextPart> parts;
     private readonly StringBuilder text;
 
@@ -49,6 +51,19 @@ public ref struct TimedTextHandler
 
     public readonly void AppendFormatted<T>(T value) =>
         text.Append(value is IFormattable formattable ? formattable.ToString(null, CultureInfo.InvariantCulture) : value?.ToString());
+
+    // Without these the generic overload would print a raw time in its own offset, not the viewer's zone, with no tooltip.
+    [Obsolete(RawTime, error: true)]
+    public readonly void AppendFormatted(DateTimeOffset value) => throw new NotSupportedException(RawTime);
+
+    [Obsolete(RawTime, error: true)]
+    public readonly void AppendFormatted(DateTimeOffset? value) => throw new NotSupportedException(RawTime);
+
+    [Obsolete(RawTime, error: true)]
+    public readonly void AppendFormatted(DateTime value) => throw new NotSupportedException(RawTime);
+
+    [Obsolete(RawTime, error: true)]
+    public readonly void AppendFormatted(DateTime? value) => throw new NotSupportedException(RawTime);
 
     internal readonly IReadOnlyList<TimedTextPart> ToParts()
     {

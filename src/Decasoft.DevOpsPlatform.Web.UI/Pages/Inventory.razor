@@ -12,6 +12,7 @@
 @inject IOperationRunner Runner
 @inject IUserTimeZone TimeZone
 @inject ILogger<Inventory> Logger
+@implements IDisposable
 
 <PageTitle>Inventory · Decasoft Agentic DevOps Platform</PageTitle>
 
@@ -216,6 +217,7 @@ else
     private IReadOnlyList<InventoryStatusLine> groupLines = [];
     private TimedText? removalLine;
     private LoadedStatus? status;
+    private bool disposed;
     private IReadOnlyList<InventoryRemovalRefusalViewModel> refusals = [];
     private InventoryScanAccess access = new(IsConfigured: false, CanRequest: false);
     private bool accessLoaded;
@@ -241,24 +243,40 @@ else
         await LoadScanLineAsync();
     }
 
-    // Everything loaded so far was mapped in UTC: the lines are mapped again and the grid's page is read again.
+    // Everything loaded so far was mapped in UTC.
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (firstRender && await TimeZone.ReadAsync())
+        if (!firstRender)
         {
-            if (status is { } loaded)
-            {
-                ShowStatus(loaded, keepScanLine: scanRequested);
-            }
-
-            if (grid is not null)
-            {
-                await grid.RefreshDataAsync();
-            }
-
-            StateHasChanged();
+            return;
         }
+
+        var read = await TimeZone.ReadAsync();
+        if (read.FailedWith is { } errorType)
+        {
+            InventoryLog.TimeZoneReadFailed(Logger, errorType);
+        }
+
+        // A refusal or a closed page while the browser answered: the grid it would read again is gone.
+        if (!read.BecameKnown || disposed || blocked is not null)
+        {
+            return;
+        }
+
+        if (status is { } loaded)
+        {
+            ShowStatus(loaded, keepScanLine: scanRequested);
+        }
+
+        if (grid is not null)
+        {
+            await grid.RefreshDataAsync();
+        }
+
+        StateHasChanged();
     }
+
+    public void Dispose() => disposed = true;
 
     private async ValueTask<QuickGrids.GridItemsProviderResult<InventoryRowViewModel>> LoadPageAsync(QuickGrids.GridItemsProviderRequest<InventoryRowViewModel> request)
     {
@@ -446,7 +464,7 @@ else
         InventoryUnscannedGroupsDto Unscanned,
         InventoryRemovalRefusalsDto Open);
 
-    // "Scan requested" stays until the next Refresh, as before the zone was known.
+    // A re-map keeps "Scan requested": the user is told the scan was taken until they press Refresh.
     private void ShowStatus(LoadedStatus loaded, bool keepScanLine)
     {
         var timeZoneId = TimeZone.TimeZoneId;
