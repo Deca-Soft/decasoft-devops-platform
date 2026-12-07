@@ -39,6 +39,6 @@ public sealed partial record ResourceGroupScope
         return new ResourceGroupScope(subscriptionId, resourceGroupName);
     }
 
-    [GeneratedRegex(@"^[\p{L}\p{Nd}_\-\.\(\)]{0,89}[\p{L}\p{Nd}_\-\(\)]$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A[\p{L}\p{Nd}_\-\.\(\)]{0,89}[\p{L}\p{Nd}_\-\(\)]\z", RegexOptions.CultureInvariant)]
     private static partial Regex ResourceGroupNamePattern();
 }

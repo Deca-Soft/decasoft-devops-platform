@@ -37,6 +37,17 @@ public sealed class ResourceGroupScopeTests
         Assert.AreEqual(DomainErrorKind.Validation, error.Kind);
     }
 
+    // A .NET "$" also matches before a final line break; the name goes into deployment scripts as a validated name.
+    [TestMethod]
+    [DataRow("rg-prod\n")]
+    [DataRow("rg-prod\r\n")]
+    public void ANameEndingInALineBreakIsRefused(string name)
+    {
+        var error = Assert.ThrowsExactly<DomainException>(() => ResourceGroupScope.Create(Subscription, name));
+
+        Assert.AreEqual("scope.resource_group_invalid", error.Code);
+    }
+
     [TestMethod]
     public void RejectsNamesLongerThan90Characters()
     {

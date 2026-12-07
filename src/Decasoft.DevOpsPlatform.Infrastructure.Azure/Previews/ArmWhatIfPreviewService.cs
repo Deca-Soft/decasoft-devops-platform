@@ -1,5 +1,6 @@
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Previews;
+using Decasoft.DevOpsPlatform.Application.Deployments;
 using global::Azure;
 using global::Azure.ResourceManager;
 using global::Azure.ResourceManager.Resources.Deployments;
@@ -16,26 +17,18 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Azure.Previews;
 /// </summary>
 internal sealed class ArmWhatIfPreviewService(ArmClient arm) : IPreviewService
 {
-    public async Task<PreviewResult> PreviewAsync(ResourceGroupScope scope, string templateJson, string? parametersJson, CancellationToken cancellationToken)
+    public async Task<PreviewResult> PreviewAsync(PreparedDeployment deployment, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(scope);
-        ArgumentException.ThrowIfNullOrWhiteSpace(templateJson);
+        ArgumentNullException.ThrowIfNull(deployment);
+        var scope = deployment.Scope;
 
         // A fresh name per preview: what-if keeps no deployment record, and names never collide.
         var deploymentName = $"devopsapp-preview-{Guid.NewGuid():N}";
         var deploymentId = ArmDeploymentResource.CreateResourceIdentifier(
             $"/subscriptions/{scope.SubscriptionId}/resourceGroups/{scope.ResourceGroupName}", deploymentName);
 
-        var properties = new ArmDeploymentWhatIfProperties(ArmDeploymentMode.Incremental)
-        {
-            Template = BinaryData.FromString(templateJson),
-            Parameters = parametersJson is null ? null : BinaryData.FromString(parametersJson),
-            ValidationLevel = ValidationLevel.ProviderNoRbac,
-            WhatIfResultFormat = WhatIfResultFormat.ResourceIdOnly,
-        };
-
         var operation = await arm.GetArmDeploymentResource(deploymentId)
-            .WhatIfAsync(WaitUntil.Completed, new ArmDeploymentWhatIfContent(properties), cancellationToken)
+            .WhatIfAsync(WaitUntil.Completed, new ArmDeploymentWhatIfContent(WhatIfProperties(deployment)), cancellationToken)
             .ConfigureAwait(false);
         var result = operation.Value;
 
@@ -50,6 +43,14 @@ internal sealed class ArmWhatIfPreviewService(ArmClient arm) : IPreviewService
             Map(change.ChangeType),
             change.UnsupportedReason))]);
     }
+
+    internal static ArmDeploymentWhatIfProperties WhatIfProperties(PreparedDeployment deployment) => new(ArmDeploymentMode.Incremental)
+    {
+        Template = BinaryData.FromString(deployment.TemplateJson),
+        Parameters = BinaryData.FromString(deployment.ParametersJson),
+        ValidationLevel = ValidationLevel.ProviderNoRbac,
+        WhatIfResultFormat = WhatIfResultFormat.ResourceIdOnly,
+    };
 
     internal static PredictedChangeKind Map(WhatIfChangeType changeType) => changeType switch
     {
