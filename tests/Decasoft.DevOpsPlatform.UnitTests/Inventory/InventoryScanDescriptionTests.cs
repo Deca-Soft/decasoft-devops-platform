@@ -68,6 +68,20 @@ public sealed class InventoryScanDescriptionTests
     }
 
     [TestMethod]
+    public void WhileHiddenTypesAreLeftOutTheRemovalLineSaysItsCountMayIncludeThem()
+    {
+        IReadOnlyList<InventoryScanDto> latestPerGroup = [Removal("rg-a", 7, Started)];
+
+        var hiding = InventoryViewModelMapper.DescribeLatestRemoval(latestPerGroup, isConfigured: true, timeZoneId: null, hidingTypes: true)?.Plain;
+        var showing = InventoryViewModelMapper.DescribeLatestRemoval(latestPerGroup, isConfigured: true, timeZoneId: null, hidingTypes: false)?.Plain;
+
+        Assert.AreEqual(
+            "Removed 7 resources of rg-a at Dec 5, 08:00 UTC (no longer a project environment or in Inventory:ResourceGroups). The count may include hidden types.",
+            hiding);
+        Assert.AreEqual("Removed 7 resources of rg-a at Dec 5, 08:00 UTC (no longer a project environment or in Inventory:ResourceGroups).", showing);
+    }
+
+    [TestMethod]
     public void AManyGroupRemovalNamesTheFirstFiveAndCountsTheRest()
     {
         IReadOnlyList<InventoryScanDto> latestPerGroup = [.. Enumerable.Range(1, 7).Select(i => Removal($"rg-{i}", 1, Started))];

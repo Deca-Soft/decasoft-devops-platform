@@ -1,3 +1,5 @@
+using Decasoft.DevOpsPlatform.Domain.Inventory;
+
 namespace Decasoft.DevOpsPlatform.Web.UI.Inventory;
 
 public enum ResourceTypeTone
@@ -14,34 +16,42 @@ public sealed record ResourceTypeLook(string Letter, ResourceTypeTone Tone, stri
 
 public sealed record ResourceTypeOption(string Type, string Text);
 
+public sealed record ResourceTypeOptionGroup(string Label, IReadOnlyList<ResourceTypeOption> Options);
+
 public static class ResourceTypeLooks
 {
     private const string MicrosoftPrefix = "Microsoft.";
 
     // Azure resource types ignore case, so "microsoft.web/sites" from one API and "Microsoft.Web/sites" from another are the same type.
-    private static readonly Dictionary<string, ResourceTypeLook> Known = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly Dictionary<string, (string Letter, ResourceTypeTone Tone)> Chips = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["Microsoft.Web/sites"] = new("W", ResourceTypeTone.Web, "Web or function app"),
-        ["Microsoft.Web/serverFarms"] = new("P", ResourceTypeTone.Plan, "App Service plan"),
-        ["Microsoft.KeyVault/vaults"] = new("K", ResourceTypeTone.KeyVault, "Key vault"),
-        ["Microsoft.Storage/storageAccounts"] = new("S", ResourceTypeTone.Storage, "Storage account"),
-        ["Microsoft.EventGrid/systemTopics"] = new("E", ResourceTypeTone.Other, "Event Grid system topic"),
+        ["Microsoft.Web/sites"] = ("W", ResourceTypeTone.Web),
+        ["Microsoft.Web/serverFarms"] = ("P", ResourceTypeTone.Plan),
+        ["Microsoft.KeyVault/vaults"] = ("K", ResourceTypeTone.KeyVault),
+        ["Microsoft.Storage/storageAccounts"] = ("S", ResourceTypeTone.Storage),
     };
 
-    /// <summary>The Type filter's options for the types in the inventory: friendly name as text, raw type as value, by text.</summary>
-    public static IReadOnlyList<ResourceTypeOption> FilterOptionsFor(IEnumerable<string> types)
+    /// <summary>
+    /// The Type filter's options for the types in the inventory: one group per category in the catalog's order, friendly
+    /// names as text in text order, raw types as values.
+    /// </summary>
+    public static IReadOnlyList<ResourceTypeOptionGroup> FilterOptionsFor(IEnumerable<string> types)
     {
         ArgumentNullException.ThrowIfNull(types);
-        return [.. types
-            .Select(type => new ResourceTypeOption(type, Of(type).FriendlyName))
-            .OrderBy(option => option.Text, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(option => option.Type, StringComparer.Ordinal)];
+        return [.. types.Select(type => (Type: type, Info: ResourceTypes.Of(type)))
+            .GroupBy(option => option.Info.Category)
+            .OrderBy(group => group.Key)
+            .Select(group => new ResourceTypeOptionGroup(group.Key.ToString(), [.. group
+                .Select(option => new ResourceTypeOption(option.Type, option.Info.FriendlyName))
+                .OrderBy(option => option.Text, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(option => option.Type, StringComparer.Ordinal)]))];
     }
 
     public static ResourceTypeLook Of(string type)
     {
         ArgumentNullException.ThrowIfNull(type);
-        return Known.TryGetValue(type, out var look) ? look : new(ProviderLetter(type), ResourceTypeTone.Other, type);
+        var (letter, tone) = Chips.TryGetValue(type, out var chip) ? chip : (ProviderLetter(type), ResourceTypeTone.Other);
+        return new(letter, tone, ResourceTypes.Of(type).FriendlyName);
     }
 
     private static string ProviderLetter(string type)

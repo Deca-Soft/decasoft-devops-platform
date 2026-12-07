@@ -49,10 +49,10 @@ public sealed class InventoryQueries(
         return new InventoryVisibilityDto(scope.Kind, await environments.AnyVisibleAsync(scope, cancellationToken).ConfigureAwait(false));
     }
 
-    public Task<IReadOnlyList<string>> ListTypesAsync(CancellationToken cancellationToken)
+    public Task<IReadOnlyList<string>> ListTypesAsync(bool includeHidden, CancellationToken cancellationToken)
     {
         authorizer.Demand(AppAction.ReadInventory);
-        return items.ListTypesAsync(visibility.Resolve(), cancellationToken);
+        return items.ListTypesAsync(visibility.Resolve(), includeHidden, cancellationToken);
     }
 
     public Task<InventoryScanDto?> GetLatestScanAsync(CancellationToken cancellationToken)
@@ -80,7 +80,8 @@ public sealed class InventoryQueries(
     internal static InventoryItemFilter Normalize(InventoryItemFilter filter) => new(
         Clean(filter.ResourceGroup),
         Clean(filter.Type),
-        Clean(filter.NameContains));
+        Clean(filter.NameContains),
+        filter.IncludeHidden);
 
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 

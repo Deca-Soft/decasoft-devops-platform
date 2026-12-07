@@ -9,6 +9,7 @@ public sealed class RemovalRefusalViewModelTests
 {
     private static readonly DateTimeOffset RefusedAt = new(2026, 12, 6, 8, 0, 0, TimeSpan.Zero);
     private static readonly Guid Subscription = Guid.Parse("11111111-1111-1111-1111-111111111111");
+    private const string HiddenTypesHint = "The count may include hidden types; tick Show hidden types to list them.";
 
     [TestMethod]
     public void ARefusedGroupOffersTheButtonOnlyToWhoMayApprove()
@@ -105,6 +106,30 @@ public sealed class RemovalRefusalViewModelTests
         var model = refusal.ToViewModel(canApprove: false, RefusedAt, timeZoneId: null);
 
         Assert.Contains("(rg-1, rg-2, rg-3, rg-4, rg-5 and 2 more)", model.Text.Plain);
+    }
+
+    [TestMethod]
+    public void WhileHiddenTypesAreLeftOutEveryCountSaysItIncludesThemAndHowToListThem()
+    {
+        var group = Refusal(InventoryRemovalRefusalStatus.Approved, approvedAt: RefusedAt.AddHours(1));
+        var unconfigured = new InventoryRemovalRefusalDto(3, 0, InventoryRemovalGuard.UnconfiguredGroups, InventoryRemovalRefusalReason.Implausible, null, null, 11, 10, $"{Subscription}/rg-b:10", true, InventoryRemovalRefusalStatus.Refused, RefusedAt, null, null);
+
+        var groupModel = group.ToViewModel(canApprove: true, RefusedAt.AddHours(2), timeZoneId: null, hidingTypes: true);
+        var unconfiguredModel = unconfigured.ToViewModel(canApprove: true, RefusedAt, timeZoneId: null, hidingTypes: true);
+
+        Assert.AreEqual($"The last scan of rg-a would remove 6 of its 10 resources, which usually means lost read access. Nothing was deleted. {HiddenTypesHint}", groupModel.Text.Plain);
+        Assert.EndsWith($"at Dec 7, 09:00 UTC. {HiddenTypesHint}", groupModel.ApprovalText!.Plain);
+        Assert.EndsWith($"which looks like a mistake in the environments or the configuration. Nothing was deleted. {HiddenTypesHint}", unconfiguredModel.Text.Plain);
+    }
+
+    [TestMethod]
+    public void ARefusalWithoutCountsNeedsNoHintAboutHiddenTypes()
+    {
+        var refusal = new InventoryRemovalRefusalDto(3, 0, InventoryRemovalGuard.UnconfiguredGroups, InventoryRemovalRefusalReason.NoGroupConfigured, null, null, 5, 0, null, false, InventoryRemovalRefusalStatus.Refused, RefusedAt, null, null);
+
+        var model = refusal.ToViewModel(canApprove: true, RefusedAt, timeZoneId: null, hidingTypes: true);
+
+        Assert.DoesNotContain(HiddenTypesHint, model.Text.Plain);
     }
 
     [TestMethod]

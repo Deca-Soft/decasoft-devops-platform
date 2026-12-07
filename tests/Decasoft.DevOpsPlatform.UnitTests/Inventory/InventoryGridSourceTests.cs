@@ -34,6 +34,34 @@ public sealed class InventoryGridSourceTests
     }
 
     [TestMethod]
+    public async Task AnEmptyListCountsTheHiddenRowsItLeftOutOnce()
+    {
+        var (grid, runner, store) = await GridOverAsync(0);
+        AddHidden(store, 2);
+
+        var first = await grid.LoadAsync(AllRows, Page(0), timeZoneId: null, CancellationToken.None);
+        var again = await grid.LoadAsync(AllRows, Page(0), timeZoneId: null, CancellationToken.None);
+        var shown = await grid.LoadAsync(AllRows with { IncludeHidden = true }, Page(0), timeZoneId: null, CancellationToken.None);
+
+        Assert.AreEqual("0|2", $"{first.Total}|{first.HiddenTotal}");
+        Assert.AreEqual("0|2", $"{again.Total}|{again.HiddenTotal}", "Kept with the count for the same filter.");
+        Assert.AreEqual("2|0", $"{shown.Total}|{shown.HiddenTotal}");
+        Assert.AreEqual(3, runner.Counts, "The visible count, the hidden one, and the count with hidden types shown.");
+    }
+
+    [TestMethod]
+    public async Task AListWithVisibleRowsNeverCountsTheHiddenOnes()
+    {
+        var (grid, runner, store) = await GridOverAsync(3);
+        AddHidden(store, 2);
+
+        var page = await grid.LoadAsync(AllRows, Page(0), timeZoneId: null, CancellationToken.None);
+
+        Assert.AreEqual("3|0", $"{page.Total}|{page.HiddenTotal}");
+        Assert.AreEqual(1, runner.Counts);
+    }
+
+    [TestMethod]
     public async Task TheRowsShowLastSeenInTheZoneTheComponentGives()
     {
         var (grid, _, _) = await GridOverAsync(1);
@@ -147,6 +175,12 @@ public sealed class InventoryGridSourceTests
     }
 
     private static PageRequest<InventoryItemSort> Page(int startIndex) => new(startIndex, 50, InventoryItemSort.Name, Descending: false);
+
+    private static void AddHidden(FakeInventoryStore store, int count) =>
+        store.Items.AddRange(Enumerable.Range(0, count).Select(n => InventoryItem.Create(
+            $"/subscriptions/{GroupA.SubscriptionId}/resourceGroups/{GroupA.ResourceGroupName}/providers/Microsoft.Insights/metricAlerts/alert-{n}",
+            GroupA.SubscriptionId, GroupA.ResourceGroupName, $"alert-{n}", "Microsoft.Insights/metricAlerts", "global", "{}", scanId: 1,
+            new DateTimeOffset(2026, 12, 5, 8, 0, 0, TimeSpan.Zero))));
 
     private static async Task<(InventoryGridSource Grid, QueriesRunner Runner, FakeInventoryStore Store)> GridOverAsync(int rows, string[]? roles = null)
     {

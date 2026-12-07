@@ -11,6 +11,8 @@ public sealed class ResourceTypeLookTests
     [DataRow("Microsoft.KeyVault/vaults", "K", ResourceTypeTone.KeyVault, "Key vault")]
     [DataRow("Microsoft.Storage/storageAccounts", "S", ResourceTypeTone.Storage, "Storage account")]
     [DataRow("Microsoft.EventGrid/systemTopics", "E", ResourceTypeTone.Other, "Event Grid system topic")]
+    [DataRow("Microsoft.Sql/servers", "S", ResourceTypeTone.Other, "SQL server")]
+    [DataRow("microsoft.insights/components", "I", ResourceTypeTone.Other, "Application Insights")]
     public void AKnownTypeGetsItsChipAndFriendlyName(string type, string letter, ResourceTypeTone tone, string friendlyName)
     {
         var look = ResourceTypeLooks.Of(type);
@@ -29,43 +31,50 @@ public sealed class ResourceTypeLookTests
     }
 
     [TestMethod]
-    [DataRow("Microsoft.Sql/servers", "S")]
-    [DataRow("microsoft.insights/components", "I")]
-    [DataRow("Contoso.Widgets/gadgets", "C")]
-    public void AnUnknownTypeKeepsItsRawNameAndTakesItsProvidersFirstLetter(string type, string letter)
+    [DataRow("Contoso.Widgets/gadgets", "C", "Gadgets (contoso.widgets)")]
+    [DataRow("Microsoft.NewService/someThings", "N", "Some things (microsoft.newservice)")]
+    public void AnUnknownTypeIsNamedAfterItsLastSegmentAndWhatComesBeforeItAndTakesItsProvidersFirstLetter(string type, string letter, string friendlyName)
     {
         var look = ResourceTypeLooks.Of(type);
 
-        Assert.AreEqual(new ResourceTypeLook(letter, ResourceTypeTone.Other, type), look);
+        Assert.AreEqual(new ResourceTypeLook(letter, ResourceTypeTone.Other, friendlyName), look);
     }
 
     [TestMethod]
-    [DataRow("")]
-    [DataRow("Microsoft.")]
-    [DataRow("/sites")]
-    public void ATypeWithNoProviderLetterGetsAQuestionMark(string type)
+    [DataRow("", "")]
+    [DataRow("Microsoft.", "Microsoft.")]
+    [DataRow("/sites", "Sites")]
+    public void ATypeWithNoProviderLetterGetsAQuestionMark(string type, string friendlyName)
     {
         var look = ResourceTypeLooks.Of(type);
 
         Assert.AreEqual("?", look.Letter);
-        Assert.AreEqual(type, look.FriendlyName);
+        Assert.AreEqual(friendlyName, look.FriendlyName);
     }
 
     [TestMethod]
-    public void TheTypeFilterOffersTheInventorysTypesByTextWithTheRawTypeAsTheValue()
+    public void TheTypeFilterGroupsFriendlyNamesUnderTheirCategoryInCatalogOrderSortedByNameWithTheRawTypeAsTheValue()
     {
-        var options = ResourceTypeLooks.FilterOptionsFor(
-            ["Microsoft.Web/sites", "Microsoft.Sql/servers", "microsoft.keyvault/vaults", "Microsoft.Web/serverFarms"]);
+        var groups = ResourceTypeLooks.FilterOptionsFor(
+            ["Microsoft.Web/sites", "microsoft.insights/components", "Contoso.Widgets/gadgets", "microsoft.keyvault/vaults",
+             "Microsoft.Web/serverFarms", "microsoft.operationalinsights/workspaces"]);
 
-        CollectionAssert.AreEqual(
-            new[]
-            {
-                new ResourceTypeOption("Microsoft.Web/serverFarms", "App Service plan"),
-                new ResourceTypeOption("microsoft.keyvault/vaults", "Key vault"),
-                new ResourceTypeOption("Microsoft.Sql/servers", "Microsoft.Sql/servers"),
-                new ResourceTypeOption("Microsoft.Web/sites", "Web or function app"),
-            },
-            options.ToArray());
+        Assert.AreEqual(
+            "Compute: Microsoft.Web/serverFarms=App Service plan, Microsoft.Web/sites=Web or function app"
+            + " | Monitoring: microsoft.insights/components=Application Insights, microsoft.operationalinsights/workspaces=Log Analytics workspace"
+            + " | Security: microsoft.keyvault/vaults=Key vault"
+            + " | Other: Contoso.Widgets/gadgets=Gadgets (contoso.widgets)",
+            Describe(groups));
+    }
+
+    [TestMethod]
+    public void TypesSharingALastSegmentAreToldApartByWhatComesBeforeIt()
+    {
+        var groups = ResourceTypeLooks.FilterOptionsFor(["Contoso.Widgets/gadgets", "Contoso.Widgets/parents/gadgets", "Fabrikam.Tools/gadgets"]);
+
+        Assert.AreEqual(
+            "Other: Contoso.Widgets/gadgets=Gadgets (contoso.widgets), Contoso.Widgets/parents/gadgets=Gadgets (contoso.widgets/parents), Fabrikam.Tools/gadgets=Gadgets (fabrikam.tools)",
+            Describe(groups));
     }
 
     [TestMethod]
@@ -73,4 +82,7 @@ public sealed class ResourceTypeLookTests
     {
         Assert.IsEmpty(ResourceTypeLooks.FilterOptionsFor([]));
     }
+
+    private static string Describe(IReadOnlyList<ResourceTypeOptionGroup> groups) =>
+        string.Join(" | ", groups.Select(group => $"{group.Label}: {string.Join(", ", group.Options.Select(option => $"{option.Type}={option.Text}"))}"));
 }

@@ -9,6 +9,7 @@ using Decasoft.DevOpsPlatform.Hosts.Web.Inventory;
 using Decasoft.DevOpsPlatform.Infrastructure.Azure;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
 using Decasoft.DevOpsPlatform.Web.UI;
+using Decasoft.DevOpsPlatform.Web.UI.Inventory;
 using Decasoft.DevOpsPlatform.Web.UI.Time;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
@@ -159,6 +160,8 @@ builder.Services.AddFluentUIComponents();
 builder.Services.AddScoped<IUserTimeZone, UserTimeZone>();
 var environmentName = builder.Environment.EnvironmentName;
 builder.Services.AddCascadingValue(_ => new ShellEnvironment(environmentName));
+// The supplier is Scoped, so each circuit gets its own: the choice outlives the page, never the circuit.
+builder.Services.AddCascadingValue(_ => new InventoryViewChoices());
 
 var app = builder.Build();
 
