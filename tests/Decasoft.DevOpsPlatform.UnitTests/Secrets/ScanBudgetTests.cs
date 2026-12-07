@@ -12,8 +12,9 @@ namespace Decasoft.DevOpsPlatform.UnitTests.Secrets;
 [DoNotParallelize]
 public sealed class ScanBudgetTests
 {
-    // Measured at most about 1.3 (a quarter megabyte), 7.5 (a repeated shape; 15 built for Release) and 0.4 (the canaries).
-    // A slowdown that prose pays too leaves these ratios where they were: ProseRatio bounds prose itself.
+    // Measured at most about 1.3 (a quarter megabyte; names filling their column up to 2.4 in a fresh process built for Release),
+    // 7.5 (a repeated shape; 15 built for Release) and 0.4 (the canaries). A slowdown that prose pays too leaves these ratios
+    // where they were: ProseRatio bounds prose itself.
     private const int QuarterMegabyteRatio = 6;
     private const int RepeatedShapeRatio = 20;
     private const int CanaryRatio = 2;
@@ -87,6 +88,19 @@ public sealed class ScanBudgetTests
         Assert.IsLessThanOrEqualTo(proseCost * QuarterMegabyteRatio, cost, $"{label}: {cost.TotalMilliseconds} ms, prose {proseCost.TotalMilliseconds} ms");
     }
 
+    // The quarter megabyte of names filling their column times the name paths only if its rows reach them: its first two rows,
+    // which name a password.
+    [TestMethod]
+    public void ThePasswordNamedRowsOfTheNamesFillingTheirColumnTextAreCaught()
+    {
+        var text = ScanCostTests.NamesFillingTheirColumn(2);
+
+        var scan = new SecretScanner(CanarySet.None, new FakeTimeProvider()).Scan(text);
+
+        Assert.IsTrue(Covers(scan, text, @"C:\Windows\x0"), $"the row filling its column by its readable characters: {string.Join(", ", scan.Hits)}");
+        Assert.IsTrue(Covers(scan, text, @"C:\Windows\x1"), $"the row filling its column by its written characters: {string.Join(", ", scan.Hits)}");
+    }
+
     [TestMethod]
     [DynamicData(nameof(RepeatedShapes))]
     public void SixtyFourKilobytesOfOneRepeatedShapeCostAtMostTwentyTimesAsMuchAsProse(string label, string piece)
@@ -137,6 +151,12 @@ public sealed class ScanBudgetTests
         TestContext.WriteLine($"prose scan {cost.TotalMilliseconds} ms, word count {wordsCost.TotalMilliseconds} ms, ratio {cost / wordsCost:F1}");
         Assert.IsEmpty(scan.Hits, "a scan that ran out of time or past 256 KB did not run the detectors");
         Assert.IsLessThanOrEqualTo(wordsCost * ProseRatio, cost, $"{cost.TotalMilliseconds} ms, words {wordsCost.TotalMilliseconds} ms");
+    }
+
+    private static bool Covers(SecretScan scan, string text, string value)
+    {
+        var at = text.IndexOf(value, StringComparison.Ordinal);
+        return scan.Hits.Any(hit => hit.Start <= at && hit.Start + hit.Length >= at + value.Length);
     }
 
     private static string ProseOf(int length) => string.Concat(Enumerable.Repeat(Prose, (length / Prose.Length) + 1));

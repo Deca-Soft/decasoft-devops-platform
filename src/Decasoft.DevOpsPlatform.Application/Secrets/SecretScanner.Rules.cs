@@ -34,6 +34,7 @@ public sealed partial class SecretScanner
     private const int MinimumTitleWordPassword = 5;
     private const int MostColumnNameWords = 3;
     private const int MostSpacesInProse = 2;
+    private const int LongestShortNameWord = 3;
     private const int MinimumMachineTokenLength = 20;
     private const int WorkPerClockReading = 256;
     private const int CharactersPerWork = 256;
@@ -286,6 +287,16 @@ public sealed partial class SecretScanner
     private static readonly HashSet<string> PassphraseGlueWords = new(StringComparer.OrdinalIgnoreCase)
     {
         "the", "a", "an", "el", "la", "los", "las", "un", "una", "is", "es", "are", "was", "era", "y", "and",
+    };
+
+    // Words a sentence holds and a row's name does not ("Do not share the root password"), matched in lower case only: a name's
+    // "ES", "MI" or "My" is a word of the name. "a" is left out because names hold it ("Password of a VM").
+    private static readonly HashSet<string> SentenceWords = new(StringComparer.Ordinal)
+    {
+        "the", "an", "is", "are", "was", "were", "be", "been", "this", "that", "these", "those", "we", "you", "he", "she",
+        "they", "our", "your", "my", "his", "her", "their", "its", "not", "no", "never", "do", "does", "did", "don't", "has",
+        "have", "had", "please", "el", "la", "los", "las", "un", "una", "es", "son", "fue", "era", "se", "lo", "nunca", "mi",
+        "tu", "su", "nuestra", "nuestro",
     };
 
     private static readonly System.Buffers.SearchValues<char> TableSeparators = System.Buffers.SearchValues.Create("|\t;,");
@@ -1286,8 +1297,8 @@ public sealed partial class SecretScanner
         return (lined, names);
     }
 
-    // The header's layout reads any row, even one it splits ("administrator" run into the next column); another reads only a row
-    // it lines up padded as Format-Table pads one, as prose holding an invisible character can line up by the scanned columns.
+    // The header's layout reads any row, even one it splits ("administrator" run into the next column); another only a row padded
+    // as Format-Table pads one or named as a name is, as prose holding an invisible character lines up by scanned columns.
     private static List<(int Start, int Length)>? FixedRow(CopyText copy, int row, List<FixedLayout> layouts, int nameColumn, bool pastBareLine)
     {
         var lineStart = copy.Lines[row].Start;
@@ -1296,7 +1307,8 @@ public sealed partial class SecretScanner
         {
             var cells = layout == 0 ? first : FixedSpans(copy, row, layouts[layout]);
             var fit = FitOf(copy.Text, lineStart, cells);
-            if (fit != ColumnFit.Split && (layout == 0 || (fit == ColumnFit.Exact && IsPadded(copy.Text, lineStart, cells)))
+            if (fit != ColumnFit.Split
+                && (layout == 0 || (fit == ColumnFit.Exact && (IsPadded(copy.Text, lineStart, cells) || HasANameCell(copy.Text, cells, nameColumn))))
                 && ReadsAsRow(copy.Text, cells, nameColumn, pastBareLine))
             {
                 return cells;
@@ -1316,6 +1328,19 @@ public sealed partial class SecretScanner
     private static bool IsPadded(string text, int lineStart, List<(int Start, int Length)> cells) =>
         cells.TrueForAll(cell => cell.Start <= lineStart || text.AsSpan(cell.Start, cell.Length).IsWhiteSpace()
             || IsCutAtColumn(text, cell) || IsCutBefore(text, cell) || HasBlanksBefore(text, cell.Start, MostSpacesInProse + 1));
+
+    private static bool HasANameCell(string text, List<(int Start, int Length)> cells, int nameColumn) =>
+        nameColumn >= 0 && nameColumn < cells.Count && CellText(text, cells[nameColumn]) is { Length: > 0 } name && LooksLikeAName(name);
+
+    // A row's name capitalizes its long words or writes them as identifiers, and holds no sentence word; a chat line ("Rotate
+    // production DB passwords monthly", "Do not share the root password") misses one or both.
+    private static bool LooksLikeAName(string name) =>
+        name.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries).Select(word => word.Trim(',', ';', ':', '.', '"'))
+            .All(word => !SentenceWords.Contains(word)
+                && (word.Count(char.IsLetter) <= LongestShortNameWord || char.IsUpper(word[0]) || IsIdentifierWord(word)));
+
+    private static bool IsIdentifierWord(string word) =>
+        word.Contains('_', StringComparison.Ordinal) || word.Any(char.IsDigit) || word.Skip(1).Any(char.IsUpper);
 
     private static bool HasBlanksBefore(string text, int at, int count) =>
         at >= count && text.AsSpan(at - count, count).IndexOfAnyExcept(' ', '\t') < 0;
@@ -1368,8 +1393,8 @@ public sealed partial class SecretScanner
         return fit;
     }
 
-    // Past a line with no blank the table may have ended, and prose can line a word up with a column: there a name must be
-    // cut to its column or padded wider than the two spaces a sentence can hold.
+    // Past a line with no blank the table may have ended and prose can line a word up with a column: there a name must be cut to
+    // it, padded wider than a sentence's two spaces, or fill it to Format-Table's one blank and look like a name.
     private static bool StartsAtItsColumn(string text, List<(int Start, int Length)> cells, int next, bool pastBareLine)
     {
         if (next >= cells.Count)
@@ -1378,8 +1403,18 @@ public sealed partial class SecretScanner
         }
 
         var cell = cells[next];
-        return IsCutAtColumn(text, cell) || IsCutBefore(text, cell)
-            || (cell.Length > 0 && !char.IsWhiteSpace(text[cell.Start]) && HasBlanksBefore(text, cell.Start, pastBareLine ? MostSpacesInProse + 1 : 1));
+        if (IsCutAtColumn(text, cell) || IsCutBefore(text, cell))
+        {
+            return true;
+        }
+
+        if (cell.Length == 0 || char.IsWhiteSpace(text[cell.Start]) || !HasBlanksBefore(text, cell.Start, 1))
+        {
+            return false;
+        }
+
+        return !pastBareLine || HasBlanksBefore(text, cell.Start, MostSpacesInProse + 1)
+            || (!HasBlanksBefore(text, cell.Start, 2) && LooksLikeAName(CellText(text, cells[next - 1])));
     }
 
     // The readable copy's NFKC turns the "…" ending a name cut to its column into "...", two characters wider.

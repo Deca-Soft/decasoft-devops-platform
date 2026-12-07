@@ -198,11 +198,50 @@ public sealed class NoiseCorpusTests
         ["r10 prose past a closing fence whose last word starts at the value column", "```\nName                           Value\n----                           -----\nPATH                           C:\\Windows\n```\nDo not share the root password anywhere\n"],
         ["r10 prose past a line of dots with two spaces before a word at the value column", "Name                           Value\n----                           -----\nPATH                           C:\\Windows\n...\nWe keep the admin password in  KeyVault\n"],
         ["r11 prose padded past an empty type to the value column of a name, type and value table", "Name                           Type   Value\n----                           ----   -----\nPATH                           Env    C:\\Windows\nThe SQL admin password                isrotated\n"],
-        ["r12 prose under a name and value table holding a zero-width space", "Name                           Value\n----                           -----\nWe ​keep the admin password in KeyVault\n"],
+        ["r12 prose under a name and value table holding a zero-width space", "Name                           Value\n----                           -----\nWe \u200Bkeep the admin password in KeyVault\n"],
         ["r12 prose under a name, type and value table holding a colour reset", "Name                           Type   Value\n----                           ----   -----\nWe \u001B[0mkeep the admin password in         hunter2\n"],
         ["r12 prose under a name, type and value table holding a colour reset, a word split by a column", "Name                           Type   Value\n----                           ----   -----\nWe \u001B[0mkeep the admin password in   KeyVault\n"],
         ["r12 prose under a name and value table holding a colour reset, a word split by a column", "Name                           Value\n----                           -----\nAdmin \u001B[0mpassword     secret-store\n"],
+        ["r13 a sentence filling the name column past a line of dots, one blank before a word", "Name                           Value\n----                           -----\nPATH                           C:\\Windows\n...\nWe keep the admin passwords in KeyVault\n"],
+        ["r13 a sentence filling the name column past a closing fence, one blank before a word", "```\nName                           Value\n----                           -----\nPATH                           C:\\Windows\n```\nNever share the root passwords anywhere\n"],
+        ["r13 prose holding a zero-width space under a narrow name and value table, one blank before a word", "Name                Value\n----                -----\nThe \u200Bpassword is in KeyVault\n"],
+        ["r13 prose holding a zero-width space after a row of a narrow name and value table, one blank before a word", "Name                Value\n----                -----\nPATH                C:\\Windows\nThe \u200Bpassword is in KeyVault\n"],
+        ["r13 prose holding a word joiner under a narrow name and value table, one blank before a word", "Name                Value\n----                -----\nWe\u2060 keep a password elsewhere\n"],
+        ["r13 prose holding a zero-width space under a narrow name and value table, two blanks before a word", "Name                Value\n----                -----\nIt is \u200Bno password  hunter22\n"],
     ];
+
+    private const string NameValueTable = "Name                           Value\n----                           -----\nPATH                           C:\\Windows\n";
+
+    // Chat lines under a Name/Value table, as written and with a zero-width space after each blank in turn, past a line with
+    // no blank in it; the ones a zero-width space lines up by the scanned columns also with no such line.
+    private static readonly string[] ChatLines =
+    [
+        "Rotate production DB passwords monthly", "Check SQL admin password expiry tomorrow", "Update staging Redis password tonight",
+        "Store prod SQL admin passwords securely", "Reset prod SQL admin password tomorrow", "Keep prod SQL admin passwords elsewhere",
+        "Remember rotating Redis passwords weekly", "Change service principal secret quarterly", "Renew storage account keys every quarter",
+        "Request new VPN password from IT", "Ask Juan for the staging password", "Rotar contrase\u00F1as de producci\u00F3n mensualmente",
+        "Cambiar contrase\u00F1a del admin SQL ma\u00F1ana", "Revisar claves del servidor esta semana", "Pedir contrase\u00F1a nueva al equipo",
+        "Renovar token de Azure DevOps hoy", "Regenerate GitHub personal access tokens soon", "Move all SQL passwords into KeyVault",
+        "Admin password reset requested yesterday afternoon", "Production database password rotation pending", "New SQL admin password policy applies",
+        "Password rotation for prod DBs completed", "Old staging passwords expired automatically", "Rotate prod SQL admin passwords monthly",
+        "Verify Key Vault secret versions regularly",
+    ];
+
+    private static readonly string[] BareLines = ["...\n", "EMPTY\n", "```\n"];
+
+    private static readonly string[] ChatLinesLinedUpByScannedColumns =
+    [
+        "Keep prod SQL admin passwords elsewhere", "Reset prod SQL admin password tomorrow", "Update staging Redis password tonight",
+    ];
+
+    public static IEnumerable<object[]> ChatLinesUnderANameAndValueTable =>
+        BareLines.SelectMany(bare => ChatLines.Select(line => (Before: bare, Line: line)))
+            .Concat(ChatLinesLinedUpByScannedColumns.Select(line => (Before: "", Line: line)))
+            .SelectMany(row => WithAZeroWidthSpace(row.Line).Select((line, blank) => new object[]
+            {
+                $"{(row.Before.Length == 0 ? "no bare line" : row.Before.Trim())}, {(blank == 0 ? "as written" : $"zero-width space after blank {blank}")}: {row.Line}",
+                (row.Before == "```\n" ? "```\n" : "") + NameValueTable + row.Before + line + "\n",
+            }));
 
     // Ordinary lines of the kinds the chat carries, every one of which must stay clean (round 3 false-positive sample).
     public static IEnumerable<object[]> SampleLines => Ordinary.Select((line, index) => new object[] { index, line });
@@ -1285,6 +1324,19 @@ public sealed class NoiseCorpusTests
         "ALTER LOGIN app_reader WITH CHECK_POLICY = ON;",
         "SELECT * FROM sys.symmetric_keys;",
     ];
+
+    [TestMethod]
+    [DynamicData(nameof(ChatLinesUnderANameAndValueTable))]
+    public void ChatLinesUnderANameAndValueTableStayClean(string label, string text)
+    {
+        var scan = new SecretScanner(CanarySet.None, new FakeTimeProvider()).Scan(text);
+
+        Assert.IsEmpty(scan.Hits, $"{label}: {string.Join(", ", scan.Hits)}");
+    }
+
+    private static IEnumerable<string> WithAZeroWidthSpace(string line) =>
+        new[] { line }.Concat(line.Select((character, at) => (character, at)).Where(blank => blank.character == ' ')
+            .Select(blank => line[..(blank.at + 1)] + "\u200B" + line[(blank.at + 1)..]));
 
     [TestMethod]
     [DynamicData(nameof(Rows))]
