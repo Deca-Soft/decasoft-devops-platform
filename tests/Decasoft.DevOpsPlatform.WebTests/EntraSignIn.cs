@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Net.Http.Headers;
 
 namespace Decasoft.DevOpsPlatform.WebTests;
 
@@ -74,9 +75,17 @@ internal static partial class EntraSignIn
     public static Task<HttpResponseMessage> PostSignOutAsync(HttpClient client, FormUrlEncodedContent form, CancellationToken cancellationToken) =>
         client.PostAsync(new Uri("/authentication/sign-out", UriKind.Relative), form, cancellationToken);
 
-    public static bool ClearsTheSessionCookie(HttpResponseMessage response) =>
+    public const string SessionCookieName = "__Host-DevopsApp";
+
+    public static IReadOnlyList<SetCookieHeaderValue> SessionCookies(HttpResponseMessage response) =>
         response.Headers.TryGetValues("Set-Cookie", out var cookies)
-            && cookies.Any(cookie => cookie.StartsWith(".AspNetCore.Cookies=;", StringComparison.Ordinal) && cookie.Contains("expires=Thu, 01 Jan 1970", StringComparison.Ordinal));
+            ? [.. SetCookieHeaderValue.ParseList([.. cookies]).Where(cookie => cookie.Name.Equals(SessionCookieName, StringComparison.Ordinal))]
+            : [];
+
+    // A browser ignores a __Host- cookie's deletion unless the deletion is Secure and for path / too.
+    public static bool ClearsTheSessionCookie(HttpResponseMessage response) =>
+        SessionCookies(response).Any(cookie =>
+            cookie.Value.Length == 0 && cookie.Expires == DateTimeOffset.UnixEpoch && cookie.Secure && cookie.Path.Equals("/", StringComparison.Ordinal));
 
     [GeneratedRegex("name=\"__RequestVerificationToken\"[^>]*value=\"(?<token>[^\"]+)\"")]
     private static partial Regex AntiforgeryField();

@@ -104,6 +104,12 @@ builder.Services.AddOptions<SignInSessionOptions>()
 // Singleton: stateless, like the validators the options system registers itself.
 builder.Services.AddSingleton<IValidateOptions<SignInSessionOptions>, SignInSessionOptionsValidator>();
 
+builder.Services.AddOptions<CircuitHubOptions>()
+    .BindConfiguration(CircuitHubOptions.SectionName)
+    .ValidateOnStart();
+// Singleton: stateless, like the validators the options system registers itself.
+builder.Services.AddSingleton<IValidateOptions<CircuitHubOptions>, CircuitHubOptionsValidator>();
+
 builder.Services.AddAuthentication(OpenIdConnectDefaults.AuthenticationScheme)
     .AddMicrosoftIdentityWebApp(builder.Configuration.GetSection(EntraSignInOptions.SectionName))
     // Without this Microsoft.Identity.Web signs in with an implicit id_token; this switches to the auth code
@@ -156,6 +162,13 @@ builder.Services.AddOptions<CookieAuthenticationOptions>(CookieAuthenticationDef
         options.AccessDeniedPath = "/access-denied";
         options.ExpireTimeSpan = session.Value.Lifetime;
         options.SlidingExpiration = false;
+        // The browser keeps a __Host- cookie only when it is Secure, for path / and without a Domain: no subdomain can plant one.
+        options.Cookie.Name = PlatformSignIn.SessionCookieName;
+        options.Cookie.Path = "/";
+        options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+        options.Cookie.HttpOnly = true;
+        // Not Strict: the redirect that ends Entra's cross-site form_post to /signin-oidc would arrive without the new cookie.
+        options.Cookie.SameSite = SameSiteMode.Lax;
     });
 // PostConfigure, so it wraps any principal check Microsoft.Identity.Web sets on the cookie.
 builder.Services.AddOptions<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme)
@@ -200,6 +213,8 @@ if (!app.Environment.IsDevelopment())
     app.UseExceptionHandler("/Error", createScopeForErrors: true);
     app.UseHsts();
 }
+// Before the status code pages, so a refused handshake gets a bare 403 instead of a rendered page.
+app.UseMiddleware<CircuitHubOriginCheck>();
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
 app.UseHttpsRedirection();
 
