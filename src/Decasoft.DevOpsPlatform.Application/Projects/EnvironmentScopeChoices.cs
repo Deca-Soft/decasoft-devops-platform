@@ -12,13 +12,13 @@ public sealed record AzureScopesDto(IReadOnlyList<SubscriptionDto> Subscriptions
 
 /// <summary>
 /// The subscriptions and resource groups an Admin picks from when adding or changing an environment. A read
-/// (<see cref="AppAction.ReadProjects"/>): the token's roles decide, and nothing reaches Azure before they do.
+/// (<see cref="AppAction.ListAzureScopes"/>): the token's roles decide, and nothing reaches Azure before they do.
 /// </summary>
 public sealed class EnvironmentScopeChoices(IAzureScopeDirectory directory, IAuthorizer authorizer)
 {
     public async Task<AzureScopesDto> ListAsync(CancellationToken cancellationToken)
     {
-        authorizer.Demand(AppAction.ReadProjects);
+        authorizer.Demand(AppAction.ListAzureScopes);
         var scopes = await directory.ListAsync(cancellationToken).ConfigureAwait(false);
         return new AzureScopesDto(
             [.. scopes.Subscriptions.Take(IAzureScopeDirectory.MaxSubscriptions).Select(s => new SubscriptionDto(s.SubscriptionId, s.Name))],

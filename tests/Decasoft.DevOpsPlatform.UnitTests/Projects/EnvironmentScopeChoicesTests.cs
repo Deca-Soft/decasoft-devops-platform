@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Projects;
 using Decasoft.DevOpsPlatform.Application.Security;
@@ -56,6 +57,21 @@ public sealed class EnvironmentScopeChoicesTests
 
         Assert.AreEqual(AuthErrorCodes.Forbidden, error.Code);
         Assert.AreEqual(0, directory.Reads);
+    }
+
+    [TestMethod]
+    public async Task TheListsAreTheirOwnActionNotReadingProjects()
+    {
+        var directory = new ScriptedScopes(new AzureScopeList([], [], MoreThanListed: false));
+        var admin = new FakeCurrentUser(AppRoles.Admin);
+        var onlyReadProjects = new Dictionary<AppAction, FrozenSet<string>> { [AppAction.ReadProjects] = new[] { AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal) };
+        var onlyListAzureScopes = new Dictionary<AppAction, FrozenSet<string>> { [AppAction.ListAzureScopes] = new[] { AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal) };
+
+        var refused = await Assert.ThrowsExactlyAsync<DomainException>(() => new EnvironmentScopeChoices(directory, new RoleAuthorizer(admin, onlyReadProjects)).ListAsync(TestContext.CancellationToken));
+        await new EnvironmentScopeChoices(directory, new RoleAuthorizer(admin, onlyListAzureScopes)).ListAsync(TestContext.CancellationToken);
+
+        Assert.AreEqual(AuthErrorCodes.Forbidden, refused.Code);
+        Assert.AreEqual(1, directory.Reads, "Read once, under ListAzureScopes.");
     }
 
     [TestMethod]

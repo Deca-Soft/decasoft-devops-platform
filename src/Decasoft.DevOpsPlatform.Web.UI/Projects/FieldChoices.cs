@@ -26,6 +26,9 @@ public sealed class FieldChoices
     /// <summary>The field whose value narrows this list to the options under it; null when nothing narrows it.</summary>
     public string? NarrowedBy { get; init; }
 
+    /// <summary>When a typed value is the same as a listed one; GUIDs ignore case.</summary>
+    public StringComparer ValueComparer { get; init; } = StringComparer.OrdinalIgnoreCase;
+
     public ChoicesState State { get; private set; }
 
     public IReadOnlyList<FieldOption> Shown { get; private set; } = [];
@@ -89,11 +92,10 @@ public sealed class FieldChoices
 
     public void MovePrevious() => Active = Shown.Count > 0 ? (Active <= 0 ? Shown.Count : Active) - 1 : -1;
 
-    /// <summary>Values compare without case: Azure resource group names and GUIDs ignore it.</summary>
     public bool Lists(string? value, string? parent)
     {
         var text = value?.Trim();
-        return !string.IsNullOrEmpty(text) && Under(parent).Any(option => string.Equals(option.Value, text, StringComparison.OrdinalIgnoreCase));
+        return !string.IsNullOrEmpty(text) && Under(parent).Any(option => ValueComparer.Equals(option.Value, text));
     }
 
     private IEnumerable<FieldOption> Under(string? parent)

@@ -55,19 +55,7 @@
     protected override async Task OnInitializedAsync()
     {
         await base.OnInitializedAsync();
-        if (Form.LoadChoicesAsync is not { } load)
-        {
-            return;
-        }
-
-        try
-        {
-            await load(Form, closing.Token);
-        }
-        catch (OperationCanceledException) when (closing.IsCancellationRequested)
-        {
-            // The dialog closed while the lists were read.
-        }
+        await Form.ReadChoicesAsync(closing.Token);
     }
 
     // A native input in the WAI-ARIA combobox pattern, as Add member's search: in 5.1 FluentCombobox and FluentSelect pair
@@ -85,7 +73,7 @@
                    maxlength="@field.MaxLength" placeholder="@field.Placeholder" value="@field.Value"
                    @oninput="change => Form.Type(field, change.Value as string)" @onkeydown="key => Key(field, choices, key)"
                    @onkeyup="key => KeyUp(choices, key)" @onclick="() => Form.OpenChoices(field)" @onblur="choices.Close"
-                   data-field="@field.Name" />
+                   data-list-open="@(choices.IsOpen ? "true" : null)" data-field="@field.Name" />
             @if (Listed(choices))
             {
                 <ul id="@ListId(field)" class="options" role="listbox" aria-label="@field.Label" data-testid="@TestIds.FieldOptions">
@@ -93,7 +81,7 @@
                     {
                         var index = i;
                         var option = choices.Shown[index];
-                        <li @key="option" id="@OptionId(field, index)" class="option" role="option" aria-selected="@(index == choices.Active ? "true" : "false")"
+                        <li @key="OptionId(field, index)" id="@OptionId(field, index)" class="option" role="option" aria-selected="@(index == choices.Active ? "true" : "false")"
                             @onclick="() => Form.Pick(field, option)" @onmousedown:preventDefault>
                             <span class="option-name">@option.Name</span>
                             @if (option.Detail is { } detail)
@@ -160,7 +148,8 @@
         }
     }
 
-    // App.razor keeps Escape's keydown from an open list, so the dialog stays; its keyup still arrives and closes the list.
+    // App.razor keeps Escape's keydown from an open list (data-list-open, also while nothing matches), so the dialog stays;
+    // its keyup still arrives and closes the list.
     private static void KeyUp(FieldChoices choices, KeyboardEventArgs key)
     {
         if (key.Key == "Escape")

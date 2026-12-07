@@ -30,6 +30,8 @@ public sealed class VisualTests : BrowserTest
     [DataRow(Screen.ProjectsDialog, PhoneWidth)]
     [DataRow(Screen.ProjectsMemberSearch, DesktopWidth)]
     [DataRow(Screen.ProjectsMemberSearch, PhoneWidth)]
+    [DataRow(Screen.ProjectsScopePicker, DesktopWidth)]
+    [DataRow(Screen.ProjectsScopePicker, PhoneWidth)]
     [DataRow(Screen.InventoryNotConfigured, DesktopWidth)]
     [DataRow(Screen.InventoryNotConfigured, PhoneWidth)]
     public async Task EachScreenMatchesItsApprovedImage(Screen screen, int width)

@@ -2,6 +2,7 @@ using System.Text.Json;
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Infrastructure.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Infrastructure.Azure.Scopes;
+using global::Azure;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Azure;
 
@@ -13,6 +14,7 @@ public sealed class ScopeDirectoryTests
 
     private static readonly Guid Development = Guid.Parse("00000000-0000-0000-0000-0000000000a1");
     private static readonly Guid Production = Guid.Parse("00000000-0000-0000-0000-0000000000a2");
+    private static readonly Guid Sandbox = Guid.Parse("00000000-0000-0000-0000-0000000000a3");
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -39,13 +41,13 @@ public sealed class ScopeDirectoryTests
                 Group(Development, "rg-sandbox"),
                 Subscription(Development, "Decasoft"),
                 Group(Development, "RG-App"),
-                Subscription(Development, "Ana's sandbox"),
+                Subscription(Sandbox, "Ana's sandbox"),
             ]));
 
         var scopes = await new ResourceGraphScopeDirectory(graph).ListAsync(TestContext.CancellationToken);
 
         Assert.AreEqual(
-            $"Ana's sandbox {Development:D}|Decasoft {Development:D}|Decasoft {Production:D}",
+            $"Ana's sandbox {Sandbox:D}|Decasoft {Development:D}|Decasoft {Production:D}",
             string.Join('|', scopes.Subscriptions.Select(s => $"{s.Name} {s.SubscriptionId:D}")));
         Assert.AreEqual(
             $"RG-App {Development:D}|rg-sandbox {Development:D}|rg-sandbox {Production:D}",
@@ -119,7 +121,9 @@ public sealed class ScopeDirectoryTests
     {
         var graph = new ScriptedGraph(new ResourceGraphResponse(BinaryData.FromString("[]"), SkipToken: null, TotalRecords: 5000, ResultTruncated: true));
 
-        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => new ResourceGraphScopeDirectory(graph).ListAsync(TestContext.CancellationToken));
+        var error = await Assert.ThrowsExactlyAsync<AzureScopeDirectoryException>(() => new ResourceGraphScopeDirectory(graph).ListAsync(TestContext.CancellationToken));
+
+        Assert.AreEqual(AzureScopeFailure.Truncated, error.Failure);
     }
 
     [TestMethod]
@@ -127,11 +131,65 @@ public sealed class ScopeDirectoryTests
     [DataRow("""[{"id":"/subscriptions/x/resourceGroups/rg","type":"microsoft.resources/subscriptions/resourcegroups","subscriptionId":"00000000-0000-0000-0000-0000000000a1"}]""")]
     [DataRow("""[{"id":"/subscriptions/x","name":"Decasoft","type":"microsoft.web/sites","subscriptionId":"00000000-0000-0000-0000-0000000000a1"}]""")]
     [DataRow("""{"rows":[]}""")]
+    [DataRow("""[{"id":""")]
     public async Task AnAnswerItCannotFullyReadFails(string rows)
     {
         var graph = new ScriptedGraph(new ResourceGraphResponse(BinaryData.FromString(rows), SkipToken: null, TotalRecords: 1, ResultTruncated: false));
 
-        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => new ResourceGraphScopeDirectory(graph).ListAsync(TestContext.CancellationToken));
+        var error = await Assert.ThrowsExactlyAsync<AzureScopeDirectoryException>(() => new ResourceGraphScopeDirectory(graph).ListAsync(TestContext.CancellationToken));
+
+        Assert.AreEqual(AzureScopeFailure.UnreadableAnswer, error.Failure);
+    }
+
+    [TestMethod]
+    [DataRow(403, AzureScopeFailure.ErrorStatus, 403)]
+    [DataRow(429, AzureScopeFailure.ErrorStatus, 429)]
+    [DataRow(0, AzureScopeFailure.NoAnswer, null)]
+    public async Task AnErrorFromAzureFailsWithItsKindAndStatus(int status, AzureScopeFailure failure, int? statusCode)
+    {
+        var graph = new ScriptedGraph { Failure = new RequestFailedException(status, "Forbidden on /subscriptions/00000000-0000-0000-0000-0000000000a1.") };
+
+        var error = await Assert.ThrowsExactlyAsync<AzureScopeDirectoryException>(() => new ResourceGraphScopeDirectory(graph).ListAsync(TestContext.CancellationToken));
+
+        Assert.AreEqual(failure, error.Failure);
+        Assert.AreEqual(statusCode, error.StatusCode);
+        Assert.DoesNotContain("/subscriptions/", error.Message, "Azure's message stays on the inner exception.");
+    }
+
+    [TestMethod]
+    public async Task ACancelledReadStaysACancellation()
+    {
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+        var graph = new ScriptedGraph { Failure = new OperationCanceledException(cancelled.Token) };
+
+        await Assert.ThrowsExactlyAsync<OperationCanceledException>(() => new ResourceGraphScopeDirectory(graph).ListAsync(cancelled.Token));
+    }
+
+    // Paging with a skip token is not a snapshot: a row can come back on the next page.
+    [TestMethod]
+    public async Task ARowReadTwiceIsListedOnce()
+    {
+        var again = Group(Development, "rg-app");
+        again["id"] = again["id"].ToUpperInvariant();
+        var graph = new ScriptedGraph(
+            Page([Subscription(Development, "Decasoft Development"), Group(Development, "rg-app")], skipToken: "page-2"),
+            Page([Subscription(Development, "Decasoft Development"), again, Group(Development, "rg-zeta")]));
+
+        var scopes = await new ResourceGraphScopeDirectory(graph).ListAsync(TestContext.CancellationToken);
+
+        Assert.AreEqual("Decasoft Development", Assert.ContainsSingle(scopes.Subscriptions).Name);
+        Assert.AreEqual("rg-app|rg-zeta", string.Join('|', scopes.ResourceGroups.Select(g => g.Name)), "Azure resource IDs ignore case.");
+    }
+
+    [TestMethod]
+    public async Task TheListsKeepTheQuerysOrderOfLowerCaseNames()
+    {
+        var graph = new ScriptedGraph(Page([Subscription(Development, "Decasoft"), Group(Development, "rg_x"), Group(Development, "rgA")]));
+
+        var scopes = await new ResourceGraphScopeDirectory(graph).ListAsync(TestContext.CancellationToken);
+
+        Assert.AreEqual("rg_x|rgA", string.Join('|', scopes.ResourceGroups.Select(g => g.Name)), "tolower puts '_' before 'a'; comparing upper case puts it after 'A'.");
     }
 
     private static Dictionary<string, string> Subscription(Guid subscriptionId, string name) => new()
@@ -159,10 +217,12 @@ public sealed class ScopeDirectoryTests
 
         public List<(string Query, Guid? Subscription, string? SkipToken)> Calls { get; } = [];
 
+        public Exception? Failure { get; init; }
+
         public Task<ResourceGraphResponse> QueryAsync(string query, Guid? subscriptionId, string? skipToken, CancellationToken cancellationToken)
         {
             Calls.Add((query, subscriptionId, skipToken));
-            return Task.FromResult(_pages.Dequeue());
+            return Failure is { } failure ? Task.FromException<ResourceGraphResponse>(failure) : Task.FromResult(_pages.Dequeue());
         }
     }
 }

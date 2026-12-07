@@ -88,10 +88,12 @@
     @* An enhanced navigation can replace the attributes the scripts set with the server's markup. *@
     <script>Blazor.addEventListener('enhancedload', () => window.devopsAppTheme.apply());</script>
     @* Escape in an open combobox closes its list, not the modal dialog around it: the keydown stops here, as Fluent's own
-       PreventDismissOnEscape does, and the component closes the list on keyup. A Blazor preventDefault would stop typing too. *@
+       PreventDismissOnEscape does, and the component closes the list on keyup. A Blazor preventDefault would stop typing too.
+       data-list-open marks a list open with nothing to show, where aria-expanded stays false. *@
     <script>
         document.addEventListener('keydown', event => {
-            if (event.key === 'Escape' && event.target instanceof Element && event.target.matches('[role="combobox"][aria-expanded="true"]')) {
+            if (event.key === 'Escape' && event.target instanceof Element
+                && event.target.matches('[role="combobox"][aria-expanded="true"], [role="combobox"][data-list-open]')) {
                 event.preventDefault();
                 event.stopImmediatePropagation();
             }

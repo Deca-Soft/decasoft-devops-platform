@@ -41,7 +41,8 @@ Nothing leaves the machine, and each test checks it:
 - the Entra ID people search of Add member (`IEntraPeopleSearch`) is `DirectoryPeople`, which answers from a fixed
   list of three people, or fails as Graph does when a test sets it unavailable;
 - the subscriptions and resource groups of Add and Edit environment (`IAzureScopeDirectory`) are `ReadableScopes`,
-  which answers from a fixed list of two subscriptions and four groups, or fails when a test sets it unavailable;
+  which answers from a fixed list of two subscriptions and four groups, or fails when a test sets it unavailable (a test
+  can also have it say the lists are cut short, or repeat a group);
 - `Azure:Credential` is pinned to `None` (no credential can be built) and `OTEL_EXPORTER_OTLP_ENDPOINT` to empty,
   whatever the machine's environment says; each test fails at start if either is not in effect;
 - the database connection string points at `127.0.0.1` port 1, so a stray database call is refused locally;

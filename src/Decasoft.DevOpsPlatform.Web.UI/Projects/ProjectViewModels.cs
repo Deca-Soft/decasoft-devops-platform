@@ -122,6 +122,23 @@ public sealed class DialogForm
     /// <summary>Reads what the fields' lists offer, once, when the dialog opens; null for a dialog without lists.</summary>
     public Func<DialogForm, CancellationToken, Task>? LoadChoicesAsync { get; init; }
 
+    /// <param name="cancellationToken">Cancelled when the dialog closes: the read ends and the form is left as it was.</param>
+    public async Task ReadChoicesAsync(CancellationToken cancellationToken)
+    {
+        if (LoadChoicesAsync is not { } load)
+        {
+            return;
+        }
+
+        try
+        {
+            await load(this, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+    }
+
     public string Value(string name) => Field(name).Value?.Trim() ?? string.Empty;
 
     public DialogField Field(string name) => Fields.Single(field => field.Name == name);
@@ -138,7 +155,12 @@ public sealed class DialogForm
         field.Note = null;
         foreach (var follower in Fields.Where(f => f.Follows == field.Name && !f.Edited && f.Suggest is not null))
         {
-            follower.Value = follower.Suggest!(value);
+            var suggested = follower.Suggest!(value);
+            if (!string.Equals(follower.Value, suggested, StringComparison.Ordinal))
+            {
+                follower.Value = suggested;
+                follower.Error = null;
+            }
         }
     }
 
@@ -151,7 +173,7 @@ public sealed class DialogForm
     public void OpenChoices(DialogField field)
     {
         ArgumentNullException.ThrowIfNull(field);
-        field.Choices?.Open(term: null, NarrowingValue(field));
+        field.Choices?.Open(field.Value, NarrowingValue(field));
     }
 
     /// <summary>A group picked under no subscription brings its subscription with it, so the pair saved is one Azure has.</summary>
@@ -229,6 +251,7 @@ public static class ProjectsViewModelMapper
     public const string SearchUnavailable = "Directory search is unavailable. Paste the person's object ID instead.";
     public const string NameTaken = "Another project has this name. Choose a name that differs by more than upper and lower case.";
     public const string NotListed = "Not in the list the platform can read";
+    public const string NotListedCapped = "Not in the lists, which hold only the first ones the platform can read";
     public const string ScopesUnavailable = "The subscriptions and resource groups couldn't be read. Type the subscription ID and the group's name.";
     public const string ScopesEmpty = "The platform can't read any subscription. Type the subscription ID and the group's name.";
     public const string GroupsEmpty = "The platform can't read any resource group. Type the group's name.";
@@ -305,6 +328,14 @@ public static class ProjectsViewModelMapper
         _ => null,
     };
 
+    /// <returns>The kind and status a failed read of the lists is logged with; never Azure's message.</returns>
+    public static string ScopesFailureOf(Exception exception) => exception switch
+    {
+        AzureScopeDirectoryException { StatusCode: { } status } failed => string.Create(CultureInfo.InvariantCulture, $"{failed.Failure} {status}"),
+        AzureScopeDirectoryException failed => failed.Failure.ToString(),
+        _ => "none",
+    };
+
     public static Guid ParseGuid(string? text) => Guid.TryParse(text?.Trim(), out var value) ? value : Guid.Empty;
 
     public static DialogField[] NewProjectFields() =>
@@ -333,51 +364,75 @@ public static class ProjectsViewModelMapper
         {
             Placeholder = "rg-app-dev",
             Value = resourceGroup,
-            Choices = new() { NarrowedBy = ProjectField.Subscription },
+            Choices = new() { NarrowedBy = ProjectField.Subscription, ValueComparer = ResourceGroupNames.Comparer },
         },
     ];
 
     /// <summary>
     /// Fills the subscription and group lists, or, with no lists (null when they couldn't be read), leaves both to be typed
-    /// and says why. A current value missing from its list stays as it is, with <see cref="NotListed"/>.
+    /// and says why. A subscription seen only through its groups (Reader on the groups alone) is listed by its ID. A current
+    /// value missing from its list stays as it is, with <see cref="NotListed"/>, or <see cref="NotListedCapped"/> when the
+    /// lists are cut short.
     /// </summary>
     public static void OfferScopes(this DialogForm form, AzureScopesDto? scopes)
     {
         ArgumentNullException.ThrowIfNull(form);
         var subscription = form.Field(ProjectField.Subscription);
         var group = form.Field(ProjectField.ResourceGroup);
-        if (scopes is null || scopes.Subscriptions.Count == 0)
+        if (scopes is null)
         {
             subscription.Choices?.Withdraw();
             group.Choices?.Withdraw();
-            form.ChoicesWarning = scopes is null ? ScopesUnavailable : ScopesEmpty;
+            form.ChoicesWarning = ScopesUnavailable;
             return;
         }
 
         var names = scopes.Subscriptions.DistinctBy(s => s.SubscriptionId).ToDictionary(s => s.SubscriptionId, s => s.Name);
-        subscription.Choices?.Offer([.. scopes.Subscriptions.Select(s => new FieldOption(s.SubscriptionId.ToString("D"), s.Name, Detail: s.SubscriptionId.ToString("D")))]);
-        if (scopes.ResourceGroups.Count == 0)
+        // Display names aren't unique ("Azure subscription 1" is a default), so a group under a repeated one shows the ID too.
+        var repeated = names.Values.GroupBy(name => name, StringComparer.OrdinalIgnoreCase).Where(same => same.Count() > 1)
+            .Select(same => same.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        FieldOption[] subscriptions =
+        [
+            .. scopes.Subscriptions.Select(s => new FieldOption(s.SubscriptionId.ToString("D"), s.Name, Detail: s.SubscriptionId.ToString("D"))),
+            .. scopes.ResourceGroups.Select(g => g.SubscriptionId).Where(id => !names.ContainsKey(id)).Distinct()
+                .Select(id => id.ToString("D")).Order(StringComparer.Ordinal).Select(id => new FieldOption(id, id)),
+        ];
+        Offer(subscription, subscriptions);
+        Offer(group, [.. scopes.ResourceGroups.Select(g => new FieldOption(
+            g.Name, g.Name, Detail: SubscriptionDetail(g.SubscriptionId, names, repeated), Parent: g.SubscriptionId.ToString("D")))]);
+
+        form.ChoicesInfo = scopes.MoreThanListed ? ScopesCapped : null;
+        form.ChoicesWarning = scopes.MoreThanListed ? null
+            : subscriptions.Length == 0 ? ScopesEmpty
+            : scopes.ResourceGroups.Count == 0 ? GroupsEmpty
+            : null;
+        MarkUnlisted(form, subscription, scopes.MoreThanListed);
+        MarkUnlisted(form, group, scopes.MoreThanListed);
+    }
+
+    private static void Offer(DialogField field, FieldOption[] options)
+    {
+        if (options.Length == 0)
         {
-            group.Choices?.Withdraw();
-            form.ChoicesWarning = GroupsEmpty;
+            field.Choices?.Withdraw();
         }
         else
         {
-            group.Choices?.Offer([.. scopes.ResourceGroups.Select(g => new FieldOption(
-                g.Name, g.Name, Detail: names.GetValueOrDefault(g.SubscriptionId) ?? g.SubscriptionId.ToString("D"), Parent: g.SubscriptionId.ToString("D")))]);
+            field.Choices?.Offer(options);
         }
-
-        form.ChoicesInfo = scopes.MoreThanListed ? ScopesCapped : null;
-        MarkUnlisted(form, subscription);
-        MarkUnlisted(form, group);
     }
 
-    private static void MarkUnlisted(DialogForm form, DialogField field)
+    private static string SubscriptionDetail(Guid subscriptionId, Dictionary<Guid, string> names, HashSet<string> repeated) =>
+        names.TryGetValue(subscriptionId, out var name)
+            ? repeated.Contains(name) ? $"{name} · {subscriptionId:D}" : name
+            : subscriptionId.ToString("D");
+
+    private static void MarkUnlisted(DialogForm form, DialogField field, bool capped)
     {
         if (field.Choices is { State: ChoicesState.Ready } choices && !field.Edited && !string.IsNullOrWhiteSpace(field.Value)
             && !choices.Lists(field.Value, choices.NarrowedBy is { } narrowing ? form.Value(narrowing) : null))
         {
-            field.Note = NotListed;
+            field.Note = capped ? NotListedCapped : NotListed;
         }
     }
 }

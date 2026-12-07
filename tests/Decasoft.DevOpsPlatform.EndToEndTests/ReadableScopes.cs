@@ -19,6 +19,12 @@ internal sealed class ReadableScopes : IAzureScopeDirectory
 
     public bool Unavailable { get; set; }
 
+    /// <summary>The lists say Azure has more than they hold.</summary>
+    public bool Capped { get; set; }
+
+    /// <summary>rg-app-prod comes twice, as a row repeated across Resource Graph pages would without the adapter's check.</summary>
+    public bool Repeated { get; set; }
+
     public int Reads => Volatile.Read(ref _reads);
 
     public Task<AzureScopeList> ListAsync(CancellationToken cancellationToken)
@@ -29,14 +35,16 @@ internal sealed class ReadableScopes : IAzureScopeDirectory
             throw new InvalidOperationException("Resource Graph answered 503.");
         }
 
+        AzureResourceGroup[] groups =
+        [
+            new(Production, "rg-app-prod"),
+            new(Development, "rg-sandbox"),
+            new(Production, "rg-sandbox"),
+            new(Development, InMemoryInventory.DefaultGroup),
+        ];
         return Task.FromResult(new AzureScopeList(
             [new AzureSubscription(Development, DevelopmentName), new AzureSubscription(Production, ProductionName)],
-            [
-                new AzureResourceGroup(Production, "rg-app-prod"),
-                new AzureResourceGroup(Development, "rg-sandbox"),
-                new AzureResourceGroup(Production, "rg-sandbox"),
-                new AzureResourceGroup(Development, InMemoryInventory.DefaultGroup),
-            ],
-            MoreThanListed: false));
+            Repeated ? [groups[0], .. groups] : groups,
+            MoreThanListed: Capped));
     }
 }

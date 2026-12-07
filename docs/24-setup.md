@@ -239,6 +239,8 @@ $env:EntraCheck__ServicePrincipalId = '<service-principal-id>'
 
 **What the inventory scans.** From DOP-86 on, the inventory scans the resource group of every project environment, plus each group in `Inventory:ResourceGroups`; an Admin adds environments on the Projects page. Before DOP-86, it scans only `Inventory:ResourceGroups`, so at least one entry is needed there. Either way, your Azure CLI account needs Reader on each group.
 
+**What Add and Edit environment list.** From DOP-95 on, these dialogs list the subscriptions and resource groups your Azure CLI account can read through Resource Graph. Reader on a subscription lists it by name with all its groups; Reader on a group alone lists that group, and its subscription by ID when the subscription itself can't be read. Anything not listed can still be typed.
+
 ```powershell
 $env:Inventory__ResourceGroups__0__SubscriptionId = '<subscription-id>'
 $env:Inventory__ResourceGroups__0__ResourceGroup = '<resource-group>'

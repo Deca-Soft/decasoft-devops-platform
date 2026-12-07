@@ -399,7 +399,7 @@ else
         catch (Exception exception)
 #pragma warning restore CA1031
         {
-            ProjectsLog.ScopesUnavailable(Logger, exception.GetType().Name);
+            ProjectsLog.ScopesUnavailable(Logger, exception.GetType().Name, ProjectsViewModelMapper.ScopesFailureOf(exception));
         }
 
         form.OfferScopes(scopes);

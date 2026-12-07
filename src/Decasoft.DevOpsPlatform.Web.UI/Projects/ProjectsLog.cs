@@ -18,6 +18,6 @@ internal static partial class ProjectsLog
     [LoggerMessage(EventId = 14, EventName = "ProjectsPeopleSearchFailed", Level = LogLevel.Warning, Message = "People search failed with {ErrorType} ({Failure}).")]
     public static partial void PeopleSearchFailed(ILogger logger, string errorType, string failure);
 
-    [LoggerMessage(EventId = 15, EventName = "ProjectsScopesUnavailable", Level = LogLevel.Warning, Message = "Subscription and group lists couldn't be read: {ErrorType}.")]
-    public static partial void ScopesUnavailable(ILogger logger, string errorType);
+    [LoggerMessage(EventId = 15, EventName = "ProjectsScopesUnavailable", Level = LogLevel.Warning, Message = "Subscription and group lists couldn't be read: {ErrorType} ({Failure}).")]
+    public static partial void ScopesUnavailable(ILogger logger, string errorType, string failure);
 }

@@ -165,6 +165,76 @@ public sealed class ProjectPickerTests : BrowserTest
         await Expect(dialog).ToHaveCountAsync(0);
     }
 
+    [TestMethod]
+    public async Task EscapeWhenNothingInTheListMatchesClosesOnlyTheListAndKeepsWhatWasTyped()
+    {
+        var page = await OpenScreenAsync(Screen.ProjectsDialog, DesktopWidth);
+        var dialog = ProjectsDialog(page);
+        var group = FieldInput(dialog, ProjectField.ResourceGroup);
+        var status = dialog.GetByRole(AriaRole.Status).Filter(new() { HasText = "Nothing in the list matches" });
+        await group.PressSequentiallyAsync("rg-nowhere");
+        await Expect(status).ToHaveCountAsync(1);
+
+        await group.PressAsync("Escape");
+
+        await Expect(status).ToHaveCountAsync(0);
+        await Expect(group).ToHaveValueAsync("rg-nowhere");
+        await group.PressAsync("Escape");
+        await Expect(dialog).ToHaveCountAsync(0);
+    }
+
+    [TestMethod]
+    [DataRow(DesktopWidth)]
+    [DataRow(PhoneWidth)]
+    public async Task ListsCutShortSaySoAndTypingStaysOpen(int width)
+    {
+        var page = await OpenScreenAsync(Screen.Projects, width);
+        Host.Scopes.Capped = true;
+        await ChooseProjectActionAsync(page, ProjectCard(page, "billing"), "Add environment");
+        var dialog = ProjectsDialog(page);
+        await WaitForScopeListsAsync(dialog);
+
+        await Expect(dialog.GetByTestId(TestIds.ScopesCapped)).ToHaveTextAsync(ProjectsViewModelMapper.ScopesCapped);
+        await Expect(dialog.GetByTestId(TestIds.ScopesUnavailable)).ToHaveCountAsync(0);
+        await Expect(FieldInput(dialog, ProjectField.ResourceGroup)).ToHaveAttributeAsync("role", "combobox");
+        // As in the unavailable lists' check: axe-core 4.14 doesn't model the top layer, so the cards behind the modal are hidden.
+        await page.AddStyleTagAsync(new() { Content = $"[data-testid=\"{TestIds.ProjectCard}\"] {{ visibility: hidden; }}" });
+        var problems = await ScreenChecks.AccessibilityProblemsAsync(page);
+
+        Assert.IsEmpty(problems, string.Join(Environment.NewLine, problems));
+    }
+
+    [TestMethod]
+    public async Task InListsCutShortAGroupNotListedIsSaidToBeMaybePastTheCut()
+    {
+        var page = await OpenScreenAsync(Screen.Projects, DesktopWidth);
+        Host.Scopes.Capped = true;
+        var row = ProjectCard(page, "billing").GetByTestId(TestIds.ProjectEnvironment).Filter(new() { HasText = "rg-billing · subscription" });
+
+        await row.Locator("fluent-button").Filter(new() { HasText = "Edit" }).ClickAsync();
+        var dialog = ProjectsDialog(page);
+        await WaitForScopeListsAsync(dialog);
+
+        await Expect(dialog.GetByTestId(TestIds.FieldNote)).ToHaveTextAsync(ProjectsViewModelMapper.NotListedCapped);
+        await Expect(FieldInput(dialog, ProjectField.ResourceGroup)).ToHaveValueAsync("rg-billing");
+    }
+
+    [TestMethod]
+    public async Task AGroupListedTwiceStillOpensTheList()
+    {
+        var page = await OpenScreenAsync(Screen.Projects, DesktopWidth);
+        Host.Scopes.Repeated = true;
+        await ChooseProjectActionAsync(page, ProjectCard(page, "billing"), "Add environment");
+        var dialog = ProjectsDialog(page);
+        await WaitForScopeListsAsync(dialog);
+
+        await FieldInput(dialog, ProjectField.ResourceGroup).ClickAsync();
+
+        await Expect(dialog.GetByTestId(TestIds.FieldOptions).GetByRole(AriaRole.Option)).ToHaveCountAsync(5);
+        await FieldInput(dialog, ProjectField.ResourceGroup).PressSequentiallyAsync("rg-app");
+        await Expect(dialog.GetByTestId(TestIds.FieldOptions).GetByRole(AriaRole.Option)).ToHaveCountAsync(2);
+    }
+
     private static ILocator FooterButton(ILocator dialog, string text) =>
         dialog.Locator("fluent-button").Filter(new() { HasTextRegex = new Regex($@"^\s*{Regex.Escape(text)}\s*$") });
 }

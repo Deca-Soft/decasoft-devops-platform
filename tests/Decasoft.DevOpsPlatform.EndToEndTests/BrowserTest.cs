@@ -431,6 +431,8 @@ public abstract partial class BrowserTest : IAsyncDisposable
                 await WaitForScopeListsAsync(ProjectsDialog(page));
                 await FieldInput(ProjectsDialog(page), ProjectField.ResourceGroup).ClickAsync();
                 await Assertions.Expect(ProjectsDialog(page).GetByTestId(TestIds.FieldOptions).GetByRole(AriaRole.Option)).ToHaveCountAsync(4);
+                // The open list re-centres the dialog, leaving the pointer over an option; its hover would enter the image.
+                await page.Mouse.MoveAsync(0, 0);
                 break;
             case Screen.ProjectsMemberSearch:
                 // No shared badges behind the dialog: axe-core 4.14 doesn't model the top layer, and its overlap check looks through the modal.
