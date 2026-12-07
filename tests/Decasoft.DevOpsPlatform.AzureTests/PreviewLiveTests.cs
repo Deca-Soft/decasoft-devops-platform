@@ -1,4 +1,8 @@
 using Decasoft.DevOpsPlatform.Application.Azure.Previews;
+using Decasoft.DevOpsPlatform.Application.Blueprints;
+using Decasoft.DevOpsPlatform.Application.Deployments;
+using Decasoft.DevOpsPlatform.Application.Secrets;
+using Decasoft.DevOpsPlatform.Domain.Blueprints;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Decasoft.DevOpsPlatform.AzureTests;
@@ -13,22 +17,7 @@ namespace Decasoft.DevOpsPlatform.AzureTests;
 [CICondition(ConditionMode.Exclude)]
 public sealed class PreviewLiveTests
 {
-    // A user-assigned identity: free, and enough to see a predicted Create.
-    private const string Template = """
-        {
-          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
-          "contentVersion": "1.0.0.0",
-          "parameters": { "identityName": { "type": "string" } },
-          "resources": [
-            {
-              "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
-              "apiVersion": "2023-01-31",
-              "name": "[parameters('identityName')]",
-              "location": "[resourceGroup().location]"
-            }
-          ]
-        }
-        """;
+    private const string AccountName = "stdevopsappprobe";
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -38,12 +27,16 @@ public sealed class PreviewLiveTests
         LiveAzure.RequireEnabled();
         await using var services = LiveAzure.BuildServices();
         var preview = services.GetRequiredService<IPreviewService>();
+        var blueprint = BlueprintRegistry.StoragePrivate;
+        var deployment = PreparedDeployment.Prepare(
+            new TemplateGate(new SecretScanner(CanarySet.None, TimeProvider.System)),
+            new DeploymentInputs(blueprint.Key, blueprint.Version, "probe", "dev", 1, new Dictionary<string, string?>
+            {
+                ["accountName"] = AccountName,
+                ["sku"] = "Standard_LRS",
+            }));
 
-        var result = await preview.PreviewAsync(
-            LiveAzure.Scope,
-            Template,
-            """{ "identityName": { "value": "id-devopsapp-preview-probe" } }""",
-            TestContext.CancellationToken);
+        var result = await preview.PreviewAsync(LiveAzure.Scope, deployment, TestContext.CancellationToken);
 
         foreach (var change in result.Changes)
         {
@@ -51,6 +44,6 @@ public sealed class PreviewLiveTests
         }
 
         Assert.IsTrue(result.Changes.Any(c => c.Kind == PredictedChangeKind.Create
-            && c.ResourceId.EndsWith("/userAssignedIdentities/id-devopsapp-preview-probe", StringComparison.OrdinalIgnoreCase)));
+            && c.ResourceId.EndsWith($"/storageAccounts/{AccountName}", StringComparison.OrdinalIgnoreCase)));
     }
 }

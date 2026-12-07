@@ -62,6 +62,7 @@ public sealed partial class BlueprintRegistryTests
             Title = source.Title,
             EnvironmentKinds = source.EnvironmentKinds,
             Fields = source.Fields,
+            InstanceField = source.InstanceField,
             AllowList = source.AllowList,
             TemplateSha256 = new string('0', 64),
         };
@@ -226,6 +227,25 @@ public sealed partial class BlueprintRegistryTests
         Assert.AreSame(blueprint, BlueprintRegistry.Find("storage-private", 1));
         Assert.IsNull(BlueprintRegistry.Find("storage-private", 2));
         Assert.IsNull(BlueprintRegistry.Find("Storage-Private", 1));
+    }
+
+    // The instance name ends up in the stack name, which reaches the deployment script.
+    [TestMethod]
+    [DynamicData(nameof(Blueprints))]
+    public void EachInstanceFieldIsATextFieldWhoseEveryValueIsAStackNameSegment(string key, int version)
+    {
+        var blueprint = Find(key, version);
+
+        var field = blueprint.Fields.SingleOrDefault(field => field.Name == blueprint.InstanceField);
+
+        var text = Assert.IsInstanceOfType<TextField>(field, $"{key} v{version} names no text field as its instance.");
+        Assert.IsTrue(text.AllowedCharacters.All(character => char.IsAsciiLetterOrDigit(character) || character == '-'), text.AllowedCharacters);
+    }
+
+    [TestMethod]
+    public void TheRegistryBicepVersionIsThePinnedOne()
+    {
+        Assert.AreEqual(BlueprintRegistry.BicepVersion, BlueprintFiles.PinnedBicepVersion);
     }
 
     private static Blueprint Find(string key, int version) =>

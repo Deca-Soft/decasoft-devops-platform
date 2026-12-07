@@ -43,6 +43,9 @@ public sealed class Blueprint
     /// <summary>What the requester fills; the template's other parameters are <see cref="PlatformParameters"/>.</summary>
     public required IReadOnlyList<BlueprintField> Fields { get; init; }
 
+    /// <summary>The <see cref="TextField"/> whose value names the instance: its stack is <c>stack-&lt;project&gt;-&lt;env&gt;-&lt;value&gt;</c> (docs/06).</summary>
+    public required string InstanceField { get; init; }
+
     public required TemplateAllowList AllowList { get; init; }
 
     /// <summary>Lower-case hex SHA-256 of the embedded compiled template.</summary>
