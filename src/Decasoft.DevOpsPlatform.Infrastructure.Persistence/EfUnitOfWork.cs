@@ -1,5 +1,7 @@
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Projects;
+using Decasoft.DevOpsPlatform.Infrastructure.Persistence.Requests;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
@@ -10,6 +12,9 @@ internal sealed class EfUnitOfWork(PlatformDbContext context) : IUnitOfWork
     // SQL Server errors for a duplicate key: 2601 (unique index), 2627 (unique constraint or primary key).
     private const int DuplicateKeyInUniqueIndex = 2601;
     private const int DuplicateKeyInConstraint = 2627;
+
+    // A CHECK or FOREIGN KEY constraint refused the statement.
+    private const int ConstraintViolation = 547;
 
     public Task ExecuteInTransactionAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken)
     {
@@ -54,5 +59,16 @@ internal sealed class EfUnitOfWork(PlatformDbContext context) : IUnitOfWork
             context.ChangeTracker.Clear();
             throw new DomainException(PersistenceErrorCodes.DuplicateKey, DomainErrorKind.Conflict, "The row already exists.");
         }
+        catch (DbUpdateException error) when (IsEnvironmentRemovalRefusedByAChangeRequest(error))
+        {
+            // A request created after the removal checked for one.
+            context.ChangeTracker.Clear();
+            throw ProjectEnvironment.RemovalRefusedForChangeRequests();
+        }
     }
+
+    private static bool IsEnvironmentRemovalRefusedByAChangeRequest(DbUpdateException error) =>
+        error.InnerException is SqlException { Number: ConstraintViolation } refusal
+        && refusal.Message.Contains(ChangeRequestConfiguration.EnvironmentForeignKey, StringComparison.Ordinal)
+        && error.Entries.Any(entry => entry is { State: EntityState.Deleted, Entity: ProjectEnvironment });
 }

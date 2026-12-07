@@ -30,15 +30,23 @@ internal sealed class ProjectEnvironmentConfiguration : IEntityTypeConfiguration
 {
     public void Configure(EntityTypeBuilder<ProjectEnvironment> builder)
     {
-        builder.ToTable("Environments", table => table.IsTemporal(history => history.UseHistoryTable("EnvironmentsHistory")));
+        builder.ToTable("Environments", table =>
+        {
+            table.IsTemporal(history => history.UseHistoryTable("EnvironmentsHistory"));
+            table.HasCheckConstraint("CK_Environments_Kind", EnumColumn.IsOneOf<EnvironmentKind>("Kind"));
+            // A Prod environment is production whatever wrote the row (docs/23 §5).
+            table.HasCheckConstraint("CK_Environments_ProdIsProduction", $"[Kind] COLLATE {Collations.Binary} <> N'{EnvironmentKind.Prod}' OR [IsProduction] = 1");
+        });
         builder.HasKey(e => e.Id);
 
         builder.Property(e => e.Name).HasMaxLength(ProjectEnvironment.NameMaxLength).IsRequired();
         builder.Property(e => e.ResourceGroup).HasMaxLength(ProjectEnvironment.ResourceGroupMaxLength).IsRequired();
         builder.Property(e => e.ResourceGroupKey).HasMaxLength(ProjectEnvironment.ResourceGroupMaxLength).UseCollation(Collations.Binary).IsRequired();
+        builder.Property(e => e.Kind).HasConversion<string>().HasMaxLength(16).IsRequired();
         builder.Property(e => e.Version).IsConcurrencyToken();
 
         builder.HasIndex(e => e.CreationKey).IsUnique().HasDatabaseName("UX_Environments_CreationKey");
+        builder.HasAlternateKey(e => new { e.Id, e.ProjectId }).HasName("AK_Environments_Id_ProjectId");
 
         // A group may be shared by several projects (DOP-85), once per project by the normalized key.
         builder.HasIndex(e => new { e.ProjectId, e.SubscriptionId, e.ResourceGroupKey }).IsUnique().HasDatabaseName("UX_Environments_ProjectId_SubscriptionId_ResourceGroupKey");

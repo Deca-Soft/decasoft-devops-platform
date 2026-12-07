@@ -32,6 +32,35 @@
                                      Autofocus="@(ReferenceEquals(field, Form.Fields[0]))" data-field="@field.Name" />
                 }
             }
+            @if (Form.Environment is { } environment)
+            {
+                @* A native select, as Inventory's Type filter: FluentSelect's combobox pairs aria-haspopup with aria-controls,
+                   which axe can never decide. *@
+                <div class="field">
+                    <label for="@KindId">Kind</label>
+                    <span class="select-wrap">
+                        <select id="@KindId" class="select" value="@environment.Kind.ToString()" @onchange="change => environment.Choose(change.Value as string)"
+                                aria-describedby="@(environment.ProductionLocked ? ProductionNoteId : null)" data-testid="@TestIds.EnvironmentKind">
+                            @foreach (var kind in EnvironmentKindChoice.Kinds)
+                            {
+                                <option value="@kind.ToString()">@EnvironmentKindChoice.Label(kind)</option>
+                            }
+                        </select>
+                        <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" aria-hidden="true" />
+                    </span>
+                </div>
+                @* A sentence rather than a disabled box: axe can't tell a Fluent checkbox's label belongs to a disabled control
+                   and judges its dimmed text by contrast. *@
+                if (environment.ProductionLocked)
+                {
+                    <p id="@ProductionNoteId" class="production-note" data-testid="@TestIds.EnvironmentProductionLocked">@EnvironmentKindChoice.ProductionLockedHint</p>
+                }
+                else
+                {
+                    <FluentCheckbox Label="Treat as production" Value="@environment.IsProduction" ValueChanged="@((bool value) => environment.MarkProduction(value))"
+                                    Message="@EnvironmentKindChoice.ProductionHint" data-testid="@TestIds.EnvironmentProduction" />
+                }
+            }
             @* After the fields: whatever the read of the lists ends with, no field moves under the cursor. *@
             @if (LoadingChoices)
             {
@@ -108,6 +137,10 @@
             }
         </div>;
     }
+
+    private string KindId => $"{id}-kind";
+
+    private string ProductionNoteId => $"{id}-production-note";
 
     private string InputId(DialogField field) => $"{id}-{field.Name}";
 
