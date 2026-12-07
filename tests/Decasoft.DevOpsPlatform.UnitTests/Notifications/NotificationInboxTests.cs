@@ -237,7 +237,7 @@ public sealed class NotificationInboxTests
         public List<IReadOnlyList<int>> Heard { get; } = [];
 
         public NotificationInbox Inbox(RequestUser reader) =>
-            new(Store, Store, Store, new RoleAuthorizer(reader), new VisibleScopeResolver(reader), reader, Events, Time);
+            new(Store, new NotificationItems(Store, Store), new RoleAuthorizer(reader), new VisibleScopeResolver(reader), reader, Events, Time);
 
         public ChangeRequest Request(int projectId, int environmentId, string instanceName)
         {

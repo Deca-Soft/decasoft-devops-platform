@@ -82,14 +82,89 @@ public sealed class RequestPreviews(
                 notified = [];
                 expiredByEarlierAttempt = expiredRunId ?? expiredByEarlierAttempt;
                 expiredRunId = null;
-                previewRunId = await QueueOnceAsync(ct).ConfigureAwait(false);
-
-                // An attempt whose commit answer was lost may have finished the expired run and published nothing; its notification
-                // exists only if that finish committed.
-                if (notified.Count == 0 && expiredByEarlierAttempt is { } earlierExpiry)
+                // A retry after a commit whose answer was lost finds the run the first attempt wrote.
+                if (await runs.GetForUpdateByCreationKeyAsync(command.CreationKey, ct).ConfigureAwait(false) is { } existing)
                 {
-                    notified = await notifications.NotifiedByPreviewAsync(earlierExpiry, ct).ConfigureAwait(false);
+                    if (existing.ChangeRequestId != command.ChangeRequestId || existing.VersionNumber != command.VersionNumber || existing.RequestedByUserId != actor)
+                    {
+                        throw new DomainException(PreviewErrorCodes.CreationKeyInUse, DomainErrorKind.Conflict, "That creation key was used for another preview.");
+                    }
+
+                    previewRunId = existing.Id;
+                    await ReadEarlierExpiryAsync(ct).ConfigureAwait(false);
+                    return;
                 }
+
+                var target = await GetVisibleTargetAsync(command.ChangeRequestId, command.VersionNumber, scope, ct).ConfigureAwait(false);
+                var version = target.Version
+                    ?? throw new DomainException(PreviewErrorCodes.VersionNotFound, DomainErrorKind.NotFound, "The change request has no such version.");
+                if (version.AuthorUserId != actor)
+                {
+                    throw new DomainException(PreviewErrorCodes.NotAuthor, DomainErrorKind.Forbidden, "Only the person who wrote a version previews it.");
+                }
+
+                if (!ChangeRequest.OpenStatuses.Contains(target.Status))
+                {
+                    throw new DomainException(PreviewErrorCodes.NotAllowedInStatus, DomainErrorKind.Rule, "Only an open change request is previewed.");
+                }
+
+                var environment = await environments.GetForUpdateAsync(target.EnvironmentId, ct).ConfigureAwait(false) ?? throw RequestNotFound();
+                if (!IsForTarget(stored, prepared, target, environment))
+                {
+                    throw new DomainException(PreviewErrorCodes.EnvironmentMismatch, DomainErrorKind.Conflict, "The deployment is not for the request's environment and stack as they are now.");
+                }
+
+                if (!string.Equals(version.BundleHash, bundleHash, StringComparison.Ordinal))
+                {
+                    throw new DomainException(PreviewErrorCodes.BundleMismatch, DomainErrorKind.Conflict, "The deployment is not the one the version's bundle was made from.");
+                }
+
+                var now = time.GetUtcNow();
+                if (await runs.GetOpenForVersionForUpdateAsync(command.ChangeRequestId, command.VersionNumber, ct).ConfigureAwait(false) is { } open)
+                {
+                    if (now < open.ExpiresAtUtc)
+                    {
+                        previewRunId = open.Id;
+                        await ReadEarlierExpiryAsync(ct).ConfigureAwait(false);
+                        return;
+                    }
+
+                    // An expired row still holds the version's one open slot in the database's unique index.
+                    open.Fail(open.Version, PreviewFailureCodes.TimedOut, azureErrorCode: null, now);
+                    expiredRunId = open.Id;
+                    notified = notifications.AddPreviewFinished(open);
+                    await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
+                }
+
+                // A burst across different versions can pass this count together: the cap is a fairness limit, not a guarantee.
+                if (await runs.CountOpenRequestedByAsync(actor, now, ct).ConfigureAwait(false) >= PreviewRun.MaxOpenPerUser)
+                {
+                    throw new DomainException(PreviewErrorCodes.TooManyOpen, DomainErrorKind.Rule, $"At most {PreviewRun.MaxOpenPerUser} of a person's previews wait or run at once.");
+                }
+
+                var run = PreviewRun.Queue(command.CreationKey, command.ChangeRequestId, command.VersionNumber, bundleHash, actor, deployment, now);
+                runs.Add(run);
+                try
+                {
+                    await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
+                }
+                catch (DomainException error) when (error.Code == PreviewErrorCodes.OpenRunExists)
+                {
+                    // Another queue of this version committed between the read above and this insert; its run is the answer.
+                    var winner = await runs.GetLatestForVersionAsync(command.ChangeRequestId, command.VersionNumber, PreviewRunProjections.State, ct).ConfigureAwait(false);
+                    if (winner is null)
+                    {
+                        throw;
+                    }
+
+                    previewRunId = winner.PreviewRunId;
+                    await ReadEarlierExpiryAsync(ct).ConfigureAwait(false);
+                    return;
+                }
+
+                audit.Add(AuditEntry.PreviewQueued(command.CreationKey, run, now));
+                previewRunId = run.Id;
+                await ReadEarlierExpiryAsync(ct).ConfigureAwait(false);
             },
             cancellationToken).ConfigureAwait(false);
 
@@ -103,84 +178,15 @@ public sealed class RequestPreviews(
         trigger.RequestRun();
         return previewRunId;
 
-        async Task<int> QueueOnceAsync(CancellationToken ct)
+        // An attempt whose commit answer was lost may have finished the expired run and published nothing; its notification
+        // exists only if that finish committed. Read at every return of the operation: after the commit, a failing read would
+        // report a committed queue as failed.
+        async Task ReadEarlierExpiryAsync(CancellationToken ct)
         {
-            // A retry after a commit whose answer was lost finds the run the first attempt wrote.
-            if (await runs.GetForUpdateByCreationKeyAsync(command.CreationKey, ct).ConfigureAwait(false) is { } existing)
+            if (notified.Count == 0 && expiredByEarlierAttempt is { } earlierExpiry)
             {
-                if (existing.ChangeRequestId != command.ChangeRequestId || existing.VersionNumber != command.VersionNumber || existing.RequestedByUserId != actor)
-                {
-                    throw new DomainException(PreviewErrorCodes.CreationKeyInUse, DomainErrorKind.Conflict, "That creation key was used for another preview.");
-                }
-
-                return existing.Id;
+                notified = await notifications.NotifiedByPreviewAsync(earlierExpiry, ct).ConfigureAwait(false);
             }
-
-            var target = await GetVisibleTargetAsync(command.ChangeRequestId, command.VersionNumber, scope, ct).ConfigureAwait(false);
-            var version = target.Version
-                ?? throw new DomainException(PreviewErrorCodes.VersionNotFound, DomainErrorKind.NotFound, "The change request has no such version.");
-            if (version.AuthorUserId != actor)
-            {
-                throw new DomainException(PreviewErrorCodes.NotAuthor, DomainErrorKind.Forbidden, "Only the person who wrote a version previews it.");
-            }
-
-            if (!ChangeRequest.OpenStatuses.Contains(target.Status))
-            {
-                throw new DomainException(PreviewErrorCodes.NotAllowedInStatus, DomainErrorKind.Rule, "Only an open change request is previewed.");
-            }
-
-            var environment = await environments.GetForUpdateAsync(target.EnvironmentId, ct).ConfigureAwait(false) ?? throw RequestNotFound();
-            if (!IsForTarget(stored, prepared, target, environment))
-            {
-                throw new DomainException(PreviewErrorCodes.EnvironmentMismatch, DomainErrorKind.Conflict, "The deployment is not for the request's environment and stack as they are now.");
-            }
-
-            if (!string.Equals(version.BundleHash, bundleHash, StringComparison.Ordinal))
-            {
-                throw new DomainException(PreviewErrorCodes.BundleMismatch, DomainErrorKind.Conflict, "The deployment is not the one the version's bundle was made from.");
-            }
-
-            var now = time.GetUtcNow();
-            if (await runs.GetOpenForVersionForUpdateAsync(command.ChangeRequestId, command.VersionNumber, ct).ConfigureAwait(false) is { } open)
-            {
-                if (now < open.ExpiresAtUtc)
-                {
-                    return open.Id;
-                }
-
-                // An expired row still holds the version's one open slot in the database's unique index.
-                open.Fail(open.Version, PreviewFailureCodes.TimedOut, azureErrorCode: null, now);
-                expiredRunId = open.Id;
-                notified = notifications.AddPreviewFinished(open);
-                await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
-            }
-
-            // A burst across different versions can pass this count together: the cap is a fairness limit, not a guarantee.
-            if (await runs.CountOpenRequestedByAsync(actor, now, ct).ConfigureAwait(false) >= PreviewRun.MaxOpenPerUser)
-            {
-                throw new DomainException(PreviewErrorCodes.TooManyOpen, DomainErrorKind.Rule, $"At most {PreviewRun.MaxOpenPerUser} of a person's previews wait or run at once.");
-            }
-
-            var run = PreviewRun.Queue(command.CreationKey, command.ChangeRequestId, command.VersionNumber, bundleHash, actor, deployment, now);
-            runs.Add(run);
-            try
-            {
-                await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
-            }
-            catch (DomainException error) when (error.Code == PreviewErrorCodes.OpenRunExists)
-            {
-                // Another queue of this version committed between the read above and this insert; its run is the answer.
-                var winner = await runs.GetLatestForVersionAsync(command.ChangeRequestId, command.VersionNumber, PreviewRunProjections.State, ct).ConfigureAwait(false);
-                if (winner is null)
-                {
-                    throw;
-                }
-
-                return winner.PreviewRunId;
-            }
-
-            audit.Add(AuditEntry.PreviewQueued(command.CreationKey, run, now));
-            return run.Id;
         }
     }
 

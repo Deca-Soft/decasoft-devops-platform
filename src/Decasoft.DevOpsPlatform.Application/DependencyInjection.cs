@@ -51,6 +51,7 @@ public static class DependencyInjection
 
         services.AddScoped<Deployments.DeploymentScriptGenerator>();
         services.AddScoped<Requests.ChangeRequestDrafts>();
+        services.AddScoped<Requests.RequestDraftNotices>();
         services.AddScoped<Requests.ChangeRequestApprovals>();
         services.AddScoped<Requests.ChangeRequestViews>();
         services.AddScoped<Requests.ChangeRequestDownloads>();
@@ -60,6 +61,7 @@ public static class DependencyInjection
 
         services.AddScoped<Notifications.RequestNotifications>();
         services.AddScoped<Notifications.NotificationInbox>();
+        services.AddScoped<Notifications.NotificationItems>();
         services.AddScoped<Notifications.NotificationRetention>();
         // Singleton: stateless; it opens a scope per step through the IBackgroundOperationRunner (itself a Singleton).
         services.AddSingleton<Notifications.NotificationCleanupWorker>();
