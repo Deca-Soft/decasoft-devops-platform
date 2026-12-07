@@ -7,6 +7,7 @@ using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Deployments;
+using Decasoft.DevOpsPlatform.UnitTests.Secrets;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Deployments;
 
@@ -147,6 +148,28 @@ public sealed class ApprovalBundleTests
         var error = Assert.ThrowsExactly<DomainException>(() => generator.Generate(DeploymentFixture.Prepare(), StackSettings.Default));
 
         Assert.AreEqual(DeploymentErrorCodes.SecretInParameters, error.Code);
+    }
+
+    [TestMethod]
+    public void TheGeneratorRefusesParametersItsSecretScanCouldNotFinishInTimeAsOutOfTimeNotAsASecret()
+    {
+        var generator = DeploymentFixture.Generator(StoppedScanners.OutOfTime());
+
+        var error = Assert.ThrowsExactly<DomainException>(() => generator.Generate(DeploymentFixture.Prepare(), StackSettings.Default));
+
+        Assert.AreEqual(DeploymentErrorCodes.ScriptScanOutOfTime, error.Code);
+        Assert.DoesNotContain(DeploymentFixture.AccountName, error.Message);
+    }
+
+    [TestMethod]
+    public void TheGeneratorRefusesParametersTooLongForItsSecretScanAsTooLongNotAsASecret()
+    {
+        var generator = DeploymentFixture.Generator(new TooLongEverywhere());
+
+        var error = Assert.ThrowsExactly<DomainException>(() => generator.Generate(DeploymentFixture.Prepare(), StackSettings.Default));
+
+        Assert.AreEqual(DeploymentErrorCodes.ScriptScanTooLong, error.Code);
+        Assert.DoesNotContain(DeploymentFixture.AccountName, error.Message);
     }
 
     private static string Sha256Of(string content) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(content)));

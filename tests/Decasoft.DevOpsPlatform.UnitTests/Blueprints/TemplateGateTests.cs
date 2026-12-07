@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using Decasoft.DevOpsPlatform.Application.Blueprints;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
 using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.UnitTests.Secrets;
 using static Decasoft.DevOpsPlatform.UnitTests.Secrets.FakeSecrets;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Blueprints;
@@ -447,6 +448,22 @@ public sealed partial class TemplateGateTests
         var result = Check(Template(storage), StorageOnly);
 
         Assert.AreEqual(TemplateGateCodes.SecretLiteral, Assert.ContainsSingle(result.Findings).Code);
+    }
+
+    [TestMethod]
+    public void ATemplateTheSecretScanCouldNotFinishInTimeIsRefusedAsOutOfTimeNotAsASecret()
+    {
+        var result = new TemplateGate(StoppedScanners.OutOfTime()).Check(Template(Storage), StorageOnly);
+
+        Assert.AreEqual(new TemplateGateFinding(TemplateGateCodes.SecretScanOutOfTime, "$"), Assert.ContainsSingle(result.Findings));
+    }
+
+    [TestMethod]
+    public void ATemplateTooLongForTheSecretScanIsRefusedAsTooLongNotAsASecret()
+    {
+        var result = new TemplateGate(new TooLongEverywhere()).Check(Template(Storage), StorageOnly);
+
+        Assert.AreEqual(new TemplateGateFinding(TemplateGateCodes.SecretScanTooLong, "$"), Assert.ContainsSingle(result.Findings));
     }
 
     [TestMethod]

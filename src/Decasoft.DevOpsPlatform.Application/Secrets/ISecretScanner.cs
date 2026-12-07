@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Decasoft.DevOpsPlatform.Domain.Common;
 
 namespace Decasoft.DevOpsPlatform.Application.Secrets;
 
@@ -6,7 +7,10 @@ namespace Decasoft.DevOpsPlatform.Application.Secrets;
 public interface ISecretScanner
 {
     /// <param name="text">Decoded text: JSON goes through <see cref="ScanJson"/>, which scans each decoded string.</param>
-    /// <returns>Every hit's kind and place in <paramref name="text"/>, never the matched text. A scan that could not finish is a hit.</returns>
+    /// <returns>
+    /// Every hit's kind and place in <paramref name="text"/>, never the matched text. A scan that could not finish is a hit, and
+    /// <see cref="SecretScan.Incomplete"/> says which limit stopped it.
+    /// </returns>
     SecretScan Scan(string text);
 
     /// <returns>The hits in each property name and string value of <paramref name="json"/>, decoded.</returns>
@@ -46,6 +50,16 @@ public enum SecretKind
     VendorToken = 23,
 }
 
+/// <summary>Why a scan could not finish. A refusal says this, never that a secret was found (CLAUDE.md invariant 16).</summary>
+public enum ScanLimit
+{
+    /// <summary>Longer than the scanner reads: the same text stops the same way again.</summary>
+    TextTooLong = 1,
+
+    /// <summary>Out of time twice: the same text may finish when tried again.</summary>
+    OutOfTime = 2,
+}
+
 /// <param name="Start">Offset in the scanned text, in UTF-16 code units, hidden characters included.</param>
 public readonly record struct SecretHit(SecretKind Kind, int Start, int Length);
 
@@ -53,7 +67,11 @@ public sealed record SecretScan(IReadOnlyList<SecretHit> Hits)
 {
     public static SecretScan Clean { get; } = new([]);
 
-    public bool Found => Hits.Count > 0;
+    /// <summary>Null when every detector read the whole text.</summary>
+    public ScanLimit? Incomplete { get; init; }
+
+    /// <summary>True for an incomplete scan too, so a caller that reads only this still refuses.</summary>
+    public bool Found => Hits.Count > 0 || Incomplete is not null;
 
     /// <summary>A canary reaches text only through the data path, so the caller acts on it apart from other hits (docs/23 §9).</summary>
     public bool CanaryFound => Hits.Any(hit => hit.Kind == SecretKind.Canary);
@@ -73,9 +91,51 @@ public readonly record struct JsonSecretHit(int StringIndex, bool InPropertyName
 
 public sealed record JsonSecretScan(IReadOnlyList<JsonSecretHit> Hits)
 {
-    public bool Found => Hits.Count > 0;
+    /// <summary>Null when the raw text and every string were scanned whole; a text too long wins over running out of time.</summary>
+    public ScanLimit? Incomplete { get; init; }
+
+    public bool Found => Hits.Count > 0 || Incomplete is not null;
 
     public bool CanaryFound => Hits.Any(hit => hit.Kind == SecretKind.Canary);
 
     public bool CanaryNotRuledOut => CanaryFound || Hits.Any(hit => hit.Kind == SecretKind.CanarySearchIncomplete);
+}
+
+/// <summary>One caller's refusal codes: a secret found, text too long for the scan, a scan out of time.</summary>
+public sealed record SecretScanRefusal(string SecretFound, string TooLong, string OutOfTime)
+{
+    /// <returns>Null when the scan finished and found nothing.</returns>
+    public string? CodeFor(SecretScan scan)
+    {
+        ArgumentNullException.ThrowIfNull(scan);
+        return CodeFor(scan.Found, scan.Incomplete);
+    }
+
+    /// <returns>Null when the scan finished and found nothing.</returns>
+    public string? CodeFor(JsonSecretScan scan)
+    {
+        ArgumentNullException.ThrowIfNull(scan);
+        return CodeFor(scan.Found, scan.Incomplete);
+    }
+
+    /// <param name="subject">What was scanned, such as "the reason": a name, never the scanned text.</param>
+    public void Demand(SecretScan scan, string subject) => ThrowFor(CodeFor(scan), subject);
+
+    /// <param name="subject">What was scanned, such as "the parameters file": a name, never the scanned text.</param>
+    public void Demand(JsonSecretScan scan, string subject) => ThrowFor(CodeFor(scan), subject);
+
+    private string? CodeFor(bool found, ScanLimit? incomplete) => !found ? null : incomplete switch
+    {
+        ScanLimit.TextTooLong => TooLong,
+        ScanLimit.OutOfTime => OutOfTime,
+        _ => SecretFound,
+    };
+
+    private static void ThrowFor(string? code, string subject)
+    {
+        if (code is not null)
+        {
+            throw new DomainException(code, DomainErrorKind.Rule, $"The secret scan refused {subject}: {code}.");
+        }
+    }
 }

@@ -22,6 +22,8 @@ public static class TemplateGateCodes
     public const string Extension = "template.extension";
     public const string PolicyExemption = "template.policy_exemption";
     public const string SecretLiteral = "template.secret_literal";
+    public const string SecretScanTooLong = "template.secret_scan_too_long";
+    public const string SecretScanOutOfTime = "template.secret_scan_out_of_time";
 }
 
 /// <param name="Path">
@@ -41,6 +43,9 @@ public sealed partial class TemplateGate(ISecretScanner secrets)
     public const int MaxTemplateLength = 256 * 1024;
 
     private static readonly string[] Sections = ["resources", "outputs", "parameters", "variables"];
+
+    private static readonly SecretScanRefusal SecretRefusal =
+        new(TemplateGateCodes.SecretLiteral, TemplateGateCodes.SecretScanTooLong, TemplateGateCodes.SecretScanOutOfTime);
 
     private static readonly JsonDocumentOptions ReadOptions = new()
     {
@@ -89,9 +94,9 @@ public sealed partial class TemplateGate(ISecretScanner secrets)
             CheckResources(root, allowList, variables, findings);
             CheckOutputs(root, variables, findings);
             CheckParameters(root, findings);
-            if (secrets.ScanJson(root).Found)
+            if (SecretRefusal.CodeFor(secrets.ScanJson(root)) is { } secretCode)
             {
-                findings.Add(new(TemplateGateCodes.SecretLiteral, "$"));
+                findings.Add(new(secretCode, "$"));
             }
 
             return new TemplateGateResult([.. findings.Distinct()]);
@@ -112,7 +117,7 @@ public sealed partial class TemplateGate(ISecretScanner secrets)
     }
 
     /// <summary>The scanner that checks the template also checks the parameters <see cref="Deployments.PreparedDeployment"/> writes.</summary>
-    internal bool HoldsSecret(JsonElement json) => secrets.ScanJson(json).Found;
+    internal JsonSecretScan ScanForSecrets(JsonElement json) => secrets.ScanJson(json);
 
     private static TemplateGateResult Refused(string code) => new([new TemplateGateFinding(code, "$")]);
 

@@ -7,6 +7,7 @@ using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.UnitTests.Deployments;
+using Decasoft.DevOpsPlatform.UnitTests.Secrets;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Requests;
 
@@ -43,6 +44,36 @@ public sealed partial class ChangeRequestServiceTests
 
         Assert.AreEqual(ChangeRequestErrorCodes.ReasonHoldsSecret, code);
         Assert.HasCount(auditBefore, setup.Store.Audit);
+    }
+
+    [TestMethod]
+    public async Task ARejectionReasonTheSecretScanCouldNotFinishInTimeIsRefusedAsOutOfTimeNotAsASecret()
+    {
+        var setup = new Setup();
+        var requestId = await setup.SubmittedAsync();
+        var auditBefore = setup.Store.Audit.Count;
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => setup.Approvals(new RequestUser(Approver, AppRoles.Approver), StoppedScanners.OutOfTime())
+            .RejectAsync(new(Guid.NewGuid(), requestId, setup.Request(requestId).Version, setup.Request(requestId).LatestBundleHash!, "Use Standard_ZRS."), CancellationToken.None));
+
+        Assert.AreEqual(ChangeRequestErrorCodes.ReasonScanOutOfTime, error.Code);
+        Assert.DoesNotContain("Standard_ZRS", error.Message);
+        Assert.AreEqual($"Submitted|{auditBefore}", $"{setup.Request(requestId).Status}|{setup.Store.Audit.Count}");
+    }
+
+    [TestMethod]
+    public async Task ARejectionReasonTooLongForTheSecretScanIsRefusedAsTooLongNotAsASecret()
+    {
+        var setup = new Setup();
+        var requestId = await setup.SubmittedAsync();
+        var auditBefore = setup.Store.Audit.Count;
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => setup.Approvals(new RequestUser(Approver, AppRoles.Approver), new TooLongEverywhere())
+            .RejectAsync(new(Guid.NewGuid(), requestId, setup.Request(requestId).Version, setup.Request(requestId).LatestBundleHash!, "Use Standard_ZRS."), CancellationToken.None));
+
+        Assert.AreEqual(ChangeRequestErrorCodes.ReasonScanTooLong, error.Code);
+        Assert.DoesNotContain("Standard_ZRS", error.Message);
+        Assert.AreEqual($"Submitted|{auditBefore}", $"{setup.Request(requestId).Status}|{setup.Store.Audit.Count}");
     }
 
     [TestMethod]

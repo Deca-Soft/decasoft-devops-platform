@@ -1,5 +1,8 @@
+using Decasoft.DevOpsPlatform.Application.Blueprints;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Deployments;
+using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Web.UI;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Security;
@@ -35,6 +38,25 @@ public sealed class DomainErrorTranslatorTests
 
         Assert.AreEqual("You don't have permission to do this.", message?.Text);
         Assert.IsFalse(message?.OffersSignIn);
+    }
+
+    [TestMethod]
+    [DataRow(TemplateGateCodes.SecretScanTooLong, "too long")]
+    [DataRow(DeploymentErrorCodes.ParametersScanTooLong, "too long")]
+    [DataRow(DeploymentErrorCodes.ScriptScanTooLong, "too long")]
+    [DataRow(ChangeRequestErrorCodes.ReasonScanTooLong, "too long")]
+    [DataRow(TemplateGateCodes.SecretScanOutOfTime, "ran out of time")]
+    [DataRow(DeploymentErrorCodes.ParametersScanOutOfTime, "ran out of time")]
+    [DataRow(DeploymentErrorCodes.ScriptScanOutOfTime, "ran out of time")]
+    [DataRow(ChangeRequestErrorCodes.ReasonScanOutOfTime, "ran out of time")]
+    public void ASecretCheckThatCouldNotFinishSaysWhyAndNotThatItFoundASecret(string code, string why)
+    {
+        var message = DomainErrorTranslator.Describe(code);
+
+        Assert.IsNotNull(message, code);
+        Assert.Contains("couldn't finish", message);
+        Assert.Contains(why, message);
+        Assert.DoesNotContain("looks like a secret", message);
     }
 
     [TestMethod]

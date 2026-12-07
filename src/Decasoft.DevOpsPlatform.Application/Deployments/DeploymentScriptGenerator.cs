@@ -56,9 +56,14 @@ public sealed partial class DeploymentScriptGenerator(ISecretScanner secrets)
     private const string Stopped = "Stopped before step 2. Nothing was deployed.";
     private const int NotApprovedExitCode = 3;
 
+    private static readonly SecretScanRefusal SecretRefusal =
+        new(DeploymentErrorCodes.SecretInParameters, DeploymentErrorCodes.ScriptScanTooLong, DeploymentErrorCodes.ScriptScanOutOfTime);
+
     /// <exception cref="DomainException">
     /// <see cref="DeploymentErrorCodes.ResourceGroupNotScriptSafe"/>, <see cref="DeploymentErrorCodes.UnmanageModeNotPreviewable"/>,
-    /// or <see cref="DeploymentErrorCodes.SecretInParameters"/> when the secret scanner flags <c>params.json</c>.
+    /// <see cref="DeploymentErrorCodes.SecretInParameters"/> when the secret scanner flags <c>params.json</c>, or
+    /// <see cref="DeploymentErrorCodes.ScriptScanTooLong"/> or <see cref="DeploymentErrorCodes.ScriptScanOutOfTime"/> when its scan
+    /// could not finish.
     /// </exception>
     public GeneratedDeployment Generate(PreparedDeployment prepared, StackSettings settings)
     {
@@ -70,13 +75,7 @@ public sealed partial class DeploymentScriptGenerator(ISecretScanner secrets)
         // A second guard: Prepare already scanned the same bytes with the gate's scanner.
         using (var parameters = JsonDocument.Parse(prepared.ParametersFile))
         {
-            if (secrets.ScanJson(parameters.RootElement).Found)
-            {
-                throw new DomainException(
-                    DeploymentErrorCodes.SecretInParameters,
-                    DomainErrorKind.Rule,
-                    "The parameters file holds text that looks like a secret; secrets never go into a parameters file.");
-            }
+            SecretRefusal.Demand(secrets.ScanJson(parameters.RootElement), "the parameters file");
         }
 
         var bundle = ApprovalBundle.Create(prepared, settings, Version);

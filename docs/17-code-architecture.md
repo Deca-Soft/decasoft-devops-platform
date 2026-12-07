@@ -148,7 +148,7 @@ Audit of 2026-12-07 (recorded in DOP-126):
 | Finding | Ticket |
 | --- | --- |
 | A preview cut off by shutdown or never started reads as failed; "no change" shown when changes were counted but not listed | DOP-139 |
-| A secret scan that could not finish is reported as "looks like a secret" | DOP-140 |
+| A secret scan that could not finish is reported as "looks like a secret" | DOP-140, fixed: `ScanLimit` on the result and a code per caller and limit |
 | Inventory resources read but not recorded count as seen; a crashed requested scan reads as "taking longer" | DOP-141 |
 | Third copies (lease pass, background loop, group matching, test helpers); the classes `RequestDetail` (978 lines), the `Inventory` page (848), the `Projects` page (521), `ProjectAdministration` (451), `InventorySync` (448) and the reading and JSON-walk parts of `SecretScanner`; constructors of 8 to 14 parameters | DOP-142 |
 

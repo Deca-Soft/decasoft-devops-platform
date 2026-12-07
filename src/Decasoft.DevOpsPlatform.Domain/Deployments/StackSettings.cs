@@ -13,6 +13,10 @@ public static class DeploymentErrorCodes
     public const string StackNameInvalid = "deployments.stack_name_invalid";
     public const string StackSettingsInvalid = "deployments.stack_settings_invalid";
     public const string SecretInParameters = "deployments.secret_in_parameters";
+    public const string ParametersScanTooLong = "deployments.parameters_scan_too_long";
+    public const string ParametersScanOutOfTime = "deployments.parameters_scan_out_of_time";
+    public const string ScriptScanTooLong = "deployments.script_scan_too_long";
+    public const string ScriptScanOutOfTime = "deployments.script_scan_out_of_time";
     public const string ResourceGroupNotScriptSafe = "deployments.resource_group_not_script_safe";
     public const string UnmanageModeNotPreviewable = "deployments.unmanage_mode_not_previewable";
 }
