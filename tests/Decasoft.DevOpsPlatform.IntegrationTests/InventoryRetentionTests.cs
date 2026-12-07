@@ -44,6 +44,7 @@ public sealed class InventoryRetentionTests
         services.AddPersistence($"{server};Database=DevopsAppTest_{Guid.NewGuid():N}");
         services.AddScoped<ICurrentUser, Admin>();
         services.AddSingleton<IInventorySyncTrigger>(_trigger);
+        services.AddScoped(_ => new InventoryConfiguredGroups(_trigger.ConfiguredGroups));
         // These tests only read: the Entra check before a write is not reached.
         services.AddSingleton<IEntraDirectory>(new Decasoft.DevOpsPlatform.WebTests.EntitledEntraDirectory());
         services.AddSingleton(new EntraCheckSettings(Application: null));
@@ -272,8 +273,6 @@ public sealed class InventoryRetentionTests
     private sealed class Trigger : IInventorySyncTrigger
     {
         public IReadOnlyList<ResourceGroupScope> ConfiguredGroups { get; private set; } = [];
-
-        public bool IsConfigured => ConfiguredGroups.Count > 0;
 
         public void Configure(params string[] resourceGroups) =>
             ConfiguredGroups = [.. resourceGroups.Select(g => ResourceGroupScope.Create(Subscription, g))];

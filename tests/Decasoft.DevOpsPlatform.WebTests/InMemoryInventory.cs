@@ -156,6 +156,14 @@ internal sealed class InMemoryInventory : IInventoryItemRepository, IInventorySc
             .AsQueryable().Select(selector)]);
     }
 
+    public Task<IReadOnlyList<InventoryGroupKey>> ListScannedAmongAsync(IReadOnlyCollection<InventoryGroupKey> groups, CancellationToken cancellationToken)
+    {
+        Reads++;
+        return Task.FromResult<IReadOnlyList<InventoryGroupKey>>([.. groups.Where(g => _scans
+            .LastOrDefault(s => s.Status == InventoryScanStatus.Completed && g.SubscriptionId == s.SubscriptionId && ResourceGroupNames.Same(g.ResourceGroup, s.ResourceGroup))
+            ?.Kind == InventoryScanKind.Scan)]);
+    }
+
     public Task<TResult?> GetLatestFinishedAsync<TResult>(Expression<Func<InventoryRun, TResult>> selector, CancellationToken cancellationToken)
     {
         Reads++;

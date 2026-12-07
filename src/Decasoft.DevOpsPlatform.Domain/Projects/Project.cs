@@ -151,8 +151,10 @@ public sealed partial class Project : AuditableEntity
 
 /// <summary>
 /// One Azure resource group of a project. A project maps a (subscription, group) pair once, compared by
-/// <see cref="ResourceGroupNames"/>; other projects may map the same pair, which makes it a shared group (DOP-85). An
-/// environment never changes what the sync scans: that stays Inventory:ResourceGroups.
+/// <see cref="ResourceGroupNames"/>; other projects may map the same pair, which makes it a shared group (DOP-85). The
+/// inventory sync scans every environment's group (DOP-86); once no environment maps a group that Inventory:ResourceGroups
+/// doesn't list either, a later run removes its rows, unless nothing is left to scan, the group list is cut at its cap or
+/// the removal guard refuses (docs/17 "What a run scans").
 /// </summary>
 public sealed class ProjectEnvironment : AuditableEntity
 {

@@ -29,11 +29,11 @@ public static class InventoryRemovalRefusalMapper
         var text = (dto.Guard, dto.Reason) switch
         {
             (InventoryRemovalGuard.UnconfiguredGroups, InventoryRemovalRefusalReason.NoGroupConfigured) =>
-                TimedText.Of($"Removing the resource groups no longer configured was refused at {refusedAt}: no resource group is configured in Inventory:ResourceGroups. Nothing was deleted."),
+                TimedText.Of($"Removing the resource groups no longer inventoried was refused at {refusedAt}: no project has an environment and Inventory:ResourceGroups lists no resource group. Nothing was deleted."),
             (InventoryRemovalGuard.UnconfiguredGroups, InventoryRemovalRefusalReason.TooManyGroups) =>
-                TimedText.Of($"Removing the resource groups no longer configured was refused at {refusedAt}: there are too many resource groups to judge it. Nothing was deleted."),
+                TimedText.Of($"Removing the resource groups no longer inventoried was refused at {refusedAt}: there are too many resource groups to judge it. Nothing was deleted."),
             (InventoryRemovalGuard.UnconfiguredGroups, _) =>
-                TimedText.Of($"Removing the resource groups no longer configured in Inventory:ResourceGroups ({NameGroups(dto.RemovedGroups)}) was refused at {refusedAt}: it would delete {dto.Removing} of {dto.Total} resources, which looks like a configuration mistake. Nothing was deleted.{hint}"),
+                TimedText.Of($"Removing the resource groups that are no longer a project environment or in Inventory:ResourceGroups ({NameGroups(dto.RemovedGroups)}) was refused at {refusedAt}: it would delete {dto.Removing} of {dto.Total} resources, which looks like a mistake in the environments or the configuration. Nothing was deleted.{hint}"),
             _ => TimedText.FromText($"The last scan of {dto.ResourceGroup} would remove {dto.Removing} of its {dto.Total} resources, which usually means lost read access. Nothing was deleted.{hint}"),
         };
         var approval = dto switch

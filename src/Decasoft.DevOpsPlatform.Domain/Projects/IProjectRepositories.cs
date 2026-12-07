@@ -48,6 +48,12 @@ public interface IProjectEnvironmentRepository
     /// </summary>
     Task<IReadOnlyList<SharedGroup>> ListSharedAmongAsync(IReadOnlyCollection<InventoryGroupKey> groups, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Every (subscription, group) that environments map, once by <see cref="ResourceGroupNames"/>, in key then subscription
+    /// order; at most one more than <see cref="InventoryItem.GroupsMaxCount"/>, so the caller knows when the list is cut.
+    /// </summary>
+    Task<IReadOnlyList<InventoryGroupKey>> ListGroupsAsync(CancellationToken cancellationToken);
+
     /// <summary>Whether <paramref name="scope"/> sees any environment at all.</summary>
     Task<bool> AnyVisibleAsync(InventoryScope scope, CancellationToken cancellationToken);
 }

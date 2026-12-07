@@ -53,7 +53,7 @@ public sealed class LayoutTests : BrowserTest
     [DataRow(PhoneWidth)]
     public async Task TheInventoryTitleAndItsBadgeShareOneCentredLine(int width)
     {
-        var page = await OpenScreenAsync(Screen.InventoryAdmin, width);
+        var page = await OpenScreenAsync(Screen.InventoryNotConfigured, width);
 
         var problems = await ScreenChecks.TitleLineProblemsAsync(page);
 
@@ -87,7 +87,7 @@ public sealed class LayoutTests : BrowserTest
     [TestMethod]
     public async Task TheTitleLineCheckFindsABadgeOffTheTitlesMiddle()
     {
-        var page = await OpenScreenAsync(Screen.InventoryAdmin, DesktopWidth);
+        var page = await OpenScreenAsync(Screen.InventoryNotConfigured, DesktopWidth);
         await page.AddStyleTagAsync(new() { Content = $"[data-testid=\"{TestIds.InventoryNotConfigured}\"] {{ align-self: flex-end; }}" });
 
         var problems = await ScreenChecks.TitleLineProblemsAsync(page);
