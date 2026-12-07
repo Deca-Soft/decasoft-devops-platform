@@ -66,17 +66,18 @@ check which validator actually reads it and cover it with a test.
 
 ### Results, size and interfaces
 
-The rules are in docs/17 "Honest results" and CLAUDE.md invariants 16 and 17. Craft for meeting them:
+The rules are CLAUDE.md invariants 16 to 19, detailed in docs/17 "Honest results, size and interfaces".
+Craft for meeting them:
 
-- Give a result type a state for "could not check" with its reason, instead of a boolean that only says
-  found or not found. Callers then cannot turn an incomplete check into a clean or a generic refusal.
-- Catch `OperationCanceledException` only when the token that fired is the caller's or the host's, and
-  leave the work in a state that can be resumed or retried; record a failure only for a deadline the
-  platform owns.
+- Give a result type a state for "could not check" with its code, instead of a boolean that only says
+  found or not found. Callers then cannot turn an incomplete check into a clean or a wrong refusal.
+- Let the caller's or the host's cancellation propagate and leave the work resumable; catch only the
+  platform's own deadline token (a linked `CancellationTokenSource` you created), filtered with
+  `when (!cancellationToken.IsCancellationRequested)` as `PreviewWorker` does.
 - Split a large class along a seam that already has its own state or loop (a timer follower, a dialog
-  flow, a walk over one input). When several services take the same cross-cutting ports, look at that
-  group before adding an eighth parameter.
-- Add an interface for a port or a test seam, and write the fake with it.
+  flow, a walk over one input). When several services take the same cross-cutting ports, that group is
+  the seam.
+- Write the interface and its test fake in the same change.
 
 ### Logging
 
