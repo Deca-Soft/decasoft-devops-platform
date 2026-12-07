@@ -70,7 +70,7 @@ public sealed record SecretScan(IReadOnlyList<SecretHit> Hits)
 {
     public static SecretScan Clean { get; } = new([]);
 
-    /// <summary>Null when every detector read the whole text.</summary>
+    /// <summary>Null when the detectors read the whole text and the canary search read every copy of it.</summary>
     public ScanLimit? Incomplete { get; init; }
 
     /// <summary>True for an incomplete scan too, so a caller that reads only this still refuses.</summary>
