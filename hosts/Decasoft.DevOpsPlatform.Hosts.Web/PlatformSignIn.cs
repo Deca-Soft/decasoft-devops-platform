@@ -15,6 +15,8 @@ namespace Decasoft.DevOpsPlatform.Hosts.Web;
 // Nothing on these paths reads ICurrentUser (a request scope has none).
 internal static partial class PlatformSignIn
 {
+    public const string SessionCookieName = "__Host-DevopsApp";
+
     private const string RefusalKey = "Decasoft.PlatformSignIn.Refusal";
     private const string SignInFailedPath = "/sign-in-failed";
     private const string UnrecognizedError = "unrecognized";

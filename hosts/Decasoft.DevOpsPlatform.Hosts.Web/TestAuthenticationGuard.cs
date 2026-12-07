@@ -250,6 +250,22 @@ internal static class TestAuthenticationGuard
             options.TicketDataFormat.GetType() == typeof(TicketDataFormat) && UsesTheSchemeProtector(scheme, options.TicketDataFormat, protection),
             options.TicketDataFormat);
         ThrowIfEventsReplaced(scheme, options.EventsType, options.Events, typeof(CookieAuthenticationEvents));
+        ThrowIfCookieLoosened(scheme, nameof(CookieBuilder.Name), options.Cookie.Name, PlatformSignIn.SessionCookieName);
+        ThrowIfCookieLoosened(scheme, nameof(CookieBuilder.Path), options.Cookie.Path, "/");
+        ThrowIfCookieLoosened(scheme, nameof(CookieBuilder.Domain), options.Cookie.Domain, null);
+        ThrowIfCookieLoosened(scheme, nameof(CookieBuilder.SecurePolicy), options.Cookie.SecurePolicy, CookieSecurePolicy.Always);
+        ThrowIfCookieLoosened(scheme, nameof(CookieBuilder.HttpOnly), options.Cookie.HttpOnly, true);
+        ThrowIfCookieLoosened(scheme, nameof(CookieBuilder.SameSite), options.Cookie.SameSite, SameSiteMode.Lax);
+    }
+
+    private static void ThrowIfCookieLoosened<T>(AuthenticationScheme scheme, string setting, T actual, T expected)
+    {
+        if (!EqualityComparer<T>.Default.Equals(actual, expected))
+        {
+            throw new InvalidOperationException(
+                $"Authentication scheme '{scheme.Name}' has Cookie.{setting} set to {actual?.ToString() ?? "nothing"} instead of {expected?.ToString() ?? "nothing"} "
+                + $"as Program.cs sets it, and is refused outside the '{TestingEnvironment}' environment.");
+        }
     }
 
     // The format's protector is private, so the format is checked by what it does: it reads only what the scheme's own protector wrote.

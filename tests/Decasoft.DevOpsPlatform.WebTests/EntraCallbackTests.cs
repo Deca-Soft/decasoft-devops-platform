@@ -1,5 +1,7 @@
 using System.Net;
 using System.Text.RegularExpressions;
+using Microsoft.Net.Http.Headers;
+using SameSiteMode = Microsoft.Net.Http.Headers.SameSiteMode;
 
 namespace Decasoft.DevOpsPlatform.WebTests;
 
@@ -25,6 +27,26 @@ public sealed partial class EntraCallbackTests
         using var response = await client.GetAsync(new Uri("/inventory", UriKind.Relative), TestContext.CancellationToken);
 
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    // __Host- makes the browser refuse the cookie unless it is Secure, for path / and without a Domain, so no subdomain can set it.
+    [TestMethod]
+    public async Task TheSessionCookieIsHostPrefixedSecureHttpOnlyLaxAndForTheWholeSite()
+    {
+        using var entra = new LocalEntra { Roles = ["Requester"] };
+        await using var factory = new WebHostFactory(localEntra: entra);
+        using var client = factory.CreateHttpsClient();
+
+        using var callback = await EntraSignIn.PostCallbackAsync(client, TestContext.CancellationToken);
+
+        Assert.AreEqual(HttpStatusCode.Redirect, callback.StatusCode);
+        var session = Assert.ContainsSingle(EntraSignIn.SessionCookies(callback));
+        Assert.AreEqual(EntraSignIn.SessionCookieName, session.Name.Value);
+        Assert.IsTrue(session.Secure, "The session cookie is not Secure.");
+        Assert.IsTrue(session.HttpOnly, "The session cookie is readable by scripts.");
+        Assert.AreEqual(SameSiteMode.Lax, session.SameSite);
+        Assert.AreEqual("/", session.Path.Value);
+        Assert.IsNull(session.Domain.Value);
     }
 
     [TestMethod]
@@ -80,10 +102,7 @@ public sealed partial class EntraCallbackTests
         Assert.StartsWith(
             WebHostFactory.LoginHost + WebHostFactory.TenantId + "/oauth2/v2.0/logout?",
             signOut.Headers.Location!.AbsoluteUri);
-        Assert.IsTrue(
-            signOut.Headers.TryGetValues("Set-Cookie", out var cookies)
-                && cookies.Any(cookie => cookie.StartsWith(".AspNetCore.Cookies=;", StringComparison.Ordinal) && cookie.Contains("expires=Thu, 01 Jan 1970", StringComparison.Ordinal)),
-            "Sign-out did not clear the session cookie.");
+        Assert.IsTrue(EntraSignIn.ClearsTheSessionCookie(signOut), "Sign-out did not clear the session cookie.");
         Assert.AreEqual(HttpStatusCode.Redirect, afterSignOut.StatusCode);
         Assert.StartsWith(
             WebHostFactory.LoginHost + WebHostFactory.TenantId + "/oauth2/v2.0/authorize?",

@@ -341,6 +341,46 @@ public sealed class TestAuthenticationGuardTests
     }
 
     [TestMethod]
+    [DataRow("a name without the __Host- prefix", "Name")]
+    [DataRow("a domain", "Domain")]
+    [DataRow("a path below the root", "Path")]
+    [DataRow("sent over http as well", "SecurePolicy")]
+    [DataRow("readable by scripts", "HttpOnly")]
+    [DataRow("sent on cross-site requests", "SameSite")]
+    public void TheHostRefusesToStartInProductionWithTheSignInCookieLoosened(string route, string expected)
+    {
+        using var factory = new WebHostFactory("Production", configureServices: services =>
+            services.PostConfigure<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme, options =>
+            {
+                switch (route)
+                {
+                    case "a name without the __Host- prefix":
+                        options.Cookie.Name = ".AspNetCore.Cookies";
+                        break;
+                    case "a domain":
+                        options.Cookie.Domain = "example.invalid";
+                        break;
+                    case "a path below the root":
+                        options.Cookie.Path = "/inventory";
+                        break;
+                    case "sent over http as well":
+                        options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+                        break;
+                    case "readable by scripts":
+                        options.Cookie.HttpOnly = false;
+                        break;
+                    default:
+                        options.Cookie.SameSite = SameSiteMode.None;
+                        break;
+                }
+            }));
+
+        var exception = Assert.Throws<InvalidOperationException>(() => factory.CreateHttpsClient(), route);
+
+        Assert.Contains("Cookie." + expected, exception.Message, route);
+    }
+
+    [TestMethod]
     [DataRow("a message handler that signs in", "OnMessageReceived")]
     [DataRow("a token check wrapped by Microsoft.Identity.Web and the platform", "OnTokenValidated")]
     [DataRow("a token check the host's nonce check runs next", "OnTokenValidated")]
