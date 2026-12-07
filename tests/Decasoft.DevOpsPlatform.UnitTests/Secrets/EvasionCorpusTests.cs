@@ -14,6 +14,7 @@ namespace Decasoft.DevOpsPlatform.UnitTests.Secrets;
 [TestClass]
 public sealed class EvasionCorpusTests
 {
+    private const string EnvTable = "Name                           Value\n----                           -----\n";
     private static readonly string Pw = Password("corpus");
     private static readonly string Token = Chars(Alphanumeric, 40, "corpus-token");
     private static readonly string Github = "ghp_" + Chars(Alphanumeric, 36, "corpus-github");
@@ -655,7 +656,57 @@ public sealed class EvasionCorpusTests
         ["r6 left arrow separator", "password <- ", Plain, ""],
         ["r6 brackets inside a qualifier", "Password for the [elastic] user: ", Plain, ""],
         ["r6 pgpass under its file name", "# ~/.pgpass\ndb.fake.invalid:5432:app:admin:", Plain, ""],
-        ["r6 postfix sasl_passwd under its file name", "/etc/postfix/sasl_passwd:\n[smtp.fake.invalid]:587 user@fake.invalid:", Plain, ""],    ];
+        ["r6 postfix sasl_passwd under its file name", "/etc/postfix/sasl_passwd:\n[smtp.fake.invalid]:587 user@fake.invalid:", Plain, ""],
+
+        // DOP-89.
+        ["r7 base64 of a look-alike keyword", "data ", Base64Of("p\u0430ssword: " + Pw), " end"],
+        ["r7 nested credentials as text", "{\"credentials\":{\"prod\":{\"value\":\"", Pw, "\"}}}"],
+        ["r7 powershell 7 env table past a cut name", EnvTable + "APPSETTING_WEBSITE_CONTENTSHAR\u2026 share-01\nSA_PASSWORD                    ", Plain, ""],
+        ["r7 powershell 7 env table, second row past a cut name", EnvTable + "APPSETTING_WEBSITE_CONTENTSHAR\u2026 share-01\nSA_PASSWORD                    " + ShortPw + "\nSQL_PASSWORD                   ", Plain, ""],
+        ["r7 env table past a line of prose", EnvTable + "PATH                           C:\\Windows\nThe next one is the database password, rotated monthly\nDB_PASSWORD                    ", Plain, ""],
+        ["r7 env table past a name longer than its column", EnvTable + "APPSETTING_WEBSITE_CONTENTSHARE_NAME share-01\nDB_PASSWORD                    ", Plain, ""],
+        ["r7 env table past a name of four words", EnvTable + "My App Service Name            app-billing\nDB_PASSWORD                    ", Plain, ""],
+        ["r7 user running into the password column", "User     Password\n----     --------\nadministrator ", Plain, ""],
+        ["r7 host running into the password column", "Host      Password\n----      --------\ndb01.fake.invalid ", Plain, ""],
+        ["r7 psk quoted at once", "psk\"", Plain, "\""],
+        ["r7 psk zero-width space", "psk\u200B", Plain, ""],
+        ["r7 psk soft hyphen", "psk\u00AD", Plain, ""],
+        ["r7 psk word joiner", "psk\u2060", Plain, ""],
+        ["r7 psk vertical tab", "psk\v", Plain, ""],
+        ["r7 psk form feed", "psk\f", Plain, ""],
+        ["r7 psk ansi reset", "psk\u001B[0m", Plain, ""],
+        ["r7 wpa_passphrase quoted at once", "wpa_passphrase\"", Plain, "\""],
+        ["r7 pre-shared-key zero-width space", "pre-shared-key\u200B", Plain, ""],
+        ["r7 base64 of a password in a terminal title", "data ", Base64Of("\u001B]0;password: " + Pw + "\u0007"), " end"],
+        ["r7 base64 of a token in a terminal title", "data ", Base64Of("\u001B]0;token " + Github + "\u0007"), " end"],
+        ["r7 base64 of a password after a bare CSI", "data ", Base64Of("\u001B[password: " + Pw), " end"],
+        ["r8 base64 inside a terminal title inside base64", "data ", Base64Of("\u001B]0;" + Base64Of("password: " + Pw) + "\u0007"), " end"],
+        ["r8 psk after a slash", "wifi/psk=", Plain, ""],
+        ["r8 psk after a slash, then a space", "set wireless/psk ", Plain, ""],
+        ["r8 psk after a plus", "a+psk=", Plain, ""],
+        ["r8 env table row named by four words", EnvTable + "Azure SQL Admin Password       ", "sunshine", ""],
+        ["r8 env table row under a cut name", EnvTable + "SQL_ADMIN_PASSWORD_FOR_PRODUC\u2026 ", Plain, ""],
+        ["r8 env table past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\nDB_PASSWORD                    ", Plain, ""],
+        ["r8 env table past a truncation mark", EnvTable + "PATH                           C:\\Windows\n[truncated]\nDB_PASSWORD                    ", Plain, ""],
+        ["r9 env table row whose name fills its column", EnvTable + "SQL Admin Password for Prod DB ", Plain, ""],
+        ["r9 env table row whose name fills its column, a word", EnvTable + "SQL Admin Password for Prod DB ", "sunshine", ""],
+        ["r9 env table row whose name is cut", EnvTable + "Azure SQL Admin Password for \u2026 ", Plain, ""],
+        ["r9 env table row whose name is cut, a word", EnvTable + "Azure SQL Admin Password for \u2026 ", "sunshine", ""],
+        ["r9 env table row whose name fills its column, after a row", EnvTable + "PATH                           C:\\Windows\nSQL Admin Password for Prod DB ", Plain, ""],
+        ["r9 env table row whose name fills its column, a word, after a row", EnvTable + "PATH                           C:\\Windows\nSQL Admin Password for Prod DB ", "sunshine", ""],
+        ["r9 env table row whose name is cut, after a row", EnvTable + "PATH                           C:\\Windows\nAzure SQL Admin Password for \u2026 ", Plain, ""],
+        ["r9 env table row whose name is cut, a word, after a row", EnvTable + "PATH                           C:\\Windows\nAzure SQL Admin Password for \u2026 ", "sunshine", ""],
+        ["r9 base64 inside a terminal title", "data \u001B]0;", Base64Of("password: " + Pw), "\u0007 end"],
+    ];
+
+    // Technical lines the scanner does not catch yet, listed in docs/23 §9 "Known gaps". A row moves to Rows when its gap is
+    // closed; it is never deleted.
+    public static IEnumerable<object[]> KnownGaps =>
+    [
+        ["r5 pgpass", "db.fake.invalid:5432:app:admin:", Plain, ""],
+        ["r5 postfix sasl", "[smtp.fake.invalid]:587 user@fake.invalid:", Plain, ""],
+        ["r7 a single word in an array named passwords, as text", "{\"passwords\":[\"", "sunshine", "\"]}"],
+    ];
 
     [TestMethod]
     [DynamicData(nameof(Rows))]
@@ -663,15 +714,32 @@ public sealed class EvasionCorpusTests
     {
         var scan = Scanner().Scan(before + secret + after);
 
-        var covering = scan.Hits.Where(hit => hit.Kind is not (SecretKind.ScanIncomplete or SecretKind.CanarySearchIncomplete)
-            && hit.Start <= before.Length && hit.Start + hit.Length >= before.Length + secret.Length);
-        Assert.IsTrue(covering.Any(), $"{label}: {string.Join(", ", scan.Hits)}");
+        Assert.IsTrue(Covers(scan, before, secret), $"{label}: {string.Join(", ", scan.Hits)}");
     }
+
+    [TestMethod]
+    [DynamicData(nameof(KnownGaps))]
+    public void EachKnownGapIsStillOpen(string label, string before, string secret, string after)
+    {
+        var scan = Scanner().Scan(before + secret + after);
+
+        Assert.IsFalse(Covers(scan, before, secret), $"{label} is caught now: move it to Rows and out of docs/23 §9 \"Known gaps\".");
+    }
+
+    private static bool Covers(SecretScan scan, string before, string secret) =>
+        scan.Hits.Any(hit => hit.Kind is not (SecretKind.ScanIncomplete or SecretKind.CanarySearchIncomplete)
+            && hit.Start <= before.Length && hit.Start + hit.Length >= before.Length + secret.Length);
 
     [TestMethod]
     public void TheCorpusHasEveryRow()
     {
-        Assert.IsGreaterThanOrEqualTo(544, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
+        Assert.IsGreaterThanOrEqualTo(582, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
+    }
+
+    [TestMethod]
+    public void TheKnownGapsAreTheOnesDocs23Lists()
+    {
+        Assert.HasCount(3, KnownGaps);
     }
 
     private static SecretScanner Scanner() => new(CanarySet.None, new FakeTimeProvider());

@@ -35,6 +35,7 @@ public sealed partial class SecretScanner
     private const int MostColumnNameWords = 3;
     private const int MinimumMachineTokenLength = 20;
     private const int WorkPerClockReading = 256;
+    private const int CharactersPerWork = 256;
     private const int AtlasTokenIdLength = 14;
     private const int AccountKeyBodyLength = 86;
     private const int LinesBeforeContra = 3;
@@ -439,12 +440,16 @@ public sealed partial class SecretScanner
             }
 
             var match = pattern.Match(text, start);
-            if (match.Success)
+            if (!match.Success)
             {
-                var hit = judge(match, copy);
-                yield return hit;
-                next = hit is var (hitStart, hitLength) ? (rescanLine ? hitStart + hitLength : match.Index + Math.Max(1, match.Length)) : Resume(match);
+                // Yielded so the caller reads its clock: a long text of anchors that never match would not be timed otherwise.
+                yield return null;
+                continue;
             }
+
+            var hit = judge(match, copy);
+            yield return hit;
+            next = hit is var (hitStart, hitLength) ? (rescanLine ? hitStart + hitLength : match.Index + Math.Max(1, match.Length)) : Resume(match);
         }
     }
 
@@ -904,8 +909,8 @@ public sealed partial class SecretScanner
         }
     }
 
-    // One pass over the JSON objects of the text, nested ones included: a "value" is judged by the "name" or "key" beside it
-    // in the same object, and any "value" whose object holds a Key Vault secret id is a secret read back from Key Vault.
+    // One pass over the JSON objects of the text: a "value" is judged by the "name", "key" or Key Vault secret id beside it,
+    // or else by the nearest parent property that names a secret, as ScanJson does ({"credentials": {"prod": {"value": "X"}}}).
     private static IEnumerable<(int Start, int Length)?> ObjectValues(CopyText copy)
     {
         var text = copy.Text;
@@ -915,14 +920,19 @@ public sealed partial class SecretScanner
             switch (text[at])
             {
                 case '{':
-                    objects.Push(new ObjectFields());
+                    var opener = PropertyNameBefore(text, at);
+                    var named = opener is not null && EndsWithKeyword(opener) ? Keyword.OfName(opener) : null;
+                    objects.Push(new ObjectFields
+                    {
+                        Inherited = named ?? (objects.Count > 0 ? objects.Peek().Inherited?.Nested : null),
+                        Direct = named is not null,
+                    });
                     break;
                 case '}' when objects.Count > 0:
                     var closed = objects.Pop();
                     foreach (var value in closed.Values)
                     {
-                        var secret = text.Substring(value.Start, value.Length);
-                        yield return closed.Keyword is { } keyword && secret.Length > 0 && (keyword.Accepts(secret) || keyword.AcceptsWord(secret)) ? value : null;
+                        yield return closed.Holds(text.Substring(value.Start, value.Length)) ? value : null;
                     }
 
                     break;
@@ -964,10 +974,38 @@ public sealed partial class SecretScanner
         {
             foreach (var value in open.Values)
             {
-                var secret = text.Substring(value.Start, value.Length);
-                yield return open.Keyword is { } keyword && secret.Length > 0 && (keyword.Accepts(secret) || keyword.AcceptsWord(secret)) ? value : null;
+                yield return open.Holds(text.Substring(value.Start, value.Length)) ? value : null;
             }
         }
+    }
+
+    private static string? PropertyNameBefore(string text, int open)
+    {
+        var at = SkipBlanksBack(text, open - 1);
+        if (at < 0 || text[at] != ':')
+        {
+            return null;
+        }
+
+        at = SkipBlanksBack(text, at - 1);
+        if (at < 1 || text[at] != '"')
+        {
+            return null;
+        }
+
+        var start = text.LastIndexOf('"', at - 1, Math.Min(at, LongestFieldName + 1));
+        return start < 0 ? null : text[(start + 1)..at];
+    }
+
+    private static int SkipBlanksBack(string text, int at)
+    {
+        var stop = Math.Max(-1, at - LongestFieldName);
+        while (at > stop && char.IsWhiteSpace(text[at]))
+        {
+            at--;
+        }
+
+        return at;
     }
 
     private static int EndOfString(string text, int open)
@@ -1086,8 +1124,19 @@ public sealed partial class SecretScanner
             for (; row < lines.Count && row < index + MostTableRows; row++)
             {
                 var line = copy.Line(row);
-                if (line.Trim().Length == 0 || !line.Contains(separator))
+                if (line.Trim().Length == 0)
                 {
+                    break;
+                }
+
+                // A "..." or "[truncated]" line under a fixed-width table marks rows left out: rows can follow it.
+                if (!line.Contains(separator))
+                {
+                    if (shape == TableShape.Fixed)
+                    {
+                        continue;
+                    }
+
                     break;
                 }
 
@@ -1097,7 +1146,17 @@ public sealed partial class SecretScanner
                     break;
                 }
 
-                var rowKeyword = namedRows && nameColumn < cells.Count ? Keyword.OfName(CellText(copy.Text, cells[nameColumn])) : null;
+                var name = namedRows && nameColumn < cells.Count ? CellText(copy.Text, cells[nameColumn]) : null;
+
+                // A line of prose in a Name/Value table is passed over, not taken as its end: rows can follow it. A name of many
+                // words is a row's when the next column's text starts right where its dashes do, as a padded or cut name leaves it.
+                if (shape == TableShape.Fixed && name is not null && name.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries).Length > MostColumnNameWords
+                    && !StartsAtItsColumn(copy.Text, cells[nameColumn + 1]))
+                {
+                    continue;
+                }
+
+                var rowKeyword = name is null ? null : Keyword.OfName(name);
                 for (var column = 0; column < keywords.Count && column < cells.Count; column++)
                 {
                     if ((column == valueColumn && rowKeyword is not null ? rowKeyword : keywords[column]) is not { } keyword)
@@ -1180,6 +1239,15 @@ public sealed partial class SecretScanner
 
         return cells;
     }
+
+    private static bool StartsAtItsColumn(string text, (int Start, int Length) cell) =>
+        (cell.Length > 0 && cell.Start > 0 && text[cell.Start - 1] is ' ' or '\t' && !char.IsWhiteSpace(text[cell.Start]))
+        || IsCutAtColumn(text, cell);
+
+    // The readable copy's NFKC turns the "…" ending a name cut to its column into "...", two characters wider.
+    private static bool IsCutAtColumn(string text, (int Start, int Length) cell) =>
+        cell.Length > 2 && cell.Start >= 2 && text.AsSpan(cell.Start - 2, 3).SequenceEqual("...")
+        && text[cell.Start + 1] is ' ' or '\t' && !char.IsWhiteSpace(text[cell.Start + 2]);
 
     private static string CellText(string text, (int Start, int Length) cell)
     {
@@ -1741,8 +1809,8 @@ public sealed partial class SecretScanner
             && !IsNotAValue(value);
     }
 
-    // "password: sunshine": one word on its own after an explicit "password:" or "pwd=" is what the password was set to.
-    private static bool HasKeywordStem(string text) => text.AsSpan().ContainsAny(KeywordStemValues);
+    // KeywordInName's ignore-case match reads the Kelvin sign as "k"; an ordinal ignore-case search does not.
+    private static bool HasKeywordStem(string text) => text.AsSpan().ContainsAny(KeywordStemValues) || text.Contains('\u212A', StringComparison.Ordinal);
 
     // A header whose cells are all column names (ColumnName, once trimmed) holds no other ASCII character.
     private static bool MayBeHeader(ReadOnlySpan<char> header)
@@ -1779,6 +1847,7 @@ public sealed partial class SecretScanner
 
     private static Match KeywordInNameMatch(string text) => HasKeywordStem(text) ? KeywordInName().Match(text) : Match.Empty;
 
+    // "password: sunshine": one word on its own after an explicit "password:" or "pwd=" is what the password was set to.
     private static bool IsPlainWord(string value)
     {
         value = value.Trim();
@@ -1994,6 +2063,10 @@ public sealed partial class SecretScanner
 
         public bool TakesPasswords => password && !NameLike && accept is null;
 
+        // Past another name the parent may be a group of settings ({"secrets": {"region": {"value": …}}}): the value must
+        // itself look secret.
+        public Keyword Nested => TakesPasswords ? this : Strong;
+
         public bool Accepts(string value) => accept?.Invoke(value) ?? (NameLike ? IsStrong(value) : password ? IsPassword(value) : IsSecretValue(value));
 
         public bool AcceptsWord(string value) => password && !NameLike && accept is null && allowsWord && IsPlainWord(value);
@@ -2031,7 +2104,17 @@ public sealed partial class SecretScanner
     {
         public Keyword? Keyword { get; set; }
 
+        public Keyword? Inherited { get; init; }
+
+        public bool Direct { get; init; }
+
         public List<(int Start, int Length)> Values { get; } = [];
+
+        // A single word counts beside a password name or right under it, never past another name (docs/23 §9).
+        public bool Holds(string value) =>
+            value.Length > 0 && ((Keyword ?? (Direct ? Inherited : null)) is { } named
+                ? named.Accepts(value) || named.AcceptsWord(value)
+                : Inherited?.Accepts(value) == true);
     }
 
     /// <summary>A copy's text, with the lines a rule asks for worked out once.</summary>

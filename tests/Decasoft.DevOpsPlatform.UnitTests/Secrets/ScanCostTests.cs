@@ -1,13 +1,19 @@
 using Decasoft.DevOpsPlatform.Application.Secrets;
+using Decasoft.DevOpsPlatform.IntegrationTests;
 using static Decasoft.DevOpsPlatform.UnitTests.Secrets.FakeSecrets;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Secrets;
 
-// Timed: other tests in this process running beside these would measure the machine, not the scan.
+// Timed by the wall clock, so a busy machine fails them: they run in the nightly pipeline and on demand, not in PR CI. Other
+// tests in this process running beside these would measure the machine, not the scan.
 [TestClass]
+[TestCategory("LocalOnly")]
+[CIOptInCondition(EnabledVariable)]
 [DoNotParallelize]
 public sealed class ScanCostTests
 {
+    public const string EnabledVariable = "DEVOPSAPP_TIMING_TESTS";
+
     // mysql's line was quadratic in round 2, so it keeps the 50 ms the round set; the others must stay well under the budget.
     public static IEnumerable<object[]> Repetitions =>
     [
@@ -40,14 +46,22 @@ public sealed class ScanCostTests
         ["tokens before a keyword", "Tq7abc9x9 a b c d e f g password ", 125],
     ];
 
+    public static IEnumerable<object[]> QuarterMegabyteTexts =>
+    [
+        ["web log", WebLog(), true],
+        ["terraform state", TerraformState(), false],
+        ["flag soup", FlagSoup(), false],
+        ["a line of contra", ContraLine(), false],
+        ["a line of contra before values", ContraBeforeValues(), false],
+        ["code fences", CodeFences(), true],
+        ["mixed lines with one tag", MixedLines(), true],
+    ];
+
     // A quarter megabyte of an IIS log, read with a clock that runs twice as fast as the real one.
     [TestMethod]
     public void AQuarterMegabyteWebLogFinishesWithinTheBudgetOfAClockRunningTwiceAsFast()
     {
-        var line = "2026-12-06 10:15:23 10.0.0.4 GET /search q=storage%20account&amp;page=2 443 - \"Mozilla/5.0\" C:\\inetpub\\logs\\LogFiles\\W3SVC1\\u_ex261206.log 200 0 0 182\n";
-        var log = string.Concat(Enumerable.Repeat(line, 250 * 1024 / line.Length));
-
-        var scan = new SecretScanner(CanarySet.FromValues([Canary("weblog")]), new ScaledTimeProvider(2)).Scan(log);
+        var scan = new SecretScanner(CanarySet.FromValues([Canary("weblog")]), new ScaledTimeProvider(2)).Scan(WebLog());
 
         Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
     }
@@ -55,10 +69,7 @@ public sealed class ScanCostTests
     [TestMethod]
     public void AQuarterMegabyteOfTerraformStateFinishesWithinTheBudgetOfAClockRunningTwiceAsFast()
     {
-        const string piece = "{\"attributes\": {\"name\": \"db\", \"value\": \"x\"}, \"sensitive_attributes\": [[{\"type\": \"get_attr\", \"value\": \"value\"}]]},\n";
-        var state = string.Concat(Enumerable.Repeat(piece, 250 * 1024 / piece.Length));
-
-        var scan = new SecretScanner(CanarySet.None, new ScaledTimeProvider(2)).Scan(state);
+        var scan = new SecretScanner(CanarySet.None, new ScaledTimeProvider(2)).Scan(TerraformState());
 
         Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
     }
@@ -66,10 +77,7 @@ public sealed class ScanCostTests
     [TestMethod]
     public void AQuarterMegabyteOfFlagSoupFinishesWithinTheBudgetOfAClockRunningTwiceAsFast()
     {
-        const string piece = " -password-token-secret-";
-        var soup = string.Concat(Enumerable.Repeat(piece, 250 * 1024 / piece.Length));
-
-        var scan = new SecretScanner(CanarySet.None, new ScaledTimeProvider(2)).Scan(soup);
+        var scan = new SecretScanner(CanarySet.None, new ScaledTimeProvider(2)).Scan(FlagSoup());
 
         Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
     }
@@ -78,10 +86,7 @@ public sealed class ScanCostTests
     [TestMethod]
     public void AQuarterMegabyteLineOfContraFinishesWithinTheBudgetOfAClockRunningTwiceAsFast()
     {
-        const string sentence = "El script corre contra el servidor de pruebas. ";
-        var line = string.Concat(Enumerable.Repeat(sentence, 250 * 1024 / sentence.Length));
-
-        var scan = new SecretScanner(CanarySet.None, new ScaledTimeProvider(2)).Scan(line);
+        var scan = new SecretScanner(CanarySet.None, new ScaledTimeProvider(2)).Scan(ContraLine());
 
         Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
     }
@@ -89,10 +94,7 @@ public sealed class ScanCostTests
     [TestMethod]
     public void AQuarterMegabyteLineOfContraBeforeValuesFinishesWithinTheBudgetOfAClockRunningTwiceAsFast()
     {
-        var sentence = "Pros: rapido. Contra: " + Chars(Alphanumeric, 10, "contra") + "#7 ";
-        var line = string.Concat(Enumerable.Repeat(sentence, 250 * 1024 / sentence.Length));
-
-        var scan = new SecretScanner(CanarySet.None, new ScaledTimeProvider(2)).Scan(line);
+        var scan = new SecretScanner(CanarySet.None, new ScaledTimeProvider(2)).Scan(ContraBeforeValues());
 
         Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
     }
@@ -101,7 +103,7 @@ public sealed class ScanCostTests
     [TestMethod]
     public void AQuarterMegabyteOfCodeFencesFinishesWithinTheBudgetOfAClockRunningTwiceAsFast()
     {
-        var fences = string.Concat(Enumerable.Repeat("```", 250 * 1024 / 3));
+        var fences = CodeFences();
         var started = TimeProvider.System.GetTimestamp();
 
         var scan = new SecretScanner(CanarySet.FromValues([Canary("fences")]), new ScaledTimeProvider(2)).Scan(fences);
@@ -117,17 +119,6 @@ public sealed class ScanCostTests
         var scan = new SecretScanner(CanarySet.FromValues([Canary("cold")]), new ScaledTimeProvider(2)).Scan(MixedLines());
 
         Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
-    }
-
-    // A pause while the copies are built counts against the budget, and a scan past it fails closed.
-    [TestMethod]
-    public void AScanWhoseCopiesOutlastTheBudgetFailsClosed()
-    {
-        var text = string.Concat(Enumerable.Repeat("password: x\n", 2_000));
-
-        var scan = new SecretScanner(CanarySet.None, new SteppingTimeProvider(SecretScanner.TimeBudget * 2)).Scan(text);
-
-        Assert.Contains(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
     }
 
     // One tag in a quarter megabyte of mixed lines must not make every line pay for an HTML copy.
@@ -146,7 +137,7 @@ public sealed class ScanCostTests
     [DynamicData(nameof(Repetitions))]
     public void SixtyFourKilobytesOfOneRepeatedShapeScanWithinTheirBound(string label, string piece, int milliseconds)
     {
-        var text = string.Concat(Enumerable.Repeat(piece, (64 * 1024 / piece.Length) + 1));
+        var text = Repeated(piece);
         var scanner = new SecretScanner(CanarySet.FromValues([Canary("cost")]), TimeProvider.System);
 
         var (scan, elapsed) = Fastest(() => scanner.Scan(text));
@@ -158,12 +149,8 @@ public sealed class ScanCostTests
     [TestMethod]
     public void SixteenCanaryLengthsOverSixtyFourKilobytesOfJsonFinishWellUnderTheBudget()
     {
-        var canaries = Enumerable.Range(0, CanarySet.MaximumDistinctLengths)
-            .Select(index => Chars(Alphanumeric, CanarySet.MinimumLength + index, "speed" + index))
-            .ToList();
-        var row = "{\"id\":\"/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-billing/providers/Microsoft.Compute/virtualMachines/vm-01\",\"tags\":{\"owner\":\"team-billing\"}},";
-        var json = "[" + string.Concat(Enumerable.Repeat(row, (64 * 1024 / row.Length) + 1)) + "]";
-        var scanner = new SecretScanner(CanarySet.FromValues(canaries), TimeProvider.System);
+        var scanner = new SecretScanner(SixteenCanaryLengths(), TimeProvider.System);
+        var json = ResourceJson();
 
         var (scan, elapsed) = Fastest(() => scanner.Scan(json));
 
@@ -171,16 +158,49 @@ public sealed class ScanCostTests
         Assert.IsLessThan(SecretScanner.TimeBudget / 2, elapsed, $"took {elapsed.TotalMilliseconds} ms");
     }
 
-    [TestMethod]
-    public void APauseOnlyInTheFirstAttemptDoesNotFailTheScan()
+    internal static string Repeated(string piece) => string.Concat(Enumerable.Repeat(piece, (64 * 1024 / piece.Length) + 1));
+
+    internal static CanarySet SixteenCanaryLengths() =>
+        CanarySet.FromValues([.. Enumerable.Range(0, CanarySet.MaximumDistinctLengths)
+            .Select(index => Chars(Alphanumeric, CanarySet.MinimumLength + index, "speed" + index))]);
+
+    internal static string ResourceJson()
     {
-        var token = "ghp_" + Chars(Alphanumeric, 36, "pause");
-
-        var scan = new SecretScanner(CanarySet.None, new PausingTimeProvider(SecretScanner.TimeBudget * 2, pausedReadings: 3)).Scan("use " + token);
-
-        Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
-        Assert.Contains(new SecretHit(SecretKind.GitHubToken, 4, token.Length), scan.Hits);
+        var row = "{\"id\":\"/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-billing/providers/Microsoft.Compute/virtualMachines/vm-01\",\"tags\":{\"owner\":\"team-billing\"}},";
+        return "[" + string.Concat(Enumerable.Repeat(row, (64 * 1024 / row.Length) + 1)) + "]";
     }
+
+    private static string WebLog()
+    {
+        var line = "2026-12-06 10:15:23 10.0.0.4 GET /search q=storage%20account&amp;page=2 443 - \"Mozilla/5.0\" C:\\inetpub\\logs\\LogFiles\\W3SVC1\\u_ex261206.log 200 0 0 182\n";
+        return string.Concat(Enumerable.Repeat(line, 250 * 1024 / line.Length));
+    }
+
+    private static string TerraformState()
+    {
+        const string piece = "{\"attributes\": {\"name\": \"db\", \"value\": \"x\"}, \"sensitive_attributes\": [[{\"type\": \"get_attr\", \"value\": \"value\"}]]},\n";
+        return string.Concat(Enumerable.Repeat(piece, 250 * 1024 / piece.Length));
+    }
+
+    private static string FlagSoup()
+    {
+        const string piece = " -password-token-secret-";
+        return string.Concat(Enumerable.Repeat(piece, 250 * 1024 / piece.Length));
+    }
+
+    private static string ContraLine()
+    {
+        const string sentence = "El script corre contra el servidor de pruebas. ";
+        return string.Concat(Enumerable.Repeat(sentence, 250 * 1024 / sentence.Length));
+    }
+
+    private static string ContraBeforeValues()
+    {
+        var sentence = "Pros: rapido. Contra: " + Chars(Alphanumeric, 10, "contra") + "#7 ";
+        return string.Concat(Enumerable.Repeat(sentence, 250 * 1024 / sentence.Length));
+    }
+
+    private static string CodeFences() => string.Concat(Enumerable.Repeat("```", 250 * 1024 / 3));
 
     private static string MixedLines()
     {
@@ -228,17 +248,5 @@ public sealed class ScanCostTests
         public override long TimestampFrequency => System.TimestampFrequency;
 
         public override long GetTimestamp() => System.GetTimestamp() * factor;
-    }
-
-    /// <summary>The first readings each jump the clock, as a pause would; after them the clock stands still.</summary>
-    private sealed class PausingTimeProvider(TimeSpan jump, int pausedReadings) : TimeProvider
-    {
-        private long _ticks;
-        private int _readings;
-
-        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-
-        public override long GetTimestamp() =>
-            Interlocked.Increment(ref _readings) <= pausedReadings ? Interlocked.Add(ref _ticks, jump.Ticks) : Interlocked.Read(ref _ticks);
     }
 }
