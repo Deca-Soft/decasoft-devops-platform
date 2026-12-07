@@ -205,9 +205,9 @@ public sealed class ProjectDomainTests
     // The name and email come from the directory and are shown beside the member's actions: control and format characters (bidi
     // overrides, zero-width spaces) are refused. Look-alike letters and other filler characters are not caught here.
     [TestMethod]
-    [DataRow("Ana‮Torres", null, DisplayName = "Right-to-left override in the name")]
+    [DataRow("Ana\u202ETorres", null, DisplayName = "Right-to-left override in the name")]
     [DataRow("Ana\u0007", null, DisplayName = "Control character in the name")]
-    [DataRow(null, "ana​@contoso.example", DisplayName = "Zero-width space in the email")]
+    [DataRow(null, "ana\u200B@contoso.example", DisplayName = "Zero-width space in the email")]
     [DataRow("long name", null, DisplayName = "Name over 256 characters")]
     [DataRow(null, "long email", DisplayName = "Email over 320 characters")]
     public void ANameOrEmailThatCannotBeShownSafelyIsRefused(string? name, string? email)

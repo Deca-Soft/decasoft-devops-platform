@@ -15,6 +15,7 @@ namespace Decasoft.DevOpsPlatform.UnitTests.Secrets;
 public sealed class EvasionCorpusTests
 {
     private const string EnvTable = "Name                           Value\n----                           -----\n";
+    private const string NarrowEnvTable = "Name                Value\n----                -----\n";
     private static readonly string Pw = Password("corpus");
     private static readonly string Token = Chars(Alphanumeric, 40, "corpus-token");
     private static readonly string Github = "ghp_" + Chars(Alphanumeric, 36, "corpus-github");
@@ -730,6 +731,23 @@ public sealed class EvasionCorpusTests
         ["r12 env table row whose cut name holds two zero-width spaces, past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\n\u200B\u200BAzure SQL Admin Password for \u2026 ", "sunshine", ""],
         ["r12 env table row whose cut name holds two soft hyphens, past a closing fence", "```\n" + EnvTable + "PATH                           C:\\Windows\n```\n\u00AD\u00ADAzure SQL Admin Password for \u2026 ", "sunshine", ""],
         ["r12 env table row whose cut name holds two left-to-right marks, past a bare word", EnvTable + "PATH                           C:\\Windows\nEMPTY\n\u200E\u200EAzure SQL Admin Password for \u2026 ", "sunshine", ""],
+
+        // DOP-113: past a line with no blank, a name of many words filling its column to the one blank Format-Table leaves.
+        ["r11 env table row whose name fills its column, past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\nSQL Admin Password for Prod DB ", "sunshine", ""],
+        ["r13 env table row whose name fills its column, past a bare word", EnvTable + "PATH                           C:\\Windows\nEMPTY\nSQL Admin Password for Prod DB ", "sunshine", ""],
+        ["r13 env table row whose name fills its column, past a closing fence", "```\n" + EnvTable + "PATH                           C:\\Windows\n```\nSQL Admin Password for Prod DB ", "sunshine", ""],
+        ["r13 env table row whose lower-case name fills its column, past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\nsql admin password for prod db ", "sunshine", ""],
+        ["r13 env table row whose name fills its column, a token, past a lone ellipsis", EnvTable + "PATH                           C:\\Windows\n\u2026\nSQL Admin Password for Prod DB ", Token, ""],
+
+        // DOP-113: a name holding an invisible character, padded by one or two blanks as written.
+        ["r13 narrow env table row whose name holds a zero-width space, one blank before a word", NarrowEnvTable + "SQL Admin\u200B Password ", "sunshine", ""],
+        ["r13 narrow env table row whose name holds a zero-width space, two blanks before a word", NarrowEnvTable + "DB Admin\u200B Password  ", "sunshine", ""],
+        ["r13 narrow env table row whose underscored name holds a zero-width space, one blank before a word", NarrowEnvTable + "SQL_ADMIN\u200B_PASSWORD ", "sunshine", ""],
+        ["r13 narrow env table row whose underscored name holds a zero-width space, two blanks before a word", NarrowEnvTable + "DB_ADMIN\u200B_PASSWORD  ", "sunshine", ""],
+        ["r13 narrow env table row whose name holds a word joiner, one blank before a token", NarrowEnvTable + "SQL_ADMIN\u2060_PASSWORD ", Token, ""],
+        ["r13 narrow env table row whose name holds a word joiner, two blanks before a token", NarrowEnvTable + "DB_ADMIN\u2060_PASSWORD  ", Token, ""],
+        ["r13 narrow env table row whose name holds a soft hyphen, one blank before a word", NarrowEnvTable + "SQL Admin Pass\u00ADword ", "sunshine", ""],
+        ["r13 narrow env table row whose name holds a zero-width space, past a line of dots", NarrowEnvTable + "PATH                C:\\Windows\n...\nSQL Admin\u200B Password ", "sunshine", ""],
     ];
 
     // Technical lines the scanner does not catch yet, listed in docs/23 §9 "Known gaps". A row moves to Rows when its gap is
@@ -740,7 +758,9 @@ public sealed class EvasionCorpusTests
         ["r5 postfix sasl", "[smtp.fake.invalid]:587 user@fake.invalid:", Plain, ""],
         ["r7 a single word in an array named passwords, as text", "{\"passwords\":[\"", "sunshine", "\"]}"],
         ["r10 name, type and value table with an empty type", "Name                           Type   Value\n----                           ----   -----\nAzure SQL Admin Password              ", "sunshine", ""],
-        ["r11 env table row whose name fills its column, past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\nSQL Admin Password for Prod DB ", "sunshine", ""],
+        ["r13 env table row whose name is two blanks short of its column, past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\nAzure SQL Admin Password Prod  ", "sunshine", ""],
+        ["r13 env table row whose name holds an article and fills its column, past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\nThe SQL Admin Password for DBs ", "sunshine", ""],
+        ["r13 narrow env table row whose name holds a zero-width space and an article, one blank before a word", NarrowEnvTable + "The Admin\u200B Password ", "sunshine", ""],
     ];
 
     [TestMethod]
@@ -768,13 +788,13 @@ public sealed class EvasionCorpusTests
     [TestMethod]
     public void TheCorpusHasEveryRow()
     {
-        Assert.IsGreaterThanOrEqualTo(607, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
+        Assert.IsGreaterThanOrEqualTo(620, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
     }
 
     [TestMethod]
     public void TheKnownGapsAreTheOnesDocs23Lists()
     {
-        Assert.HasCount(5, KnownGaps);
+        Assert.HasCount(7, KnownGaps);
     }
 
     private static SecretScanner Scanner() => new(CanarySet.None, new FakeTimeProvider());
