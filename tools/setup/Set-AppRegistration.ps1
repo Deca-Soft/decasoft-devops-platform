@@ -21,7 +21,7 @@ docs/24-setup.md.
 The tenant to work in. Azure CLI must be signed in to it (az login --tenant <tenant-id>); the script stops otherwise.
 
 .PARAMETER DisplayName
-The registration's display name: letters, digits, spaces, '-', '_' and '.'. Used to find it when -ClientId is not
+The registration's display name: ASCII letters, digits, spaces, '-', '_' and '.'. Used to find it when -ClientId is not
 given, and to name a new one.
 
 .PARAMETER ClientId
@@ -53,7 +53,7 @@ param(
     [guid] $TenantId,
 
     # az is az.cmd on Windows, and cmd acts on & | < > ^ % and quotes in its arguments.
-    [ValidatePattern('^[A-Za-z0-9 ._-]+\z', ErrorMessage = "-DisplayName '{0}' may hold only letters, digits, spaces, '-', '_' and '.'.")]
+    [ValidatePattern('(?-i)^[A-Za-z0-9 ._-]+\z', ErrorMessage = "-DisplayName '{0}' may hold only ASCII letters, digits, spaces, '-', '_' and '.'.")]
     [string] $DisplayName = 'DevopsApp-local',
 
     [guid] $ClientId = [guid]::Empty,
@@ -117,9 +117,17 @@ function Get-List($Value) {
     }
 }
 
-# PowerShell's equality and containment operators compare with the culture, which ignores U+00AD, U+200B, U+FEFF and
-# NUL: a value edited by hand with one of them would look unchanged.
+# PowerShell's equality and containment operators use the invariant culture, which ignores invisible and control
+# characters (U+00AD, U+200B, U+FEFF and NUL among them) and treats canonically equivalent forms as equal.
 function Test-SameText($Left, $Right, [switch] $IgnoreCase) {
+    if ($null -eq $Left -or $null -eq $Right) {
+        return $null -eq $Left -and $null -eq $Right
+    }
+
+    if ($Left -isnot [string] -or $Right -isnot [string]) {
+        throw "Test-SameText compares strings only, not $($Left.GetType().Name) and $($Right.GetType().Name)."
+    }
+
     $comparison = if ($IgnoreCase) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
     return [string]::Equals($Left, $Right, $comparison)
 }
@@ -127,6 +135,34 @@ function Test-SameText($Left, $Right, [switch] $IgnoreCase) {
 function Test-TextIn($List, $Value, [switch] $IgnoreCase) {
     foreach ($item in $List) {
         if (Test-SameText $item $Value -IgnoreCase:$IgnoreCase) {
+            return $true
+        }
+    }
+
+    return $false
+}
+
+# For messages that show Azure text: anything outside printable ASCII, so an invisible, control or combining character
+# shows as \u{XXXX} instead of looking like the value it differs from.
+function Format-Text($Value) {
+    $builder = [System.Text.StringBuilder]::new()
+    foreach ($character in ([string] $Value).ToCharArray()) {
+        $code = [int] $character
+        if ($code -ge 0x20 -and $code -le 0x7E) {
+            [void] $builder.Append($character)
+        }
+        else {
+            [void] $builder.Append(('\u{{{0:X4}}}' -f $code))
+        }
+    }
+
+    return $builder.ToString()
+}
+
+function Test-InvisibleCharacter([string] $Text) {
+    foreach ($character in $Text.ToCharArray()) {
+        $category = [char]::GetUnicodeCategory($character)
+        if ($category -eq [System.Globalization.UnicodeCategory]::Control -or $category -eq [System.Globalization.UnicodeCategory]::Format) {
             return $true
         }
     }
@@ -154,7 +190,7 @@ function Compare-AppRoles($Existing, $Desired, [bool] $Apply) {
     foreach ($role in $Existing) {
         if (-not ($Desired | Where-Object { [guid] $_.id -eq [guid] $role.id })) {
             $roles.Add((ConvertTo-GraphRole $role $role.isEnabled))
-            $notes.Add("Role '$($role.value)' is not one of DevopsApp's roles; left as it is.")
+            $notes.Add("Role '$(Format-Text $role.value)' is not one of DevopsApp's roles; left as it is.")
         }
     }
 
@@ -166,6 +202,13 @@ function Compare-AppRoles($Existing, $Desired, [bool] $Apply) {
             continue
         }
 
+        # -eq on purpose, as for the display name: it finds a value that differs from this one only by an invisible character.
+        $lookAlike = $Existing | Where-Object { -not (Test-SameText $_.value $want.value -IgnoreCase) -and $_.value -eq $want.value -and [guid] $_.id -ne [guid] $want.id } | Select-Object -First 1
+        if ($lookAlike) {
+            $conflicts.Add("Role '$(Format-Text $lookAlike.value)' (id $(Format-Text ([string] $lookAlike.id))) looks like DevopsApp's role '$($want.value)' but differs by an invisible character. Adding '$($want.value)' beside it would leave two roles that look the same, and people assigned to the wrong one lose access: rename or delete that role in App roles, then run the script again.")
+            continue
+        }
+
         $roles.Add((ConvertTo-GraphRole $want $true))
         if (-not $have) {
             $changes.Add("Add role '$($want.value)'.")
@@ -173,9 +216,9 @@ function Compare-AppRoles($Existing, $Desired, [bool] $Apply) {
         }
 
         $byHand = @(
-            if (-not (Test-SameText $have.value $want.value)) { "value '$($have.value)'" }
+            if (-not (Test-SameText $have.value $want.value)) { "value '$(Format-Text $have.value)'" }
             if (-not $have.isEnabled) { 'disabled' }
-            if (-not (Test-SameText ((@(Get-List $have.allowedMemberTypes) | Sort-Object) -join ',') ((@($want.allowedMemberTypes) | Sort-Object) -join ','))) { "member types $(@(Get-List $have.allowedMemberTypes) -join ', ')" }
+            if (-not (Test-SameText ((@(Get-List $have.allowedMemberTypes) | Sort-Object) -join ',') ((@($want.allowedMemberTypes) | Sort-Object) -join ','))) { "member types $(Format-Text (@(Get-List $have.allowedMemberTypes) -join ', '))" }
         )
         if ($byHand.Count -gt 0 -and -not $Apply) {
             $conflicts.Add("Role '$($want.value)' (id $($want.id)) differs in the registration, perhaps changed by hand: $($byHand -join '; '). Run with -ApplyRoleChanges to set it back.")
@@ -205,7 +248,7 @@ function Compare-Web($Existing, [string[]] $RedirectUris, [string] $Logout) {
     }
 
     foreach ($uri in $have | Where-Object { -not (Test-TextIn $RedirectUris $_) }) {
-        $notes.Add("Redirect URI $uri is not in -RedirectBaseUrl; left as it is.")
+        $notes.Add("Redirect URI $(Format-Text $uri) is not in -RedirectBaseUrl; left as it is.")
     }
 
     $logoutToKeep = $Existing.logoutUrl
@@ -214,7 +257,7 @@ function Compare-Web($Existing, [string[]] $RedirectUris, [string] $Logout) {
         $logoutToKeep = $Logout
     }
     elseif (-not (Test-SameText $logoutToKeep $Logout)) {
-        $notes.Add("The front-channel logout URL is $logoutToKeep, not $Logout; left as it is.")
+        $notes.Add("The front-channel logout URL is $(Format-Text $logoutToKeep), not $Logout; left as it is.")
     }
 
     $implicit = $Existing.implicitGrantSettings
@@ -247,12 +290,12 @@ function Compare-ResourceAccess($Existing) {
             $access | ForEach-Object { $graphAccess.Add($_) }
             $resources.Add([ordered]@{ resourceAppId = $graphAppId; resourceAccess = $graphAccess })
             foreach ($other in $access | Where-Object { [guid] $_.id -notin @($signInScopes.Values | ForEach-Object { [guid] $_ }) }) {
-                $notes.Add("Microsoft Graph permission $($other.id) ($($other.type)) is not one DevopsApp asks for; left as it is.")
+                $notes.Add("Microsoft Graph permission $(Format-Text $other.id) ($(Format-Text $other.type)) is not one DevopsApp asks for; left as it is.")
             }
         }
         else {
             $resources.Add([ordered]@{ resourceAppId = [string] $resource.resourceAppId; resourceAccess = $access })
-            $notes.Add("API permissions on $($resource.resourceAppId) are not DevopsApp's; left as they are.")
+            $notes.Add("API permissions on $(Format-Text $resource.resourceAppId) are not DevopsApp's; left as they are.")
         }
     }
 
@@ -284,8 +327,12 @@ if (-not (Get-Command az -ErrorAction SilentlyContinue)) {
 }
 
 $bases = @(foreach ($base in $RedirectBaseUrl) {
+        if (Test-InvisibleCharacter $base.OriginalString) {
+            throw "-RedirectBaseUrl '$(Format-Text $base.OriginalString)' holds an invisible or control character."
+        }
+
         if (-not $base.IsAbsoluteUri -or -not (Test-SameText $base.Scheme 'https') -or -not (Test-SameText $base.AbsolutePath '/') -or $base.Query -or $base.Fragment) {
-            throw "-RedirectBaseUrl '$base' must be https://host[:port] with no path, query or fragment."
+            throw "-RedirectBaseUrl '$(Format-Text $base.OriginalString)' must be https://host[:port] with no path, query or fragment."
         }
 
         $base.GetLeftPart([UriPartial]::Authority)
@@ -294,7 +341,11 @@ $localBases = @($RedirectBaseUrl | Where-Object { $_.IsLoopback })
 if ($localBases.Count -gt 0 -and $localBases.Count -lt $RedirectBaseUrl.Count) {
     throw '-RedirectBaseUrl mixes localhost with a hosted URL. Development redirect URIs stay out of a hosted environment: run the script once per environment, each with its own -DisplayName.'
 }
-$redirectUris = @($bases | ForEach-Object { "$_/signin-oidc"; "$_/signout-callback-oidc" } | Select-Object -Unique)
+$seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+$redirectUris = @($bases | ForEach-Object { "$_/signin-oidc"; "$_/signout-callback-oidc" } | Where-Object { $seen.Add($_) })
+if ($LogoutUrl -and (Test-InvisibleCharacter $LogoutUrl.OriginalString)) {
+    throw "-LogoutUrl '$(Format-Text $LogoutUrl.OriginalString)' holds an invisible or control character."
+}
 $logout = if ($LogoutUrl) { $LogoutUrl.AbsoluteUri } else { "$($bases[0])/signout-oidc" }
 
 $signedInTenant = (& az account show --query tenantId --output tsv --only-show-errors)
@@ -307,13 +358,19 @@ if ([guid] $signedInTenant -ne $TenantId) {
 
 $desiredRoles = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'app-roles.json') -Raw | ConvertFrom-Json -Depth 5)
 
-$apps = @(if ($ClientId -ne [guid]::Empty) {
-        Get-List (Invoke-AzJson -Arguments @('ad', 'app', 'list', '--app-id', $ClientId.ToString(), '--query', "[].$appFields"))
+if ($ClientId -ne [guid]::Empty) {
+    $apps = @(Get-List (Invoke-AzJson -Arguments @('ad', 'app', 'list', '--app-id', $ClientId.ToString(), '--query', "[].$appFields")))
+}
+else {
+    # The CLI's display name filter also matches names that only start with it.
+    $named = @(Get-List (Invoke-AzJson -Arguments @('ad', 'app', 'list', '--display-name', $DisplayName, '--query', "[].$appFields")))
+    $apps = @($named | Where-Object { Test-SameText $_.displayName $DisplayName -IgnoreCase })
+    # -eq on purpose: the invariant culture ignores invisible characters, so it finds a name the ordinal match refused.
+    $lookAlike = $named | Where-Object { $_.displayName -eq $DisplayName } | Select-Object -First 1
+    if ($apps.Count -eq 0 -and $lookAlike) {
+        throw "A registration looks like '$DisplayName' but differs by an invisible character: '$(Format-Text $lookAlike.displayName)', client ID $(Format-Text $lookAlike.appId). Rename it in App registrations, or, if it is DevopsApp's registration for this environment, run again with -ClientId $(Format-Text $lookAlike.appId)."
     }
-    else {
-        # The CLI's display name filter also matches names that only start with it.
-        Get-List (Invoke-AzJson -Arguments @('ad', 'app', 'list', '--display-name', $DisplayName, '--query', "[].$appFields")) | Where-Object { Test-SameText $_.displayName $DisplayName -IgnoreCase }
-    })
+}
 if ($ClientId -ne [guid]::Empty -and $apps.Count -eq 0) {
     throw "No app registration has client ID $ClientId in this tenant. Check -ClientId, or leave it out to find or create '$DisplayName' by name."
 }
@@ -322,7 +379,7 @@ if ($apps.Count -gt 1) {
 }
 $app = $apps | Select-Object -First 1
 if ($app -and $ClientId -eq [guid]::Empty -and -not (Test-TextIn @(Get-List $app.tags) $tag)) {
-    throw "'$($app.displayName)' has no $tag tag, so this script did not create it, and a name alone is not enough to change it. If it is DevopsApp's registration for this environment, run again with -ClientId $($app.appId); the script then adds the tag."
+    throw "'$(Format-Text $app.displayName)' has no $tag tag, so this script did not create it, and a name alone is not enough to change it. If it is DevopsApp's registration for this environment, run again with -ClientId $(Format-Text $app.appId); the script then adds the tag."
 }
 
 $notes = [System.Collections.Generic.List[string]]::new()
@@ -330,7 +387,7 @@ $wouldChange = $false
 Write-Host "Tenant              $TenantId"
 
 if (-not $app) {
-    Write-Host "App registration    '$DisplayName' does not exist"
+    Write-Host "App registration    '$(Format-Text $DisplayName)' does not exist"
     Write-Section 'App registration' @("Create '$DisplayName' (this organization only, tagged $tag) with $($desiredRoles.Count) app roles, $($redirectUris.Count) redirect URIs and the Microsoft Graph delegated permissions openid and profile.")
     if (-not $PSCmdlet.ShouldProcess("app registration '$DisplayName'", 'Create')) {
         Write-Section 'Service principal' @('Create it, with assignment required: only people with an app role can sign in.')
@@ -352,9 +409,9 @@ if (-not $app) {
     $changed = $true
 }
 else {
-    Write-Host "App registration    '$($app.displayName)', client ID $($app.appId)"
+    Write-Host "App registration    '$(Format-Text $app.displayName)', client ID $(Format-Text $app.appId)"
     if (-not (Test-SameText $app.signInAudience 'AzureADMyOrg' -IgnoreCase)) {
-        $notes.Add("The registration accepts accounts from outside this tenant ($($app.signInAudience)); docs/22 explains what that allows. Left as it is.")
+        $notes.Add("The registration accepts accounts from outside this tenant ($(Format-Text $app.signInAudience)); docs/22 explains what that allows. Left as it is.")
     }
 
     $otherKind = @(Get-List $app.web.redirectUris | Where-Object {
@@ -363,7 +420,7 @@ else {
         })
     if ($otherKind.Count -gt 0) {
         $asked = if ($localBases.Count -gt 0) { 'localhost' } else { 'a hosted URL' }
-        throw "'$($app.displayName)' already has redirect URIs of another environment ($($otherKind -join ', ')), and -RedirectBaseUrl asks for $asked. Development and hosted redirect URIs never share a registration: give this registration's own URL in -RedirectBaseUrl, or use another -DisplayName."
+        throw "'$(Format-Text $app.displayName)' already has redirect URIs of another environment ($(Format-Text ($otherKind -join ', '))), and -RedirectBaseUrl asks for $asked. Development and hosted redirect URIs never share a registration: give this registration's own URL in -RedirectBaseUrl, or use another -DisplayName."
     }
 
     $roleDiff = Compare-AppRoles @(Get-List $app.appRoles) $desiredRoles $ApplyRoleChanges.IsPresent
@@ -384,22 +441,22 @@ else {
     Write-Section 'Redirect URIs' $webDiff.Changes
     $changed = $false
 
-    if ($tagChanges.Count -gt 0 -and $PSCmdlet.ShouldProcess("app registration '$($app.displayName)'", "Add the tag $tag")) {
+    if ($tagChanges.Count -gt 0 -and $PSCmdlet.ShouldProcess("app registration '$(Format-Text $app.displayName)'", "Add the tag $tag")) {
         Invoke-Graph -Method PATCH -Path "applications/$($app.id)" -Body ([ordered]@{ tags = @($tags + $tag) }) | Out-Null
         $changed = $true
     }
 
-    if ($roleDiff.Changes.Count -gt 0 -and $PSCmdlet.ShouldProcess("app registration '$($app.displayName)'", 'Update app roles')) {
+    if ($roleDiff.Changes.Count -gt 0 -and $PSCmdlet.ShouldProcess("app registration '$(Format-Text $app.displayName)'", 'Update app roles')) {
         Invoke-Graph -Method PATCH -Path "applications/$($app.id)" -Body ([ordered]@{ appRoles = $roleDiff.Roles }) | Out-Null
         $changed = $true
     }
 
-    if ($accessDiff.Changes.Count -gt 0 -and $PSCmdlet.ShouldProcess("app registration '$($app.displayName)'", 'Declare the sign-in permissions')) {
+    if ($accessDiff.Changes.Count -gt 0 -and $PSCmdlet.ShouldProcess("app registration '$(Format-Text $app.displayName)'", 'Declare the sign-in permissions')) {
         Invoke-Graph -Method PATCH -Path "applications/$($app.id)" -Body ([ordered]@{ requiredResourceAccess = $accessDiff.Resources }) | Out-Null
         $changed = $true
     }
 
-    if ($webDiff.Changes.Count -gt 0 -and $PSCmdlet.ShouldProcess("app registration '$($app.displayName)'", 'Update redirect URIs')) {
+    if ($webDiff.Changes.Count -gt 0 -and $PSCmdlet.ShouldProcess("app registration '$(Format-Text $app.displayName)'", 'Update redirect URIs')) {
         Invoke-Graph -Method PATCH -Path "applications/$($app.id)" -Body ([ordered]@{ web = $webDiff.Web }) | Out-Null
         $changed = $true
     }
@@ -418,7 +475,7 @@ if ($principal) {
 
     if ($principalChanges.Count -gt 0) {
         $wouldChange = $true
-        if ($PSCmdlet.ShouldProcess("service principal of '$($app.displayName)'", 'Require assignment')) {
+        if ($PSCmdlet.ShouldProcess("service principal of '$(Format-Text $app.displayName)'", 'Require assignment')) {
             Invoke-Graph -Method PATCH -Path "servicePrincipals/$($principal.id)" -Body ([ordered]@{ appRoleAssignmentRequired = $true }) | Out-Null
             $changed = $true
         }
@@ -427,7 +484,7 @@ if ($principal) {
 else {
     Write-Section 'Service principal' @('Create it, with assignment required: only people with an app role can sign in.')
     $wouldChange = $true
-    if ($PSCmdlet.ShouldProcess("app registration '$($app.displayName)'", 'Create service principal')) {
+    if ($PSCmdlet.ShouldProcess("app registration '$(Format-Text $app.displayName)'", 'Create service principal')) {
         # The tag the portal sets, so the default filter of Enterprise applications shows it. A new app takes a moment
         # to reach every Graph replica, so the first attempts can fail.
         for ($attempt = 1; ; $attempt++) {
@@ -464,7 +521,7 @@ if ($principal) {
     Write-Host ''
     Write-Host 'Configuration values (identifiers, not secrets):'
     Write-Host "  AzureAd:TenantId               $TenantId"
-    Write-Host "  AzureAd:ClientId               $($app.appId)"
-    Write-Host "  EntraCheck:ServicePrincipalId  $($principal.id)"
+    Write-Host "  AzureAd:ClientId               $(Format-Text $app.appId)"
+    Write-Host "  EntraCheck:ServicePrincipalId  $(Format-Text $principal.id)"
     Write-Host "  Azure:TenantId                 $TenantId"
 }
