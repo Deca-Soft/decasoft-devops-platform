@@ -23,6 +23,7 @@ public sealed class ProjectPickerTests : BrowserTest
         var name = FieldInput(dialog, ProjectField.Name);
         var key = FieldInput(dialog, ProjectField.Key);
         await Expect(dialog).ToContainTextAsync(ProjectKeys.Hint);
+        await Expect(name).ToBeFocusedAsync();
         var problems = await ScreenChecks.AccessibilityProblemsAsync(page);
 
         await name.PressSequentiallyAsync("Ñandú Pagos");
@@ -47,8 +48,11 @@ public sealed class ProjectPickerTests : BrowserTest
         await page.GetByTestId(TestIds.ProjectsNew).ClickAsync();
         var dialog = ProjectsDialog(page);
         var projects = Inventory.Projects.Projects.Count;
+        var name = FieldInput(dialog, ProjectField.Name);
+        // The dialog is in the page before it opens, and until then keys go to New project and are lost.
+        await Expect(name).ToBeFocusedAsync();
 
-        await FieldInput(dialog, ProjectField.Name).PressSequentiallyAsync("Platform!");
+        await name.PressSequentiallyAsync("Platform!");
         await Expect(FieldInput(dialog, ProjectField.Key)).ToHaveValueAsync("platform");
         await FooterButton(dialog, "Create project").ClickAsync();
 
