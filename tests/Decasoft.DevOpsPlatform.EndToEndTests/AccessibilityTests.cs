@@ -32,6 +32,14 @@ public sealed class AccessibilityTests : BrowserTest
     [DataRow(Screen.ProjectsScopePicker, PhoneWidth)]
     [DataRow(Screen.InventoryNotConfigured, DesktopWidth)]
     [DataRow(Screen.InventoryNotConfigured, PhoneWidth)]
+    [DataRow(Screen.MyRequests, DesktopWidth)]
+    [DataRow(Screen.MyRequests, PhoneWidth)]
+    [DataRow(Screen.NewRequest, DesktopWidth)]
+    [DataRow(Screen.NewRequest, PhoneWidth)]
+    [DataRow(Screen.RequestRequester, DesktopWidth)]
+    [DataRow(Screen.RequestRequester, PhoneWidth)]
+    [DataRow(Screen.Approvals, DesktopWidth)]
+    [DataRow(Screen.Approvals, PhoneWidth)]
     public async Task EachScreenHasNoWcag21AaViolations(Screen screen, int width)
     {
         var page = await OpenScreenAsync(screen, width);

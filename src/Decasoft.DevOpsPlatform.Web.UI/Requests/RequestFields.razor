@@ -1,0 +1,66 @@
+@using Decasoft.DevOpsPlatform.Application.Requests
+
+@foreach (var field in Values.Blueprint.Fields)
+{
+    var error = Values.Error(field.Name);
+    if (field.IsInstance && InstanceLocked)
+    {
+        <div class="field" data-field="@field.Name">
+            <span class="label">@RequestFieldValues.Label(field)</span>
+            <span class="locked mono">@Values[field.Name]</span>
+            <span class="note">A new version keeps the instance: it names the deployment stack.</span>
+        </div>
+    }
+    else if (field.Choices is { } choices)
+    {
+        @* A native select, as the Projects dialog's Kind: FluentSelect's combobox pairs aria-haspopup with aria-controls,
+           which axe can never decide. *@
+        <div class="field">
+            <label for="@InputId(field)">@RequestFieldValues.Label(field)</label>
+            <span class="select-wrap">
+                <select id="@InputId(field)" class="select" value="@Values[field.Name]" @onchange="change => SetAsync(field, change.Value as string)"
+                        aria-invalid="@(error is null ? null : "true")" aria-describedby="@(error is null ? null : MessageId(field))" data-field="@field.Name">
+                    @foreach (var choice in choices)
+                    {
+                        <option value="@choice">@choice</option>
+                    }
+                </select>
+                <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" aria-hidden="true" />
+            </span>
+            @if (error is not null)
+            {
+                <span id="@MessageId(field)" class="error">@error</span>
+            }
+        </div>
+    }
+    else
+    {
+        <FluentTextInput Label="@RequestFieldValues.Label(field)" Value="@Values[field.Name]" ValueChanged="@((string? value) => SetAsync(field, value))"
+                         Immediate="true" MaxLength="@field.MaxLength" Message="@(error ?? RequestFieldValues.Hint(field))"
+                         MessageState="@(error is null ? null : MessageState.Error)" data-field="@field.Name" />
+    }
+}
+
+@code {
+    private readonly string id = $"request-field-{Guid.NewGuid():N}";
+
+    [Parameter, EditorRequired]
+    public RequestFieldValues Values { get; set; } = default!;
+
+    /// <summary>A new version keeps its request's instance, which names the stack.</summary>
+    [Parameter]
+    public bool InstanceLocked { get; set; }
+
+    [Parameter]
+    public EventCallback Changed { get; set; }
+
+    private string InputId(BlueprintFieldDto field) => $"{id}-{field.Name}";
+
+    private string MessageId(BlueprintFieldDto field) => $"{id}-{field.Name}-message";
+
+    private Task SetAsync(BlueprintFieldDto field, string? value)
+    {
+        Values.Set(field.Name, value);
+        return Changed.InvokeAsync();
+    }
+}

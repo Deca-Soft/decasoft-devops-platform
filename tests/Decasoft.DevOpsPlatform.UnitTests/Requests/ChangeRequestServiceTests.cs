@@ -2,6 +2,7 @@ using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Application.Requests;
+using Decasoft.DevOpsPlatform.Application.Secrets;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Application.Users;
 using Decasoft.DevOpsPlatform.Domain.Audit;
@@ -21,7 +22,7 @@ namespace Decasoft.DevOpsPlatform.UnitTests.Requests;
 
 // The request services over a fake store that commits and rolls back like the database.
 [TestClass]
-public sealed class ChangeRequestServiceTests
+public sealed partial class ChangeRequestServiceTests
 {
     private const int Requester = 7;
     private const int OtherMember = 8;
@@ -125,7 +126,7 @@ public sealed class ChangeRequestServiceTests
         await drafts.SubmitAsync(new(keys[^1], requestId, setup.Request(requestId).Version), CancellationToken.None);
         keys.Add(Guid.NewGuid());
         await setup.Approvals(new RequestUser(Approver, AppRoles.Approver))
-            .RejectAsync(new(keys[^1], requestId, setup.Request(requestId).Version, setup.Request(requestId).LatestBundleHash!), CancellationToken.None);
+            .RejectAsync(new(keys[^1], requestId, setup.Request(requestId).Version, setup.Request(requestId).LatestBundleHash!, "Use Standard_ZRS."), CancellationToken.None);
 
         var hash = setup.Request(requestId).LatestBundleHash;
         Assert.AreEqual(
@@ -514,7 +515,7 @@ public sealed class ChangeRequestServiceTests
         var other = setup.Drafts(new RequestUser(OtherMember, AppRoles.Requester));
         var decisionKey = Guid.NewGuid();
         await setup.Approvals(new RequestUser(Approver, AppRoles.Approver))
-            .RejectAsync(new(decisionKey, requestId, setup.Request(requestId).Version, setup.Request(requestId).LatestBundleHash!), CancellationToken.None);
+            .RejectAsync(new(decisionKey, requestId, setup.Request(requestId).Version, setup.Request(requestId).LatestBundleHash!, "Use Standard_ZRS."), CancellationToken.None);
         var auditBefore = setup.Store.Audit.Count;
 
         var codes = new[]
@@ -525,7 +526,7 @@ public sealed class ChangeRequestServiceTests
             await CodeAsync(() => setup.Approvals(new RequestUser(Approver, AppRoles.Approver))
                 .ApproveAsync(new(decisionKey, requestId, setup.Request(requestId).Version, setup.Request(requestId).LatestBundleHash!), CancellationToken.None)),
             await CodeAsync(() => setup.Approvals(new RequestUser(SecondApprover, AppRoles.Approver))
-                .RejectAsync(new(decisionKey, requestId, setup.Request(requestId).Version, setup.Request(requestId).LatestBundleHash!), CancellationToken.None)),
+                .RejectAsync(new(decisionKey, requestId, setup.Request(requestId).Version, setup.Request(requestId).LatestBundleHash!, "Use Standard_ZRS."), CancellationToken.None)),
         };
 
         Assert.IsTrue(codes.All(code => code == ChangeRequestErrorCodes.CreationKeyInUse), string.Join(", ", codes));
@@ -665,8 +666,13 @@ public sealed class ChangeRequestServiceTests
         {
             var authorizer = new RoleAuthorizer(user);
             return new ChangeRequestApprovals(
-                Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, new TokenRoleGuard(user), new VisibleScopeResolver(user), user, Time);
+                Store, Store, Store, Store, Store, BlueprintFiles.Gate(), new SecretScanner(CanarySet.None, new FakeTimeProvider()), authorizer, new TokenRoleGuard(user),
+                new VisibleScopeResolver(user), user, Time);
         }
+
+        public ChangeRequestViews Views(RequestUser user) =>
+            new(Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), new DeploymentScriptGenerator(new SecretScanner(CanarySet.None, new FakeTimeProvider())),
+                new RoleAuthorizer(user), new VisibleScopeResolver(user), user, Time);
 
         public Task<int> CreatedAsync(RequestUser? user = null, string instanceName = DeploymentFixture.AccountName) =>
             Drafts(user ?? new RequestUser(Requester, AppRoles.Requester))

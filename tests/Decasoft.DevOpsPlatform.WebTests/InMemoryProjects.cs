@@ -43,6 +43,14 @@ internal sealed class InMemoryProjects : IProjectRepository, IProjectEnvironment
         return project;
     }
 
+    public ProjectEnvironment AddEnvironment(Project project, string name, Guid subscriptionId, string resourceGroup, EnvironmentKind kind, bool isProduction)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        var environment = project.AddEnvironment(project.Version, Guid.NewGuid(), name, subscriptionId, resourceGroup, kind, isProduction);
+        Insert(environment);
+        return environment;
+    }
+
     public ProjectMember AddMember(Project project, Guid memberObjectId, string? displayName = null, string? email = null)
     {
         ArgumentNullException.ThrowIfNull(project);
@@ -193,6 +201,19 @@ internal sealed class InMemoryProjects : IProjectRepository, IProjectEnvironment
     public Task<IReadOnlyList<TResult>> ListAsync<TResult>(Expression<Func<Project, TResult>> selector, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<TResult>>(Locked(() => _projects.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.Id)
             .Take(Project.ListMaxCount + 1).AsQueryable().Select(selector).ToList()));
+
+    public Task<IReadOnlyList<TResult>> ListForMemberAsync<TResult>(Guid memberObjectId, Expression<Func<Project, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>(Locked(() => _projects
+            .Where(p => _members.Any(m => m.ProjectId == p.Id && m.MemberObjectId == memberObjectId))
+            .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.Id)
+            .Take(Project.ListMaxCount + 1).AsQueryable().Select(selector).ToList()));
+
+    Task<TResult?> IProjectRepository.GetAsync<TResult>(int projectId, Expression<Func<Project, TResult>> selector, CancellationToken cancellationToken) where TResult : default =>
+        Task.FromResult(Locked(() => _projects.Where(p => p.Id == projectId).AsQueryable().Select(selector).FirstOrDefault()));
+
+    Task<TResult?> IProjectEnvironmentRepository.GetAsync<TResult>(int environmentId, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken)
+        where TResult : default =>
+        Task.FromResult(Locked(() => _environments.Where(e => e.Id == environmentId).AsQueryable().Select(selector).FirstOrDefault()));
 
     Task<ProjectEnvironment?> IProjectEnvironmentRepository.GetForUpdateAsync(int environmentId, CancellationToken cancellationToken) =>
         Task.FromResult(Locked(() => _environments.FirstOrDefault(e => e.Id == environmentId)));

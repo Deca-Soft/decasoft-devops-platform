@@ -25,6 +25,10 @@ public static class ChangeRequestErrorCodes
     public const string CreationKeyInUse = "change_requests.creation_key_in_use";
     public const string DeploymentMismatch = "change_requests.deployment_mismatch";
     public const string ScriptsChanged = "change_requests.scripts_changed";
+    public const string ReasonRequired = "change_requests.reason_required";
+    public const string ReasonTooLong = "change_requests.reason_too_long";
+    public const string ReasonHoldsSecret = "change_requests.reason_holds_secret";
+    public const string ScriptUnavailable = "change_requests.script_unavailable";
 }
 
 /// <summary>Where a change request is (docs/18 #12). Verified and Failed come with the run step; nothing reaches them yet.</summary>

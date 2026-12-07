@@ -41,9 +41,9 @@ internal sealed class FakeOperationRunner : IOperationRunner
     private async Task<object?> AnswerAsync(Type service, Type result, Delegate operation, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(operation);
+        cancellationToken.ThrowIfCancellationRequested();
         var call = new RunnerCall(service, result, CapturedBy(operation.Target));
         calls.Enqueue(call);
-        cancellationToken.ThrowIfCancellationRequested();
         if (!answers.TryGetValue((service, result), out var answer))
         {
             unanswered.Enqueue(call);

@@ -7,8 +7,8 @@ using System.Xml.Linq;
 
 namespace Decasoft.DevOpsPlatform.ArchitectureTests;
 
-// Asks MSBuild what a production project really compiles in Release and which files it imports; a short static check
-// covers what that run cannot see: targets that run tasks, and conditions on properties that differ from the build that ships.
+// Asks MSBuild what a production project or the component test project really compiles in Release and which files it imports;
+// a short static check covers what that run cannot see: targets that run tasks, and conditions on properties that differ in the real build.
 internal static partial class ProductionBuildFiles
 {
     // CI builds on Linux, where SRC/ is not src/.
@@ -20,12 +20,39 @@ internal static partial class ProductionBuildFiles
     private static readonly string[] EvaluationProperties = ["SkipCompilerExecution", "ProvideCommandLineArgs", "BuildProjectReferences", "NonExistentFile"];
     private static readonly TimeSpan MSBuildTimeout = TimeSpan.FromMinutes(3);
 
-    public static async Task<IReadOnlyList<string>> CodeFromOutsideProductionAsync(string root, string project, bool restore, CancellationToken cancellationToken)
+    public static Task<IReadOnlyList<string>> CodeFromOutsideProductionAsync(string root, string project, bool restore, CancellationToken cancellationToken) =>
+        CodeFromOutsideAsync(root, project, places => new Rules(
+            Code: places.Production,
+            ImportFiles: [],
+            Projects: places.Production,
+            Assemblies: [.. places.Production, places.DotnetRoot, places.NuGetRoot],
+            Analyzers: [.. places.Production, places.DotnetRoot, places.NuGetRoot],
+            Where: "outside src/ and hosts/",
+            Why: "tools and tests never ship with the app"), restore, cancellationToken);
+
+    // Unlike a production project, its analyzers may come only from NuGet or the .NET SDK.
+    public static Task<IReadOnlyList<string>> CodeFromOutsideTestProjectAsync(string root, string project, IReadOnlyList<string> referencedProjects, CancellationToken cancellationToken) =>
+        CodeFromOutsideAsync(root, project, places =>
+        {
+            var own = Path.GetDirectoryName(Path.GetFullPath(project))! + Path.DirectorySeparatorChar;
+            string[] projects = [.. referencedProjects.Select(referenced => Path.GetDirectoryName(Path.GetFullPath(referenced))! + Path.DirectorySeparatorChar)];
+            return new Rules(
+                Code: [own],
+                ImportFiles: [Path.Combine(places.Root, "tests", "Directory.Build.props")],
+                Projects: projects,
+                Assemblies: [own, .. projects, places.DotnetRoot, places.NuGetRoot],
+                Analyzers: [places.DotnetRoot, places.NuGetRoot],
+                Where: "outside the project's folder and the projects it may reference",
+                Why: "it gets the app's code only through those references");
+        }, restore: false, cancellationToken);
+
+    private static async Task<IReadOnlyList<string>> CodeFromOutsideAsync(string root, string project, Func<Places, Rules> rulesFor, bool restore, CancellationToken cancellationToken)
     {
         root = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         project = Path.GetFullPath(project);
         var shown = Path.GetFileName(project);
         var places = new Places(root);
+        var rules = rulesFor(places);
         var offenders = new List<string>();
 
         for (var directory = Path.GetDirectoryName(project); directory is not null && IsUnder(directory + Path.DirectorySeparatorChar, [root]); directory = Path.GetDirectoryName(directory))
@@ -46,7 +73,7 @@ internal static partial class ProductionBuildFiles
                 return offenders;
             }
 
-            CheckImports(offenders, shown, root, project, places, XDocument.Load(preprocessed));
+            CheckImports(offenders, shown, root, project, places, rules, XDocument.Load(preprocessed));
         }
         finally
         {
@@ -70,23 +97,22 @@ internal static partial class ProductionBuildFiles
 
         // Items count even when they never reach the compiler (an unresolved reference, a project not built yet).
         var projectDirectory = Path.GetDirectoryName(project)!;
-        string[] assemblyPlaces = [.. places.Production, places.DotnetRoot, places.NuGetRoot];
         var itemRules = new (string Type, string[] Allowed)[]
         {
-            ("Compile", places.Production),
-            ("ProjectReference", places.Production),
-            ("Reference", assemblyPlaces),
-            ("ReferencePath", assemblyPlaces),
-            ("Analyzer", assemblyPlaces),
+            ("Compile", rules.Code),
+            ("ProjectReference", rules.Projects),
+            ("Reference", rules.Assemblies),
+            ("ReferencePath", rules.Assemblies),
+            ("Analyzer", rules.Analyzers),
         };
         foreach (var (type, allowed) in itemRules)
         {
             foreach (var item in items.GetValueOrDefault(type, []))
             {
-                RequireUnder(offenders, shown, type, item.GetValueOrDefault("FullPath", item["Identity"]), allowed);
+                RequireUnder(offenders, shown, type, item.GetValueOrDefault("FullPath", item["Identity"]), allowed, rules);
                 if (item.TryGetValue("HintPath", out var hintPath) && hintPath.Length > 0)
                 {
-                    RequireUnder(offenders, shown, "HintPath", Resolve(projectDirectory, hintPath), allowed);
+                    RequireUnder(offenders, shown, "HintPath", Resolve(projectDirectory, hintPath), allowed, rules);
                 }
             }
         }
@@ -96,18 +122,18 @@ internal static partial class ProductionBuildFiles
             var (option, value) = Split(argument);
             if (option is null || SourceOptions.Contains(option))
             {
-                RequireUnder(offenders, shown, option ?? "source", Resolve(projectDirectory, value), places.Production);
+                RequireUnder(offenders, shown, option ?? "source", Resolve(projectDirectory, value), rules.Code, rules);
             }
             else if (AssemblyOptions.Contains(option))
             {
-                RequireUnder(offenders, shown, option, Resolve(projectDirectory, value), [.. places.Production, places.DotnetRoot, places.NuGetRoot]);
+                RequireUnder(offenders, shown, option, Resolve(projectDirectory, value), option == "analyzer" ? rules.Analyzers : rules.Assemblies, rules);
             }
         }
 
         return offenders;
     }
 
-    private static void CheckImports(List<string> offenders, string shown, string root, string project, Places places, XDocument preprocessed)
+    private static void CheckImports(List<string> offenders, string shown, string root, string project, Places places, Rules rules, XDocument preprocessed)
     {
         var repositoryFiles = new HashSet<string>(StringComparer.FromComparison(PathComparison)) { project };
         var definedProperties = preprocessed.Descendants()
@@ -129,9 +155,11 @@ internal static partial class ProductionBuildFiles
                 }
                 else if (IsUnder(file, [root]))
                 {
-                    if (!IsUnder(file, places.Production) && !RootBuildFiles.Any(name => string.Equals(file, root + name, PathComparison)))
+                    if (!IsUnder(file, rules.Code)
+                        && !RootBuildFiles.Any(name => string.Equals(file, root + name, PathComparison))
+                        && !rules.ImportFiles.Any(allowed => string.Equals(file, allowed, PathComparison)))
                     {
-                        offenders.Add($"{shown}: imports {Path.GetRelativePath(root, file)}, outside src/ and hosts/.");
+                        offenders.Add($"{shown}: imports {Path.GetRelativePath(root, file)}, {rules.Where}.");
                     }
 
                     repositoryFiles.Add(file);
@@ -242,11 +270,11 @@ internal static partial class ProductionBuildFiles
     private static string Resolve(string projectDirectory, string value) =>
         Path.GetFullPath(Path.Combine(projectDirectory, value.Trim('"').Replace('\\', Path.DirectorySeparatorChar)));
 
-    private static void RequireUnder(List<string> offenders, string shown, string kind, string path, IReadOnlyCollection<string> allowed)
+    private static void RequireUnder(List<string> offenders, string shown, string kind, string path, IReadOnlyCollection<string> allowed, Rules rules)
     {
         if (!IsUnder(path, allowed))
         {
-            offenders.Add($"{shown}: {kind} {path} is outside src/ and hosts/: tools and tests never ship with the app.");
+            offenders.Add($"{shown}: {kind} {path} is {rules.Where}: {rules.Why}.");
         }
     }
 
@@ -292,10 +320,13 @@ internal static partial class ProductionBuildFiles
 
     private static string Tail(string output) => output.Length <= 2000 ? output : output[^2000..];
 
+    private sealed record Rules(string[] Code, string[] ImportFiles, string[] Projects, string[] Assemblies, string[] Analyzers, string Where, string Why);
+
     private sealed class Places
     {
         public Places(string root)
         {
+            Root = root;
             Production = [.. ProductionFolders.Select(folder => root + folder + Path.DirectorySeparatorChar)];
             // From the test process, not from MSBuild properties a build file could redefine.
             DotnetRoot = Folder(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", ".."));
@@ -306,6 +337,8 @@ internal static partial class ProductionBuildFiles
                 throw new InvalidOperationException("The .NET SDK or the NuGet packages folder is inside the repository, so this test cannot tell them apart.");
             }
         }
+
+        public string Root { get; }
 
         public string[] Production { get; }
 

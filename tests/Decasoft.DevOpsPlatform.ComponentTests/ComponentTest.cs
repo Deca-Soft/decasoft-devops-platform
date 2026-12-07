@@ -9,17 +9,23 @@ using Microsoft.FluentUI.AspNetCore.Components;
 
 namespace Decasoft.DevOpsPlatform.ComponentTests;
 
-internal static class PageContext
+public abstract class ComponentTest
 {
-    public static readonly DateTimeOffset Now = new(2026, 12, 7, 10, 0, 0, TimeSpan.Zero);
+    protected static readonly DateTimeOffset Now = new(2026, 12, 7, 10, 0, 0, TimeSpan.Zero);
 
-    public static BunitContext Create(FakeOperationRunner runner)
+    private protected FakeOperationRunner Runner { get; } = new();
+
+    [TestCleanup]
+    public void EveryCallTheTestMadeWasAnswered() =>
+        Assert.IsEmpty(Runner.Unanswered, string.Join(", ", Runner.Unanswered.Select(call => $"{call.Service.Name} -> {call.Result.Name}")));
+
+    private protected BunitContext CreateContext()
     {
         var context = new BunitContext();
         // Fluent's web components and the page's own modules call JS that no test browser answers; Loose answers each with default.
         context.JSInterop.Mode = JSRuntimeMode.Loose;
         context.Services.AddFluentUIComponents();
-        context.Services.AddSingleton<IOperationRunner>(runner);
+        context.Services.AddSingleton<IOperationRunner>(Runner);
         context.Services.AddScoped<IUserTimeZone, UserTimeZone>();
         context.Services.AddSingleton(new InventoryRunNotifier(NullLogger<InventoryRunNotifier>.Instance).Events);
         context.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(Now));

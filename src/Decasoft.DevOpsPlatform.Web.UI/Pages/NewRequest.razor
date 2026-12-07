@@ -1,0 +1,146 @@
+@page "/requests/new"
+@attribute [Authorize(Roles = RequestRoles.Drafting)]
+@using Decasoft.DevOpsPlatform.Web.UI.Requests
+@using Microsoft.AspNetCore.Authorization
+
+<PageTitle>New request · Decasoft Agentic DevOps Platform</PageTitle>
+
+<nav class="breadcrumb" aria-label="Breadcrumb">
+    <ol>
+        <li><a href="/">Home</a></li>
+        <li><FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" aria-hidden="true" /><a href="/requests">My requests</a></li>
+        <li><FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" aria-hidden="true" /><span aria-current="page">New request</span></li>
+    </ol>
+</nav>
+
+<header class="page-head">
+    <h1 data-testid="@TestIds.NewRequestTitle">New request</h1>
+    <p class="sub">Pick where the change goes and fill in the blueprint's values. The platform previews it in Azure before you submit it for approval.</p>
+</header>
+
+@if (blocked is not null)
+{
+    <AccessMessage Message="blocked" />
+}
+else if (form is null)
+{
+    @if (loadError is not null)
+    {
+        <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" role="alert" data-testid="@TestIds.NewRequestError">@loadError</FluentMessageBar>
+    }
+    else
+    {
+        <p class="loading" role="status">Loading the form…</p>
+    }
+}
+else if (form.Projects.Count == 0)
+{
+    <div class="panel empty" role="status" data-testid="@TestIds.NewRequestNoProjects">
+        <h2>No project to request for</h2>
+        <p>You aren't a member of any project with an environment yet. Ask an Admin to add you to a project.</p>
+    </div>
+}
+else
+{
+    <div class="messages">
+        @if (error is not null)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" role="alert" data-testid="@TestIds.NewRequestError">@error</FluentMessageBar>
+        }
+        @if (created is { } request)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false">
+                @RequestText.Code(request) is saved as a draft. Finish it here, or <a href="@RequestText.Href(request)">open its page</a>.
+            </FluentMessageBar>
+        }
+        @if (form.MoreThanListed)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false" data-testid="@TestIds.NewRequestCapped">Only the first projects and environments are listed.</FluentMessageBar>
+        }
+    </div>
+
+    <div class="builder">
+        <section class="panel form-column" aria-labelledby="form-title" data-testid="@TestIds.NewRequestForm">
+            <h2 id="form-title">Request</h2>
+            @Select("Project", TestIds.NewRequestProject, projectId, form.Projects.Select(p => (p.ProjectId, p.Name)), "Choose a project", SetProjectAsync, created is not null)
+            @Select("Environment", TestIds.NewRequestEnvironment, environmentId, Environments.Select(e => (e.EnvironmentId, $"{e.Name} · {RequestText.Kind(e.Kind)}")), "Choose an environment", SetEnvironmentAsync, created is not null || project is null)
+            @Select("Blueprint", TestIds.NewRequestBlueprint, blueprintIndex, Blueprints.Select((b, index) => (index, b.Title)), "Choose a blueprint", SetBlueprintAsync, created is not null || environment is null)
+            @if (environment is not null && Blueprints.Count == 0)
+            {
+                <p class="note">No blueprint deploys to a @RequestText.Kind(environment.Kind).ToLowerInvariant() environment yet.</p>
+            }
+            @if (values is not null)
+            {
+                <h3>Values</h3>
+                <RequestFields Values="values" InstanceLocked="created is not null" />
+            }
+            <div class="row-buttons">
+                <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Primary" Disabled="@(busy || values is null)" OnClick="CreateAsync" data-testid="@TestIds.NewRequestCreate">@CreateLabel</FluentButton>
+                <a class="subtle-link" href="/requests">Back to my requests</a>
+            </div>
+        </section>
+
+        <section class="panel proposal" aria-labelledby="proposal-title" data-testid="@TestIds.NewRequestProposal">
+            <h2 id="proposal-title">Proposal</h2>
+            @if (environment is null || blueprint is null || values is null)
+            {
+                <p class="note">The proposal builds here as you answer.</p>
+            }
+            else
+            {
+                <p class="caption">@(created is { } id ? $"{RequestText.Code(id)} · Draft" : "Not saved yet") · @project!.Name project (key @project.Key)</p>
+                <p class="proposal-title">@RequestText.Title(blueprint.Title, values.InstanceName ?? string.Empty, blueprint.Title)</p>
+                <div class="badges">
+                    <FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Informative" Content="@($"{environment.Name} · {RequestText.Kind(environment.Kind)}")" />
+                    @if (environment.IsProduction)
+                    {
+                        <FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Danger" Content="Production" />
+                    }
+                </div>
+                <dl class="parameters">
+                    <div class="parameter">
+                        <dt>Resource group</dt>
+                        <dd class="mono">@environment.ResourceGroup</dd>
+                    </div>
+                    <div class="parameter">
+                        <dt>Subscription</dt>
+                        <dd class="mono">@environment.SubscriptionId</dd>
+                    </div>
+                    @foreach (var field in blueprint.Fields)
+                    {
+                        <div class="parameter">
+                            <dt>@RequestFieldValues.Label(field)</dt>
+                            <dd class="mono">@(string.IsNullOrEmpty(values[field.Name]) ? "—" : values[field.Name])</dd>
+                        </div>
+                    }
+                </dl>
+                <ol class="steps" aria-label="What happens next">
+                    <li>The platform saves version 1 and previews it in Azure (what-if): nothing changes there.</li>
+                    <li>You read the preview and submit the request for approval.</li>
+                    <li>@(environment.IsProduction ? "Two approvers, neither of them you, approve it: this is production." : "An approver, not you, approves it.")</li>
+                </ol>
+                <p class="note">Created from the form: no AI check. The approver reviews your values and the preview.</p>
+            }
+        </section>
+    </div>
+}
+
+@code {
+    // A native select, as the Projects dialog's Kind: FluentSelect's combobox pairs aria-haspopup with aria-controls, which axe
+    // can never decide.
+    private RenderFragment Select(string label, string testId, int? selected, IEnumerable<(int Value, string Text)> options, string prompt, Func<int?, Task> changed, bool disabled) =>
+        @<div class="field">
+            <label for="@($"new-request-{testId}")">@label</label>
+            <span class="select-wrap">
+                <select id="@($"new-request-{testId}")" class="select" disabled="@disabled" data-testid="@testId"
+                        @onchange="change => changed(int.TryParse(change.Value as string, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var value) ? value : null)">
+                    <option value="" selected="@(selected is null)">@prompt</option>
+                    @foreach (var (value, text) in options)
+                    {
+                        <option value="@value" selected="@(value == selected)">@text</option>
+                    }
+                </select>
+                <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" aria-hidden="true" />
+            </span>
+        </div>;
+}

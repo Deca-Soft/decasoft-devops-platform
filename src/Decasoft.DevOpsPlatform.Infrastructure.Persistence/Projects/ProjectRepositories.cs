@@ -30,6 +30,25 @@ internal sealed class ProjectRepository(PlatformDbContext db) : IProjectReposito
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
     }
+
+    // One seek per project on the (ProjectId, MemberObjectId) unique index.
+    public async Task<IReadOnlyList<TResult>> ListForMemberAsync<TResult>(Guid memberObjectId, Expression<Func<Project, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        return await db.Set<Project>()
+            .Where(p => db.Set<ProjectMember>().Any(m => m.ProjectId == p.Id && m.MemberObjectId == memberObjectId))
+            .OrderBy(p => p.Name).ThenBy(p => p.Id)
+            .Take(Project.ListMaxCount + 1)
+            .Select(selector)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public Task<TResult?> GetAsync<TResult>(int projectId, Expression<Func<Project, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        return db.Set<Project>().Where(p => p.Id == projectId).Select(selector).FirstOrDefaultAsync(cancellationToken);
+    }
 }
 
 internal sealed class ProjectEnvironmentRepository(PlatformDbContext db) : IProjectEnvironmentRepository
@@ -158,6 +177,12 @@ internal sealed class ProjectEnvironmentRepository(PlatformDbContext db) : IProj
     {
         ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
         return db.Set<ProjectEnvironment>().Visible(db, scope).Where(e => e.Id == environmentId).Select(selector).FirstOrDefaultAsync(cancellationToken);
+    }
+
+    public Task<TResult?> GetAsync<TResult>(int environmentId, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        return db.Set<ProjectEnvironment>().Where(e => e.Id == environmentId).Select(selector).FirstOrDefaultAsync(cancellationToken);
     }
 
     private sealed class VisiblePair

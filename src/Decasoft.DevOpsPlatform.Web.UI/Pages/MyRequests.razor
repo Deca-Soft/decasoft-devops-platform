@@ -1,0 +1,126 @@
+@page "/requests"
+@attribute [Authorize(Roles = RequestRoles.Drafting)]
+@using Decasoft.DevOpsPlatform.Application.Operations
+@using Decasoft.DevOpsPlatform.Application.Requests
+@using Decasoft.DevOpsPlatform.Domain.Common
+@using Decasoft.DevOpsPlatform.Domain.Requests
+@using Decasoft.DevOpsPlatform.Web.UI.Requests
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.Extensions.Logging
+@inject IOperationRunner Runner
+@inject IUserTimeZone TimeZone
+@inject ILogger<MyRequests> Logger
+
+<PageTitle>My requests · Decasoft Agentic DevOps Platform</PageTitle>
+
+<nav class="breadcrumb" aria-label="Breadcrumb">
+    <ol>
+        <li><a href="/">Home</a></li>
+        <li><FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" aria-hidden="true" /><span aria-current="page">My requests</span></li>
+    </ol>
+</nav>
+
+<header class="page-head">
+    <h1 data-testid="@TestIds.MyRequestsTitle">My requests</h1>
+    <p class="sub">The changes you asked for, newest first. Each one is previewed in Azure, then an approver decides on it.</p>
+</header>
+
+@if (blocked is not null)
+{
+    <AccessMessage Message="blocked" />
+}
+else
+{
+    <div class="command-bar">
+        <a class="primary-link" href="/requests/new" data-testid="@TestIds.MyRequestsNew">
+            <FluentIcon Value="@(new Icons.Regular.Size20.Add())" aria-hidden="true" />
+            New request
+        </a>
+    </div>
+
+    <div class="messages">
+        @if (error is not null)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" role="alert" data-testid="@TestIds.MyRequestsError">@error</FluentMessageBar>
+        }
+        @if (moreThanListed)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false" data-testid="@TestIds.MyRequestsCapped">Showing your @ChangeRequest.ListMaxCount newest requests.</FluentMessageBar>
+        }
+    </div>
+
+    @if (!loaded)
+    {
+        @if (error is null)
+        {
+            <p class="loading" role="status">Loading your requests…</p>
+        }
+    }
+    else if (items.Count == 0)
+    {
+        <div class="panel empty" role="status" data-testid="@TestIds.MyRequestsEmpty">
+            <h2>No requests yet</h2>
+            <p>Start a new request: pick a project's environment and a blueprint, fill in its values, and the platform previews the change.</p>
+        </div>
+    }
+    else
+    {
+        <RequestList Items="items" Href="RequestText.Href" Label="My requests" TestId="@TestIds.MyRequestsList" TimeZoneId="@TimeZone.TimeZoneId" />
+    }
+}
+
+@code {
+    private IReadOnlyList<RequestListItem> items = [];
+    private bool loaded;
+    private bool moreThanListed;
+    private string? error;
+    private UserMessage? blocked;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var listed = await Runner.RunAsync<ChangeRequestDrafts, ChangeRequestListDto>((s, ct) => s.ListMineAsync(ct), CancellationToken.None);
+            var names = await NamesAsync();
+            items = [.. listed.Requests.Select(names.Item)];
+            moreThanListed = listed.MoreThanListed;
+            loaded = true;
+        }
+        catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
+        {
+            RequestsLog.Refused(Logger, exception.Code);
+            blocked = message;
+        }
+#pragma warning disable CA1031 // An exception escaping a lifecycle method would end the user's circuit.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            RequestsLog.LoadFailed(Logger, exception.GetType().Name);
+            error = "Your requests couldn't be loaded. Try again in a moment.";
+        }
+    }
+
+    // Everything loaded so far was mapped in UTC.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        var read = await TimeZone.ReadAsync();
+        if (read.FailedWith is { } errorType)
+        {
+            RequestsLog.TimeZoneReadFailed(Logger, errorType);
+        }
+
+        if (read.BecameKnown)
+        {
+            StateHasChanged();
+        }
+    }
+
+    private async Task<RequestNames> NamesAsync() =>
+        new(await Runner.RunAsync<ChangeRequestViews, RequestFormDto>((s, ct) => s.GetFormAsync(ct), CancellationToken.None));
+
+}

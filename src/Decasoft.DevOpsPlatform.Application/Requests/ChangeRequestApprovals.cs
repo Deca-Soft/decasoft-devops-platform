@@ -1,6 +1,7 @@
 using Decasoft.DevOpsPlatform.Application.Blueprints;
 using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Application.Previews;
+using Decasoft.DevOpsPlatform.Application.Secrets;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
@@ -13,7 +14,8 @@ namespace Decasoft.DevOpsPlatform.Application.Requests;
 
 /// <param name="CreationKey">Created by the page once per click: a repeated decision is recorded once.</param>
 /// <param name="BundleHash">The bundle hash the approver was shown.</param>
-public sealed record DecideRequestCommand(Guid CreationKey, int ChangeRequestId, int ExpectedVersion, string BundleHash);
+/// <param name="Reason">Why the request is rejected, for the requester; required to reject, ignored by an approval.</param>
+public sealed record DecideRequestCommand(Guid CreationKey, int ChangeRequestId, int ExpectedVersion, string BundleHash, string? Reason = null);
 
 /// <summary>Production takes two approvals from two approvers (docs/08-review X2).</summary>
 public sealed class ChangeRequestApprovals(
@@ -23,12 +25,15 @@ public sealed class ChangeRequestApprovals(
     IAuditEntryRepository audit,
     IUnitOfWork unitOfWork,
     TemplateGate gate,
+    ISecretScanner secrets,
     IAuthorizer authorizer,
     IActionGuard guard,
     IVisibleScopeResolver visibility,
     ICurrentUser user,
     TimeProvider time)
 {
+    public const int ReasonMaxLength = 500;
+
     /// <summary>
     /// Approves the latest version. When its environment is production, the first approval leaves the request submitted and a
     /// second approver's approves it.
@@ -59,11 +64,16 @@ public sealed class ChangeRequestApprovals(
             cancellationToken).ConfigureAwait(false);
     }
 
-    /// <exception cref="DomainException">As <see cref="ApproveAsync"/>, without the preview and script checks.</exception>
+    /// <summary>The reason is kept in the decision's audit entry, so the requester reads it in the request's history.</summary>
+    /// <exception cref="DomainException">
+    /// As <see cref="ApproveAsync"/>, without the preview and script checks; <see cref="ChangeRequestErrorCodes.ReasonRequired"/>,
+    /// <see cref="ChangeRequestErrorCodes.ReasonTooLong"/> or <see cref="ChangeRequestErrorCodes.ReasonHoldsSecret"/>.
+    /// </exception>
     public async Task RejectAsync(DecideRequestCommand command, CancellationToken cancellationToken)
     {
         var roles = await guard.DemandAsync(AppAction.ApproveRequest, cancellationToken).ConfigureAwait(false);
         ArgumentNullException.ThrowIfNull(command);
+        var reasonJson = ReasonJson(command.Reason);
         await DecideAsync(
             command,
             AuditEntry.ChangeRequestRejected,
@@ -71,7 +81,7 @@ public sealed class ChangeRequestApprovals(
             (request, isProduction, _) =>
             {
                 var decision = request.Reject(command.ExpectedVersion, command.CreationKey, user.UserId, command.BundleHash, isProduction, time.GetUtcNow());
-                return Task.FromResult(AuditEntry.RequestRejected(command.CreationKey, decision, time.GetUtcNow()));
+                return Task.FromResult(AuditEntry.RequestRejected(command.CreationKey, decision, reasonJson, time.GetUtcNow()));
             },
             cancellationToken).ConfigureAwait(false);
     }
@@ -91,6 +101,14 @@ public sealed class ChangeRequestApprovals(
 
         var listed = await requests.ListAwaitingDecisionAsync(user.UserId, visibility.ResolveRequests(), ChangeRequestProjections.Summary, cancellationToken).ConfigureAwait(false);
         return new ChangeRequestListDto([.. listed.Take(ChangeRequest.ListMaxCount)], listed.Count > ChangeRequest.ListMaxCount);
+    }
+
+    /// <summary>Whether the user's roles decide on requests: a request's page offers Approve and Reject only then.</summary>
+    public Task<bool> GetDecisionAccessAsync(CancellationToken cancellationToken)
+    {
+        authorizer.Demand(AppAction.ReadRequests);
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(authorizer.IsAllowed(AppAction.ApproveRequest));
     }
 
     private async Task DecideAsync(
@@ -128,6 +146,28 @@ public sealed class ChangeRequestApprovals(
                 throw;
             }
         }
+    }
+
+    // The audit ledger never deletes a row, so a reason that looks like a secret is refused rather than kept for good.
+    private string ReasonJson(string? reason)
+    {
+        var trimmed = reason?.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            throw new DomainException(ChangeRequestErrorCodes.ReasonRequired, DomainErrorKind.Validation, "A rejection needs a reason for the requester.");
+        }
+
+        if (trimmed.Length > ReasonMaxLength)
+        {
+            throw new DomainException(ChangeRequestErrorCodes.ReasonTooLong, DomainErrorKind.Validation, $"A reason is at most {ReasonMaxLength} characters.");
+        }
+
+        if (secrets.Scan(trimmed).Found)
+        {
+            throw new DomainException(ChangeRequestErrorCodes.ReasonHoldsSecret, DomainErrorKind.Rule, "The reason holds text that looks like a secret.");
+        }
+
+        return RejectionReason.ToJson(trimmed);
     }
 
     // The approval pins DeploymentScriptGenerator.Version: the version's bundle, rebuilt now from what its preview ran, must

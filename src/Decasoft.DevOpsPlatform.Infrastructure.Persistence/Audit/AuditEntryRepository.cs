@@ -16,4 +16,16 @@ internal sealed class AuditEntryRepository(PlatformDbContext db) : IAuditEntryRe
         ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
         return db.Set<AuditEntry>().Where(a => a.CreationKey == creationKey).Select(selector).FirstOrDefaultAsync(cancellationToken);
     }
+
+    public async Task<IReadOnlyList<TResult>> ListForChangeRequestAsync<TResult>(int changeRequestId, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        return await db.Set<AuditEntry>()
+            .Where(a => a.ChangeRequestId == changeRequestId)
+            .OrderBy(a => a.Id)
+            .Take(AuditEntry.RequestHistoryMaxCount + 1)
+            .Select(selector)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
 }

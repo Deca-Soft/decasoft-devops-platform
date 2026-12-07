@@ -52,6 +52,10 @@ internal static class ScreenChecks
         Screen.Projects => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.ProjectsTitle, TestIds.ProjectsNew, TestIds.ProjectCard],
         Screen.AccessDenied => [TestIds.LayoutUserName, TestIds.SignOut, TestIds.AccessDeniedTitle],
         Screen.SignedOut => [TestIds.SignedOutTitle],
+        Screen.MyRequests => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.MyRequestsTitle, TestIds.MyRequestsNew, TestIds.MyRequestsList],
+        Screen.NewRequest => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NewRequestTitle, TestIds.NewRequestForm],
+        Screen.RequestRequester => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.RequestTitle, TestIds.RequestActions],
+        Screen.Approvals => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.ApprovalsTitle, TestIds.ApprovalsList],
         _ => throw new ArgumentOutOfRangeException(nameof(screen), screen, null),
     };
 

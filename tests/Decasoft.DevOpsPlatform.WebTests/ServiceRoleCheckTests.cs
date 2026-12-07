@@ -85,10 +85,13 @@ public sealed class ServiceRoleCheckTests
     ];
 
     // Hold no data a role check protects: the signed-in user the authorizer itself reads, the scope the role table gives
-    // that same user, the clock, the groups the host's configuration lists, and the template gate, which checks only the
-    // text it is handed.
+    // that same user, the clock, the groups the host's configuration lists, and the template gate, the secret scanner and the
+    // script generator, which only read or build the text they are handed.
     private static readonly HashSet<Type> AmbientConstructorParameters =
-        [typeof(ICurrentUser), typeof(IVisibleScopeResolver), typeof(TimeProvider), typeof(InventoryConfiguredGroups), typeof(TemplateGate)];
+    [
+        typeof(ICurrentUser), typeof(IVisibleScopeResolver), typeof(TimeProvider), typeof(InventoryConfiguredGroups), typeof(TemplateGate),
+        typeof(Application.Secrets.ISecretScanner), typeof(DeploymentScriptGenerator),
+    ];
 
     // Reach data only through what they take, which this test checks in turn.
     private static readonly HashSet<Type> CountedThroughTheirPorts = [typeof(InventoryGroups)];
@@ -110,6 +113,7 @@ public sealed class ServiceRoleCheckTests
         Assert.Contains(typeof(EnvironmentScopeChoices), services);
         Assert.Contains(typeof(ChangeRequestDrafts), services);
         Assert.Contains(typeof(ChangeRequestApprovals), services);
+        Assert.Contains(typeof(ChangeRequestViews), services);
     }
 
     [TestMethod]

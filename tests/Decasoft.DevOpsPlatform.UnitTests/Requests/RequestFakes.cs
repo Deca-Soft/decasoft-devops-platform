@@ -202,7 +202,15 @@ internal sealed class FakeRequestStore :
 
     public Task<bool> AnyNamedAsync(string name, int exceptProjectId, CancellationToken cancellationToken) => throw new NotSupportedException();
 
-    Task<IReadOnlyList<TResult>> IProjectRepository.ListAsync<TResult>(Expression<Func<Project, TResult>> selector, CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<IReadOnlyList<TResult>> IProjectRepository.ListAsync<TResult>(Expression<Func<Project, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>([.. Projects.OrderBy(p => p.Name, StringComparer.Ordinal).ThenBy(p => p.Id).Take(Project.ListMaxCount + 1).AsQueryable().Select(selector)]);
+
+    public Task<IReadOnlyList<TResult>> ListForMemberAsync<TResult>(Guid memberObjectId, Expression<Func<Project, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>([.. Projects.Where(p => Members.Contains((p.Id, memberObjectId))).OrderBy(p => p.Name, StringComparer.Ordinal).ThenBy(p => p.Id)
+            .Take(Project.ListMaxCount + 1).AsQueryable().Select(selector)]);
+
+    Task<TResult?> IProjectRepository.GetAsync<TResult>(int projectId, Expression<Func<Project, TResult>> selector, CancellationToken cancellationToken) where TResult : default =>
+        Task.FromResult(Projects.Where(p => p.Id == projectId).AsQueryable().Select(selector).FirstOrDefault());
 
     void IProjectEnvironmentRepository.Add(ProjectEnvironment environment) => throw new NotSupportedException();
 
@@ -213,7 +221,15 @@ internal sealed class FakeRequestStore :
     Task<int> IProjectEnvironmentRepository.CountInProjectAsync(int projectId, CancellationToken cancellationToken) => throw new NotSupportedException();
 
     Task<IReadOnlyList<TResult>> IProjectEnvironmentRepository.ListAsync<TResult>(Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken) =>
-        throw new NotSupportedException();
+        Task.FromResult<IReadOnlyList<TResult>>([.. Environments.OrderBy(e => e.ProjectId).ThenBy(e => e.Name, StringComparer.Ordinal).ThenBy(e => e.Id)
+            .Take(ProjectEnvironment.ListMaxCount + 1).AsQueryable().Select(selector)]);
+
+    Task<TResult?> IProjectEnvironmentRepository.GetAsync<TResult>(int environmentId, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken)
+        where TResult : default =>
+        Task.FromResult(Environments.Where(e => e.Id == environmentId).AsQueryable().Select(selector).FirstOrDefault());
+
+    public Task<IReadOnlyList<TResult>> ListForChangeRequestAsync<TResult>(int changeRequestId, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>([.. Audit.Where(a => a.ChangeRequestId == changeRequestId).Take(AuditEntry.RequestHistoryMaxCount + 1).AsQueryable().Select(selector)]);
 
     public Task<IReadOnlyList<InventoryGroupKey>> ListVisibleAmongAsync(InventoryScope scope, IReadOnlyCollection<InventoryGroupKey> groups, CancellationToken cancellationToken) =>
         throw new NotSupportedException();

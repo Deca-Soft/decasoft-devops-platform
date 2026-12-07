@@ -18,4 +18,10 @@ public interface IAuditEntryRepository
     Task<bool> ExistsAsync(Guid creationKey, CancellationToken cancellationToken);
 
     Task<TResult?> GetByCreationKeyAsync<TResult>(Guid creationKey, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// A change request's entries, oldest first; at most one more than <see cref="AuditEntry.RequestHistoryMaxCount"/>, so the
+    /// caller knows when the list is cut. The caller checks first that the request is visible.
+    /// </summary>
+    Task<IReadOnlyList<TResult>> ListForChangeRequestAsync<TResult>(int changeRequestId, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken);
 }

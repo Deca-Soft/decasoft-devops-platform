@@ -28,7 +28,7 @@ namespace Decasoft.DevOpsPlatform.IntegrationTests;
 [TestClass]
 [TestCategory("LocalOnly")]
 [CIOptInCondition(TestSqlServer.EnabledVariable)]
-public sealed class ChangeRequestServicePersistenceTests
+public sealed partial class ChangeRequestServicePersistenceTests
 {
     private const int ConstraintViolation = 547;
     private const int DuplicateKeyInUniqueIndex = 2601;
@@ -446,7 +446,7 @@ public sealed class ChangeRequestServicePersistenceTests
     private async Task DecideAsync(int approverId, int requestId, Guid key, bool approve, string[]? roles = null)
     {
         var detail = await DetailAsync(requestId);
-        var command = new DecideRequestCommand(key, requestId, detail.Summary.Version, detail.Versions[^1].BundleHash);
+        var command = new DecideRequestCommand(key, requestId, detail.Summary.Version, detail.Versions[^1].BundleHash, approve ? null : "Use Standard_ZRS.");
         await ApprovalsAsync(approverId, s => approve ? s.ApproveAsync(command, TestContext.CancellationToken) : s.RejectAsync(command, TestContext.CancellationToken), roles);
     }
 
@@ -637,6 +637,9 @@ public sealed class ChangeRequestServicePersistenceTests
         public Task<int> CountInProjectAsync(int projectId, CancellationToken cancellationToken) => inner.CountInProjectAsync(projectId, cancellationToken);
 
         public Task<IReadOnlyList<TResult>> ListAsync<TResult>(Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken) => inner.ListAsync(selector, cancellationToken);
+
+        public Task<TResult?> GetAsync<TResult>(int environmentId, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken) =>
+            inner.GetAsync(environmentId, selector, cancellationToken);
 
         public Task<IReadOnlyList<InventoryGroupKey>> ListVisibleAmongAsync(InventoryScope scope, IReadOnlyCollection<InventoryGroupKey> groups, CancellationToken cancellationToken) =>
             inner.ListVisibleAmongAsync(scope, groups, cancellationToken);
