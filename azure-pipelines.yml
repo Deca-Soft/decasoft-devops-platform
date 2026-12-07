@@ -1,5 +1,5 @@
 # CI for Decasoft Agentic DevOps Platform: build with warnings as errors and run tests.
-# Local-only tests (TestCategory=LocalOnly) never run here (docs/18).
+# Local-only tests (TestCategory=LocalOnly) don't run here, except the blueprint recompile (docs/18).
 # Free tier: 1,800 Microsoft-hosted minutes a month, one job at a time, 60 minutes per job.
 # To save minutes: only main triggers, pushes that arrive during a run are batched into the next run,
 # and pushes that change only documentation don't trigger at all.
@@ -34,6 +34,17 @@ steps:
 
   - script: dotnet test --solution Decasoft.DevOpsPlatform.slnx -c $(configuration) --no-build --filter "TestCategory!=LocalOnly"
     displayName: Unit and architecture tests
+
+  # The template hash changes in the same PR as the JSON, so only a recompile shows a JSON that Bicep did not produce.
+  - script: |
+      set -euo pipefail
+      az bicep install --version "v$(tr -d '[:space:]' < src/Decasoft.DevOpsPlatform.Domain/Blueprints/Templates/bicep-version.txt)"
+    displayName: Install the pinned Bicep CLI
+
+  - script: dotnet test --project tests/Decasoft.DevOpsPlatform.UnitTests -c $(configuration) --no-build --filter "TestCategory=LocalOnly"
+    displayName: Blueprints recompile byte for byte with the pinned Bicep
+    env:
+      DEVOPSAPP_BICEP_TESTS: 1
 
   - script: |
       dotnet list Decasoft.DevOpsPlatform.slnx package --vulnerable --include-transitive > vulnerable.txt
