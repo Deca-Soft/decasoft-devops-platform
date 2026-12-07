@@ -1,4 +1,6 @@
+using System.Buffers;
 using System.Globalization;
+using System.Text;
 using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Application.Requests;
 using Decasoft.DevOpsPlatform.Domain.Audit;
@@ -13,34 +15,37 @@ namespace Decasoft.DevOpsPlatform.Web.UI.Requests;
 public sealed record RequestBadge(string Text, BadgeColor Color, bool NeedsAttention);
 
 /// <summary>A request in a list: what the list and inbox show, every name already looked up.</summary>
+/// <param name="IsProduction">Null when the environment couldn't be read: the list then claims neither.</param>
 public sealed record RequestListItem(
-    int ChangeRequestId, string Code, string Title, string Where, int VersionCount, RequestBadge Status, bool IsProduction, DateTimeOffset CreatedAtUtc);
+    int ChangeRequestId, string Code, string Title, string Where, int VersionCount, RequestBadge Status, bool? IsProduction, DateTimeOffset CreatedAtUtc);
 
-/// <summary>The names a list needs, read from the form's choices: a request's project and environment by id.</summary>
+/// <summary>The names a list needs: a request's project and environment by id, and its blueprint's title.</summary>
 public sealed class RequestNames
 {
-    private readonly Dictionary<int, FormProjectDto> projects;
-    private readonly Dictionary<int, FormEnvironmentDto> environments;
+    private readonly Dictionary<int, NamedEnvironmentDto> environments;
     private readonly IReadOnlyList<BlueprintDto> blueprints;
 
-    public RequestNames(RequestFormDto form)
+    public RequestNames(RequestListNamesDto names)
     {
-        ArgumentNullException.ThrowIfNull(form);
-        projects = form.Projects.ToDictionary(p => p.ProjectId);
-        environments = form.Projects.SelectMany(p => p.Environments).ToDictionary(e => e.EnvironmentId);
-        blueprints = form.Blueprints;
+        ArgumentNullException.ThrowIfNull(names);
+        environments = names.Environments.ToDictionary(e => e.EnvironmentId);
+        blueprints = names.Blueprints;
     }
 
-    public static RequestNames None { get; } = new(new RequestFormDto([], [], MoreThanListed: false));
+    /// <summary>The environments a list's requests name, each once, for <see cref="ChangeRequestViews.GetListNamesAsync"/>.</summary>
+    public static IReadOnlyCollection<int> EnvironmentIdsOf(ChangeRequestListDto list)
+    {
+        ArgumentNullException.ThrowIfNull(list);
+        return [.. list.Requests.Select(r => r.EnvironmentId).Distinct()];
+    }
 
     public RequestListItem Item(ChangeRequestSummaryDto request)
     {
         ArgumentNullException.ThrowIfNull(request);
         var (projectKey, blueprintKey, instance) = RequestStacks.Parts(request.StackName);
         var title = RequestText.Title(blueprints.FirstOrDefault(b => b.Key == blueprintKey)?.Title, instance, request.StackName);
-        var project = projects.GetValueOrDefault(request.ProjectId)?.Name ?? projectKey;
         var environment = environments.GetValueOrDefault(request.EnvironmentId);
-        var where = environment is null ? project : $"{project} · {environment.Name}";
+        var where = environment is null ? $"{projectKey} · environment unavailable" : $"{environment.ProjectName} · {environment.Name}";
         return new RequestListItem(
             request.ChangeRequestId,
             RequestText.Code(request.ChangeRequestId),
@@ -48,7 +53,7 @@ public sealed class RequestNames
             where,
             request.VersionCount,
             RequestText.Status(request.Status, request.AwaitingSecondApproval),
-            environment?.IsProduction ?? false,
+            environment?.IsProduction,
             request.CreatedAtUtc);
     }
 }
@@ -71,29 +76,39 @@ public static class RequestText
     public static string Visible(string untrusted)
     {
         ArgumentNullException.ThrowIfNull(untrusted);
-        if (!untrusted.Any(IsHidden))
+        var visible = new StringBuilder(untrusted.Length + 16);
+        var hiddenFound = false;
+        var rest = untrusted.AsSpan();
+        while (!rest.IsEmpty)
         {
-            return untrusted;
-        }
-
-        var visible = new System.Text.StringBuilder(untrusted.Length + 16);
-        foreach (var character in untrusted)
-        {
-            if (IsHidden(character))
+            // By code point, so the tag characters and the musical formatting marks above U+FFFF are seen; a lone surrogate
+            // is no code point at all and is written out as the unit it is.
+            if (Rune.DecodeFromUtf16(rest, out var rune, out var consumed) != OperationStatus.Done)
             {
-                visible.Append(CultureInfo.InvariantCulture, $"[U+{(int)character:X4}]");
+                visible.Append(CultureInfo.InvariantCulture, $"[U+{(int)rest[0]:X4}]");
+                hiddenFound = true;
+                rest = rest[1..];
+                continue;
+            }
+
+            if (IsHidden(rune))
+            {
+                visible.Append(CultureInfo.InvariantCulture, $"[U+{rune.Value:X4}]");
+                hiddenFound = true;
             }
             else
             {
-                visible.Append(character);
+                visible.Append(rest[..consumed]);
             }
+
+            rest = rest[consumed..];
         }
 
-        return visible.ToString();
+        return hiddenFound ? visible.ToString() : untrusted;
     }
 
-    private static bool IsHidden(char character) =>
-        CharUnicodeInfo.GetUnicodeCategory(character) is UnicodeCategory.Format or UnicodeCategory.Control or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator;
+    private static bool IsHidden(Rune rune) =>
+        Rune.GetUnicodeCategory(rune) is UnicodeCategory.Format or UnicodeCategory.Control or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator;
 
     public static RequestBadge Status(ChangeRequestStatus status, bool awaitingSecondApproval) => status switch
     {

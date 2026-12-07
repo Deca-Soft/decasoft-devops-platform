@@ -638,6 +638,13 @@ public sealed partial class ChangeRequestServicePersistenceTests
 
         public Task<IReadOnlyList<TResult>> ListAsync<TResult>(Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken) => inner.ListAsync(selector, cancellationToken);
 
+        public Task<IReadOnlyList<TResult>> ListInProjectsAsync<TResult>(IReadOnlyCollection<int> projectIds, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken) =>
+            inner.ListInProjectsAsync(projectIds, selector, cancellationToken);
+
+        public Task<IReadOnlyList<TResult>> ListAmongAsync<TResult>(
+            IReadOnlyCollection<int> environmentIds, RequestScope scope, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken) =>
+            inner.ListAmongAsync(environmentIds, scope, selector, cancellationToken);
+
         public Task<TResult?> GetAsync<TResult>(int environmentId, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken) =>
             inner.GetAsync(environmentId, selector, cancellationToken);
 

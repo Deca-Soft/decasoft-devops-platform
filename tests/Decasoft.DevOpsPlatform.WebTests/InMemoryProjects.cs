@@ -228,6 +228,27 @@ internal sealed class InMemoryProjects : IProjectRepository, IProjectEnvironment
         Task.FromResult<IReadOnlyList<TResult>>(Locked(() => _environments.OrderBy(e => e.ProjectId).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Id)
             .Take(ProjectEnvironment.ListMaxCount + 1).AsQueryable().Select(selector).ToList()));
 
+    Task<IReadOnlyList<TResult>> IProjectRepository.ListAmongAsync<TResult>(IReadOnlyCollection<int> projectIds, Expression<Func<Project, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>(Locked(() => _projects.Where(p => projectIds.Contains(p.Id)).OrderBy(p => p.Id)
+            .Take(Project.ListMaxCount).AsQueryable().Select(selector).ToList()));
+
+    public Task<IReadOnlyList<TResult>> ListInProjectsAsync<TResult>(
+        IReadOnlyCollection<int> projectIds, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>(Locked(() => _environments.Where(e => projectIds.Contains(e.ProjectId))
+            .OrderBy(e => e.ProjectId).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Id)
+            .Take(ProjectEnvironment.ListMaxCount + 1).AsQueryable().Select(selector).ToList()));
+
+    Task<IReadOnlyList<TResult>> IProjectEnvironmentRepository.ListAmongAsync<TResult>(
+        IReadOnlyCollection<int> environmentIds, RequestScope scope, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>(Locked(() => _environments
+            .Where(e => environmentIds.Contains(e.Id) && scope.Kind switch
+            {
+                RequestScopeKind.All => true,
+                RequestScopeKind.Member => _members.Any(m => m.ProjectId == e.ProjectId && m.MemberObjectId == scope.MemberObjectId),
+                _ => false,
+            })
+            .OrderBy(e => e.Id).Take(ChangeRequest.ListMaxCount).AsQueryable().Select(selector).ToList()));
+
     public Task<IReadOnlyList<InventoryGroupKey>> ListVisibleAmongAsync(InventoryScope scope, IReadOnlyCollection<InventoryGroupKey> groups, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfGreaterThan(groups.Count, InventoryScan.LatestPerGroupMaxCount);

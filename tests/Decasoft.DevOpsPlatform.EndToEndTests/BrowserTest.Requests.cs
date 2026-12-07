@@ -50,30 +50,12 @@ public abstract partial class BrowserTest
 
     internal Task GoToAsync(IPage page, string path) => page.GotoAsync(new Uri(Host.Root, path.TrimStart('/')).AbsoluteUri);
 
-    /// <summary>The page's preview has finished: the page checks every 5 seconds of the host's clock, which stands still unless moved.</summary>
-    internal async Task WaitForPreviewAsync(IPage page)
-    {
-        var finished = page.GetByTestId(TestIds.RequestChanges).Or(page.GetByTestId(TestIds.RequestPreviewFailed));
-        for (var attempt = 0; attempt < 20; attempt++)
-        {
-            if (await finished.CountAsync() > 0)
-            {
-                return;
-            }
-
-            Clock.Advance(TimeSpan.FromSeconds(5));
-            try
-            {
-                await finished.First.WaitForAsync(new() { Timeout = 1_000 });
-                return;
-            }
-            catch (TimeoutException)
-            {
-            }
-        }
-
-        await Expect(finished.First).ToBeVisibleAsync();
-    }
+    /// <summary>
+    /// The page's preview has finished. The host's clock stands still, so the page's own 30-second check never runs: only the
+    /// preview job's event can bring the result in.
+    /// </summary>
+    internal static Task WaitForPreviewAsync(IPage page) =>
+        Expect(page.GetByTestId(TestIds.RequestChanges).Or(page.GetByTestId(TestIds.RequestPreviewFailed)).First).ToBeVisibleAsync();
 
     internal static ILocator RequestDialog(IPage page) =>
         page.Locator("fluent-dialog").Filter(new() { Has = page.GetByTestId(TestIds.RequestDialog) });

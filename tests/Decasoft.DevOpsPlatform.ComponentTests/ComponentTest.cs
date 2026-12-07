@@ -1,6 +1,7 @@
 using Bunit;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Operations;
+using Decasoft.DevOpsPlatform.Application.Requests;
 using Decasoft.DevOpsPlatform.Web.UI.Time;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -15,6 +16,8 @@ public abstract class ComponentTest
 
     private protected FakeOperationRunner Runner { get; } = new();
 
+    private protected RequestEventNotifier RequestEvents { get; } = new(NullLogger<RequestEventNotifier>.Instance);
+
     [TestCleanup]
     public void EveryCallTheTestMadeWasAnswered() =>
         Assert.IsEmpty(Runner.Unanswered, string.Join(", ", Runner.Unanswered.Select(call => $"{call.Service.Name} -> {call.Result.Name}")));
@@ -28,6 +31,7 @@ public abstract class ComponentTest
         context.Services.AddSingleton<IOperationRunner>(Runner);
         context.Services.AddScoped<IUserTimeZone, UserTimeZone>();
         context.Services.AddSingleton(new InventoryRunNotifier(NullLogger<InventoryRunNotifier>.Instance).Events);
+        context.Services.AddSingleton(RequestEvents.Events);
         context.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
         return context;
     }

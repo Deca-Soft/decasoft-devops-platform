@@ -15,12 +15,13 @@ namespace Decasoft.DevOpsPlatform.Web.UI.Requests;
 
 /// <summary>
 /// One request as its requester and its approvers see it: the docs/23 §13 proposal panel built from the database, with the
-/// preview, the scripts, the history and the actions the reader may take. The server decides every action again.
+/// preview, the scripts, the history and the actions the reader may take. The server decides every action again. The page
+/// reads the request again when this process says it changed or its preview finished (docs/17 "Dependency injection").
 /// </summary>
 public partial class RequestDetail
 {
-    // While a preview of the shown version waits or runs: no push reaches the page when the preview job finishes.
-    private static readonly TimeSpan PreviewCheckInterval = TimeSpan.FromSeconds(5);
+    // The fallback for a preview run by another process, which this process never hears of.
+    private static readonly TimeSpan PreviewCheckInterval = TimeSpan.FromSeconds(30);
 
     private ChangeRequestPageDto? page;
     private int shownRequestId;
@@ -28,18 +29,21 @@ public partial class RequestDetail
     private bool notFound;
     private bool stale;
     private bool busy;
+    private bool heardWhileBusy;
     private bool editing;
     private bool disposed;
     private bool dialogShown;
     private bool canDecide;
+    private bool previewCheckRunning;
     private string? loadError;
     private string? commandError;
     private string? notice;
     private UserMessage? blocked;
     private RequestFieldValues? editValues;
     private Unpreviewed? unpreviewed;
-    private Guid downloadKey = Guid.NewGuid();
+    private IDisposable? eventSubscription;
     private ITimer? previewCheck;
+    private int? checkedPreviewRunId;
 
     [Parameter, EditorRequired]
     public int ChangeRequestId { get; set; }
@@ -52,12 +56,16 @@ public partial class RequestDetail
     [Parameter]
     public EventCallback Changed { get; set; }
 
-    private string DownloadHref => string.Create(CultureInfo.InvariantCulture, $"/requests/{ChangeRequestId}/download?key={downloadKey:D}");
-
     private bool PreviewPending => page?.LatestPreview is { Status: PreviewRunStatus.Queued or PreviewRunStatus.Running };
 
     private bool PreviewSucceeded =>
         page is { LatestPreview: { Status: PreviewRunStatus.Succeeded } preview } && preview.BundleHash == page.Request.Versions[^1].BundleHash;
+
+    // docs/07 §4: only the approved version's scripts leave the platform; before that they are read here.
+    private RequestScriptDto? Downloadable =>
+        page is { Request.Summary: { Status: ChangeRequestStatus.Approved } request, Deployment.Script: { } script } && script.VersionNumber == request.VersionCount
+            ? script
+            : null;
 
     private DetailView View
     {
@@ -110,6 +118,9 @@ public partial class RequestDetail
             return actions;
         }
     }
+
+    // Before the first load: a change committed while it reads is read again, and the load counter drops the older answer.
+    protected override void OnInitialized() => eventSubscription = RequestEvents.Subscribe(OnRequestEvent);
 
     protected override async Task OnInitializedAsync()
     {
@@ -166,8 +177,47 @@ public partial class RequestDetail
     public void Dispose()
     {
         disposed = true;
-        previewCheck?.Dispose();
+        eventSubscription?.Dispose();
+        StopPreviewCheck();
         GC.SuppressFinalize(this);
+    }
+
+    // Called on the publisher's thread: it must neither wait for this circuit nor touch the page's state there.
+    private void OnRequestEvent(RequestEvent requestEvent) => _ = InvokeAsync(() => HearAsync(requestEvent));
+
+    private async Task HearAsync(RequestEvent requestEvent)
+    {
+        if (disposed || blocked is not null || requestEvent.ChangeRequestId != shownRequestId
+            || (requestEvent is { Kind: RequestEventKind.RequestChanged, Version: { } version } && page is not null && version <= page.Request.Summary.Version))
+        {
+            return;
+        }
+
+        await ReadAgainAsync();
+    }
+
+    // Never under an open dialog, which confirms what it showed: the bar offers the reload instead.
+    private async Task ReadAgainAsync()
+    {
+        if (busy)
+        {
+            heardWhileBusy = true;
+            return;
+        }
+
+        if (dialogShown)
+        {
+            stale = true;
+        }
+        else
+        {
+            await LoadAsync();
+        }
+
+        if (!disposed)
+        {
+            StateHasChanged();
+        }
     }
 
     private async Task LoadAsync()
@@ -185,7 +235,6 @@ public partial class RequestDetail
             page = read;
             notFound = false;
             loadError = null;
-            downloadKey = Guid.NewGuid();
             if (unpreviewed is { } waiting && read.Request.Summary.VersionCount != waiting.VersionNumber)
             {
                 unpreviewed = null;
@@ -213,38 +262,70 @@ public partial class RequestDetail
             }
         }
 
-        SchedulePreviewCheck();
+        FollowPendingPreview();
     }
 
-    private void SchedulePreviewCheck()
+    // Only the requester's own preview: the page that queued it, or the one New request opened, waits for it.
+    private void FollowPendingPreview()
+    {
+        if (disposed || blocked is not null || page is not { IsMine: true, LatestPreview: { Status: PreviewRunStatus.Queued or PreviewRunStatus.Running } pending }
+            || Time.GetUtcNow() >= pending.ExpiresAtUtc)
+        {
+            StopPreviewCheck();
+            return;
+        }
+
+        if (checkedPreviewRunId == pending.PreviewRunId && previewCheck is not null)
+        {
+            return;
+        }
+
+        StopPreviewCheck();
+        checkedPreviewRunId = pending.PreviewRunId;
+        previewCheck = Time.CreateTimer(_ => InvokeAsync(() => CheckPreviewAsync(pending)), null, PreviewCheckInterval, PreviewCheckInterval);
+    }
+
+    private void StopPreviewCheck()
     {
         previewCheck?.Dispose();
         previewCheck = null;
-        if (disposed || blocked is not null || page?.LatestPreview is not { Status: PreviewRunStatus.Queued or PreviewRunStatus.Running } pending
-            || Time.GetUtcNow() >= pending.ExpiresAtUtc)
-        {
-            return;
-        }
-
-        var load = loads;
-        previewCheck = Time.CreateTimer(_ => InvokeAsync(() => CheckPreviewAsync(load)), null, PreviewCheckInterval, Timeout.InfiniteTimeSpan);
+        checkedPreviewRunId = null;
     }
 
-    private async Task CheckPreviewAsync(int load)
+    private async Task CheckPreviewAsync(PreviewRunDto pending)
     {
-        // A newer read (a command, Reload) took over, or the page closed.
-        if (disposed || load != loads || busy)
+        if (disposed || blocked is not null || previewCheckRunning || checkedPreviewRunId != pending.PreviewRunId)
         {
-            if (!disposed && load == loads)
-            {
-                SchedulePreviewCheck();
-            }
-
             return;
         }
 
-        await LoadAsync();
-        StateHasChanged();
+        previewCheckRunning = true;
+        try
+        {
+            // Past its expiry the run reads as timed out: one last read shows that, and the checks stop.
+            var finished = Time.GetUtcNow() >= pending.ExpiresAtUtc;
+            if (!finished)
+            {
+                var latest = await Runner.RunAsync<RequestPreviews, PreviewRunDto?>((s, ct) => s.GetLatestAsync(pending.ChangeRequestId, pending.VersionNumber, ct), CancellationToken.None);
+                finished = latest is not { Status: PreviewRunStatus.Queued or PreviewRunStatus.Running } || latest.PreviewRunId != pending.PreviewRunId;
+            }
+
+            if (finished && !disposed && checkedPreviewRunId == pending.PreviewRunId)
+            {
+                StopPreviewCheck();
+                await ReadAgainAsync();
+            }
+        }
+#pragma warning disable CA1031 // Nobody awaits a timer's work: an exception escaping it would go unobserved, or end the circuit.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            RequestsLog.LoadFailed(Logger, exception.GetType().Name);
+        }
+        finally
+        {
+            previewCheckRunning = false;
+        }
     }
 
     private async Task ReloadAsync()
@@ -256,12 +337,18 @@ public partial class RequestDetail
         await LoadAsync();
     }
 
-    private Task SubmitAsync() => SendAsync(() => Runner.RunAsync<ChangeRequestDrafts>(
-        (s, ct) => s.SubmitAsync(new ChangeRequestStepCommand(Guid.NewGuid(), ChangeRequestId, page!.Request.Summary.Version), ct), CancellationToken.None),
-        "Submitted for approval.");
+    private Task SubmitAsync()
+    {
+        var changeRequestId = ChangeRequestId;
+        var expectedVersion = page!.Request.Summary.Version;
+        return SendAsync(
+            () => Runner.RunAsync<ChangeRequestDrafts>((s, ct) => s.SubmitAsync(new ChangeRequestStepCommand(Guid.NewGuid(), changeRequestId, expectedVersion), ct), CancellationToken.None),
+            "Submitted for approval.");
+    }
 
     private Task ApproveAsync()
     {
+        var changeRequestId = ChangeRequestId;
         var request = page!.Request.Summary;
         var version = request.VersionCount;
         var bundleHash = page.Request.Versions[^1].BundleHash;
@@ -274,41 +361,67 @@ public partial class RequestDetail
                 : $"You approve version {version} exactly as previewed. A new version would need a new approval.";
         return OpenDialogAsync($"Approve {RequestText.Version(version)}", new RequestDialogForm
         {
-            Title = $"Approve {RequestText.Code(ChangeRequestId)} {RequestText.Version(version)}",
+            Title = $"Approve {RequestText.Code(changeRequestId)} {RequestText.Version(version)}",
             Message = message,
             SaveAsync = _ => DecideAsync(() => Runner.RunAsync<ChangeRequestApprovals>(
-                (s, ct) => s.ApproveAsync(new DecideRequestCommand(Guid.NewGuid(), ChangeRequestId, expectedVersion, bundleHash), ct), CancellationToken.None),
+                (s, ct) => s.ApproveAsync(new DecideRequestCommand(Guid.NewGuid(), changeRequestId, expectedVersion, bundleHash), ct), CancellationToken.None),
                 production && !request.AwaitingSecondApproval ? "Approved. It waits for a second approver." : "Approved."),
         });
     }
 
     private Task RejectAsync()
     {
+        var changeRequestId = ChangeRequestId;
         var request = page!.Request.Summary;
         var bundleHash = page.Request.Versions[^1].BundleHash;
         var expectedVersion = request.Version;
         return OpenDialogAsync("Reject request", new RequestDialogForm
         {
-            Title = $"Reject {RequestText.Code(ChangeRequestId)}",
+            Title = $"Reject {RequestText.Code(changeRequestId)}",
             Message = "The request closes. The requester sees your reason and can start a new request.",
             ReasonLabel = "Reason",
             SaveAsync = reason => DecideAsync(() => Runner.RunAsync<ChangeRequestApprovals>(
-                (s, ct) => s.RejectAsync(new DecideRequestCommand(Guid.NewGuid(), ChangeRequestId, expectedVersion, bundleHash, reason), ct), CancellationToken.None),
+                (s, ct) => s.RejectAsync(new DecideRequestCommand(Guid.NewGuid(), changeRequestId, expectedVersion, bundleHash, reason), ct), CancellationToken.None),
                 "Rejected."),
         });
     }
 
     private Task CancelAsync()
     {
+        var changeRequestId = ChangeRequestId;
         var expectedVersion = page!.Request.Summary.Version;
         return OpenDialogAsync("Cancel request", new RequestDialogForm
         {
-            Title = $"Cancel {RequestText.Code(ChangeRequestId)}",
+            Title = $"Cancel {RequestText.Code(changeRequestId)}",
             Message = "The request closes and frees its instance for a new request. Its history stays.",
             SaveAsync = _ => DecideAsync(() => Runner.RunAsync<ChangeRequestDrafts>(
-                (s, ct) => s.CancelAsync(new ChangeRequestStepCommand(Guid.NewGuid(), ChangeRequestId, expectedVersion), ct), CancellationToken.None),
+                (s, ct) => s.CancelAsync(new ChangeRequestStepCommand(Guid.NewGuid(), changeRequestId, expectedVersion), ct), CancellationToken.None),
                 "Cancelled."),
         }, secondary: "Keep request");
+    }
+
+    private async Task DownloadAsync()
+    {
+        if (busy || Downloadable is not { } script)
+        {
+            return;
+        }
+
+        var changeRequestId = ChangeRequestId;
+        var version = script.VersionNumber;
+        var bundleHash = script.BundleHash;
+        string? token = null;
+        var prepared = await SendAsync(
+            async () => token = await Runner.RunAsync<ChangeRequestDownloads, string>((s, ct) => s.PrepareDownloadAsync(changeRequestId, version, bundleHash, ct), CancellationToken.None),
+            notice: null,
+            reload: false,
+            changesRequest: false);
+        if (prepared && token is not null)
+        {
+            // A full navigation: the router would take the download's URL for a page.
+            Navigation.NavigateTo(
+                string.Create(CultureInfo.InvariantCulture, $"/requests/{changeRequestId}/download?token={Uri.EscapeDataString(token)}"), forceLoad: true);
+        }
     }
 
     private Task StartEditing()
@@ -399,13 +512,13 @@ public partial class RequestDetail
     // A dialog's command: a refusal the dialog can explain stays in it; a stale page or a blocked user closes it for the page's bar.
     private async Task<string?> DecideAsync(Func<Task> command, string done)
     {
-        var error = await CommandAsync(command, done, reload: true);
+        var error = await CommandAsync(command, done, reload: true, changesRequest: true);
         return error is { InDialog: true } ? error.Text : null;
     }
 
-    private async Task<bool> SendAsync(Func<Task> command, string? notice, bool reload = true)
+    private async Task<bool> SendAsync(Func<Task> command, string? notice, bool reload = true, bool changesRequest = true)
     {
-        var error = await CommandAsync(command, notice, reload);
+        var error = await CommandAsync(command, notice, reload, changesRequest);
         if (error is { InDialog: true })
         {
             commandError = error.Text;
@@ -414,39 +527,43 @@ public partial class RequestDetail
         return error is null;
     }
 
-    private async Task<CommandError?> CommandAsync(Func<Task> command, string? done, bool reload)
+    private async Task<CommandError?> CommandAsync(Func<Task> command, string? done, bool reload, bool changesRequest)
     {
         busy = true;
         commandError = null;
         notice = null;
+        CommandError? error = null;
         try
         {
             await command();
             notice = done;
             if (reload)
             {
+                heardWhileBusy = false;
                 await LoadAsync();
             }
 
-            await Changed.InvokeAsync();
-            return null;
+            if (changesRequest)
+            {
+                await Changed.InvokeAsync();
+            }
         }
         catch (DomainException exception) when (exception.Code is AuthErrorCodes.SessionEnded or AuthErrorCodes.AccountRevoked)
         {
             RequestsLog.Refused(Logger, exception.Code);
             Block(DomainErrorTranslator.Translate(exception)!);
-            return new CommandError(string.Empty, InDialog: false);
+            error = new CommandError(string.Empty, InDialog: false);
         }
         catch (DomainException exception) when (DomainErrorTranslator.IsStale(exception.Code))
         {
             RequestsLog.Refused(Logger, exception.Code);
             stale = true;
-            return new CommandError(DomainErrorTranslator.ChangedElsewhere, InDialog: false);
+            error = new CommandError(DomainErrorTranslator.ChangedElsewhere, InDialog: false);
         }
         catch (DomainException exception)
         {
             RequestsLog.Refused(Logger, exception.Code);
-            return new CommandError(
+            error = new CommandError(
                 DomainErrorTranslator.Describe(exception.Code) ?? DomainErrorTranslator.Translate(exception)?.Text ?? "The change couldn't be saved. Try again in a moment.",
                 InDialog: true);
         }
@@ -455,13 +572,22 @@ public partial class RequestDetail
 #pragma warning restore CA1031
         {
             RequestsLog.ChangeFailed(Logger, exception.GetType().Name);
-            return new CommandError("The change couldn't be saved. Try again in a moment.", InDialog: true);
+            error = new CommandError("The change couldn't be saved. Try again in a moment.", InDialog: true);
         }
         finally
         {
             busy = false;
-            StateHasChanged();
         }
+
+        // What this process said while the command ran: the command's own reload may have read before it committed.
+        if (heardWhileBusy && blocked is null)
+        {
+            heardWhileBusy = false;
+            await LoadAsync();
+        }
+
+        StateHasChanged();
+        return error;
     }
 
     // As the Projects page: Fluent shows the dialog a render and a JS call later, so a second click must not open another.
@@ -501,8 +627,7 @@ public partial class RequestDetail
         page = null;
         commandError = null;
         notice = null;
-        previewCheck?.Dispose();
-        previewCheck = null;
+        StopPreviewCheck();
     }
 
     private string? ProductionLine()

@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Projects;
+using Decasoft.DevOpsPlatform.Domain.Requests;
 using Microsoft.EntityFrameworkCore;
 
 namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Projects;
@@ -49,6 +50,21 @@ internal sealed class ProjectRepository(PlatformDbContext db) : IProjectReposito
         ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
         return db.Set<Project>().Where(p => p.Id == projectId).Select(selector).FirstOrDefaultAsync(cancellationToken);
     }
+
+    public async Task<IReadOnlyList<TResult>> ListAmongAsync<TResult>(IReadOnlyCollection<int> projectIds, Expression<Func<Project, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(projectIds);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(projectIds.Count, Project.ListMaxCount, nameof(projectIds));
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        var ids = projectIds.Distinct().ToList();
+        return await db.Set<Project>()
+            .Where(p => ids.Contains(p.Id))
+            .OrderBy(p => p.Id)
+            .Take(Project.ListMaxCount)
+            .Select(selector)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
 }
 
 internal sealed class ProjectEnvironmentRepository(PlatformDbContext db) : IProjectEnvironmentRepository
@@ -72,6 +88,50 @@ internal sealed class ProjectEnvironmentRepository(PlatformDbContext db) : IProj
         return await db.Set<ProjectEnvironment>()
             .OrderBy(e => e.ProjectId).ThenBy(e => e.Name).ThenBy(e => e.Id)
             .Take(ProjectEnvironment.ListMaxCount + 1)
+            .Select(selector)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<TResult>> ListInProjectsAsync<TResult>(
+        IReadOnlyCollection<int> projectIds, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(projectIds);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(projectIds.Count, Project.ListMaxCount, nameof(projectIds));
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        var ids = projectIds.Distinct().ToList();
+        return await db.Set<ProjectEnvironment>()
+            .Where(e => ids.Contains(e.ProjectId))
+            .OrderBy(e => e.ProjectId).ThenBy(e => e.Name).ThenBy(e => e.Id)
+            .Take(ProjectEnvironment.ListMaxCount + 1)
+            .Select(selector)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<TResult>> ListAmongAsync<TResult>(
+        IReadOnlyCollection<int> environmentIds, RequestScope scope, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(environmentIds);
+        ArgumentNullException.ThrowIfNull(scope);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(environmentIds.Count, ChangeRequest.ListMaxCount, nameof(environmentIds));
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        if (scope.Kind == RequestScopeKind.None || environmentIds.Count == 0)
+        {
+            return [];
+        }
+
+        var ids = environmentIds.Distinct().ToList();
+        var among = db.Set<ProjectEnvironment>().Where(e => ids.Contains(e.Id));
+        if (scope.Kind == RequestScopeKind.Member)
+        {
+            var member = scope.MemberObjectId!.Value;
+            among = among.Where(e => db.Set<ProjectMember>().Any(m => m.ProjectId == e.ProjectId && m.MemberObjectId == member));
+        }
+
+        return await among
+            .OrderBy(e => e.Id)
+            .Take(ChangeRequest.ListMaxCount)
             .Select(selector)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);

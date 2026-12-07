@@ -122,7 +122,8 @@ else
         try
         {
             var listed = await Runner.RunAsync<ChangeRequestApprovals, ChangeRequestListDto>((s, ct) => s.ListAwaitingDecisionAsync(ct), CancellationToken.None);
-            var names = new RequestNames(await Runner.RunAsync<ChangeRequestViews, RequestFormDto>((s, ct) => s.GetFormAsync(ct), CancellationToken.None));
+            var environmentIds = RequestNames.EnvironmentIdsOf(listed);
+            var names = new RequestNames(await Runner.RunAsync<ChangeRequestViews, RequestListNamesDto>((s, ct) => s.GetListNamesAsync(environmentIds, ct), CancellationToken.None));
             items = [.. listed.Requests.Select(names.Item)];
             opened ??= items.Count > 0 ? items[0].ChangeRequestId : null;
             moreThanListed = listed.MoreThanListed;

@@ -30,6 +30,7 @@ public sealed class ChangeRequestApprovals(
     IActionGuard guard,
     IVisibleScopeResolver visibility,
     ICurrentUser user,
+    IRequestEventPublisher events,
     TimeProvider time)
 {
     public const int ReasonMaxLength = 500;
@@ -115,6 +116,7 @@ public sealed class ChangeRequestApprovals(
         DecideRequestCommand command, string action, RequestScope scope, Func<ChangeRequest, bool, CancellationToken, Task<AuditEntry>> decide, CancellationToken cancellationToken)
     {
         var actor = user.UserId;
+        int? changedVersion = null;
         try
         {
             await unitOfWork.ExecuteInTransactionAsync(
@@ -135,6 +137,7 @@ public sealed class ChangeRequestApprovals(
                     var request = await requests.GetForUpdateAsync(command.ChangeRequestId, ct).ConfigureAwait(false) ?? throw ChangeRequest.NotFoundError();
                     var environment = await environments.GetForUpdateAsync(request.EnvironmentId, ct).ConfigureAwait(false) ?? throw ChangeRequest.EnvironmentNotFoundError();
                     audit.Add(await decide(request, environment.IsProduction, ct).ConfigureAwait(false));
+                    changedVersion = request.Version;
                 },
                 cancellationToken).ConfigureAwait(false);
         }
@@ -145,6 +148,11 @@ public sealed class ChangeRequestApprovals(
             {
                 throw;
             }
+        }
+
+        if (changedVersion is { } version)
+        {
+            events.PublishRequestChanged(command.ChangeRequestId, version);
         }
     }
 

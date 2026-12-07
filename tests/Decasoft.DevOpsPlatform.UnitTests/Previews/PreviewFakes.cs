@@ -55,7 +55,14 @@ internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRe
     public Task<TResult?> GetByCreationKeyAsync<TResult>(Guid creationKey, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken) =>
         Task.FromResult(Audit.Where(a => a.CreationKey == creationKey).AsQueryable().Select(selector).FirstOrDefault());
 
-    public Task<IReadOnlyList<TResult>> ListForChangeRequestAsync<TResult>(int changeRequestId, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken) =>
+    public Task<IReadOnlyList<TResult>> ListLatestForChangeRequestAsync<TResult>(int changeRequestId, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    Task<IReadOnlyList<TResult>> IProjectEnvironmentRepository.ListInProjectsAsync<TResult>(IReadOnlyCollection<int> projectIds, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    Task<IReadOnlyList<TResult>> IProjectEnvironmentRepository.ListAmongAsync<TResult>(
+        IReadOnlyCollection<int> environmentIds, DevOpsPlatform.Domain.Requests.RequestScope scope, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
     Task<TResult?> IProjectEnvironmentRepository.GetAsync<TResult>(int environmentId, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken)
@@ -317,4 +324,18 @@ internal sealed class CountingTrigger : IPreviewQueueTrigger
     public int Requests { get; private set; }
 
     public void RequestRun() => Requests++;
+}
+
+/// <summary>What the preview job told the request pages, in order.</summary>
+internal sealed class RecordingRequestEvents : Application.Requests.IRequestEventPublisher
+{
+    private readonly System.Collections.Concurrent.ConcurrentQueue<Application.Requests.RequestEvent> _published = new();
+
+    public IReadOnlyList<Application.Requests.RequestEvent> Published => [.. _published];
+
+    public void PublishPreviewFinished(int changeRequestId) =>
+        _published.Enqueue(new(Application.Requests.RequestEventKind.PreviewFinished, changeRequestId, Version: null));
+
+    public void PublishRequestChanged(int changeRequestId, int version) =>
+        _published.Enqueue(new(Application.Requests.RequestEventKind.RequestChanged, changeRequestId, version));
 }

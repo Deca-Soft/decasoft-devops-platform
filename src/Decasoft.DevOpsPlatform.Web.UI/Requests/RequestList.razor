@@ -20,7 +20,7 @@
                     {
                         <FluentBadge Appearance="BadgeAppearance.Tint" Color="item.Status.Color" Content="@item.Status.Text" />
                     }
-                    @if (item.IsProduction)
+                    @if (item.IsProduction == true)
                     {
                         <FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Danger" Content="Production" />
                     }

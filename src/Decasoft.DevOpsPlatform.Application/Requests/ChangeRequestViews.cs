@@ -73,11 +73,15 @@ public sealed record ChangeRequestPageDto(
     IReadOnlyList<RequestHistoryEntryDto> History,
     bool MoreHistoryThanListed);
 
-public sealed record RequestDownloadDto(int ChangeRequestId, int VersionNumber, string BundleHash, IReadOnlyList<DeploymentFile> Files);
+public sealed record NamedEnvironmentDto(int EnvironmentId, int ProjectId, string ProjectName, string Name, bool IsProduction);
+
+/// <param name="Environments">Those of the requests' environments whose project the reader's request scope sees.</param>
+public sealed record RequestListNamesDto(IReadOnlyList<NamedEnvironmentDto> Environments, IReadOnlyList<BlueprintDto> Blueprints);
 
 /// <summary>
-/// What the request pages read: the new request form's choices, a request with its target, preview, scripts and history, and
-/// the scripts download. A request outside the reader's request scope reads as not found, as in the request services.
+/// What the request pages read: the new request form's choices, the names a list of requests shows, and a request with its
+/// target, preview, scripts and history. A request outside the reader's request scope reads as not found, as in the request
+/// services.
 /// </summary>
 public sealed class ChangeRequestViews(
     IChangeRequestRepository requests,
@@ -85,7 +89,6 @@ public sealed class ChangeRequestViews(
     IProjectEnvironmentRepository environments,
     IPreviewRunRepository previews,
     IAuditEntryRepository audit,
-    IUnitOfWork unitOfWork,
     TemplateGate gate,
     DeploymentScriptGenerator generator,
     IAuthorizer authorizer,
@@ -112,14 +115,31 @@ public sealed class ChangeRequestViews(
         }
 
         var shown = listed.Take(Project.ListMaxCount).ToList();
-        var projectIds = shown.Select(p => p.ProjectId).ToHashSet();
-        var allEnvironments = await environments.ListAsync(
-            e => new FormEnvironmentDto(e.Id, e.ProjectId, e.Name, e.Kind, e.IsProduction, e.SubscriptionId, e.ResourceGroup), cancellationToken).ConfigureAwait(false);
-        var byProject = allEnvironments.Take(ProjectEnvironment.ListMaxCount).Where(e => projectIds.Contains(e.ProjectId)).ToLookup(e => e.ProjectId);
+        var shownEnvironments = await environments.ListInProjectsAsync(
+            [.. shown.Select(p => p.ProjectId)],
+            e => new FormEnvironmentDto(e.Id, e.ProjectId, e.Name, e.Kind, e.IsProduction, e.SubscriptionId, e.ResourceGroup),
+            cancellationToken).ConfigureAwait(false);
+        var byProject = shownEnvironments.Take(ProjectEnvironment.ListMaxCount).ToLookup(e => e.ProjectId);
         return new RequestFormDto(
             [.. shown.Select(p => new FormProjectDto(p.ProjectId, p.Key, p.Name, [.. byProject[p.ProjectId]]))],
             Blueprints(),
-            MoreThanListed: listed.Count > Project.ListMaxCount || allEnvironments.Count > ProjectEnvironment.ListMaxCount);
+            MoreThanListed: listed.Count > Project.ListMaxCount || shownEnvironments.Count > ProjectEnvironment.ListMaxCount);
+    }
+
+    /// <param name="environmentIds">The environments of a list's requests: at most <see cref="ChangeRequest.ListMaxCount"/>.</param>
+    public async Task<RequestListNamesDto> GetListNamesAsync(IReadOnlyCollection<int> environmentIds, CancellationToken cancellationToken)
+    {
+        authorizer.Demand(AppAction.ReadRequests);
+        ArgumentNullException.ThrowIfNull(environmentIds);
+        var found = await environments.ListAmongAsync(
+            environmentIds, visibility.ResolveRequests(), e => new EnvironmentRow(e.Id, e.ProjectId, e.Name, e.IsProduction), cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<ProjectRow> named = found.Count == 0
+            ? []
+            : await projects.ListAmongAsync([.. found.Select(e => e.ProjectId).Distinct()], ProjectRows, cancellationToken).ConfigureAwait(false);
+        var projectNames = named.ToDictionary(p => p.ProjectId, p => p.Name);
+        return new RequestListNamesDto(
+            [.. found.Select(e => new NamedEnvironmentDto(e.EnvironmentId, e.ProjectId, projectNames.GetValueOrDefault(e.ProjectId, string.Empty), e.Name, e.IsProduction))],
+            Blueprints());
     }
 
     /// <exception cref="DomainException"><see cref="ChangeRequestErrorCodes.NotFound"/> for a missing request and a hidden one alike.</exception>
@@ -148,7 +168,7 @@ public sealed class ChangeRequestViews(
             ? BlueprintRegistry.Find(deployment.BlueprintKey, deployment.BlueprintVersion)
             : BlueprintRegistry.All.Where(b => string.Equals(b.Key, blueprintKey, StringComparison.Ordinal)).MaxBy(b => b.Version);
 
-        var history = await audit.ListForChangeRequestAsync(
+        var history = await audit.ListLatestForChangeRequestAsync(
             changeRequestId, a => new HistoryRow(a.Action, a.ActorUserId, a.OccurredAtUtc, a.ChangeRequestVersion, a.ChangeJson), cancellationToken).ConfigureAwait(false);
         var approvedLatest = detail.Decisions.Any(d => d.VersionNumber == summary.VersionCount && d.Outcome == ChangeRequestOutcome.Approved && d.ApproverUserId == user.UserId);
         return new ChangeRequestPageDto(
@@ -161,69 +181,8 @@ public sealed class ChangeRequestViews(
             instanceName,
             latestPreview,
             deployment,
-            [.. history.Take(AuditEntry.RequestHistoryMaxCount).Select(entry => ToDto(entry, summary.RequesterUserId))],
+            [.. history.Take(AuditEntry.RequestHistoryMaxCount).Reverse().Select(entry => ToDto(entry, summary.RequesterUserId))],
             MoreHistoryThanListed: history.Count > AuditEntry.RequestHistoryMaxCount);
-    }
-
-    /// <summary>
-    /// The latest version's scripts, template and parameters, built from what its latest preview ran. The download is audited
-    /// before anything is returned; a download repeated with its key is recorded once.
-    /// </summary>
-    /// <exception cref="DomainException">
-    /// <see cref="ChangeRequestErrorCodes.NotFound"/> for a missing request and a hidden one alike; Forbidden unless the user
-    /// requested the change or may read every request's previews; <see cref="ChangeRequestErrorCodes.ScriptUnavailable"/> before
-    /// the latest version has a preview; <see cref="ChangeRequestErrorCodes.ScriptsChanged"/> when today's scripts no longer
-    /// hash to the version's bundle.
-    /// </exception>
-    public async Task<RequestDownloadDto> DownloadAsync(int changeRequestId, Guid downloadKey, CancellationToken cancellationToken)
-    {
-        authorizer.Demand(AppAction.ReadRequests);
-        var facts = await requests.GetVisibleAsync(
-            changeRequestId, visibility.ResolveRequests(), r => new DownloadFacts(r.RequesterUserId, r.VersionCount, r.LatestBundleHash), cancellationToken).ConfigureAwait(false)
-            ?? throw ChangeRequest.NotFoundError();
-        if (facts.RequesterUserId != user.UserId && !authorizer.IsAllowed(AppAction.ReadAnyRequestPreview))
-        {
-            throw new DomainException(AuthErrorCodes.Forbidden, DomainErrorKind.Forbidden, "Only the requester and the approvers read a request's scripts.");
-        }
-
-        var stored = facts is { VersionCount: > 0, LatestBundleHash: not null }
-            ? await previews.GetLatestForVersionAsync(changeRequestId, facts.VersionCount, RequestPreviewProjections.Deployment, cancellationToken).ConfigureAwait(false)
-            : null;
-        if (stored is null)
-        {
-            throw new DomainException(ChangeRequestErrorCodes.ScriptUnavailable, DomainErrorKind.Rule, "The latest version has no preview, so its scripts can't be built yet.");
-        }
-
-        var (inputs, settings) = PreviewDeployment.Read(stored.Deployment);
-        var generated = generator.Generate(PreparedDeployment.Prepare(gate, inputs), settings);
-        if (!string.Equals(generated.Bundle.Sha256, facts.LatestBundleHash, StringComparison.Ordinal))
-        {
-            throw new DomainException(
-                ChangeRequestErrorCodes.ScriptsChanged, DomainErrorKind.Conflict, "The deployment scripts changed since this version was made; it needs a new version and preview.");
-        }
-
-        var actor = user.UserId;
-        try
-        {
-            await unitOfWork.ExecuteInTransactionAsync(
-                async ct =>
-                {
-                    if (!await CommandKeys.RanBeforeAsync(audit, downloadKey, AuditEntry.ChangeRequestScriptDownloaded, changeRequestId, actor, ct).ConfigureAwait(false))
-                    {
-                        audit.Add(AuditEntry.ScriptDownloaded(downloadKey, actor, changeRequestId, facts.VersionCount, facts.LatestBundleHash!, time.GetUtcNow()));
-                    }
-                },
-                cancellationToken).ConfigureAwait(false);
-        }
-        catch (DomainException error) when (error.Code == PersistenceErrorCodes.DuplicateKey)
-        {
-            if (!await CommandKeys.RanBeforeAsync(audit, downloadKey, AuditEntry.ChangeRequestScriptDownloaded, changeRequestId, actor, cancellationToken).ConfigureAwait(false))
-            {
-                throw;
-            }
-        }
-
-        return new RequestDownloadDto(changeRequestId, facts.VersionCount, facts.LatestBundleHash!, Files(generated));
     }
 
     private static IReadOnlyList<BlueprintDto> Blueprints() => [.. BlueprintRegistry.All.Select(ToDto)];
@@ -293,7 +252,7 @@ public sealed class ChangeRequestViews(
 
     private sealed record HistoryRow(string Action, int? ActorUserId, DateTimeOffset OccurredAtUtc, int? VersionNumber, string? ChangeJson);
 
-    private sealed record DownloadFacts(int RequesterUserId, int VersionCount, string? LatestBundleHash);
+    private sealed record EnvironmentRow(int EnvironmentId, int ProjectId, string Name, bool IsProduction);
 }
 
 public static class RequestStacks

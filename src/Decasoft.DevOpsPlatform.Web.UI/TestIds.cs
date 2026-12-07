@@ -75,6 +75,7 @@ public static class TestIds
     public const string NewRequestNoProjects = "new-request-no-projects";
     public const string NewRequestError = "new-request-error";
     public const string NewRequestCapped = "new-request-capped";
+    public const string NewRequestLocked = "new-request-locked";
     public const string RequestTitle = "request-title";
     public const string RequestHeader = "request-header";
     public const string RequestStatus = "request-status";

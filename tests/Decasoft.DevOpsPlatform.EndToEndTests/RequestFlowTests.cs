@@ -71,7 +71,7 @@ public sealed class RequestFlowTests : BrowserTest
     }
 
     [TestMethod]
-    public async Task ATabThatShowsAnOlderStateOfTheRequestIsToldToReloadInsteadOfDeciding()
+    public async Task ATabWithADialogOpenWhenAnotherTabDecidesIsToldToReloadAndItsDecisionIsRefused()
     {
         var first = await OpenAsync(DesktopWidth);
         var (dev, _) = await SeedRequestsAsync();
@@ -79,15 +79,15 @@ public sealed class RequestFlowTests : BrowserTest
         await GoToAsync(first, $"/requests/{dev.Id}");
         var second = await NewTabAsync();
         await GoToAsync(second, $"/requests/{dev.Id}");
-        await Expect(second.GetByTestId(TestIds.RequestApprove)).ToBeVisibleAsync();
+        await second.GetByTestId(TestIds.RequestReject).ClickAsync();
+        await RequestDialog(second).GetByTestId(TestIds.RequestDialogReason).FillAsync("Use Standard_ZRS.");
 
         await first.GetByTestId(TestIds.RequestApprove).ClickAsync();
         await ConfirmRequestDialogAsync(first, "Approve v1");
         await ExpectStatusAsync(first, "Approved");
-        await second.GetByTestId(TestIds.RequestReject).ClickAsync();
-        await RequestDialog(second).GetByTestId(TestIds.RequestDialogReason).FillAsync("Use Standard_ZRS.");
-        await ConfirmRequestDialogAsync(second, "Reject request");
 
+        await Expect(second.GetByTestId(TestIds.RequestStale)).ToContainTextAsync(DomainErrorTranslator.ChangedElsewhere);
+        await ConfirmRequestDialogAsync(second, "Reject request");
         await Expect(second.GetByTestId(TestIds.RequestStale)).ToContainTextAsync(DomainErrorTranslator.ChangedElsewhere);
         await second.GetByTestId(TestIds.RequestReload).ClickAsync();
         await ExpectStatusAsync(second, "Approved");
@@ -107,6 +107,49 @@ public sealed class RequestFlowTests : BrowserTest
         await Expect(requester.GetByTestId(TestIds.RequestPreviewFailed)).ToContainTextAsync("InvalidTemplateDeployment");
         await Expect(requester.GetByTestId(TestIds.RequestSubmit)).ToHaveCountAsync(0);
         await Expect(requester.GetByTestId(TestIds.RequestPreviewAgain)).ToBeVisibleAsync();
+    }
+
+    [TestMethod]
+    public async Task APreviewThatFinishesWhileItsPageIsOpenShowsWithoutAReloadOrAClockTick()
+    {
+        var previews = new ScriptedPreviews { Held = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var requester = await OpenAsync(DesktopWidth, previews: previews);
+        AddDevEnvironment();
+        await SignInAsync(requester, "requester");
+        await CreateRequestAsync(requester, "stpushtest01");
+        await Expect(requester.GetByTestId(TestIds.RequestPreviewPending)).ToBeVisibleAsync();
+        await requester.EvaluateAsync("() => window.e2eSamePage = true");
+        var clockBefore = Clock.GetUtcNow();
+
+        previews.Held.SetResult();
+
+        await Expect(requester.GetByTestId(TestIds.RequestChanges)).ToContainTextAsync("storageAccounts/stpushtest01");
+        Assert.IsTrue(await requester.EvaluateAsync<bool>("() => window.e2eSamePage === true"), "The result came into the open page, not a reloaded one.");
+        Assert.AreEqual(clockBefore, Clock.GetUtcNow(), "No timer of the page could have fired.");
+    }
+
+    [TestMethod]
+    public async Task TheRequestersOpenPageShowsTheApprovalTheApproverGivesInAnotherBrowser()
+    {
+        var requester = await OpenAsync(DesktopWidth);
+        var (dev, _) = await SeedRequestsAsync();
+        await SignInAsync(requester, "requester");
+        await GoToAsync(requester, $"/requests/{dev.Id}");
+        await ExpectStatusAsync(requester, "Awaiting approval");
+        await requester.EvaluateAsync("() => window.e2eSamePage = true");
+        var clockBefore = Clock.GetUtcNow();
+
+        var approver = await OpenAnotherBrowserAsync(DesktopWidth);
+        await SignInAsync(approver, "approver");
+        await GoToAsync(approver, $"/requests/{dev.Id}");
+        await approver.GetByTestId(TestIds.RequestApprove).ClickAsync();
+        await ConfirmRequestDialogAsync(approver, "Approve v1");
+        await ExpectStatusAsync(approver, "Approved");
+
+        await ExpectStatusAsync(requester, "Approved");
+        await Expect(requester.GetByTestId(TestIds.RequestDownload)).ToBeVisibleAsync();
+        Assert.IsTrue(await requester.EvaluateAsync<bool>("() => window.e2eSamePage === true"), "The approval came into the open page, not a reloaded one.");
+        Assert.AreEqual(clockBefore, Clock.GetUtcNow());
     }
 
     private async Task CreateRequestAsync(IPage page, string accountName)

@@ -1,16 +1,20 @@
 using System.IO.Compression;
-using System.Linq.Expressions;
 using System.Net;
+using Decasoft.DevOpsPlatform.Application.Requests;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Projects;
+using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Domain.Users;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Decasoft.DevOpsPlatform.WebTests;
 
-// GET /requests/{id}/download (DOP-101): the zip of a request's scripts, behind ReadRequests and the request's visibility.
+// GET /requests/{id}/download?token= (DOP-101): an approved request's scripts as a zip, for a token the request page prepared.
+// The seeded environment is production, so a request is approved by two approvers. The tokens here are issued as
+// ChangeRequestDownloads.PrepareDownloadAsync issues them once the audit row is written; the preparing itself, and its row,
+// are covered by the unit and SQL tests.
 [TestClass]
 public sealed class RequestScriptsEndpointTests
 {
@@ -18,18 +22,21 @@ public sealed class RequestScriptsEndpointTests
     private static readonly Guid SignedInObjectId = Guid.Parse("00000000-0000-0000-0000-000000000002");
     private static readonly Guid SomeoneElse = Guid.Parse("00000000-0000-0000-0000-0000000000e1");
     private static readonly DateTimeOffset At = new(2026, 12, 7, 9, 0, 0, TimeSpan.Zero);
+    private const int Approver = 77;
+    private const int SecondApprover = 78;
 
     public TestContext TestContext { get; set; } = null!;
 
     [TestMethod]
-    public async Task TheRequesterGetsTheFourFilesAndTheDownloadIsAuditedOnceForItsKey()
+    public async Task ATokenHandsOutTheApprovedVersionsFourFilesOnceAndTheFetchWritesNoFurtherRow()
     {
         await using var host = await Host.StartAsync(TestContext, member: true);
-        var request = host.Seeds.Submitted(host.Project, host.Environment, host.UserId, "stbilling01", At);
-        var key = Guid.NewGuid();
+        var request = host.Approved(host.UserId);
+        var token = host.Issue(host.UserId, request);
+        var auditBefore = host.Inventory.Audit.Count;
 
-        using var first = await host.GetAsync($"/requests/{request.Id}/download?key={key}");
-        using var again = await host.GetAsync($"/requests/{request.Id}/download?key={key}");
+        using var first = await host.GetAsync($"/requests/{request.Id}/download?token={token}");
+        using var again = await host.GetAsync($"/requests/{request.Id}/download?token={token}");
 
         Assert.AreEqual(HttpStatusCode.OK, first.StatusCode);
         Assert.AreEqual("application/zip", first.Content.Headers.ContentType?.MediaType);
@@ -37,73 +44,97 @@ public sealed class RequestScriptsEndpointTests
         Assert.IsTrue(first.Headers.CacheControl?.NoStore, "Scripts name a project's resources: no cache keeps them.");
         using var zip = new ZipArchive(await first.Content.ReadAsStreamAsync(TestContext.CancellationToken));
         Assert.AreEqual("deploy.sh,deploy.ps1,template.json,params.json", string.Join(",", zip.Entries.Select(e => e.FullName)));
-        Assert.AreEqual(HttpStatusCode.OK, again.StatusCode);
-        var downloads = host.Inventory.Audit.Where(a => a.Action == AuditEntry.ChangeRequestScriptDownloaded).ToList();
-        Assert.AreEqual($"{key}|{host.UserId}|{request.Id}", $"{Assert.ContainsSingle(downloads).CreationKey}|{downloads[0].ActorUserId}|{downloads[0].ChangeRequestId}");
+        Assert.AreEqual(HttpStatusCode.Forbidden, again.StatusCode, "A token is used once.");
+        Assert.AreNotEqual("application/zip", again.Content.Headers.ContentType?.MediaType);
+        Assert.HasCount(auditBefore, host.Inventory.Audit);
     }
 
     [TestMethod]
-    public async Task AnUnknownRequestIsNotFoundAndNothingIsAudited()
+    public async Task ATokenPreparedForOneVersionHandsOutNothingOnceANewVersionIsSaved()
     {
         await using var host = await Host.StartAsync(TestContext, member: true);
+        var request = host.Approved(host.UserId);
+        var token = host.Issue(host.UserId, request);
+        host.Seeds.PreviewedVersion(request, host.Project, host.Environment, host.UserId, "stbilling01", "Standard_ZRS", At);
         var auditBefore = host.Inventory.Audit.Count;
 
-        using var response = await host.GetAsync($"/requests/999/download?key={Guid.NewGuid()}");
+        using var response = await host.GetAsync($"/requests/{request.Id}/download?token={token}");
+
+        Assert.AreEqual(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.AreNotEqual("application/zip", response.Content.Headers.ContentType?.MediaType);
+        Assert.HasCount(auditBefore, host.Inventory.Audit);
+    }
+
+    [TestMethod]
+    public async Task AnotherUsersTokenAForgedOneAMissingOneAndAnExpiredOneAreForbidden()
+    {
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var host = await Host.StartAsync(TestContext, member: true, time: time);
+        var request = host.Approved(host.UserId);
+        var anotherUsers = host.Issue(host.UserId + 1, request);
+        var expiring = host.Issue(host.UserId, request);
+
+        using var otherUser = await host.GetAsync($"/requests/{request.Id}/download?token={anotherUsers}");
+        using var forged = await host.GetAsync($"/requests/{request.Id}/download?token=bm90LWEtdG9rZW4tdGhlLXBsYXRmb3JtLWlzc3VlZA");
+        using var missing = await host.GetAsync($"/requests/{request.Id}/download");
+        time.Advance(ScriptDownloadTokens.Lifetime);
+        using var expired = await host.GetAsync($"/requests/{request.Id}/download?token={expiring}");
+
+        Assert.AreEqual(
+            "Forbidden|Forbidden|Forbidden|Forbidden",
+            string.Join('|', new[] { otherUser, forged, missing, expired }.Select(r => r.StatusCode)));
+    }
+
+    [TestMethod]
+    public async Task ACrossSiteRequestIsRefusedBeforeTheTokenIsSpent()
+    {
+        await using var host = await Host.StartAsync(TestContext, member: true);
+        var request = host.Approved(host.UserId);
+        var token = host.Issue(host.UserId, request);
+        using var crossSite = new HttpRequestMessage(HttpMethod.Get, new Uri($"/requests/{request.Id}/download?token={token}", UriKind.Relative));
+        crossSite.Headers.Add("Sec-Fetch-Site", "cross-site");
+
+        using var refused = await host.SendAsync(crossSite);
+        using var sameSite = await host.GetAsync($"/requests/{request.Id}/download?token={token}");
+
+        Assert.AreEqual(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, sameSite.StatusCode, "The refused request did not use the token up.");
+    }
+
+    [TestMethod]
+    public async Task AnUnknownRequestIsNotFound()
+    {
+        await using var host = await Host.StartAsync(TestContext, member: true);
+        var token = host.Tokens.Issue(host.UserId, 999, 1, new string('a', 64));
+
+        using var response = await host.GetAsync($"/requests/999/download?token={token}");
 
         Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
-        Assert.HasCount(auditBefore, host.Inventory.Audit);
     }
 
     [TestMethod]
     public async Task ARequestOutsideTheUsersProjectsReadsAsNotFoundLikeAnUnknownOne()
     {
         await using var host = await Host.StartAsync(TestContext, member: false);
-        var request = host.Seeds.Submitted(host.Project, host.Environment, requesterUserId: 77, "stbilling01", At);
-        var auditBefore = host.Inventory.Audit.Count;
+        var request = host.Approved(requesterUserId: 76);
+        var token = host.Issue(host.UserId, request);
 
-        using var response = await host.GetAsync($"/requests/{request.Id}/download?key={Guid.NewGuid()}");
+        using var response = await host.GetAsync($"/requests/{request.Id}/download?token={token}");
 
         Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
-        Assert.HasCount(auditBefore, host.Inventory.Audit);
     }
 
     [TestMethod]
-    public async Task AMemberWhoDidNotMakeTheRequestIsForbiddenAndNothingIsAudited()
+    public async Task AMemberWhoDidNotMakeTheRequestIsForbidden()
     {
         await using var host = await Host.StartAsync(TestContext, member: true);
         host.Inventory.Projects.AddMember(host.Project, SomeoneElse);
-        var request = host.Seeds.Submitted(host.Project, host.Environment, requesterUserId: 77, "stbilling01", At);
-        var auditBefore = host.Inventory.Audit.Count;
+        var request = host.Approved(requesterUserId: 76);
+        var token = host.Issue(host.UserId, request);
 
-        using var response = await host.GetAsync($"/requests/{request.Id}/download?key={Guid.NewGuid()}");
+        using var response = await host.GetAsync($"/requests/{request.Id}/download?token={token}");
 
         Assert.AreEqual(HttpStatusCode.Forbidden, response.StatusCode);
-        Assert.HasCount(auditBefore, host.Inventory.Audit);
-    }
-
-    [TestMethod]
-    public async Task WhenTheAuditRowCannotBeWrittenNoScriptLeaves()
-    {
-        await using var host = await Host.StartAsync(TestContext, member: true, failAuditWrites: true);
-        var request = host.Seeds.Submitted(host.Project, host.Environment, host.UserId, "stbilling01", At);
-
-        using var response = await host.GetAsync($"/requests/{request.Id}/download?key={Guid.NewGuid()}");
-        var body = await response.Content.ReadAsByteArrayAsync(TestContext.CancellationToken);
-
-        Assert.AreEqual(HttpStatusCode.InternalServerError, response.StatusCode);
-        Assert.AreNotEqual("application/zip", response.Content.Headers.ContentType?.MediaType);
-        Assert.IsFalse(body.AsSpan().StartsWith("PK"u8), "A zip was sent although its download was never recorded.");
-    }
-
-    [TestMethod]
-    public async Task ALinkWithoutAKeyIsRefused()
-    {
-        await using var host = await Host.StartAsync(TestContext, member: true);
-        var request = host.Seeds.Submitted(host.Project, host.Environment, host.UserId, "stbilling01", At);
-
-        using var response = await host.GetAsync($"/requests/{request.Id}/download");
-
-        Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
     [TestMethod]
@@ -112,7 +143,7 @@ public sealed class RequestScriptsEndpointTests
         await using var factory = new WebHostFactory(useTestAuthentication: true, testRoles: []);
         using var client = factory.CreateHttpsClient();
 
-        using var response = await client.GetAsync(new Uri($"/requests/1/download?key={Guid.NewGuid()}", UriKind.Relative), TestContext.CancellationToken);
+        using var response = await client.GetAsync(new Uri("/requests/1/download?token=dG9rZW4", UriKind.Relative), TestContext.CancellationToken);
 
         Assert.AreEqual(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.AreNotEqual("application/zip", response.Content.Headers.ContentType?.MediaType);
@@ -146,7 +177,9 @@ public sealed class RequestScriptsEndpointTests
 
         public int UserId { get; }
 
-        public static async Task<Host> StartAsync(TestContext test, bool member, bool failAuditWrites = false)
+        public ScriptDownloadTokens Tokens => _factory.Services.GetRequiredService<ScriptDownloadTokens>();
+
+        public static async Task<Host> StartAsync(TestContext test, bool member, TimeProvider? time = null)
         {
             var inventory = new InMemoryInventory();
             var project = inventory.Projects.Seed("billing", new InventoryGroupKey(InMemoryInventory.Subscription, "rg-billing"));
@@ -155,17 +188,12 @@ public sealed class RequestScriptsEndpointTests
                 inventory.Projects.AddMember(project, SignedInObjectId);
             }
 
-            var requests = new InMemoryRequests(inventory.Projects, TimeProvider.System);
-            var factory = new WebHostFactory(useCookieSignIn: true, configureServices: services =>
+            var requests = new InMemoryRequests(inventory.Projects, time ?? TimeProvider.System);
+            var factory = new WebHostFactory(useCookieSignIn: true, timeProvider: time, configureServices: services =>
             {
                 inventory.ReplaceRepositories(services);
                 requests.ReplaceRepositories(services);
                 InMemoryInventory.ReplaceUnitOfWork(services);
-                if (failAuditWrites)
-                {
-                    services.RemoveAll<IAuditEntryRepository>();
-                    services.AddSingleton<IAuditEntryRepository>(new UnwritableAudit(inventory));
-                }
             });
             var client = factory.CreateHttpsClient();
             using (var signIn = await client.GetAsync(new Uri(CookieSignInStartupFilter.Path, UriKind.Relative), test.CancellationToken))
@@ -177,26 +205,24 @@ public sealed class RequestScriptsEndpointTests
             return new Host(factory, client, test, inventory, requests, project, userId);
         }
 
+        public ChangeRequest Approved(int requesterUserId)
+        {
+            var request = Seeds.Submitted(Project, Environment, requesterUserId, "stbilling01", At);
+            Seeds.Approve(request, Environment, Approver, At);
+            Seeds.Approve(request, Environment, SecondApprover, At);
+            return request;
+        }
+
+        public string Issue(int userId, ChangeRequest request) => Tokens.Issue(userId, request.Id, request.VersionCount, request.LatestBundleHash!);
+
         public Task<HttpResponseMessage> GetAsync(string path) => _client.GetAsync(new Uri(path, UriKind.Relative), _test.CancellationToken);
+
+        public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request) => _client.SendAsync(request, _test.CancellationToken);
 
         public async ValueTask DisposeAsync()
         {
             _client.Dispose();
             await _factory.DisposeAsync();
         }
-    }
-
-    // Reads go through; the write fails as a database that refused the row would.
-    private sealed class UnwritableAudit(InMemoryInventory inner) : IAuditEntryRepository
-    {
-        public void Add(AuditEntry entry) => throw new InvalidOperationException("The audit table refused the row.");
-
-        public Task<bool> ExistsAsync(Guid creationKey, CancellationToken cancellationToken) => inner.ExistsAsync(creationKey, cancellationToken);
-
-        public Task<TResult?> GetByCreationKeyAsync<TResult>(Guid creationKey, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken) =>
-            inner.GetByCreationKeyAsync(creationKey, selector, cancellationToken);
-
-        public Task<IReadOnlyList<TResult>> ListForChangeRequestAsync<TResult>(int changeRequestId, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken) =>
-            inner.ListForChangeRequestAsync(changeRequestId, selector, cancellationToken);
     }
 }

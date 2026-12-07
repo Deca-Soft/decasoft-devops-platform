@@ -27,13 +27,15 @@ public sealed class ChangeRequestAuditTests
         var rejected = Saved(43);
         rejected.AddVersion(rejected.Version, Guid.NewGuid(), Requester, Hash, [], At);
         rejected.Submit(rejected.Version);
-        entries.Add(AuditEntry.RequestRejected(Guid.NewGuid(), rejected.Reject(rejected.Version, Guid.NewGuid(), Approver, Hash, isProduction: false, At), At));
+        entries.Add(AuditEntry.RequestRejected(Guid.NewGuid(), rejected.Reject(rejected.Version, Guid.NewGuid(), Approver, Hash, isProduction: false, At), "{\"reason\":\"No.\"}", At));
 
         Assert.AreEqual(
             $"change_request.created|7|42||;change_request.version_added|7|42|1|{Hash};change_request.submitted|7|42|1|{Hash};"
             + $"change_request.approved|9|42|1|{Hash};change_request.cancelled|7|42|1|{Hash};change_request.rejected|9|43|1|{Hash}",
             string.Join(';', entries.Select(e => $"{e.Action}|{e.ActorUserId}|{e.ChangeRequestId}|{e.ChangeRequestVersion}|{e.BundleHash}")));
-        Assert.IsTrue(entries.All(e => e.OccurredAtUtc == At && e.OccurredAtUtc.Offset == TimeSpan.Zero && e.Subject is null && e.ChangeJson is null));
+        Assert.IsTrue(entries.All(e => e.OccurredAtUtc == At && e.OccurredAtUtc.Offset == TimeSpan.Zero && e.Subject is null));
+        Assert.AreEqual("{\"reason\":\"No.\"}", entries[^1].ChangeJson, "A rejection keeps its reason; no other entry holds JSON.");
+        Assert.IsTrue(entries.SkipLast(1).All(e => e.ChangeJson is null));
     }
 
     [TestMethod]
@@ -80,7 +82,7 @@ public sealed class ChangeRequestAuditTests
         request.Submit(request.Version);
         var approval = request.Approve(request.Version, Guid.NewGuid(), Approver, Hash, isProduction: false, At);
 
-        Assert.ThrowsExactly<ArgumentException>(() => AuditEntry.RequestRejected(Guid.NewGuid(), approval, At));
+        Assert.ThrowsExactly<ArgumentException>(() => AuditEntry.RequestRejected(Guid.NewGuid(), approval, "{\"reason\":\"No.\"}", At));
     }
 
     [TestMethod]

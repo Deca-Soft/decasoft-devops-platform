@@ -81,7 +81,8 @@ else
         try
         {
             var listed = await Runner.RunAsync<ChangeRequestDrafts, ChangeRequestListDto>((s, ct) => s.ListMineAsync(ct), CancellationToken.None);
-            var names = await NamesAsync();
+            var environmentIds = RequestNames.EnvironmentIdsOf(listed);
+            var names = new RequestNames(await Runner.RunAsync<ChangeRequestViews, RequestListNamesDto>((s, ct) => s.GetListNamesAsync(environmentIds, ct), CancellationToken.None));
             items = [.. listed.Requests.Select(names.Item)];
             moreThanListed = listed.MoreThanListed;
             loaded = true;
@@ -119,8 +120,4 @@ else
             StateHasChanged();
         }
     }
-
-    private async Task<RequestNames> NamesAsync() =>
-        new(await Runner.RunAsync<ChangeRequestViews, RequestFormDto>((s, ct) => s.GetFormAsync(ct), CancellationToken.None));
-
 }

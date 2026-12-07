@@ -9,30 +9,34 @@ using Microsoft.AspNetCore.Http.HttpResults;
 namespace Decasoft.DevOpsPlatform.Hosts.Web;
 
 /// <summary>
-/// GET /requests/{id}/download: a request's deploy.sh, deploy.ps1, template.json and params.json as one zip. The service
-/// checks ReadRequests and the request's visibility and writes the download's audit entry before a byte is sent.
+/// GET /requests/{id}/download?token=: an approved request's deploy.sh, deploy.ps1, template.json and params.json as one zip.
+/// The request page prepares the download in its circuit (<see cref="ChangeRequestDownloads.PrepareDownloadAsync"/>), which
+/// writes the audit row and issues the token; this endpoint only redeems that token, once, for the user it was issued to.
 /// </summary>
 internal static partial class RequestScriptsEndpoint
 {
     public const string Pattern = "/requests/{changeRequestId:int}/download";
 
-    // Under the app-role fallback policy, as every page; a browser link, so the key comes from the page that rendered it.
+    // Under the app-role fallback policy, as every page. A browser navigation, so the token is the only proof the page asked.
     public static IEndpointConventionBuilder MapRequestScripts(this IEndpointRouteBuilder endpoints) =>
         endpoints.MapGet(Pattern, DownloadAsync);
 
-    internal static async Task<Results<FileContentHttpResult, NotFound, ForbidHttpResult, Conflict, BadRequest>> DownloadAsync(
+    internal static async Task<Results<FileContentHttpResult, NotFound, ForbidHttpResult, Conflict>> DownloadAsync(
         int changeRequestId,
-        Guid? key,
+        string? token,
         HttpContext context,
         UserSessions sessions,
         OperationUser operationUser,
-        ChangeRequestViews views,
+        ChangeRequestDownloads downloads,
         TimeProvider time,
         ILoggerFactory loggers)
     {
-        if (key is not { } downloadKey || downloadKey == Guid.Empty)
+        // Browsers that send Fetch Metadata say so for a link on another site; older ones still need the token.
+        if (string.Equals(context.Request.Headers["Sec-Fetch-Site"], "cross-site", StringComparison.OrdinalIgnoreCase))
         {
-            return TypedResults.BadRequest();
+            var logger = loggers.CreateLogger(typeof(RequestScriptsEndpoint));
+            LogRefused(logger, "cross_site");
+            return TypedResults.Forbid();
         }
 
         // The circuit runner's sign-in, done here for this request's own scope: the service acts as this user only.
@@ -46,7 +50,7 @@ internal static partial class RequestScriptsEndpoint
         RequestDownloadDto download;
         try
         {
-            download = await views.DownloadAsync(changeRequestId, downloadKey, context.RequestAborted);
+            download = await downloads.DownloadAsync(changeRequestId, token, context.RequestAborted);
         }
         catch (DomainException error)
         {

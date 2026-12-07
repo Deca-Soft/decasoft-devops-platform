@@ -3,12 +3,15 @@
 @foreach (var field in Values.Blueprint.Fields)
 {
     var error = Values.Error(field.Name);
-    if (field.IsInstance && InstanceLocked)
+    if (Locked || (field.IsInstance && InstanceLocked))
     {
         <div class="field" data-field="@field.Name">
             <span class="label">@RequestFieldValues.Label(field)</span>
             <span class="locked mono">@Values[field.Name]</span>
-            <span class="note">A new version keeps the instance: it names the deployment stack.</span>
+            @if (field.IsInstance && !Locked)
+            {
+                <span class="note">A new version keeps the instance: it names the deployment stack.</span>
+            }
         </div>
     }
     else if (field.Choices is { } choices)
@@ -50,6 +53,10 @@
     /// <summary>A new version keeps its request's instance, which names the stack.</summary>
     [Parameter]
     public bool InstanceLocked { get; set; }
+
+    /// <summary>Every value is shown and none can be changed: they are already saved as a version.</summary>
+    [Parameter]
+    public bool Locked { get; set; }
 
     [Parameter]
     public EventCallback Changed { get; set; }

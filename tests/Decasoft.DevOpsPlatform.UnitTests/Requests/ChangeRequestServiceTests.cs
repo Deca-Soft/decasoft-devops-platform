@@ -633,6 +633,10 @@ public sealed partial class ChangeRequestServiceTests
             {
                 Store.Members.Add((ProjectId, RequestUser.ObjectIdOf(member)));
             }
+
+            Events = new RequestEventNotifier(NullLogger<RequestEventNotifier>.Instance);
+            Events.Events.Subscribe(Published.Add);
+            Tokens = new ScriptDownloadTokens(Time);
         }
 
         public FakeRequestStore Store { get; } = new();
@@ -640,6 +644,13 @@ public sealed partial class ChangeRequestServiceTests
         public ProjectEnvironment Environment { get; }
 
         public FakeTimeProvider Time { get; } = new(At);
+
+        /// <summary>What the services published, in order: request id and version.</summary>
+        public List<RequestEvent> Published { get; } = [];
+
+        public RequestEventNotifier Events { get; }
+
+        public ScriptDownloadTokens Tokens { get; }
 
         public ChangeRequest Request(int requestId) => Store.Requests.Single(r => r.Id == requestId);
 
@@ -650,7 +661,7 @@ public sealed partial class ChangeRequestServiceTests
         {
             var authorizer = new RoleAuthorizer(user);
             return new ChangeRequestDrafts(
-                Store, Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, new TokenRoleGuard(user), new VisibleScopeResolver(user), user, Time);
+                Store, Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, new TokenRoleGuard(user), new VisibleScopeResolver(user), user, Events, Time);
         }
 
         /// <param name="entraRoles">The app roles Entra ID assigns the account now, whatever its token still holds.</param>
@@ -659,7 +670,7 @@ public sealed partial class ChangeRequestServiceTests
             var authorizer = new RoleAuthorizer(user);
             var guard = new EntraActionGuard(
                 authorizer, user, new ListedRoles(entraRoles), new UserSessions(new NoUsers(), Store, Time), new EntraCheckSettings(EntraApp), NullLogger<EntraActionGuard>.Instance);
-            return new ChangeRequestDrafts(Store, Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, guard, new VisibleScopeResolver(user), user, Time);
+            return new ChangeRequestDrafts(Store, Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, guard, new VisibleScopeResolver(user), user, Events, Time);
         }
 
         public ChangeRequestApprovals Approvals(RequestUser user)
@@ -667,12 +678,16 @@ public sealed partial class ChangeRequestServiceTests
             var authorizer = new RoleAuthorizer(user);
             return new ChangeRequestApprovals(
                 Store, Store, Store, Store, Store, BlueprintFiles.Gate(), new SecretScanner(CanarySet.None, new FakeTimeProvider()), authorizer, new TokenRoleGuard(user),
-                new VisibleScopeResolver(user), user, Time);
+                new VisibleScopeResolver(user), user, Events, Time);
         }
 
         public ChangeRequestViews Views(RequestUser user) =>
-            new(Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), new DeploymentScriptGenerator(new SecretScanner(CanarySet.None, new FakeTimeProvider())),
+            new(Store, Store, Store, Store, Store, BlueprintFiles.Gate(), new DeploymentScriptGenerator(new SecretScanner(CanarySet.None, new FakeTimeProvider())),
                 new RoleAuthorizer(user), new VisibleScopeResolver(user), user, Time);
+
+        public ChangeRequestDownloads Downloads(RequestUser user) =>
+            new(Store, Store, Store, Store, BlueprintFiles.Gate(), new DeploymentScriptGenerator(new SecretScanner(CanarySet.None, new FakeTimeProvider())), Tokens,
+                new RoleAuthorizer(user), new TokenRoleGuard(user), new VisibleScopeResolver(user), user, Time);
 
         public Task<int> CreatedAsync(RequestUser? user = null, string instanceName = DeploymentFixture.AccountName) =>
             Drafts(user ?? new RequestUser(Requester, AppRoles.Requester))
@@ -692,6 +707,13 @@ public sealed partial class ChangeRequestServiceTests
             var requestId = await DraftWithVersionAsync(user, instanceName);
             SucceededPreview(requestId, instanceName: instanceName);
             await Drafts(user).SubmitAsync(new(Guid.NewGuid(), requestId, Request(requestId).Version), CancellationToken.None);
+            return requestId;
+        }
+
+        public async Task<int> ApprovedAsync()
+        {
+            var requestId = await SubmittedAsync();
+            await ApproveAsync(requestId, new RequestUser(Approver, AppRoles.Approver));
             return requestId;
         }
 

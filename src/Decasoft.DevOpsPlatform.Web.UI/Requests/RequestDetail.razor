@@ -7,6 +7,8 @@
 @using Microsoft.Extensions.Logging
 @implements IDisposable
 @inject IOperationRunner Runner
+@inject IRequestEvents RequestEvents
+@inject NavigationManager Navigation
 @inject IDialogService Dialogs
 @inject IUserTimeZone TimeZone
 @inject TimeProvider Time
@@ -158,12 +160,10 @@ else
     <section class="panel" aria-label="Scripts" data-testid="@TestIds.RequestScripts">
         <div class="panel-head">
             <h2 class="panel-title">Scripts</h2>
-            @if (page.Deployment?.Script is not null)
+            @if (Downloadable is not null)
             {
-                <a class="download" href="@DownloadHref" download data-testid="@TestIds.RequestDownload">
-                    <FluentIcon Value="@(new Icons.Regular.Size16.ArrowDownload())" aria-hidden="true" />
-                    Download scripts (.zip)
-                </a>
+                <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Default" IconStart="@(new Icons.Regular.Size16.ArrowDownload())"
+                              Disabled="busy" OnClick="DownloadAsync" data-testid="@TestIds.RequestDownload">Download scripts (.zip)</FluentButton>
             }
         </div>
         @if (!page.ShowsDeployment)
@@ -214,7 +214,7 @@ else
             </ol>
             @if (page.MoreHistoryThanListed)
             {
-                <p class="note">Showing the first @Domain.Audit.AuditEntry.RequestHistoryMaxCount entries.</p>
+                <p class="note">Showing the latest @Domain.Audit.AuditEntry.RequestHistoryMaxCount entries.</p>
             }
         }
     </section>

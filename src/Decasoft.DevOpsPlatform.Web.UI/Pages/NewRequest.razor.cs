@@ -15,7 +15,9 @@ namespace Decasoft.DevOpsPlatform.Web.UI.Pages;
 
 /// <summary>
 /// The new request form (docs/23 §13): the form column now, where the agent's chat goes later, and the proposal panel it fills.
-/// Creating runs four commands; a retry continues from the one that failed, each with the key it was first sent with.
+/// Creating runs three commands: create the request, save version 1, queue its preview. A retry continues from the step that
+/// didn't finish, with the key and the values that step was first sent with; a step the server refused gets a new key, and
+/// only a refused create or version frees the values for correction.
 /// </summary>
 public partial class NewRequest
 {
@@ -32,6 +34,8 @@ public partial class NewRequest
     private Guid createKey = Guid.NewGuid();
     private Guid versionKey = Guid.NewGuid();
     private Guid previewKey = Guid.NewGuid();
+    private CreateChangeRequestCommand? sentCreate;
+    private DeploymentInputs? sentInputs;
     private bool busy;
     private string? loadError;
     private string? error;
@@ -52,6 +56,10 @@ public partial class NewRequest
         environment is null || form is null ? [] : [.. form.Blueprints.Where(b => b.EnvironmentKinds.Contains(environment.Kind))];
 
     private string CreateLabel => created is null ? "Create and preview" : addedVersion is null ? "Save version 1 and preview" : "Preview version 1";
+
+    private bool TargetLocked => created is not null || sentCreate is not null;
+
+    private bool ValuesLocked => sentInputs is not null;
 
     protected override async Task OnInitializedAsync()
     {
@@ -104,7 +112,7 @@ public partial class NewRequest
 
     private async Task CreateAsync()
     {
-        if (busy || project is null || environment is null || blueprint is null || values is null || !values.Validate())
+        if (busy || project is null || environment is null || blueprint is null || values is null || (!ValuesLocked && !values.Validate()))
         {
             return;
         }
@@ -113,15 +121,15 @@ public partial class NewRequest
         error = null;
         try
         {
-            var instance = values.InstanceName ?? string.Empty;
             if (created is null)
             {
-                var command = new CreateChangeRequestCommand(createKey, environment.EnvironmentId, blueprint.Key, instance);
+                sentCreate ??= new CreateChangeRequestCommand(createKey, environment.EnvironmentId, blueprint.Key, values.InstanceName ?? string.Empty);
+                var command = sentCreate;
                 created = await Runner.RunAsync<ChangeRequestDrafts, int>((s, ct) => s.CreateAsync(command, ct), CancellationToken.None);
             }
 
             var requestId = created.Value;
-            var inputs = new DeploymentInputs(
+            sentInputs ??= new DeploymentInputs(
                 blueprint.Key,
                 blueprint.Version,
                 project.Key,
@@ -130,6 +138,7 @@ public partial class NewRequest
                 ResourceGroupScope.Create(environment.SubscriptionId, environment.ResourceGroup),
                 requestId,
                 new Dictionary<string, string?>(values.Values, StringComparer.Ordinal));
+            var inputs = sentInputs;
             if (addedVersion is null)
             {
                 var detail = await Runner.RunAsync<ChangeRequestDrafts, ChangeRequestDetailDto>((s, ct) => s.GetAsync(requestId, ct), CancellationToken.None);
@@ -149,7 +158,6 @@ public partial class NewRequest
         catch (DomainException exception)
         {
             RequestsLog.Refused(Logger, exception.Code);
-            // Refused: nothing was stored under these keys, and the values may be corrected before the next try.
             NewKeysAfterRefusal();
             error = DomainErrorTranslator.Describe(exception.Code) ?? DomainErrorTranslator.Translate(exception)?.Text ?? "The request couldn't be saved. Try again in a moment.";
         }
@@ -157,6 +165,7 @@ public partial class NewRequest
         catch (Exception exception)
 #pragma warning restore CA1031
         {
+            // The step may have committed: the retry sends the same key and values, which the server answers as done.
             RequestsLog.ChangeFailed(Logger, exception.GetType().Name);
             error = created is null
                 ? "The request couldn't be saved. Try again in a moment."
@@ -168,15 +177,19 @@ public partial class NewRequest
         }
     }
 
+    // Refused: nothing was stored under the refused step's key. Before version 1 is saved its values may be corrected; after
+    // that they are the version's, and only its preview is asked for again.
     private void NewKeysAfterRefusal()
     {
         if (created is null)
         {
             createKey = Guid.NewGuid();
+            sentCreate = null;
         }
         else if (addedVersion is null)
         {
             versionKey = Guid.NewGuid();
+            sentInputs = null;
         }
         else
         {

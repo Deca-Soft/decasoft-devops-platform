@@ -20,8 +20,8 @@ public interface IAuditEntryRepository
     Task<TResult?> GetByCreationKeyAsync<TResult>(Guid creationKey, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken);
 
     /// <summary>
-    /// A change request's entries, oldest first; at most one more than <see cref="AuditEntry.RequestHistoryMaxCount"/>, so the
-    /// caller knows when the list is cut. The caller checks first that the request is visible.
+    /// A change request's newest entries, newest first; at most one more than <see cref="AuditEntry.RequestHistoryMaxCount"/>, so
+    /// the caller knows when the list is cut. The caller checks first that the request is visible.
     /// </summary>
-    Task<IReadOnlyList<TResult>> ListForChangeRequestAsync<TResult>(int changeRequestId, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken);
+    Task<IReadOnlyList<TResult>> ListLatestForChangeRequestAsync<TResult>(int changeRequestId, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken);
 }

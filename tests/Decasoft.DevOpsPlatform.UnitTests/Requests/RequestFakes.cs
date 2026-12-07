@@ -228,8 +228,27 @@ internal sealed class FakeRequestStore :
         where TResult : default =>
         Task.FromResult(Environments.Where(e => e.Id == environmentId).AsQueryable().Select(selector).FirstOrDefault());
 
-    public Task<IReadOnlyList<TResult>> ListForChangeRequestAsync<TResult>(int changeRequestId, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyList<TResult>>([.. Audit.Where(a => a.ChangeRequestId == changeRequestId).Take(AuditEntry.RequestHistoryMaxCount + 1).AsQueryable().Select(selector)]);
+    Task<IReadOnlyList<TResult>> IProjectRepository.ListAmongAsync<TResult>(IReadOnlyCollection<int> projectIds, Expression<Func<Project, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>([.. Projects.Where(p => projectIds.Contains(p.Id)).OrderBy(p => p.Id).Take(Project.ListMaxCount).AsQueryable().Select(selector)]);
+
+    Task<IReadOnlyList<TResult>> IProjectEnvironmentRepository.ListInProjectsAsync<TResult>(
+        IReadOnlyCollection<int> projectIds, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>([.. Environments.Where(e => projectIds.Contains(e.ProjectId)).OrderBy(e => e.ProjectId).ThenBy(e => e.Name, StringComparer.Ordinal).ThenBy(e => e.Id)
+            .Take(ProjectEnvironment.ListMaxCount + 1).AsQueryable().Select(selector)]);
+
+    Task<IReadOnlyList<TResult>> IProjectEnvironmentRepository.ListAmongAsync<TResult>(
+        IReadOnlyCollection<int> environmentIds, RequestScope scope, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>([.. Environments
+            .Where(e => environmentIds.Contains(e.Id) && scope.Kind switch
+            {
+                RequestScopeKind.All => true,
+                RequestScopeKind.Member => Members.Contains((e.ProjectId, scope.MemberObjectId!.Value)),
+                _ => false,
+            })
+            .OrderBy(e => e.Id).Take(ChangeRequest.ListMaxCount).AsQueryable().Select(selector)]);
+
+    public Task<IReadOnlyList<TResult>> ListLatestForChangeRequestAsync<TResult>(int changeRequestId, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>([.. Enumerable.Reverse(Audit).Where(a => a.ChangeRequestId == changeRequestId).Take(AuditEntry.RequestHistoryMaxCount + 1).AsQueryable().Select(selector)]);
 
     public Task<IReadOnlyList<InventoryGroupKey>> ListVisibleAmongAsync(InventoryScope scope, IReadOnlyCollection<InventoryGroupKey> groups, CancellationToken cancellationToken) =>
         throw new NotSupportedException();

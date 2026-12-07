@@ -53,6 +53,18 @@ public static class DependencyInjection
         services.AddScoped<Requests.ChangeRequestDrafts>();
         services.AddScoped<Requests.ChangeRequestApprovals>();
         services.AddScoped<Requests.ChangeRequestViews>();
+        services.AddScoped<Requests.ChangeRequestDownloads>();
+        // Singleton: a token issued in the circuit's scope is redeemed in the download request's scope. In memory, so a token
+        // reaching another process or outliving a restart is refused: the user clicks Download again.
+        services.AddSingleton<Requests.ScriptDownloadTokens>();
+
+        // Singleton: the request services, the preview job and every open request page of this process must share it; it holds
+        // those pages' handlers (docs/17 "Dependency injection").
+        services.AddSingleton<Requests.RequestEventNotifier>();
+        // Singleton: the services' and the job's side of that one notifier.
+        services.AddSingleton<Requests.IRequestEventPublisher>(sp => sp.GetRequiredService<Requests.RequestEventNotifier>());
+        // Singleton: the pages' side of that one notifier, a separate object with no publish method a page could cast to.
+        services.AddSingleton(sp => sp.GetRequiredService<Requests.RequestEventNotifier>().Events);
 
         return services;
     }

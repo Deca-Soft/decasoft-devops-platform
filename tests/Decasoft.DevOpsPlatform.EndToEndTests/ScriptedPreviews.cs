@@ -15,9 +15,17 @@ internal sealed class ScriptedPreviews : IPreviewService
 
     public ConcurrentQueue<string> Previewed { get; } = new();
 
-    public Task<PreviewResult> PreviewAsync(PreparedDeployment deployment, CancellationToken cancellationToken)
+    /// <summary>While set and not completed, every preview waits for it, so a test can watch a page before its preview ends.</summary>
+    public TaskCompletionSource? Held { get; set; }
+
+    public async Task<PreviewResult> PreviewAsync(PreparedDeployment deployment, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(deployment);
+        if (Held is { } held)
+        {
+            await held.Task.WaitAsync(cancellationToken);
+        }
+
         var account = deployment.StackName.Value[(deployment.StackName.Value.LastIndexOf('.') + 1)..];
         Previewed.Enqueue(account);
         if (account == FailingAccount)
@@ -26,6 +34,6 @@ internal sealed class ScriptedPreviews : IPreviewService
         }
 
         var resourceId = $"/subscriptions/{deployment.Scope.SubscriptionId:D}/resourceGroups/{deployment.Scope.ResourceGroupName}/providers/Microsoft.Storage/storageAccounts/{account}";
-        return Task.FromResult(new PreviewResult([new PredictedChange(resourceId, PredictedChangeKind.Create, UnsupportedReason: null)]));
+        return new PreviewResult([new PredictedChange(resourceId, PredictedChangeKind.Create, UnsupportedReason: null)]);
     }
 }

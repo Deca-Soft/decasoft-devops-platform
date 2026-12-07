@@ -261,32 +261,10 @@
     gap: var(--spacingHorizontalS);
 }
 
-.download {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--spacingHorizontalXS);
-    min-height: var(--appControlHeight);
-    padding: 0 var(--spacingHorizontalM);
-    border: var(--strokeWidthThin) solid var(--colorNeutralStroke1);
-    border-radius: var(--borderRadiusMedium);
-    color: var(--colorNeutralForeground1);
-    text-decoration: none;
-    font-weight: var(--fontWeightSemibold);
-}
-
-.download:hover {
-    background-color: var(--colorSubtleBackgroundHover);
-}
-
-.download:focus-visible,
 .file summary:focus-visible,
 .code:focus-visible {
     outline: var(--strokeWidthThick) solid var(--colorStrokeFocus2);
     outline-offset: var(--strokeWidthThin);
-}
-
-.download ::deep svg {
-    fill: var(--colorNeutralForeground1);
 }
 
 .file {

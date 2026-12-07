@@ -97,7 +97,10 @@ public sealed class AuditEntry
 
     public int? SubjectId { get; private set; }
 
-    /// <summary>The changed values before and after, as JSON; for a create only after, for a delete only before.</summary>
+    /// <summary>
+    /// As JSON: a project change's values before and after (for a create only after, for a delete only before); a request's
+    /// rejection reason.
+    /// </summary>
     public string? ChangeJson { get; private set; }
 
     public int? ChangeRequestId { get; private set; }
@@ -132,9 +135,6 @@ public sealed class AuditEntry
 
     public static AuditEntry RequestApproved(Guid creationKey, ChangeRequestDecision decision, DateTimeOffset occurredAtUtc) =>
         Decision(creationKey, ChangeRequestApproved, ChangeRequestOutcome.Approved, decision, occurredAtUtc);
-
-    public static AuditEntry RequestRejected(Guid creationKey, ChangeRequestDecision decision, DateTimeOffset occurredAtUtc) =>
-        Decision(creationKey, ChangeRequestRejected, ChangeRequestOutcome.Rejected, decision, occurredAtUtc);
 
     /// <param name="reasonJson">The approver's reason as a JSON document: the decisions ledger has no column for it.</param>
     public static AuditEntry RequestRejected(Guid creationKey, ChangeRequestDecision decision, string reasonJson, DateTimeOffset occurredAtUtc)
