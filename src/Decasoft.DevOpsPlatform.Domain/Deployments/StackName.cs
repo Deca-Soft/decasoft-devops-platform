@@ -1,15 +1,20 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Decasoft.DevOpsPlatform.Domain.Common;
 
 namespace Decasoft.DevOpsPlatform.Domain.Deployments;
 
 /// <summary>
-/// One deployment stack per blueprint instance, at resource group scope: <c>stack-&lt;project&gt;-&lt;env&gt;-&lt;instance&gt;</c>
-/// (docs/06). Each part is letters, digits and inner hyphens only, so the name goes into a deployment script as it is.
+/// One deployment stack per blueprint instance, at resource group scope: <c>stack-&lt;project&gt;-e&lt;environment ID&gt;-&lt;instance&gt;</c>
+/// (docs/06). Azure allows <c>^[-\w\._\(\)]+$</c>; the project key and instance are held to letters, digits and inner hyphens,
+/// so the name goes into a deployment script as it is.
 /// </summary>
 public sealed partial record StackName
 {
-    /// <summary>Azure's limit for a deployment stack name.</summary>
+    /// <summary>
+    /// Azure's limit for a deployment stack name
+    /// (https://learn.microsoft.com/azure/templates/microsoft.resources/deploymentstacks#property-values).
+    /// </summary>
     public const int MaxLength = 90;
 
     private const string Prefix = "stack-";
@@ -18,14 +23,14 @@ public sealed partial record StackName
 
     public string Value { get; }
 
-    public static StackName For(string projectKey, string environmentName, string instanceName)
+    public static StackName For(string projectKey, int environmentId, string instanceName)
     {
-        if (!IsSegment(projectKey) || !IsSegment(environmentName) || !IsSegment(instanceName))
+        if (!IsSegment(projectKey) || environmentId < 1 || !IsSegment(instanceName))
         {
-            throw Invalid("Each part of a stack name is letters, digits and inner hyphens.");
+            throw Invalid("A stack name's project key and instance are letters, digits and inner hyphens, and its environment ID is 1 or more.");
         }
 
-        var value = $"{Prefix}{projectKey}-{environmentName}-{instanceName}";
+        var value = string.Create(CultureInfo.InvariantCulture, $"{Prefix}{projectKey}-e{environmentId}-{instanceName}");
         return value.Length <= MaxLength ? new StackName(value) : throw Invalid($"A stack name is at most {MaxLength} characters.");
     }
 

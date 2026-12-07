@@ -30,7 +30,7 @@ public sealed class PreviewLiveTests
         var blueprint = BlueprintRegistry.StoragePrivate;
         var deployment = PreparedDeployment.Prepare(
             new TemplateGate(new SecretScanner(CanarySet.None, TimeProvider.System)),
-            new DeploymentInputs(blueprint.Key, blueprint.Version, "probe", "dev", 1, new Dictionary<string, string?>
+            new DeploymentInputs(blueprint.Key, blueprint.Version, "probe", 1, "dev", 1, new Dictionary<string, string?>
             {
                 ["accountName"] = AccountName,
                 ["sku"] = "Standard_LRS",

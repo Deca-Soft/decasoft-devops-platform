@@ -15,7 +15,7 @@ public sealed class ApprovalBundleTests
 {
     // Confirmed with an independent RFC 8785 implementation (Node.js: keys sorted by UTF-16 code unit, JSON.stringify
     // for every value) over the same document. A change here means every approval given so far no longer matches.
-    private const string GoldenSha256 = "ac822fa0ac6ffcc0dd7a1c67808b8b2854e04b8f5e2206fe8ffde8719d4877be";
+    private const string GoldenSha256 = "c2be5931bc9595c3408f49ce1e9809644aa2192c479dcdc1ca65abb7298cdbc2";
 
     [TestMethod]
     public void TheGoldenBundleHasItsRecordedHash()
@@ -41,7 +41,7 @@ public sealed class ApprovalBundleTests
         CollectionAssert.AreEquivalent(
             new List<string>
             {
-                "schemaVersion", "blueprint", "template", "templateSha256", "parameters", "parametersSha256", "scope", "stackName",
+                "schemaVersion", "blueprint", "template", "templateSha256", "parameters", "parametersSha256", "scope", "environmentId", "stackName",
                 "actionOnUnmanage", "denySettings", "bicepVersion", "generatorVersion",
             },
             document.Select(property => property.Key).ToList());
@@ -50,7 +50,8 @@ public sealed class ApprovalBundleTests
         Assert.AreEqual(1, (int)document["blueprint"]!["version"]!);
         Assert.AreEqual(DeploymentFixture.Subscription.ToString("D"), (string)document["scope"]!["subscriptionId"]!);
         Assert.AreEqual("rg-billing-dev", (string)document["scope"]!["resourceGroup"]!);
-        Assert.AreEqual("stack-billing-dev-stbilling01", (string)document["stackName"]!);
+        Assert.AreEqual(DeploymentFixture.EnvironmentId, (int)document["environmentId"]!);
+        Assert.AreEqual("stack-billing-e7-stbilling01", (string)document["stackName"]!);
         Assert.AreEqual("detachAll", (string)document["actionOnUnmanage"]!);
         Assert.AreEqual("none", (string)document["denySettings"]!["mode"]!);
         Assert.AreEqual(BlueprintRegistry.BicepVersion, (string)document["bicepVersion"]!);
@@ -114,6 +115,7 @@ public sealed class ApprovalBundleTests
             DeploymentFixture.Generate(DeploymentFixture.Prepare(DeploymentFixture.Values(sku: "Standard_ZRS"))).Bundle.Sha256,
             DeploymentFixture.Generate(DeploymentFixture.Prepare(projectKey: "payroll")).Bundle.Sha256,
             DeploymentFixture.Generate(DeploymentFixture.Prepare(environmentName: "test")).Bundle.Sha256,
+            DeploymentFixture.Generate(DeploymentFixture.Prepare(environmentId: 8)).Bundle.Sha256,
             DeploymentFixture.Generate(settings: new StackSettings(ActionOnUnmanage.DeleteResources, DenySettingsMode.None)).Bundle.Sha256,
             DeploymentFixture.Generate(settings: new StackSettings(ActionOnUnmanage.DetachAll, DenySettingsMode.DenyDelete)).Bundle.Sha256,
             DeploymentFixture.Generate(settings: new StackSettings(ActionOnUnmanage.DetachAll, DenySettingsMode.DenyDelete, applyToChildScopes: true)).Bundle.Sha256,
@@ -133,7 +135,7 @@ public sealed class ApprovalBundleTests
         Assert.AreEqual(DeploymentErrorCodes.SecretInParameters, error.Code);
     }
 
-    // An environment name is free text before it is a stack segment, so a key shaped like one can reach params.json.
+    // An environment name is free text, so a key shaped like one can reach params.json.
     [TestMethod]
     public void TheRealScannerRefusesAKeyShapedEnvironmentName()
     {

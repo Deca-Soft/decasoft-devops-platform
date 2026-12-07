@@ -1,4 +1,5 @@
 using System.Text;
+using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Deployments;
 
@@ -67,7 +68,7 @@ public sealed class DeploymentScriptShellTests
         string[] accountSet = ["account", "set", "--subscription", subscription];
         string[] stackCreate =
         [
-            "stack", "group", "create", "--name", "stack-billing-dev-stbilling01", "--resource-group", "rg-billing-dev", "--template-file", "template.json",
+            "stack", "group", "create", "--name", "stack-billing-e7-stbilling01", "--resource-group", "rg-billing-dev", "--template-file", "template.json",
             "--parameters", "@params.json", "--action-on-unmanage", "detachAll", "--deny-settings-mode", "none", "--yes",
         ];
         string[] whatIf = ["deployment", "group", "what-if", "--resource-group", "rg-billing-dev", "--template-file", "template.json", "--parameters", "@params.json", "--validation-level", "ProviderNoRbac"];
@@ -146,6 +147,56 @@ public sealed class DeploymentScriptShellTests
         Assert.AreEqual(input.StackName, run.AzCalls[2][4]);
         Assert.AreEqual(input.ResourceGroup, run.AzCalls[2][6]);
         CollectionAssert.AreEqual(input.ExcludedPrincipals.ToArray(), run.AzCalls[2].SkipWhile(argument => argument != "--deny-settings-excluded-principals").Skip(1).SkipLast(1).ToArray());
+    }
+
+    // On Windows az is az.cmd, and cmd.exe reads its arguments again inside a parenthesised block.
+    [TestMethod]
+    [OSCondition(OperatingSystems.Windows)]
+    public async Task EveryValueTheGeneratorAllowsReachesAzCmdWhole()
+    {
+        using var folder = new TemporaryFolder();
+        var scope = ResourceGroupScope.Create(DeploymentFixture.Subscription, "Grupo_señal.prod-01");
+        var generated = DeploymentFixture.Generate(scope: scope, settings: new StackSettings(ActionOnUnmanage.DetachAll, DenySettingsMode.DenyDelete, excludedPrincipals: [DeploymentFixture.Principal]));
+        folder.Write(generated, ScriptShells.PowerShell);
+
+        var run = await ScriptShells.RunWithFakeAzCmdAsync(folder.Path, TestContext.CancellationToken);
+
+        Assert.AreEqual(0, run.ExitCode, run.Output + run.Error);
+        Assert.HasCount(4, run.AzCalls, run.Output + run.Error);
+        Assert.AreEqual(DeploymentFixture.Subscription.ToString("D"), run.AzCalls[0][3]);
+        Assert.AreEqual(scope.ResourceGroupName, run.AzCalls[1][4]);
+        Assert.AreEqual("@params.json", run.AzCalls[1][8]);
+        Assert.AreEqual(generated.Bundle.StackName.Value, run.AzCalls[2][4]);
+        Assert.AreEqual(scope.ResourceGroupName, run.AzCalls[2][6]);
+        Assert.Contains(DeploymentFixture.Principal.ToString("D"), run.AzCalls[2]);
+    }
+
+    // Why the generator refuses parentheses in a resource group name: cmd.exe ends az.cmd's block at the value's ")".
+    [TestMethod]
+    [OSCondition(OperatingSystems.Windows)]
+    public async Task AResourceGroupNameWithParenthesesNeverReachesAzCmdWhole()
+    {
+        using var folder = new TemporaryFolder();
+        var generated = DeploymentFixture.Generate();
+        folder.Write(generated, ScriptShells.PowerShell);
+        var input = new DeploymentScriptGenerator.ScriptInput(
+            generated.Bundle.Sha256,
+            generated.Bundle.TemplateSha256,
+            generated.Bundle.ParametersSha256,
+            DeploymentFixture.Subscription.ToString("D"),
+            "rg-billing(dev)",
+            generated.Bundle.StackName.Value,
+            ActionOnUnmanage.DetachAll,
+            DenySettingsMode.None,
+            ApplyToChildScopes: false,
+            ExcludedPrincipals: []);
+        folder.Replace(DeploymentScriptGenerator.PowerShellFileName, DeploymentScriptGenerator.RenderPowerShell(input));
+
+        var run = await ScriptShells.RunWithFakeAzCmdAsync(folder.Path, TestContext.CancellationToken);
+
+        Assert.AreNotEqual(0, run.ExitCode);
+        Assert.HasCount(1, run.AzCalls, "Step 1 holds no parentheses, so it reaches the recorder: " + run.Output + run.Error);
+        Assert.IsFalse(run.AzCalls.SelectMany(call => call).Any(argument => argument.Contains("rg-billing", StringComparison.Ordinal)));
     }
 
     private static void AssertStoppedBeforeStepOne(ScriptShells.Run run, string fileName)

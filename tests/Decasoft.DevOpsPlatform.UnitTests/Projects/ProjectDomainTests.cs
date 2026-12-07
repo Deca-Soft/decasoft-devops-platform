@@ -19,6 +19,7 @@ public sealed class ProjectDomainTests
     [DataRow("pay\u202Ements")]
     [DataRow("pay\u200Bments")]
     [DataRow("pay\u0007ments")]
+    [DataRow("payments\n")]
     public void AKeyThatIsNotAShortLowerCaseSlugIsRefused(string key)
     {
         var error = Assert.ThrowsExactly<DomainException>(() => Project.Create(Guid.NewGuid(), key, "Payments"));

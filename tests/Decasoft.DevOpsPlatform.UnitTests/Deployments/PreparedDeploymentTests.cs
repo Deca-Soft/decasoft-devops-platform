@@ -54,7 +54,8 @@ public sealed class PreparedDeploymentTests
 
         Assert.AreSame(BlueprintRegistry.StoragePrivate, prepared.Blueprint);
         Assert.AreEqual(BlueprintRegistry.StoragePrivate.ReadTemplateJson(), prepared.TemplateJson);
-        Assert.AreEqual("stack-billing-dev-stbilling01", prepared.StackName.Value);
+        Assert.AreEqual("stack-billing-e7-stbilling01", prepared.StackName.Value);
+        Assert.AreEqual(DeploymentFixture.EnvironmentId, prepared.EnvironmentId);
     }
 
     [TestMethod]
@@ -110,14 +111,48 @@ public sealed class PreparedDeploymentTests
         Assert.AreEqual(DeploymentErrorCodes.ProjectKeyInvalid, Refused(DeploymentFixture.Inputs(projectKey: projectKey)));
     }
 
+    // The template's environmentName parameter takes 1 to 64 characters.
     [TestMethod]
-    [DataRow("")]
-    [DataRow("Prod West")]
-    [DataRow("dev\n")]
-    [DataRow("$(id)")]
-    public void AnEnvironmentNameThatIsNotAStackNameSegmentIsRefused(string environmentName)
+    public void AnEnvironmentNameTheTemplateWouldRefuseIsRefused()
     {
-        Assert.AreEqual(DeploymentErrorCodes.EnvironmentNameInvalid, Refused(DeploymentFixture.Inputs(environmentName: environmentName)));
+        string?[] names = [null, string.Empty, new string('e', 65)];
+
+        var codes = names.Select(name => Refused(DeploymentFixture.Inputs(environmentName: name!))).ToList();
+
+        Assert.IsTrue(codes.All(code => code == DeploymentErrorCodes.EnvironmentNameInvalid), string.Join(", ", codes));
+        Assert.Contains($"\"{new string('e', 64)}\"", DeploymentFixture.Prepare(environmentName: new string('e', 64)).ParametersJson);
+    }
+
+    [TestMethod]
+    [DataRow(0)]
+    [DataRow(-1)]
+    public void AnEnvironmentIdBelowOneIsRefused(int environmentId)
+    {
+        Assert.AreEqual(DeploymentErrorCodes.EnvironmentIdInvalid, Refused(DeploymentFixture.Inputs(environmentId: environmentId)));
+    }
+
+    [TestMethod]
+    public void EnvironmentsNamedAlikeGetTheirOwnStacks()
+    {
+        var first = DeploymentFixture.Prepare(environmentName: "Prod West", environmentId: 3);
+        var second = DeploymentFixture.Prepare(environmentName: "prod-west", environmentId: 4);
+
+        Assert.AreEqual("stack-billing-e3-stbilling01", first.StackName.Value);
+        Assert.AreEqual("stack-billing-e4-stbilling01", second.StackName.Value);
+    }
+
+    // Environment names are free text for people; only the environment's key reaches the stack name.
+    [TestMethod]
+    [DataRow("Prod West")]
+    [DataRow("Producción (EU)")]
+    [DataRow("$(id); echo '")]
+    public void AnEnvironmentNameIsFreeTextAndGoesOnlyIntoTheParameters(string environmentName)
+    {
+        var prepared = PreparedDeployment.Prepare(BlueprintFiles.Gate(), DeploymentFixture.Inputs(environmentName: environmentName));
+
+        using var parameters = JsonDocument.Parse(prepared.ParametersJson);
+        Assert.AreEqual(environmentName, parameters.RootElement.GetProperty(PlatformParameters.EnvironmentName).GetProperty("value").GetString());
+        Assert.DoesNotContain(environmentName, prepared.StackName.Value);
     }
 
     [TestMethod]
@@ -128,12 +163,14 @@ public sealed class PreparedDeploymentTests
         Assert.AreEqual(DeploymentErrorCodes.RequestIdInvalid, Refused(DeploymentFixture.Inputs(requestId: requestId)));
     }
 
+    // A 32-character key, the largest int key and a 24-character account name make 75 characters, under Azure's 90.
     [TestMethod]
-    public void AStackNameLongerThanAzureAllowsIsRefused()
+    public void TheLongestPlatformValuesStillMakeAStackName()
     {
-        var inputs = DeploymentFixture.Inputs(projectKey: new string('p', 32), environmentName: new string('e', 40));
+        var prepared = DeploymentFixture.Prepare(DeploymentFixture.Values(accountName: new string('s', 24)), projectKey: new string('p', 32), environmentId: int.MaxValue);
 
-        Assert.AreEqual(DeploymentErrorCodes.StackNameInvalid, Refused(inputs));
+        Assert.AreEqual($"stack-{new string('p', 32)}-e{int.MaxValue}-{new string('s', 24)}", prepared.StackName.Value);
+        Assert.IsLessThanOrEqualTo(StackName.MaxLength, prepared.StackName.Value.Length);
     }
 
     // Validating one reading of the caller's values and writing another would put unchecked text in params.json.

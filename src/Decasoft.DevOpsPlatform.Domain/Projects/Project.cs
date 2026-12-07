@@ -145,7 +145,7 @@ public sealed partial class Project : AuditableEntity
     private static string ValidName(string name) =>
         ProjectErrorCodes.RequireText(name, NameMaxLength, ProjectErrorCodes.NameInvalid, "A project name is 1 to 100 characters, with no control or formatting characters and letters of one script.");
 
-    [GeneratedRegex("^[a-z0-9][a-z0-9-]{0,30}[a-z0-9]$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A[a-z0-9][a-z0-9-]{0,30}[a-z0-9]\z", RegexOptions.CultureInvariant)]
     private static partial Regex KeyPattern();
 }
 

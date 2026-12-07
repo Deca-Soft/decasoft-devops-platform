@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Deployments;
+using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Deployments;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Deployments;
@@ -71,13 +72,14 @@ public sealed partial class DeploymentScriptTests
     {
         var first = DeploymentFixture.Generate(settings: new StackSettings(ActionOnUnmanage.DetachAll, DenySettingsMode.DenyDelete, excludedPrincipals: [DeploymentFixture.Principal]));
         var second = DeploymentFixture.Generate(
-            DeploymentFixture.Prepare(DeploymentFixture.Values(accountName: "stpayroll99", sku: "Standard_ZRS"), projectKey: "payroll", environmentName: "Prod-West"),
-            ResourceGroupScope.Create(Guid.Parse("9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"), "Grupo_(señal).prod"),
+            DeploymentFixture.Prepare(DeploymentFixture.Values(accountName: "stpayroll99", sku: "Standard_ZRS"), projectKey: "payroll", environmentName: "Prod West (EU)", environmentId: 12),
+            ResourceGroupScope.Create(Guid.Parse("9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"), "Grupo_señal.prod-01"),
             new StackSettings(ActionOnUnmanage.DetachAll, DenySettingsMode.DenyDelete, excludedPrincipals: [Guid.Parse("00000000-0000-4000-8000-000000000001")]));
         var firstScript = Script(first, shell);
         var secondScript = Script(second, shell);
 
         Assert.AreEqual(QuotedText().Replace(firstScript, "''"), QuotedText().Replace(secondScript, "''"));
+        Assert.DoesNotContain("Prod West", secondScript);
         foreach (var value in QuotedText().Matches(firstScript).Concat(QuotedText().Matches(secondScript)).Select(match => match.Value[1..^1]))
         {
             Assert.IsTrue(
@@ -86,7 +88,22 @@ public sealed partial class DeploymentScriptTests
         }
     }
 
-    // The stack name is built from the project key, environment and instance name; nothing else from the parameters gets in.
+    // Azure allows them in a resource group name, but az.cmd on Windows would not receive them whole (DeploymentScriptShellTests).
+    [TestMethod]
+    [DataRow("rg-billing(dev)")]
+    [DataRow("rg-billing)")]
+    [DataRow("(rg-billing")]
+    public void AResourceGroupNameWithParenthesesIsRefusedBeforeABundleExists(string resourceGroup)
+    {
+        var scope = ResourceGroupScope.Create(DeploymentFixture.Subscription, resourceGroup);
+
+        var error = Assert.ThrowsExactly<DomainException>(() => DeploymentFixture.Generate(scope: scope));
+
+        Assert.AreEqual(DeploymentErrorCodes.ResourceGroupParentheses, error.Code);
+        Assert.AreEqual(DomainErrorKind.Rule, error.Kind);
+    }
+
+    // The stack name is built from the project key, environment ID and instance name; nothing else from the parameters gets in.
     [TestMethod]
     [DynamicData(nameof(Shells))]
     public void ParameterValuesAppearOnlyInTheParametersFile(string shell)
@@ -138,7 +155,7 @@ public sealed partial class DeploymentScriptTests
         {
             return ResourceGroupScope.Create(DeploymentFixture.Subscription, value).ResourceGroupName == value;
         }
-        catch (Decasoft.DevOpsPlatform.Domain.Common.DomainException)
+        catch (DomainException)
         {
             return false;
         }

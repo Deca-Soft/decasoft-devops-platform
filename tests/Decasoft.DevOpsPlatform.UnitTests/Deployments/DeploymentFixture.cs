@@ -13,6 +13,7 @@ internal static class DeploymentFixture
 {
     public const string AccountName = "stbilling01";
     public const string ProjectKey = "billing";
+    public const int EnvironmentId = 7;
     public const string EnvironmentName = "dev";
     public const int RequestId = 42;
 
@@ -32,11 +33,16 @@ internal static class DeploymentFixture
         IReadOnlyDictionary<string, string?>? values = null,
         string projectKey = ProjectKey,
         string environmentName = EnvironmentName,
-        int requestId = RequestId) =>
-        new(BlueprintRegistry.StoragePrivate.Key, BlueprintRegistry.StoragePrivate.Version, projectKey, environmentName, requestId, values ?? Values());
+        int requestId = RequestId,
+        int environmentId = EnvironmentId) =>
+        new(BlueprintRegistry.StoragePrivate.Key, BlueprintRegistry.StoragePrivate.Version, projectKey, environmentId, environmentName, requestId, values ?? Values());
 
-    public static PreparedDeployment Prepare(IReadOnlyDictionary<string, string?>? values = null, string projectKey = ProjectKey, string environmentName = EnvironmentName) =>
-        PreparedDeployment.Prepare(BlueprintFiles.Gate(), Inputs(values, projectKey, environmentName));
+    public static PreparedDeployment Prepare(
+        IReadOnlyDictionary<string, string?>? values = null,
+        string projectKey = ProjectKey,
+        string environmentName = EnvironmentName,
+        int environmentId = EnvironmentId) =>
+        PreparedDeployment.Prepare(BlueprintFiles.Gate(), Inputs(values, projectKey, environmentName, environmentId: environmentId));
 
     public static DeploymentScriptGenerator Generator(ISecretScanner? secrets = null) =>
         new(secrets ?? new SecretScanner(CanarySet.None, new FakeTimeProvider()));

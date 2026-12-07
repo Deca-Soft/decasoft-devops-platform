@@ -21,6 +21,7 @@ public sealed class ApprovalBundle
     {
         BlueprintKey = prepared.Blueprint.Key;
         BlueprintVersion = prepared.Blueprint.Version;
+        EnvironmentId = prepared.EnvironmentId;
         TemplateJson = prepared.TemplateJson;
         ParametersFile = prepared.ParametersFile;
         ParametersJson = prepared.ParametersJson;
@@ -38,6 +39,8 @@ public sealed class ApprovalBundle
     public string BlueprintKey { get; }
 
     public int BlueprintVersion { get; }
+
+    public int EnvironmentId { get; }
 
     public string TemplateJson { get; }
 
@@ -89,6 +92,7 @@ public sealed class ApprovalBundle
             ["subscriptionId"] = Scope.SubscriptionId.ToString("D", CultureInfo.InvariantCulture),
             ["resourceGroup"] = Scope.ResourceGroupName,
         },
+        ["environmentId"] = EnvironmentId,
         ["stackName"] = StackName.Value,
         ["actionOnUnmanage"] = StackTokens.Of(Settings.ActionOnUnmanage),
         ["denySettings"] = new JsonObject

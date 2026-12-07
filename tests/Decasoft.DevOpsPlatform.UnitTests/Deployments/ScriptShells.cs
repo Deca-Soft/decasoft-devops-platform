@@ -72,6 +72,45 @@ internal static class ScriptShells
         return run with { AzCalls = ReadCalls(log) };
     }
 
+    /// <summary>
+    /// Runs deploy.ps1 in pwsh on Windows against a fake <c>az.cmd</c> shaped like the Azure CLI's own, so cmd.exe reads the
+    /// arguments again: they are expanded inside a parenthesised block before the recorder sees them.
+    /// </summary>
+    public static async Task<Run> RunWithFakeAzCmdAsync(string folder, CancellationToken cancellationToken)
+    {
+        var executable = Require(PowerShell);
+        var fakes = Path.Combine(folder, "fake-bin");
+        Directory.CreateDirectory(fakes);
+        var log = Path.Combine(folder, "az-calls.log");
+        File.WriteAllText(Path.Combine(fakes, "az-record.ps1"), RecordArguments);
+        File.WriteAllText(Path.Combine(fakes, "az.cmd"), """
+            @IF EXIST "%~dp0\az-record.ps1" (
+              SET AZ_INSTALLER=MSI
+              "%FAKE_AZ_PWSH%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0\az-record.ps1" %*
+            ) ELSE (
+              echo The recorder is missing.
+              exit /b 1
+            )
+
+            """.ReplaceLineEndings("\r\n"));
+
+        var environment = new Dictionary<string, string>
+        {
+            ["PATH"] = fakes,
+            ["FAKE_AZ_LOG"] = log,
+            ["FAKE_AZ_PWSH"] = executable,
+        };
+
+        var run = await RunAsync(executable, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(folder, "deploy.ps1")], folder, environment, cancellationToken);
+        return run with { AzCalls = ReadCalls(log) };
+    }
+
+    private const string RecordArguments = """
+        $parts = @('CALL') + @($args | ForEach-Object { [string]$_ })
+        [System.IO.File]::AppendAllText($env:FAKE_AZ_LOG, (($parts | ForEach-Object { $_ + [char]0 }) -join ''))
+        exit 0
+        """;
+
     private const string ParseChecker = """
         $tokens = $null
         $errors = $null
@@ -86,11 +125,7 @@ internal static class ScriptShells
     {
         if (shell == PowerShell && OperatingSystem.IsWindows())
         {
-            File.WriteAllText(Path.Combine(folder, "az.ps1"), """
-                $parts = @('CALL') + @($args | ForEach-Object { [string]$_ })
-                [System.IO.File]::AppendAllText($env:FAKE_AZ_LOG, (($parts | ForEach-Object { $_ + [char]0 }) -join ''))
-                exit 0
-                """);
+            File.WriteAllText(Path.Combine(folder, "az.ps1"), RecordArguments);
             return;
         }
 

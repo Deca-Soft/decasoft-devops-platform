@@ -48,12 +48,24 @@ public sealed partial class DeploymentScriptGenerator(ISecretScanner secrets)
 
     private const int NotApprovedExitCode = 3;
 
-    /// <exception cref="DomainException"><see cref="DeploymentErrorCodes.SecretInParameters"/> when the secret scanner flags <c>params.json</c>.</exception>
+    /// <exception cref="DomainException">
+    /// <see cref="DeploymentErrorCodes.ResourceGroupParentheses"/> when the resource group's name holds a parenthesis, and
+    /// <see cref="DeploymentErrorCodes.SecretInParameters"/> when the secret scanner flags <c>params.json</c>.
+    /// </exception>
     public GeneratedDeployment Generate(PreparedDeployment prepared, ResourceGroupScope scope, StackSettings settings)
     {
         ArgumentNullException.ThrowIfNull(prepared);
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(settings);
+
+        // On Windows az is az.cmd, which expands its arguments inside a parenthesised block: cmd.exe ends it at a value's ")".
+        if (scope.ResourceGroupName.AsSpan().ContainsAny('(', ')'))
+        {
+            throw new DomainException(
+                DeploymentErrorCodes.ResourceGroupParentheses,
+                DomainErrorKind.Rule,
+                "A resource group whose name holds parentheses can be previewed but not deployed by script: the Azure CLI on Windows would not receive the name whole.");
+        }
 
         using (var parameters = JsonDocument.Parse(prepared.ParametersFile))
         {
@@ -167,7 +179,7 @@ public sealed partial class DeploymentScriptGenerator(ISecretScanner secrets)
         return script.ToString();
     }
 
-    // docs/06 "Script shape" at resource group scope. Step 2b (stack what-if) is not generated yet.
+    // docs/06 "Script shape" at resource group scope. Step 2b (stack what-if) needs a stored stack ID, so it is left out for now.
     private static List<Step> Steps(ScriptInput input)
     {
         Argument[] whatIf =

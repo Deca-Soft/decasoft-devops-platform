@@ -13,6 +13,7 @@ public sealed record DeploymentInputs(
     string BlueprintKey,
     int BlueprintVersion,
     string ProjectKey,
+    int EnvironmentId,
     string EnvironmentName,
     int RequestId,
     IReadOnlyDictionary<string, string?> Values);
@@ -31,9 +32,10 @@ public sealed class PreparedDeployment
 
     private static readonly JsonWriterOptions FileFormat = new() { Indented = true, NewLine = "\n" };
 
-    private PreparedDeployment(Blueprint blueprint, string templateJson, string parametersFile, string parametersJson, StackName stackName)
+    private PreparedDeployment(Blueprint blueprint, int environmentId, string templateJson, string parametersFile, string parametersJson, StackName stackName)
     {
         Blueprint = blueprint;
+        EnvironmentId = environmentId;
         TemplateJson = templateJson;
         ParametersFile = parametersFile;
         ParametersJson = parametersJson;
@@ -41,6 +43,8 @@ public sealed class PreparedDeployment
     }
 
     public Blueprint Blueprint { get; }
+
+    public int EnvironmentId { get; }
 
     public string TemplateJson { get; }
 
@@ -52,8 +56,8 @@ public sealed class PreparedDeployment
     public StackName StackName { get; }
 
     /// <exception cref="DomainException">
-    /// The first refusal's code: an unknown blueprint, a field the validator refuses, a platform value that is not a stack name
-    /// part, or the gate's first finding.
+    /// The first refusal's code: an unknown blueprint, a field the validator refuses, a platform value out of its range, a stack
+    /// name Azure would refuse, or the gate's first finding.
     /// </exception>
     public static PreparedDeployment Prepare(TemplateGate gate, DeploymentInputs inputs)
     {
@@ -84,7 +88,7 @@ public sealed class PreparedDeployment
         }
 
         RequirePlatformValues(inputs);
-        var stackName = StackName.For(inputs.ProjectKey, inputs.EnvironmentName, values[blueprint.InstanceField]!);
+        var stackName = StackName.For(inputs.ProjectKey, inputs.EnvironmentId, values[blueprint.InstanceField]!);
 
         var templateJson = blueprint.ReadTemplateJson();
         gate.Demand(templateJson, blueprint.AllowList);
@@ -100,14 +104,14 @@ public sealed class PreparedDeployment
         }) + "\n";
         var parametersJson = Write(writer => WriteParameters(writer, blueprint, values, inputs));
 
-        return new PreparedDeployment(blueprint, templateJson, parametersFile, parametersJson, stackName);
+        return new PreparedDeployment(blueprint, inputs.EnvironmentId, templateJson, parametersFile, parametersJson, stackName);
     }
 
     // An unknown name is the caller's text and may hold anything, so only the blueprint's own names are repeated.
     private static string Describe(Blueprint blueprint, string field) =>
         blueprint.Fields.Any(known => string.Equals(known.Name, field, StringComparison.Ordinal)) ? field : "an unknown field";
 
-    // These reach the stack name, so they are held to its parts' rule as well as the template's lengths.
+    // The project key and environment ID reach the stack name; the environment name is free text and reaches only params.json.
     private static void RequirePlatformValues(DeploymentInputs inputs)
     {
         if (inputs.ProjectKey is not { Length: >= 2 and <= Project.KeyMaxLength } || !StackName.IsSegment(inputs.ProjectKey))
@@ -115,9 +119,14 @@ public sealed class PreparedDeployment
             throw new DomainException(DeploymentErrorCodes.ProjectKeyInvalid, DomainErrorKind.Validation, "The project key is not one a stack name can hold.");
         }
 
-        if (inputs.EnvironmentName is not { Length: >= 1 and <= ProjectEnvironment.NameMaxLength } || !StackName.IsSegment(inputs.EnvironmentName))
+        if (inputs.EnvironmentId < 1)
         {
-            throw new DomainException(DeploymentErrorCodes.EnvironmentNameInvalid, DomainErrorKind.Validation, "Only an environment named with letters, digits and inner hyphens can be deployed.");
+            throw new DomainException(DeploymentErrorCodes.EnvironmentIdInvalid, DomainErrorKind.Validation, "An environment ID is 1 or more.");
+        }
+
+        if (inputs.EnvironmentName is not { Length: >= 1 and <= ProjectEnvironment.NameMaxLength })
+        {
+            throw new DomainException(DeploymentErrorCodes.EnvironmentNameInvalid, DomainErrorKind.Validation, "An environment name is 1 to 64 characters, as the template's parameter takes.");
         }
 
         if (inputs.RequestId < 1)

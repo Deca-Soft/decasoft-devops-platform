@@ -7,11 +7,13 @@ public static class DeploymentErrorCodes
     public const string BlueprintUnknown = "deployments.blueprint_unknown";
     public const string ParameterRepeated = "deployments.parameter_repeated";
     public const string ProjectKeyInvalid = "deployments.project_key_invalid";
+    public const string EnvironmentIdInvalid = "deployments.environment_id_invalid";
     public const string EnvironmentNameInvalid = "deployments.environment_name_invalid";
     public const string RequestIdInvalid = "deployments.request_id_invalid";
     public const string StackNameInvalid = "deployments.stack_name_invalid";
     public const string StackSettingsInvalid = "deployments.stack_settings_invalid";
     public const string SecretInParameters = "deployments.secret_in_parameters";
+    public const string ResourceGroupParentheses = "deployments.resource_group_parentheses";
 }
 
 /// <summary>What the stack does with a resource it managed that the new template no longer has (docs/06).</summary>
@@ -32,7 +34,10 @@ public enum DenySettingsMode
 /// <summary>The deployment stack's own settings; the approval bundle carries them (docs/06, docs/10 "Stack deny settings").</summary>
 public sealed class StackSettings
 {
-    /// <summary>Azure's limit for principals excluded from deny settings.</summary>
+    /// <summary>
+    /// Azure's limit for principals excluded from deny settings. Azure returns no error for more, so this check is the only guard
+    /// (https://learn.microsoft.com/azure/azure-resource-manager/bicep/deployment-stacks#protect-managed-resources).
+    /// </summary>
     public const int ExcludedPrincipalsMaxCount = 5;
 
     public StackSettings(ActionOnUnmanage actionOnUnmanage, DenySettingsMode denySettingsMode, bool applyToChildScopes = false, IReadOnlyList<Guid>? excludedPrincipals = null)
