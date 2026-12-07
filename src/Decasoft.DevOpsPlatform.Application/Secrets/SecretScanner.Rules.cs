@@ -1124,8 +1124,19 @@ public sealed partial class SecretScanner
             for (; row < lines.Count && row < index + MostTableRows; row++)
             {
                 var line = copy.Line(row);
-                if (line.Trim().Length == 0 || !line.Contains(separator))
+                if (line.Trim().Length == 0)
                 {
+                    break;
+                }
+
+                // A "..." or "[truncated]" line under a fixed-width table marks rows left out: rows can follow it.
+                if (!line.Contains(separator))
+                {
+                    if (shape == TableShape.Fixed)
+                    {
+                        continue;
+                    }
+
                     break;
                 }
 
@@ -1137,8 +1148,10 @@ public sealed partial class SecretScanner
 
                 var name = namedRows && nameColumn < cells.Count ? CellText(copy.Text, cells[nameColumn]) : null;
 
-                // A line of prose in a Name/Value table is passed over, not taken as its end: rows can follow it.
-                if (shape == TableShape.Fixed && name is not null && name.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries).Length > MostColumnNameWords)
+                // A line of prose in a Name/Value table is passed over, not taken as its end: rows can follow it. A name of many
+                // words is a row's when two or more spaces part it from its value; prose parts its words with one.
+                if (shape == TableShape.Fixed && name is not null && name.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries).Length > MostColumnNameWords
+                    && !EndsInColumnGap(copy.Text, cells[nameColumn]))
                 {
                     continue;
                 }
@@ -1225,6 +1238,13 @@ public sealed partial class SecretScanner
         }
 
         return cells;
+    }
+
+    private static bool EndsInColumnGap(string text, (int Start, int Length) cell)
+    {
+        var span = text.AsSpan(cell.Start, cell.Length);
+        var filled = span.TrimEnd(" \t");
+        return !filled.IsWhiteSpace() && span.Length - filled.Length >= 2;
     }
 
     private static string CellText(string text, (int Start, int Length) cell)

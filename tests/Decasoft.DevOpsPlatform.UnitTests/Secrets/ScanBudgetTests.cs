@@ -12,11 +12,12 @@ public sealed class ScanBudgetTests
     // Other processes do not move this process's processor time, but a hosted agent's core is slower than a developer's.
     private const int ProcessorMargin = 2;
 
-    // The third budget is margin for the stretch between two clock readings, which a busy processor core lengthens.
+    // The third budget is margin for the stretch between two clock readings, which a busy processor core lengthens. The nested
+    // escapes make the one line decode into about ten readings, each read whole, so the text costs several budgets.
     [TestMethod]
     public void AScanStopsWithinTwoBudgetsOfItsOwnWork()
     {
-        var text = string.Concat(Enumerable.Repeat("p@ssw0rd ", 250 * 1024 / 9));
+        var text = @"%2541 &amp;amp; \\\\x41 " + string.Concat(Enumerable.Repeat("pwd curl ", 250 * 1024 / 9));
         var scanner = new SecretScanner(CanarySet.None, new ProcessorTimeProvider());
         var started = Environment.CpuUsage.TotalTime;
 

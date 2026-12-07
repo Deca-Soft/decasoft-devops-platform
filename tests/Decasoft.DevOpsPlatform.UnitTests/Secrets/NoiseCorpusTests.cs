@@ -190,6 +190,9 @@ public sealed class NoiseCorpusTests
         ["r7 a word under a name under secrets", "{\"secrets\":{\"region\":{\"value\":\"westeurope2\"}}}"],
         ["r7 a word under a name under passwords", "{\"passwords\":{\"policy\":{\"value\":\"Complex\"}}}"],
         ["r7 a word under a name under tokens", "{\"tokens\":{\"model\":{\"value\":\"claude-opus-4\"}}}"],
+        ["r8 base64 hash holding +psk", "integrity sha512-" + Chars(Base64, 40, "plus-psk") + "+psk" + Chars(Base64, 42, "plus-psk-tail") + "=="],
+        ["r8 two spaces after a sentence in a name and value table", "Name                           Value\n----                           -----\nPATH                           C:\\Windows\nThe password rotates monthly.  Ask the owner of kv-billing.\n"],
+        ["r8 prose past a line of dots in a name and value table", "Name                           Value\n----                           -----\nPATH                           C:\\Windows\n...\nThe database password is in the team vault\n"],
     ];
 
     // Ordinary lines of the kinds the chat carries, every one of which must stay clean (round 3 false-positive sample).

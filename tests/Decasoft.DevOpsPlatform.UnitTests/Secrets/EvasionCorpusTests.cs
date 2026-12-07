@@ -680,6 +680,14 @@ public sealed class EvasionCorpusTests
         ["r7 base64 of a password in a terminal title", "data ", Base64Of("\u001B]0;password: " + Pw + "\u0007"), " end"],
         ["r7 base64 of a token in a terminal title", "data ", Base64Of("\u001B]0;token " + Github + "\u0007"), " end"],
         ["r7 base64 of a password after a bare CSI", "data ", Base64Of("\u001B[password: " + Pw), " end"],
+        ["r8 base64 inside a terminal title inside base64", "data ", Base64Of("\u001B]0;" + Base64Of("password: " + Pw) + "\u0007"), " end"],
+        ["r8 psk after a slash", "wifi/psk=", Plain, ""],
+        ["r8 psk after a slash, then a space", "set wireless/psk ", Plain, ""],
+        ["r8 psk after a plus", "a+psk=", Plain, ""],
+        ["r8 env table row named by four words", EnvTable + "Azure SQL Admin Password       ", "sunshine", ""],
+        ["r8 env table row under a cut name", EnvTable + "SQL_ADMIN_PASSWORD_FOR_PRODUC… ", Plain, ""],
+        ["r8 env table past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\nDB_PASSWORD                    ", Plain, ""],
+        ["r8 env table past a truncation mark", EnvTable + "PATH                           C:\\Windows\n[truncated]\nDB_PASSWORD                    ", Plain, ""],
     ];
 
     // Technical lines the scanner does not catch yet, listed in docs/23 §9 "Known gaps". A row moves to Rows when its gap is
@@ -716,7 +724,7 @@ public sealed class EvasionCorpusTests
     [TestMethod]
     public void TheCorpusHasEveryRow()
     {
-        Assert.IsGreaterThanOrEqualTo(565, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
+        Assert.IsGreaterThanOrEqualTo(573, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
     }
 
     [TestMethod]

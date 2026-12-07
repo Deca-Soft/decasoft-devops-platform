@@ -493,15 +493,20 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             }
 
             var readable = ReadableText.From(decoded).Text;
+            var stripped = decoded.AsSpan().IndexOfAny(ControlCharacters) >= 0 ? ReadableText.From(decoded, parseEscapes: false).Text : null;
             into.Add(readable, original);
-            if (decoded.AsSpan().IndexOfAny(ControlCharacters) >= 0)
+            if (stripped is not null)
             {
-                into.Add(ReadableText.From(decoded, parseEscapes: false).Text, original);
+                into.Add(stripped, original);
             }
 
             if (depth + 1 < UnpackDepth)
             {
                 Unpack(readable, (_, _) => original, into, depth + 1, clock);
+                if (stripped is not null && !string.Equals(stripped, readable, StringComparison.Ordinal))
+                {
+                    Unpack(stripped, (_, _) => original, into, depth + 1, clock);
+                }
             }
         }
     }
