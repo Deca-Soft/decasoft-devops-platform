@@ -1,3 +1,4 @@
+using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Changes;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Azure.Previews;
@@ -28,6 +29,7 @@ public sealed class LiveAzureHarnessTests
 
         Assert.IsNotNull(scope.ServiceProvider.GetRequiredService<InventoryScanner>());
         Assert.IsNotNull(scope.ServiceProvider.GetRequiredService<IInventoryReader>());
+        Assert.IsNotNull(scope.ServiceProvider.GetRequiredService<IAzureScopeDirectory>());
         Assert.IsNotNull(scope.ServiceProvider.GetRequiredService<ChangeFeedIngestion>());
         Assert.AreSame(
             scope.ServiceProvider.GetRequiredService<InMemoryChangeStore>(),

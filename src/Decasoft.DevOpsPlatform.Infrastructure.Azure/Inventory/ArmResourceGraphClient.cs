@@ -11,14 +11,14 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Azure.Inventory;
 /// returns one page per call; the caller loops on the skip token
 /// (https://learn.microsoft.com/azure/governance/resource-graph/concepts/guidance-for-throttled-requests#pagination).
 /// </summary>
-internal sealed class ArmResourceGraphClient(ArmClient arm) : IResourceGraphClient
+internal sealed class ArmResourceGraphClient(Lazy<ArmClient> arm) : IResourceGraphClient
 {
     /// <summary>Resource Graph's maximum page size.</summary>
     private const int PageSize = 1000;
 
     private TenantResource? _tenant;
 
-    public async Task<ResourceGraphResponse> QueryAsync(string query, Guid subscriptionId, string? skipToken, CancellationToken cancellationToken)
+    public async Task<ResourceGraphResponse> QueryAsync(string query, Guid? subscriptionId, string? skipToken, CancellationToken cancellationToken)
     {
         var tenant = await GetTenantAsync(cancellationToken).ConfigureAwait(false);
 
@@ -31,7 +31,10 @@ internal sealed class ArmResourceGraphClient(ArmClient arm) : IResourceGraphClie
                 ResultFormat = ResultFormat.ObjectArray,
             },
         };
-        content.Subscriptions.Add(subscriptionId.ToString());
+        if (subscriptionId is { } subscription)
+        {
+            content.Subscriptions.Add(subscription.ToString());
+        }
 
         var result = (await tenant.GetResourcesAsync(content, cancellationToken).ConfigureAwait(false)).Value;
         return new ResourceGraphResponse(
@@ -53,7 +56,7 @@ internal sealed class ArmResourceGraphClient(ArmClient arm) : IResourceGraphClie
             return cached;
         }
 
-        await foreach (var tenant in arm.GetTenants().GetAllAsync(cancellationToken).ConfigureAwait(false))
+        await foreach (var tenant in arm.Value.GetTenants().GetAllAsync(cancellationToken).ConfigureAwait(false))
         {
             Volatile.Write(ref _tenant, tenant);
             return tenant;

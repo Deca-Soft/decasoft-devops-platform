@@ -30,6 +30,7 @@ public static class DependencyInjection
 
         services.AddScoped<Projects.ProjectAdministration>();
         services.AddScoped<Projects.ProjectMemberSearch>();
+        services.AddScoped<Projects.EnvironmentScopeChoices>();
 
         services.AddScoped<Users.UserRegistration>();
         services.AddScoped<Users.UserSessions>();

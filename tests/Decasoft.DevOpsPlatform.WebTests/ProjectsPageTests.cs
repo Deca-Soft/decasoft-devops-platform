@@ -1,4 +1,5 @@
 using System.Net;
+using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Projects;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Audit;
@@ -147,6 +148,23 @@ public sealed class ProjectsPageTests
         Assert.Contains("You don't have permission to do this.", html);
         Assert.DoesNotContain("payments", html);
         Assert.AreEqual(AuthErrorCodes.Forbidden, refused.Code);
+    }
+
+    // The Projects page opens Add environment on a host with no Azure credential; only a list read may fail, not the dialog.
+    [TestMethod]
+    public async Task TheRealScopeDirectoryIsBuiltWithoutAnAzureCredentialAndOnlyItsReadFails()
+    {
+        await using var factory = new WebHostFactory(
+            "Development",
+            settings: new Dictionary<string, string> { ["EntraCheck:ServicePrincipalId"] = string.Empty, ["Azure:Credential"] = "None" });
+        using var client = factory.CreateHttpsClient();
+        await using var scope = factory.Services.CreateAsyncScope();
+
+        var directory = scope.ServiceProvider.GetRequiredService<IAzureScopeDirectory>();
+        var error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => directory.ListAsync(TestContext.CancellationToken));
+
+        Assert.AreEqual("ResourceGraphScopeDirectory", directory.GetType().Name);
+        Assert.Contains("Azure:Credential", error.Message);
     }
 
     [TestMethod]
