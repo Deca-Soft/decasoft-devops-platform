@@ -39,7 +39,8 @@ internal sealed class ReadableText
         }
 
         var built = new Built(original.Length);
-        var terminators = parseEscapes ? OperatingSystemCommandEnds(original) : null;
+        var terminators = parseEscapes || original.Contains(Escape, StringComparison.Ordinal) ? OperatingSystemCommandEnds(original) : null;
+        var escapedUntil = 0;
 
         for (var index = 0; index < original.Length;)
         {
@@ -53,10 +54,15 @@ internal sealed class ReadableText
             }
 
             var character = original[index];
-            if (character == Escape && terminators is not null)
+            if (character == Escape && terminators is not null && index >= escapedUntil)
             {
-                index = AfterEscapeSequence(original, index, terminators);
-                continue;
+                escapedUntil = AfterEscapeSequence(original, index, terminators);
+                built.MarkEscape(index, escapedUntil, keptAsText: !parseEscapes);
+                if (parseEscapes)
+                {
+                    index = escapedUntil;
+                    continue;
+                }
             }
 
             var width = char.IsHighSurrogate(character) && index + 1 < original.Length && char.IsLowSurrogate(original[index + 1]) ? 2 : 1;
@@ -108,6 +114,15 @@ internal sealed class ReadableText
 
         return built.IsSameAs(original) ? new ReadableText(original, null) : built.ToReadableText();
     }
+
+    /// <summary>
+    /// The width a terminal table such as Format-Table gives the original from <paramref name="start"/> to
+    /// <paramref name="end"/>: a column per character, invisible ones included, and none for a terminal escape sequence.
+    /// </summary>
+    public int Width(int start, int end) => _places is null ? end - start : end - start - (_places.EscapedBefore(end) - _places.EscapedBefore(start));
+
+    /// <summary>Whether this text keeps the bytes of a terminal escape sequence, which take no column, as characters.</summary>
+    public bool KeepsEscapeText => _places?.KeptEscapeText == true;
 
     /// <summary>The place in the original text of a stretch of this one, hidden characters inside it included.</summary>
     public (int Start, int Length) Original(int start, int length)
@@ -163,6 +178,41 @@ internal sealed class ReadableText
     {
         private readonly StringBuilder _text = new(capacity);
         private readonly List<(int At, int Start, int End, bool Run)> _pieces = [];
+        private readonly List<(int Start, int End, int Before)> _escapes = [];
+
+        public bool KeptEscapeText { get; private set; }
+
+        public void MarkEscape(int start, int end, bool keptAsText)
+        {
+            _escapes.Add((start, end, _escapes.Count == 0 ? 0 : _escapes[^1].Before + _escapes[^1].End - _escapes[^1].Start));
+            KeptEscapeText |= keptAsText;
+        }
+
+        /// <summary>How many characters of the original before <paramref name="at"/> belong to a terminal escape sequence.</summary>
+        public int EscapedBefore(int at)
+        {
+            var (low, high) = (0, _escapes.Count - 1);
+            while (low <= high)
+            {
+                var middle = (low + high) / 2;
+                if (_escapes[middle].Start < at)
+                {
+                    low = middle + 1;
+                }
+                else
+                {
+                    high = middle - 1;
+                }
+            }
+
+            if (high < 0)
+            {
+                return 0;
+            }
+
+            var (start, end, before) = _escapes[high];
+            return before + Math.Min(at, end) - start;
+        }
 
         public void Append(char character, int start, int end)
         {

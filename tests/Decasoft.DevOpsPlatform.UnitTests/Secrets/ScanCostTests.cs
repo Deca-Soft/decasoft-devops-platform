@@ -55,6 +55,7 @@ public sealed class ScanCostTests
         ["a line of contra before values", ContraBeforeValues(), false],
         ["code fences", CodeFences(), true],
         ["mixed lines with one tag", MixedLines(), true],
+        ["name and value table rows with an invisible character in each name", NameValueRows(), false],
     ];
 
     // A quarter megabyte of an IIS log, read with a clock that runs twice as fast as the real one.
@@ -198,6 +199,23 @@ public sealed class ScanCostTests
     {
         var sentence = "Pros: rapido. Contra: " + Chars(Alphanumeric, 10, "contra") + "#7 ";
         return string.Concat(Enumerable.Repeat(sentence, 250 * 1024 / sentence.Length));
+    }
+
+    // Each name is padded by its characters as written, so every row is laid out by the copy's columns and the scanned text's.
+    private static string NameValueRows()
+    {
+        var builder = new System.Text.StringBuilder();
+        for (var row = 0; builder.Length < 250 * 1024; row++)
+        {
+            if (row % 500 == 0)
+            {
+                builder.Append("Name                           Value\n----                           -----\n");
+            }
+
+            builder.Append(System.Globalization.CultureInfo.InvariantCulture, $"VAR\u200B_{row,-25} C:\\Windows\\x{row}\n");
+        }
+
+        return builder.ToString();
     }
 
     private static string CodeFences() => string.Concat(Enumerable.Repeat("```", 250 * 1024 / 3));
