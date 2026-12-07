@@ -49,6 +49,7 @@ public static class TestIds
     public const string FieldNote = "field-note";
     public const string ScopesUnavailable = "scopes-unavailable";
     public const string ScopesCapped = "scopes-capped";
+    public const string ScopesLoading = "scopes-loading";
     public const string AccessMessage = "access-message";
     public const string LayoutUserName = "layout-user-name";
     public const string LayoutEnvironment = "layout-environment";

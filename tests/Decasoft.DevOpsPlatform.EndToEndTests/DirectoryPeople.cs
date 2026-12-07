@@ -12,12 +12,18 @@ internal sealed class DirectoryPeople : IEntraPeopleSearch
 
     private static readonly EntraPerson[] People = [AnaTorres, AnahiRuiz, BrunoDiaz];
 
+    private static readonly EntraPerson[] Crowd = [.. Enumerable.Range(1, 10).Select(i => new EntraPerson(
+        Guid.Parse($"21000000-0000-0000-0000-{i:000000000000}"), $"Ana Crowd {i:00}", $"ana.crowd{i:00}@contoso.example", $"ana.crowd{i:00}@contoso.example"))];
+
     private volatile TaskCompletionSource? _hold;
     private int _answered;
 
     public ConcurrentQueue<string> Terms { get; } = new();
 
     public bool Unavailable { get; set; }
+
+    /// <summary>Ten more people named "Ana", so a search for "ana" fills the list to its cap.</summary>
+    public bool Crowded { get; set; }
 
     /// <summary>Searches finished, answered or cancelled.</summary>
     public int Answered => Volatile.Read(ref _answered);
@@ -46,7 +52,7 @@ internal sealed class DirectoryPeople : IEntraPeopleSearch
                 throw new EntraDirectoryException(EntraDirectoryFailure.ErrorStatus, 503);
             }
 
-            return [.. People.Where(person =>
+            return [.. (Crowded ? People.Concat(Crowd) : People).Where(person =>
                 new[] { person.DisplayName, person.Mail, person.UserPrincipalName }.Any(text => text?.Contains(term, StringComparison.OrdinalIgnoreCase) == true))];
         }
         finally
