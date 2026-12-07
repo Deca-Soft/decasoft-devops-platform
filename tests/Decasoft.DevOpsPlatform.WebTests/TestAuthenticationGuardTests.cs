@@ -380,6 +380,42 @@ public sealed class TestAuthenticationGuardTests
         Assert.Contains("Cookie." + expected, exception.Message, route);
     }
 
+    // Each keeps every checked property as Program.cs sets it and still changes the Set-Cookie header the browser obeys.
+    [TestMethod]
+    [DataRow("a cookie builder subclass", nameof(SameSiteNoneCookieBuilder))]
+    [DataRow("an extra attribute", "Cookie.Extensions")]
+    [DataRow("another cookie manager", nameof(SameSiteNoneCookieManager))]
+    public void TheHostRefusesToStartInProductionWithTheSignInCookieWrittenAnotherWay(string route, string expected)
+    {
+        using var factory = new WebHostFactory("Production", configureServices: services =>
+            services.PostConfigure<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme, options =>
+            {
+                switch (route)
+                {
+                    case "a cookie builder subclass":
+                        options.Cookie = new SameSiteNoneCookieBuilder
+                        {
+                            Name = options.Cookie.Name,
+                            Path = options.Cookie.Path,
+                            SecurePolicy = options.Cookie.SecurePolicy,
+                            HttpOnly = options.Cookie.HttpOnly,
+                            SameSite = options.Cookie.SameSite,
+                        };
+                        break;
+                    case "an extra attribute":
+                        options.Cookie.Extensions.Add("SameSite=None");
+                        break;
+                    default:
+                        options.CookieManager = new SameSiteNoneCookieManager(new ChunkingCookieManager());
+                        break;
+                }
+            }));
+
+        var exception = Assert.Throws<InvalidOperationException>(() => factory.CreateHttpsClient(), route);
+
+        Assert.Contains(expected, exception.Message, route);
+    }
+
     [TestMethod]
     [DataRow("a message handler that signs in", "OnMessageReceived")]
     [DataRow("a token check wrapped by Microsoft.Identity.Web and the platform", "OnTokenValidated")]
@@ -691,6 +727,30 @@ public sealed class TestAuthenticationGuardTests
         }
 
         public override Task ValidatePrincipal(CookieValidatePrincipalContext context) => ReplaceWithAdmin(context);
+    }
+
+    private sealed class SameSiteNoneCookieBuilder : RequestPathBaseCookieBuilder
+    {
+        public override CookieOptions Build(HttpContext context, DateTimeOffset expiresFrom)
+        {
+            var cookie = base.Build(context, expiresFrom);
+            cookie.SameSite = SameSiteMode.None;
+            return cookie;
+        }
+    }
+
+    private sealed class SameSiteNoneCookieManager(ICookieManager inner) : ICookieManager
+    {
+        public string? GetRequestCookie(HttpContext context, string key) => inner.GetRequestCookie(context, key);
+
+        public void AppendResponseCookie(HttpContext context, string key, string? value, CookieOptions options)
+        {
+            ArgumentNullException.ThrowIfNull(options);
+            options.SameSite = SameSiteMode.None;
+            inner.AppendResponseCookie(context, key, value, options);
+        }
+
+        public void DeleteCookie(HttpContext context, string key, CookieOptions options) => inner.DeleteCookie(context, key, options);
     }
 
     private sealed class AnyoneOidcEvents : OpenIdConnectEvents

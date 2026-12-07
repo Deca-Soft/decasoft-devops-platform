@@ -25,16 +25,49 @@ internal sealed class CircuitHubOptionsValidator(IHostEnvironment environment) :
         }
 
         var failures = options.AllowedOrigins
-            .Select((origin, index) => (origin, index))
-            .Where(entry => CircuitHubOriginCheck.ParseOrigin(entry.origin) is not { Scheme: "https" })
-            .Select(entry => $"CircuitHub:AllowedOrigins:{entry.index} must be an https origin, scheme and host with an optional port and nothing after it, such as https://app.example.com.")
+            .Select((origin, index) => Problem(origin, $"CircuitHub:AllowedOrigins:{index}"))
+            .OfType<string>()
             .ToList();
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
+
+    // The entry must be written exactly as a browser sends Origin, or it would never match.
+    private static string? Problem(string? origin, string setting)
+    {
+        if (string.IsNullOrWhiteSpace(origin))
+        {
+            return $"{setting} is empty: remove it, or give the app's https origin.";
+        }
+
+        var ascii = origin.All(char.IsAscii);
+        if (ascii && CircuitHubOriginCheck.ParseOrigin(origin) is { Scheme: "https" })
+        {
+            return null;
+        }
+
+        var written = Uri.TryCreate(origin, UriKind.Absolute, out var uri) ? Serialize(uri) : null;
+        if (written is not null && !ascii)
+        {
+            return $"{setting} is not ASCII: write {written}, the punycode form browsers send.";
+        }
+
+        if (written is not null && uri!.IsDefaultPort && string.Equals($"{written}:{uri.Port}", origin, StringComparison.OrdinalIgnoreCase))
+        {
+            return $"{setting} names the default port {uri.Port}: write {written}, as browsers send it.";
+        }
+
+        return $"{setting} must be an https origin, scheme and host with an optional port and nothing after it, such as https://app.example.com.";
+    }
+
+    private static string? Serialize(Uri uri) =>
+        uri is { Scheme: "https", HostNameType: UriHostNameType.Dns, UserInfo.Length: 0 }
+            ? $"https://{uri.IdnHost}{(uri.IsDefaultPort ? string.Empty : ":" + uri.Port)}"
+            : null;
 }
 
 // CORS does not apply to WebSockets, so the hub checks Origin itself (docs/17 "Security patterns in code").
-internal sealed partial class CircuitHubOriginCheck(RequestDelegate next, IOptions<CircuitHubOptions> options, ILogger<CircuitHubOriginCheck> logger)
+internal sealed partial class CircuitHubOriginCheck(
+    RequestDelegate next, IOptions<CircuitHubOptions> options, TimeProvider time, ILogger<CircuitHubOriginCheck> logger)
 {
     private const string HubPath = "/_blazor";
 
@@ -42,17 +75,20 @@ internal sealed partial class CircuitHubOriginCheck(RequestDelegate next, IOptio
         options.Value.AllowedOrigins.Select(origin => ParseOrigin(origin)!.GetLeftPart(UriPartial.Authority)),
         StringComparer.OrdinalIgnoreCase);
 
+    private long _quietUntilTicks;
+    private int _refusedSinceLastWarning;
+
     public Task InvokeAsync(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
 
-        // Browsers send Origin on every WebSocket handshake and every cross-origin fetch or POST; without one, another site can't read the answer.
+        // Browsers send Origin on every WebSocket handshake, and on every cross-origin request whose answer the other site could read.
         if (!context.Request.Path.StartsWithSegments(HubPath) || context.Request.Headers.Origin.Count == 0 || IsAllowed(context))
         {
             return next(context);
         }
 
-        LogRefused(logger);
+        LogRefusal();
         context.Response.StatusCode = StatusCodes.Status403Forbidden;
         return Task.CompletedTask;
     }
@@ -84,7 +120,21 @@ internal sealed partial class CircuitHubOriginCheck(RequestDelegate next, IOptio
             && string.Equals(serialized, own.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase);
     }
 
+    // A Warning, so a wrong CircuitHub:AllowedOrigins shows; at most one a minute, so anyone sending foreign origins can't flood the log.
+    private void LogRefusal()
+    {
+        var now = time.GetUtcNow().UtcTicks;
+        var quietUntil = Interlocked.Read(ref _quietUntilTicks);
+        if (now < quietUntil || Interlocked.CompareExchange(ref _quietUntilTicks, now + TimeSpan.TicksPerMinute, quietUntil) != quietUntil)
+        {
+            Interlocked.Increment(ref _refusedSinceLastWarning);
+            return;
+        }
+
+        LogRefused(logger, Interlocked.Exchange(ref _refusedSinceLastWarning, 0));
+    }
+
     [LoggerMessage(EventId = 1, EventName = "CircuitHubOriginRefused", Level = LogLevel.Warning,
-        Message = "Refused a request to the circuit hub from an origin that is not the app's (CircuitHub:AllowedOrigins).")]
-    private static partial void LogRefused(ILogger logger);
+        Message = "Refused a request to the circuit hub from an origin that is not the app's (CircuitHub:AllowedOrigins); {RefusedSinceLastWarning} more refused since the last such warning.")]
+    private static partial void LogRefused(ILogger logger, int refusedSinceLastWarning);
 }

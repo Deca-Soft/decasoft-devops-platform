@@ -256,6 +256,10 @@ internal static class TestAuthenticationGuard
         ThrowIfCookieLoosened(scheme, nameof(CookieBuilder.SecurePolicy), options.Cookie.SecurePolicy, CookieSecurePolicy.Always);
         ThrowIfCookieLoosened(scheme, nameof(CookieBuilder.HttpOnly), options.Cookie.HttpOnly, true);
         ThrowIfCookieLoosened(scheme, nameof(CookieBuilder.SameSite), options.Cookie.SameSite, SameSiteMode.Lax);
+        // The properties above are what the header should say; the builder's type, its extensions and the manager are what write it.
+        ThrowIfNotFrom(scheme, nameof(options.Cookie), options.Cookie.GetType() == typeof(RequestPathBaseCookieBuilder), options.Cookie);
+        ThrowIfCookieLoosened(scheme, "Extensions.Count", options.Cookie.Extensions.Count, 0);
+        ThrowIfNotFrom(scheme, nameof(options.CookieManager), options.CookieManager?.GetType() == typeof(ChunkingCookieManager), options.CookieManager);
     }
 
     private static void ThrowIfCookieLoosened<T>(AuthenticationScheme scheme, string setting, T actual, T expected)
