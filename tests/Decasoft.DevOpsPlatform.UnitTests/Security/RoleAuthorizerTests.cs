@@ -145,6 +145,29 @@ public sealed class RoleAuthorizerTests
         Assert.AreEqual(DomainErrorKind.Forbidden, error.Kind);
         Assert.AreEqual(AuthErrorCodes.Forbidden, error.Code);
     }
+
+    [TestMethod]
+    [DataRow(AppRoles.Requester, true, false)]
+    [DataRow(AppRoles.Approver, true, true)]
+    [DataRow(AppRoles.BackupApprover, true, true)]
+    [DataRow(AppRoles.Admin, true, true)]
+    [DataRow(AppRoles.Viewer, false, false)]
+    public void EachRoleDraftsAndDecidesOnRequestsByTheTable(string role, bool drafts, bool decides)
+    {
+        var authorizer = new RoleAuthorizer(new FakeCurrentUser(role));
+
+        Assert.AreEqual(
+            $"{drafts}|{decides}|True",
+            $"{authorizer.IsAllowed(AppAction.DraftRequest)}|{authorizer.IsAllowed(AppAction.ApproveRequest)}|{authorizer.IsAllowed(AppAction.ReadRequests)}");
+    }
+
+    [TestMethod]
+    public void DraftingAndDecidingAreWritesAndReadingRequestsIsARead()
+    {
+        Assert.IsTrue(AuthorizationTable.IsWrite(AppAction.DraftRequest));
+        Assert.IsTrue(AuthorizationTable.IsWrite(AppAction.ApproveRequest));
+        Assert.IsFalse(AuthorizationTable.IsWrite(AppAction.ReadRequests));
+    }
 }
 
 internal sealed class FakeCurrentUser(params string[] roles) : ICurrentUser

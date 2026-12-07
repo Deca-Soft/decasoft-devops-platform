@@ -20,6 +20,7 @@ public sealed class WriteActionGuardTests
     [
         ("InventoryScanRequests.cs", "GetAccessAsync"),
         ("InventoryRemovalApprovals.cs", "ListOpenAsync"),
+        ("ChangeRequestApprovals.cs", "ListAwaitingDecisionAsync"),
     ];
 
     private static readonly HashSet<string> WriteActions = [.. Enum.GetValues<AppAction>().Where(AuthorizationTable.IsWrite).Select(action => action.ToString())];
@@ -47,6 +48,7 @@ public sealed class WriteActionGuardTests
     [DataRow("public async Task RunAsync(CancellationToken ct)\n{\n    // await other.ReadAsync(ct);\n    await guard.DemandAsync(AppAction.RequestInventoryScan, ct);\n}")]
     [DataRow("private const string Url = \"https://graph.microsoft.com\"; public async Task RunAsync(CancellationToken ct) { await guard.DemandAsync(AppAction.RequestInventoryScan, ct); }")]
     [DataRow("public Task<bool> GetAccessAsync() => Task.FromResult(authorizer.IsAllowed(AppAction.RequestInventoryScan)); public async Task RunAsync(CancellationToken ct) { await guard.DemandAsync(AppAction.RequestInventoryScan, ct); }")]
+    [DataRow("public async Task RunAsync(CancellationToken ct) { var roles = await guard.DemandAsync(AppAction.RequestInventoryScan, ct).ConfigureAwait(false); Use(roles); }")]
     public void TheCheckAcceptsTheGuardAsTheFirstStatement(string members) =>
         CollectionAssert.AreEqual(NoOffenders, Offenders("InventoryScanRequests.cs", InClass(members)).ToArray());
 
@@ -57,6 +59,7 @@ public sealed class WriteActionGuardTests
     [DataRow("public async Task RunAsync(CancellationToken ct) { using (var scope = Open()) { await guard.DemandAsync(AppAction.RequestInventoryScan, ct); } }", "not first")]
     [DataRow("public async Task RunAsync(CancellationToken ct) { foreach (var id in ids) { await guard.DemandAsync(AppAction.RequestInventoryScan, ct); } }", "not first")]
     [DataRow("public async Task RunAsync(CancellationToken ct) { await unitOfWork.ExecuteInTransactionAsync(async t => await guard.DemandAsync(AppAction.RequestInventoryScan, t), ct); }", "not first")]
+    [DataRow("public async Task RunAsync(CancellationToken ct) { var roles = Pick(await refusals.GetAsync(ct), await guard.DemandAsync(AppAction.RequestInventoryScan, ct)); }", "not first")]
     [DataRow("public Task RunAsync(CancellationToken ct) { authorizer.Demand(AppAction.RequestInventoryScan); return Task.CompletedTask; }", "IAuthorizer.Demand")]
     [DataRow("public bool CanAsync() => authorizer.IsAllowed(AppAction.RequestInventoryScan);", "IsAllowed in CanAsync")]
     [DataRow("public void Fire() => trigger.Fire(AppAction.RequestInventoryScan);", "without the guard")]
@@ -115,15 +118,20 @@ public sealed class WriteActionGuardTests
     private static string? ActionName(MemberAccessExpressionSyntax access) =>
         access.Expression is IdentifierNameSyntax { Identifier.ValueText: "AppAction" } ? access.Name.Identifier.ValueText : null;
 
-    // "await guard.DemandAsync(...)" or "await guard.DemandAsync(...).ConfigureAwait(false)" as the body's first statement,
-    // directly in the method (not in a lambda, a block or a local function).
+    // "await guard.DemandAsync(...)" or "await guard.DemandAsync(...).ConfigureAwait(false)" as the body's first statement, alone
+    // or as the one value of a local, directly in the method (not in a lambda, a block or a local function).
     private static bool IsFirstStatement(InvocationExpressionSyntax call)
     {
         SyntaxNode awaited = call.Parent is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "ConfigureAwait", Parent: InvocationExpressionSyntax configured }
             ? configured
             : call;
-        return awaited.Parent is AwaitExpressionSyntax { Parent: ExpressionStatementSyntax statement }
-            && statement.Parent is BlockSyntax { Parent: MethodDeclarationSyntax } body
+        StatementSyntax? statement = awaited.Parent switch
+        {
+            AwaitExpressionSyntax { Parent: ExpressionStatementSyntax alone } => alone,
+            AwaitExpressionSyntax { Parent: EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax { Variables.Count: 1, Parent: LocalDeclarationStatementSyntax local } } } } => local,
+            _ => null,
+        };
+        return statement is { Parent: BlockSyntax { Parent: MethodDeclarationSyntax } body }
             && body.Statements.FirstOrDefault() == statement;
     }
 

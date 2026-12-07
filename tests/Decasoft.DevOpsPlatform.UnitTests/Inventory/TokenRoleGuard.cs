@@ -1,10 +1,11 @@
 using Decasoft.DevOpsPlatform.Application.Security;
+using Decasoft.DevOpsPlatform.Domain.Abstractions;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Inventory;
 
 /// <summary>The guard with the Entra check off: the token's roles decide, as in Development.</summary>
-internal sealed class TokenRoleGuard(IAuthorizer authorizer) : IActionGuard
+internal sealed class TokenRoleGuard(ICurrentUser user) : IActionGuard
 {
-    public Task DemandAsync(AppAction action, CancellationToken cancellationToken) =>
-        authorizer.IsAllowed(action) ? Task.CompletedTask : Task.FromException(RoleAuthorizer.Forbidden());
+    public Task<IReadOnlyList<string>> DemandAsync(AppAction action, CancellationToken cancellationToken) =>
+        new RoleAuthorizer(user).IsAllowed(action) ? Task.FromResult(user.Roles) : Task.FromException<IReadOnlyList<string>>(RoleAuthorizer.Forbidden());
 }

@@ -8,7 +8,8 @@ public enum ChangeRequestOutcome
 
 /// <summary>
 /// An approver's decision on one version, in an append-only ledger. The database itself refuses a decision by the
-/// requester, or on a version number and bundle hash the request doesn't have (docs/18 #14).
+/// requester, a second one by the same approver on a version, or one on a version number and bundle hash the request doesn't
+/// have (docs/18 #12, #14).
 /// </summary>
 public sealed class ChangeRequestDecision
 {
@@ -34,7 +35,13 @@ public sealed class ChangeRequestDecision
 
     public DateTimeOffset DecidedAtUtc { get; private set; }
 
-    internal static ChangeRequestDecision Create(ChangeRequest request, Guid creationKey, ChangeRequestOutcome outcome, int approverUserId, DateTimeOffset decidedAtUtc) =>
+    /// <summary>
+    /// Whether the environment was production at the decision, so the version needed two approvals. Nullable only because a
+    /// ledger table takes no new non-nullable column; every decision sets it.
+    /// </summary>
+    public bool? ProductionRuleApplied { get; private set; }
+
+    internal static ChangeRequestDecision Create(ChangeRequest request, Guid creationKey, ChangeRequestOutcome outcome, int approverUserId, bool isProduction, DateTimeOffset decidedAtUtc) =>
         new()
         {
             ChangeRequestId = request.Id,
@@ -45,5 +52,6 @@ public sealed class ChangeRequestDecision
             ApproverUserId = approverUserId,
             RequesterUserId = request.RequesterUserId,
             DecidedAtUtc = decidedAtUtc.ToUniversalTime(),
+            ProductionRuleApplied = isProduction,
         };
 }

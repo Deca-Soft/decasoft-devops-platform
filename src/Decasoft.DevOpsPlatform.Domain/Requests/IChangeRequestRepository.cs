@@ -16,10 +16,29 @@ public interface IChangeRequestRepository
 
     Task<TResult?> GetAsync<TResult>(int changeRequestId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken);
 
+    /// <summary>The request when <paramref name="scope"/> sees it; null when it is missing or hidden alike.</summary>
+    Task<TResult?> GetVisibleAsync<TResult>(int changeRequestId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken);
+
     /// <summary>Newest first; at most one more than <see cref="ChangeRequest.ListMaxCount"/>, so the caller knows when the list is cut.</summary>
     Task<IReadOnlyList<TResult>> ListByProjectAsync<TResult>(int projectId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The requests <paramref name="requesterUserId"/> made that <paramref name="scope"/> sees, newest first; at most one more
+    /// than <see cref="ChangeRequest.ListMaxCount"/>.
+    /// </summary>
+    Task<IReadOnlyList<TResult>> ListRequestedByAsync<TResult>(int requesterUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The submitted requests <paramref name="scope"/> sees that <paramref name="approverUserId"/> may still decide on: not
+    /// their own, and not one whose latest version they already approved. Oldest first; at most one more than
+    /// <see cref="ChangeRequest.ListMaxCount"/>.
+    /// </summary>
+    Task<IReadOnlyList<TResult>> ListAwaitingDecisionAsync<TResult>(int approverUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken);
 
     Task<bool> AnyInEnvironmentAsync(int environmentId, CancellationToken cancellationToken);
 
     Task<bool> AnyOpenInEnvironmentAsync(int environmentId, CancellationToken cancellationToken);
+
+    /// <summary>Whether a request in an open status holds the stack, compared by <see cref="ChangeRequest.StackKey"/>.</summary>
+    Task<bool> AnyOpenOnStackAsync(int environmentId, string stackKey, CancellationToken cancellationToken);
 }

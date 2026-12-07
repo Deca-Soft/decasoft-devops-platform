@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Microsoft.EntityFrameworkCore;
 
@@ -9,4 +10,10 @@ internal sealed class AuditEntryRepository(PlatformDbContext db) : IAuditEntryRe
 
     public Task<bool> ExistsAsync(Guid creationKey, CancellationToken cancellationToken) =>
         db.Set<AuditEntry>().AnyAsync(a => a.CreationKey == creationKey, cancellationToken);
+
+    public Task<TResult?> GetByCreationKeyAsync<TResult>(Guid creationKey, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        return db.Set<AuditEntry>().Where(a => a.CreationKey == creationKey).Select(selector).FirstOrDefaultAsync(cancellationToken);
+    }
 }

@@ -89,6 +89,8 @@ public interface IProjectMemberRepository
 
     Task<int> CountInProjectAsync(int projectId, CancellationToken cancellationToken);
 
+    Task<bool> IsMemberAsync(int projectId, Guid memberObjectId, CancellationToken cancellationToken);
+
     /// <summary>In project, object ID and id order; at most one more than <see cref="ProjectMember.ListMaxCount"/>.</summary>
     Task<IReadOnlyList<TResult>> ListAsync<TResult>(Expression<Func<ProjectMember, TResult>> selector, CancellationToken cancellationToken);
 }

@@ -1,8 +1,11 @@
 using System.Linq.Expressions;
+using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 
 namespace Decasoft.DevOpsPlatform.Application.Requests;
 
+/// <param name="Origin">A request made on the form had no AI check; its approver is told so.</param>
+/// <param name="AwaitingSecondApproval">The latest version has one production approval and waits for a second approver.</param>
 public sealed record ChangeRequestSummaryDto(
     int ChangeRequestId,
     int Version,
@@ -12,14 +15,21 @@ public sealed record ChangeRequestSummaryDto(
     ChangeRequestStatus Status,
     int RequesterUserId,
     int VersionCount,
-    DateTimeOffset CreatedAtUtc);
+    DateTimeOffset CreatedAtUtc,
+    ChangeRequestOrigin Origin,
+    bool AwaitingSecondApproval);
+
+/// <param name="MoreThanListed">The list reached <see cref="ChangeRequest.ListMaxCount"/>.</param>
+public sealed record ChangeRequestListDto(IReadOnlyList<ChangeRequestSummaryDto> Requests, bool MoreThanListed);
 
 public sealed record ChangeRequestParameterDto(string Name, ParameterProvenance Provenance);
 
 public sealed record ChangeRequestVersionDto(
     int Number, string BundleHash, int AuthorUserId, DateTimeOffset CreatedAtUtc, DateTimeOffset? SupersededAtUtc, IReadOnlyList<ChangeRequestParameterDto> Parameters);
 
-public sealed record ChangeRequestDecisionDto(int VersionNumber, ChangeRequestOutcome Outcome, int ApproverUserId, string BundleHash, DateTimeOffset DecidedAtUtc);
+/// <param name="ProductionRuleApplied">The environment was production at the decision; null on decisions made before DOP-100.</param>
+public sealed record ChangeRequestDecisionDto(
+    int VersionNumber, ChangeRequestOutcome Outcome, int ApproverUserId, string BundleHash, DateTimeOffset DecidedAtUtc, bool? ProductionRuleApplied);
 
 public sealed record ChangeRequestDetailDto(ChangeRequestSummaryDto Summary, IReadOnlyList<ChangeRequestVersionDto> Versions, IReadOnlyList<ChangeRequestDecisionDto> Decisions);
 
@@ -27,11 +37,13 @@ public sealed record ChangeRequestDetailDto(ChangeRequestSummaryDto Summary, IRe
 internal static class ChangeRequestProjections
 {
     public static readonly Expression<Func<ChangeRequest, ChangeRequestSummaryDto>> Summary = r =>
-        new ChangeRequestSummaryDto(r.Id, r.Version, r.ProjectId, r.EnvironmentId, r.StackName, r.Status, r.RequesterUserId, r.VersionCount, r.CreatedAtUtc);
+        new ChangeRequestSummaryDto(
+            r.Id, r.Version, r.ProjectId, r.EnvironmentId, r.StackName, r.Status, r.RequesterUserId, r.VersionCount, r.CreatedAtUtc, r.Origin, r.FirstApproverUserId != null);
 
     public static readonly Expression<Func<ChangeRequest, ChangeRequestDetailDto>> Detail = r =>
         new ChangeRequestDetailDto(
-            new ChangeRequestSummaryDto(r.Id, r.Version, r.ProjectId, r.EnvironmentId, r.StackName, r.Status, r.RequesterUserId, r.VersionCount, r.CreatedAtUtc),
+            new ChangeRequestSummaryDto(
+                r.Id, r.Version, r.ProjectId, r.EnvironmentId, r.StackName, r.Status, r.RequesterUserId, r.VersionCount, r.CreatedAtUtc, r.Origin, r.FirstApproverUserId != null),
             r.Versions
                 .OrderBy(v => v.Number)
                 .Take(ChangeRequest.MaxVersions)
@@ -46,6 +58,21 @@ internal static class ChangeRequestProjections
             r.Decisions
                 .OrderBy(d => d.Id)
                 .Take(ChangeRequest.MaxDecisions)
-                .Select(d => new ChangeRequestDecisionDto(d.VersionNumber, d.Outcome, d.ApproverUserId, d.BundleHash, d.DecidedAtUtc))
+                .Select(d => new ChangeRequestDecisionDto(d.VersionNumber, d.Outcome, d.ApproverUserId, d.BundleHash, d.DecidedAtUtc, d.ProductionRuleApplied))
                 .ToList());
+
+    /// <summary>What a command checks before it loads the request to change it.</summary>
+    public static readonly Expression<Func<ChangeRequest, RequestFacts>> Facts = r => new RequestFacts(r.RequesterUserId);
+
+    public static Expression<Func<ChangeRequest, VersionByKey>> VersionWithKey(Guid creationKey) => r =>
+        new VersionByKey(r.Versions.Where(v => v.CreationKey == creationKey).Select(v => (int?)v.Number).FirstOrDefault());
+
+    public static readonly Expression<Func<AuditEntry, CommandKeyUse>> KeyUse = a => new CommandKeyUse(a.Action, a.ChangeRequestId, a.ActorUserId);
 }
+
+internal sealed record RequestFacts(int RequesterUserId);
+
+internal sealed record CommandKeyUse(string Action, int? ChangeRequestId, int? ActorUserId);
+
+/// <param name="Number">Null when no version of the request has the key.</param>
+internal sealed record VersionByKey(int? Number);

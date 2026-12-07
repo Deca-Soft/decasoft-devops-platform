@@ -395,7 +395,7 @@ public sealed class PreviewRunPersistenceTests
             Gate(),
             new NoTrigger(),
             authorizer,
-            new RoleGuard(authorizer),
+            new RoleGuard(authorizer, user),
             new VisibleScopeResolver(user),
             user,
             _time);
@@ -442,10 +442,10 @@ public sealed class PreviewRunPersistenceTests
         public IReadOnlyList<string> Roles { get; } = [AppRoles.Requester];
     }
 
-    private sealed class RoleGuard(IAuthorizer authorizer) : IActionGuard
+    private sealed class RoleGuard(IAuthorizer authorizer, ICurrentUser user) : IActionGuard
     {
-        public Task DemandAsync(AppAction action, CancellationToken cancellationToken) =>
-            authorizer.IsAllowed(action) ? Task.CompletedTask : throw new InvalidOperationException($"{action} is not allowed.");
+        public Task<IReadOnlyList<string>> DemandAsync(AppAction action, CancellationToken cancellationToken) =>
+            authorizer.IsAllowed(action) ? Task.FromResult(user.Roles) : throw new InvalidOperationException($"{action} is not allowed.");
     }
 
     // Every caller waits here until all of them arrived.

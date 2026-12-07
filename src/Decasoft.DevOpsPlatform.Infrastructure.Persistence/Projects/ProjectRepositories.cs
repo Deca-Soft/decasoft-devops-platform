@@ -194,6 +194,9 @@ internal sealed class ProjectMemberRepository(PlatformDbContext db) : IProjectMe
     public Task<int> CountInProjectAsync(int projectId, CancellationToken cancellationToken) =>
         db.Set<ProjectMember>().CountAsync(m => m.ProjectId == projectId, cancellationToken);
 
+    public Task<bool> IsMemberAsync(int projectId, Guid memberObjectId, CancellationToken cancellationToken) =>
+        db.Set<ProjectMember>().AnyAsync(m => m.ProjectId == projectId && m.MemberObjectId == memberObjectId, cancellationToken);
+
     public async Task<IReadOnlyList<TResult>> ListAsync<TResult>(Expression<Func<ProjectMember, TResult>> selector, CancellationToken cancellationToken)
     {
         ReadSelectorGuard.EnsureNoEntity(db.Model, selector);

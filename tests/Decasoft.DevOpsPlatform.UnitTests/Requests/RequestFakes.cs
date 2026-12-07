@@ -1,0 +1,342 @@
+using System.Collections;
+using System.Linq.Expressions;
+using System.Reflection;
+using Decasoft.DevOpsPlatform.Application.Security;
+using Decasoft.DevOpsPlatform.Domain.Abstractions;
+using Decasoft.DevOpsPlatform.Domain.Audit;
+using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Inventory;
+using Decasoft.DevOpsPlatform.Domain.Previews;
+using Decasoft.DevOpsPlatform.Domain.Projects;
+using Decasoft.DevOpsPlatform.Domain.Requests;
+using Decasoft.DevOpsPlatform.Domain.Users;
+
+namespace Decasoft.DevOpsPlatform.UnitTests.Requests;
+
+/// <summary>
+/// The request, project, preview and audit tables as one database: what a transaction changed is undone when it throws,
+/// audit entries are seen only once committed, and the unique indexes the services rely on refuse a duplicate on save.
+/// </summary>
+internal sealed class FakeRequestStore :
+    IChangeRequestRepository, IProjectRepository, IProjectEnvironmentRepository, IProjectMemberRepository, IPreviewRunRepository, IAuditEntryRepository, IUnitOfWork
+{
+    private readonly List<ChangeRequest> _pendingRequests = [];
+    private readonly List<AuditEntry> _pendingAudit = [];
+    private readonly List<AuditEntry> _uncommittedAudit = [];
+    private int _transactions;
+    private int _nextRequestId = 40;
+    private int _nextChildId = 1;
+
+    public List<Project> Projects { get; } = [];
+
+    public List<ProjectEnvironment> Environments { get; } = [];
+
+    /// <summary>The members' object IDs and their projects, as the ProjectMembers table holds them.</summary>
+    public List<(int ProjectId, Guid MemberObjectId)> Members { get; } = [];
+
+    public List<ChangeRequest> Requests { get; } = [];
+
+    public List<PreviewRun> Runs { get; } = [];
+
+    /// <summary>Committed entries only.</summary>
+    public List<AuditEntry> Audit { get; } = [];
+
+    public int Commits { get; private set; }
+
+    /// <summary>Plays another session that took a unique key first: the next transaction fails on its last save and rolls back.</summary>
+    public bool DuplicateOnNextCommit { get; set; }
+
+    public void Add(ChangeRequest request) => _pendingRequests.Add(request);
+
+    public void Add(AuditEntry entry) => _pendingAudit.Add(entry);
+
+    public Task<bool> ExistsAsync(Guid creationKey, CancellationToken cancellationToken) => Task.FromResult(Audit.Any(a => a.CreationKey == creationKey));
+
+    public Task<TResult?> GetByCreationKeyAsync<TResult>(Guid creationKey, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult(Audit.Where(a => a.CreationKey == creationKey).AsQueryable().Select(selector).FirstOrDefault());
+
+    public Task<ChangeRequest?> GetForUpdateAsync(int changeRequestId, CancellationToken cancellationToken) =>
+        Task.FromResult(Requests.FirstOrDefault(r => r.Id == changeRequestId));
+
+    public Task<ChangeRequest?> GetForUpdateWithVersionsAsync(int changeRequestId, CancellationToken cancellationToken) =>
+        Task.FromResult(Requests.FirstOrDefault(r => r.Id == changeRequestId));
+
+    public Task<ChangeRequest?> GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) =>
+        Task.FromResult(Requests.FirstOrDefault(r => r.CreationKey == creationKey));
+
+    public Task<TResult?> GetAsync<TResult>(int changeRequestId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+        GetVisibleAsync(changeRequestId, RequestScope.All, selector, cancellationToken);
+
+    public Task<TResult?> GetVisibleAsync<TResult>(int changeRequestId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult(Visible(scope).Where(r => r.Id == changeRequestId).AsQueryable().Select(selector).FirstOrDefault());
+
+    public Task<IReadOnlyList<TResult>> ListByProjectAsync<TResult>(int projectId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>([.. Requests.Where(r => r.ProjectId == projectId).OrderByDescending(r => r.Id).Take(ChangeRequest.ListMaxCount + 1).AsQueryable().Select(selector)]);
+
+    public Task<IReadOnlyList<TResult>> ListRequestedByAsync<TResult>(int requesterUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>([.. Visible(scope).Where(r => r.RequesterUserId == requesterUserId).OrderByDescending(r => r.Id)
+            .Take(ChangeRequest.ListMaxCount + 1).AsQueryable().Select(selector)]);
+
+    public Task<IReadOnlyList<TResult>> ListAwaitingDecisionAsync<TResult>(int approverUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>([.. Visible(scope)
+            .Where(r => r.Status == ChangeRequestStatus.Submitted && r.RequesterUserId != approverUserId && r.FirstApproverUserId != approverUserId)
+            .OrderBy(r => r.Id).Take(ChangeRequest.ListMaxCount + 1).AsQueryable().Select(selector)]);
+
+    public Task<bool> AnyInEnvironmentAsync(int environmentId, CancellationToken cancellationToken) => Task.FromResult(Requests.Any(r => r.EnvironmentId == environmentId));
+
+    public Task<bool> AnyOpenInEnvironmentAsync(int environmentId, CancellationToken cancellationToken) =>
+        Task.FromResult(Requests.Any(r => r.EnvironmentId == environmentId && ChangeRequest.OpenStatuses.Contains(r.Status)));
+
+    public Task<bool> AnyOpenOnStackAsync(int environmentId, string stackKey, CancellationToken cancellationToken) =>
+        Task.FromResult(Requests.Any(r => r.EnvironmentId == environmentId && r.StackKey == stackKey && ChangeRequest.OpenStatuses.Contains(r.Status)));
+
+    Task<Project?> IProjectRepository.GetForUpdateAsync(int projectId, CancellationToken cancellationToken) =>
+        Task.FromResult(Projects.FirstOrDefault(p => p.Id == projectId));
+
+    Task<ProjectEnvironment?> IProjectEnvironmentRepository.GetForUpdateAsync(int environmentId, CancellationToken cancellationToken) =>
+        Task.FromResult(Environments.FirstOrDefault(e => e.Id == environmentId));
+
+    public Task<bool> IsMemberAsync(int projectId, Guid memberObjectId, CancellationToken cancellationToken) =>
+        Task.FromResult(Members.Contains((projectId, memberObjectId)));
+
+    public Task<TResult?> GetLatestForVersionAsync<TResult>(int changeRequestId, int versionNumber, Expression<Func<PreviewRun, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult(Runs.Where(r => r.ChangeRequestId == changeRequestId && r.VersionNumber == versionNumber)
+            .OrderByDescending(r => r.Id).AsQueryable().Select(selector).FirstOrDefault());
+
+    public void AddRun(PreviewRun run)
+    {
+        typeof(PreviewRun).GetProperty(nameof(PreviewRun.Id))!.SetValue(run, Runs.Count + 1);
+        Runs.Add(run);
+    }
+
+    public Task SaveAsync(CancellationToken cancellationToken)
+    {
+        foreach (var request in _pendingRequests)
+        {
+            if (Requests.Any(r => r.CreationKey == request.CreationKey)
+                || (Requests.Any(r => r.EnvironmentId == request.EnvironmentId && r.StackKey == request.StackKey && ChangeRequest.OpenStatuses.Contains(r.Status))))
+            {
+                throw Duplicate();
+            }
+
+            SetId(request, _nextRequestId++);
+            Requests.Add(request);
+        }
+
+        _pendingRequests.Clear();
+        foreach (var request in Requests)
+        {
+            if (request.Versions.GroupBy(v => v.Number).Any(g => g.Count() > 1)
+                || request.Decisions.GroupBy(d => (d.VersionNumber, d.ApproverUserId)).Any(g => g.Count() > 1))
+            {
+                throw Duplicate();
+            }
+
+            foreach (var version in request.Versions.Where(v => v.Id == 0))
+            {
+                typeof(ChangeRequestVersion).GetProperty(nameof(ChangeRequestVersion.Id))!.SetValue(version, _nextChildId++);
+            }
+        }
+
+        foreach (var entry in _pendingAudit)
+        {
+            if (Audit.Concat(_uncommittedAudit).Any(a => a.CreationKey == entry.CreationKey))
+            {
+                throw Duplicate();
+            }
+
+            typeof(AuditEntry).GetProperty(nameof(AuditEntry.Id))!.SetValue(entry, _nextChildId++);
+            _uncommittedAudit.Add(entry);
+        }
+
+        _pendingAudit.Clear();
+        if (_transactions == 0)
+        {
+            Commit();
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public async Task ExecuteInTransactionAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken)
+    {
+        var requestsBefore = Requests.ToList();
+        var rows = Requests.Cast<object>().Concat(Environments).Select(Row.Of).ToList();
+        _transactions++;
+        try
+        {
+            await operation(cancellationToken);
+            if (DuplicateOnNextCommit)
+            {
+                DuplicateOnNextCommit = false;
+                throw Duplicate();
+            }
+
+            await SaveAsync(cancellationToken);
+        }
+        catch
+        {
+            Requests.Clear();
+            Requests.AddRange(requestsBefore);
+            rows.ForEach(row => row.Restore());
+            _pendingRequests.Clear();
+            _pendingAudit.Clear();
+            _uncommittedAudit.Clear();
+            throw;
+        }
+        finally
+        {
+            _transactions--;
+        }
+
+        Commit();
+    }
+
+    public static void SetId(AuditableEntity entity, int id) => typeof(AuditableEntity).GetProperty(nameof(AuditableEntity.Id))!.SetValue(entity, id);
+
+    void IProjectRepository.Add(Project project) => throw new NotSupportedException();
+
+    void IProjectRepository.Remove(Project project) => throw new NotSupportedException();
+
+    Task<Project?> IProjectRepository.GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<bool> AnyNamedAsync(string name, int exceptProjectId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    Task<IReadOnlyList<TResult>> IProjectRepository.ListAsync<TResult>(Expression<Func<Project, TResult>> selector, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    void IProjectEnvironmentRepository.Add(ProjectEnvironment environment) => throw new NotSupportedException();
+
+    void IProjectEnvironmentRepository.Remove(ProjectEnvironment environment) => throw new NotSupportedException();
+
+    Task<ProjectEnvironment?> IProjectEnvironmentRepository.GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    Task<int> IProjectEnvironmentRepository.CountInProjectAsync(int projectId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    Task<IReadOnlyList<TResult>> IProjectEnvironmentRepository.ListAsync<TResult>(Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<IReadOnlyList<InventoryGroupKey>> ListVisibleAmongAsync(InventoryScope scope, IReadOnlyCollection<InventoryGroupKey> groups, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<IReadOnlyList<SharedGroup>> ListSharedAmongAsync(IReadOnlyCollection<InventoryGroupKey> groups, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<IReadOnlyList<InventoryGroupKey>> ListGroupsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<bool> AnyVisibleAsync(InventoryScope scope, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<TResult?> GetVisibleAsync<TResult>(int environmentId, InventoryScope scope, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("Requests are seen through their own scope, never the inventory's.");
+
+    void IProjectMemberRepository.Add(ProjectMember member) => throw new NotSupportedException();
+
+    void IProjectMemberRepository.Remove(ProjectMember member) => throw new NotSupportedException();
+
+    Task<ProjectMember?> IProjectMemberRepository.GetForUpdateAsync(int projectMemberId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    Task<ProjectMember?> IProjectMemberRepository.GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    Task<int> IProjectMemberRepository.CountInProjectAsync(int projectId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    Task<IReadOnlyList<TResult>> IProjectMemberRepository.ListAsync<TResult>(Expression<Func<ProjectMember, TResult>> selector, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    void IPreviewRunRepository.Add(PreviewRun run) => throw new NotSupportedException("A request service never queues a preview.");
+
+    Task<PreviewRun?> IPreviewRunRepository.GetForUpdateAsync(int previewRunId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    Task<PreviewRun?> IPreviewRunRepository.GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<PreviewRun?> GetForUpdateByClaimKeyAsync(Guid claimKey, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<PreviewRun?> GetOpenForVersionForUpdateAsync(int changeRequestId, int versionNumber, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<PreviewRun?> GetNextQueuedForUpdateAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<IReadOnlyList<PreviewRun>> ListExpiredOpenForUpdateAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<int> CountOpenRequestedByAsync(int requestedByUserId, DateTimeOffset nowUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    private static DomainException Duplicate() => new(PersistenceErrorCodes.DuplicateKey, DomainErrorKind.Conflict, "The row already exists.");
+
+    private IEnumerable<ChangeRequest> Visible(RequestScope scope) => scope.Kind switch
+    {
+        RequestScopeKind.All => Requests,
+        RequestScopeKind.Member => Requests.Where(r => Members.Contains((r.ProjectId, scope.MemberObjectId!.Value))),
+        _ => [],
+    };
+
+    private void Commit()
+    {
+        Audit.AddRange(_uncommittedAudit);
+        _uncommittedAudit.Clear();
+        Commits++;
+    }
+
+    // Every field of an entity and of the lists it holds, so a rolled-back transaction undoes changes made in place.
+    private sealed class Row
+    {
+        private readonly object _entity;
+        private readonly List<(FieldInfo Field, object? Value, object[]? Items)> _values = [];
+
+        private Row(object entity)
+        {
+            _entity = entity;
+            for (var type = entity.GetType(); type is not null; type = type.BaseType)
+            {
+                foreach (var field in type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                {
+                    var value = field.GetValue(entity);
+                    _values.Add((field, value, value is IList list and not Array ? [.. list.Cast<object>()] : null));
+                }
+            }
+        }
+
+        public static Row Of(object entity) => new(entity);
+
+        public void Restore()
+        {
+            foreach (var (field, value, items) in _values)
+            {
+                if (items is not null && value is IList list)
+                {
+                    list.Clear();
+                    foreach (var item in items)
+                    {
+                        list.Add(item);
+                    }
+                }
+
+                field.SetValue(_entity, value);
+            }
+        }
+    }
+}
+
+internal sealed class RequestUser(int userId, params string[] roles) : ICurrentUser
+{
+    public int UserId => userId;
+
+    public Guid ObjectId { get; } = ObjectIdOf(userId);
+
+    public static Guid ObjectIdOf(int userId) => new(userId, 0, 0, [0, 0, 0, 0, 0, 0, 0, 2]);
+
+    public IReadOnlyList<string> Roles => roles;
+}
+
+internal sealed class ListedRoles(params string[] roles) : IEntraDirectory
+{
+    public Task<EntraAccount?> FindAccountAsync(Guid objectId, EntraApplication application, CancellationToken cancellationToken) =>
+        Task.FromResult<EntraAccount?>(new EntraAccount(AccountEnabled: true, roles));
+}
+
+/// <summary>The guard never revokes here: Entra ID still allows every action these tests demand.</summary>
+internal sealed class NoUsers : IUserRepository
+{
+    public Task<TResult?> FindByObjectIdAsync<TResult>(Guid objectId, Expression<Func<User, TResult>> selector, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<TResult?> FindByIdAsync<TResult>(int userId, Expression<Func<User, TResult>> selector, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<User?> GetForUpdateAsync(int userId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public void Add(User user) => throw new NotSupportedException();
+}

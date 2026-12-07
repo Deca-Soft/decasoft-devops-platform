@@ -1,6 +1,5 @@
 using System.Linq.Expressions;
 using Decasoft.DevOpsPlatform.Domain.Previews;
-using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 
 namespace Decasoft.DevOpsPlatform.Application.Previews;
@@ -86,9 +85,6 @@ internal sealed record PreviewTarget(
 
 internal sealed record PreviewTargetVersion(string BundleHash, int AuthorUserId);
 
-/// <summary>Where the request's environment is now: the inputs must name the same subscription and group.</summary>
-internal sealed record PreviewEnvironment(int ProjectId, Guid SubscriptionId, string ResourceGroup);
-
 internal sealed record PreviewRunState(int PreviewRunId, PreviewRunStatus Status, DateTimeOffset ExpiresAtUtc);
 
 // Property access and constructors only: the repository translates these to SQL.
@@ -118,9 +114,6 @@ internal static class PreviewRunProjections
             r.AzureErrorCode);
 
     public static readonly Expression<Func<PreviewRun, PreviewRunState>> State = r => new PreviewRunState(r.Id, r.Status, r.ExpiresAtUtc);
-
-    public static readonly Expression<Func<ProjectEnvironment, PreviewEnvironment>> Environment = e =>
-        new PreviewEnvironment(e.ProjectId, e.SubscriptionId, e.ResourceGroup);
 
     public static Expression<Func<ChangeRequest, PreviewTarget>> Target(int versionNumber) => r =>
         new PreviewTarget(

@@ -2,6 +2,7 @@ using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
+using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence.Previews;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence.Requests;
 using Microsoft.Data.SqlClient;
@@ -72,6 +73,12 @@ internal sealed class EfUnitOfWork(PlatformDbContext context) : IUnitOfWork
             context.ChangeTracker.Clear();
             throw ProjectEnvironment.RemovalRefusedForChangeRequests();
         }
+        catch (DbUpdateException error) when (IsChangeRequestForAMissingEnvironment(error))
+        {
+            // The environment was removed after the request's command read it, or is an environment of another project.
+            context.ChangeTracker.Clear();
+            throw ChangeRequest.EnvironmentNotFoundError();
+        }
     }
 
     private static bool IsDuplicateIn(DbUpdateException error, string indexName) =>
@@ -79,7 +86,14 @@ internal sealed class EfUnitOfWork(PlatformDbContext context) : IUnitOfWork
         && duplicate.Message.Contains($"'{indexName}'", StringComparison.Ordinal);
 
     private static bool IsEnvironmentRemovalRefusedByAChangeRequest(DbUpdateException error) =>
-        error.InnerException is SqlException { Number: ConstraintViolation } refusal
-        && refusal.Message.Contains(ChangeRequestConfiguration.EnvironmentForeignKey, StringComparison.Ordinal)
+        IsRefusedByTheRequestsEnvironmentKey(error)
         && error.Entries.Any(entry => entry is { State: EntityState.Deleted, Entity: ProjectEnvironment });
+
+    private static bool IsChangeRequestForAMissingEnvironment(DbUpdateException error) =>
+        IsRefusedByTheRequestsEnvironmentKey(error)
+        && error.Entries.Any(entry => entry is { State: EntityState.Added, Entity: ChangeRequest });
+
+    private static bool IsRefusedByTheRequestsEnvironmentKey(DbUpdateException error) =>
+        error.InnerException is SqlException { Number: ConstraintViolation } refusal
+        && refusal.Message.Contains(ChangeRequestConfiguration.EnvironmentForeignKey, StringComparison.Ordinal);
 }

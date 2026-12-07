@@ -8,6 +8,7 @@ using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Application.Projects;
+using Decasoft.DevOpsPlatform.Application.Requests;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
@@ -55,6 +56,10 @@ public sealed class ServiceRoleCheckTests
             1,
             new Dictionary<string, string?> { ["accountName"] = "stpayments01", ["sku"] = "Standard_LRS" }),
         [typeof(StackSettings)] = StackSettings.Default,
+        [typeof(CreateChangeRequestCommand)] = new CreateChangeRequestCommand(Guid.Parse("00000000-0000-0000-0000-0000000000ca"), 1, BlueprintRegistry.StoragePrivate.Key, "stpayments01"),
+        [typeof(AddRequestVersionCommand)] = new AddRequestVersionCommand(Guid.Parse("00000000-0000-0000-0000-0000000000cb"), 1, 0),
+        [typeof(ChangeRequestStepCommand)] = new ChangeRequestStepCommand(Guid.Parse("00000000-0000-0000-0000-0000000000cc"), 1, 0),
+        [typeof(DecideRequestCommand)] = new DecideRequestCommand(Guid.Parse("00000000-0000-0000-0000-0000000000cd"), 1, 0, new string('a', 64)),
     };
 
     // "Touches nothing" holds only for ports this test replaces with a counting fake.
@@ -103,6 +108,8 @@ public sealed class ServiceRoleCheckTests
         Assert.Contains(typeof(ProjectAdministration), services);
         Assert.Contains(typeof(ProjectMemberSearch), services);
         Assert.Contains(typeof(EnvironmentScopeChoices), services);
+        Assert.Contains(typeof(ChangeRequestDrafts), services);
+        Assert.Contains(typeof(ChangeRequestApprovals), services);
     }
 
     [TestMethod]

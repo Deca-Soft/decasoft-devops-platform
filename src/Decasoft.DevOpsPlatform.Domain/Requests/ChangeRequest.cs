@@ -16,9 +16,18 @@ public static class ChangeRequestErrorCodes
     public const string NoVersion = "change_requests.no_version";
     public const string TooManyVersions = "change_requests.too_many_versions";
     public const string ParameterInvalid = "change_requests.parameter_invalid";
+    public const string ApproverAlreadyDecided = "change_requests.approver_already_decided";
+    public const string NotFound = "change_requests.not_found";
+    public const string EnvironmentNotFound = "change_requests.environment_not_found";
+    public const string NotRequester = "change_requests.not_requester";
+    public const string StackHasOpenRequest = "change_requests.stack_has_open_request";
+    public const string PreviewRequired = "change_requests.preview_required";
+    public const string CreationKeyInUse = "change_requests.creation_key_in_use";
+    public const string DeploymentMismatch = "change_requests.deployment_mismatch";
+    public const string ScriptsChanged = "change_requests.scripts_changed";
 }
 
-/// <summary>Where a change request is (docs/18 #12). Verified comes with the run step; nothing reaches it yet.</summary>
+/// <summary>Where a change request is (docs/18 #12). Verified and Failed come with the run step; nothing reaches them yet.</summary>
 public enum ChangeRequestStatus
 {
     Draft = 1,
@@ -28,6 +37,13 @@ public enum ChangeRequestStatus
     Cancelled = 5,
     Run = 6,
     Verified = 7,
+    Failed = 8,
+}
+
+/// <summary>Where a request was made. The approver of a request made on the form is told that no AI check ran on it.</summary>
+public enum ChangeRequestOrigin
+{
+    Form = 1,
 }
 
 /// <summary>
@@ -69,6 +85,14 @@ public sealed class ChangeRequest : AuditableEntity
 
     public ChangeRequestStatus Status { get; private set; }
 
+    public ChangeRequestOrigin Origin { get; private set; }
+
+    /// <summary>
+    /// Who gave the latest version its first approval while the environment was production; set only while that approval
+    /// waits for the second, which this person can't give.
+    /// </summary>
+    public int? FirstApproverUserId { get; private set; }
+
     /// <summary>How many versions the request has; the latest is this number.</summary>
     public int VersionCount { get; private set; }
 
@@ -105,8 +129,16 @@ public sealed class ChangeRequest : AuditableEntity
             StackKey = StackKeyOf(stackName),
             RequesterUserId = requesterUserId,
             Status = ChangeRequestStatus.Draft,
+            Origin = ChangeRequestOrigin.Form,
         };
     }
+
+    public static DomainException NotFoundError() =>
+        new(ChangeRequestErrorCodes.NotFound, DomainErrorKind.NotFound, "The change request doesn't exist.");
+
+    /// <summary>The same answer for an environment that doesn't exist, one the user doesn't see and one removed meanwhile.</summary>
+    public static DomainException EnvironmentNotFoundError() =>
+        new(ChangeRequestErrorCodes.EnvironmentNotFound, DomainErrorKind.NotFound, "The environment doesn't exist.");
 
     /// <param name="creationKey">The command's key: a retried command finds the version its first attempt wrote.</param>
     /// <remarks>
@@ -136,6 +168,7 @@ public sealed class ChangeRequest : AuditableEntity
         VersionCount = version.Number;
         LatestBundleHash = version.BundleHash;
         Status = ChangeRequestStatus.Draft;
+        FirstApproverUserId = null;
         Touch();
         return version;
     }
@@ -154,12 +187,17 @@ public sealed class ChangeRequest : AuditableEntity
     }
 
     /// <param name="bundleHash">The hash the approver was shown; it must still be the latest version's.</param>
-    public ChangeRequestDecision Approve(int expectedVersion, Guid creationKey, int approverUserId, string bundleHash, DateTimeOffset decidedAtUtc) =>
-        Decide(expectedVersion, creationKey, ChangeRequestOutcome.Approved, approverUserId, bundleHash, decidedAtUtc);
+    /// <param name="isProduction">
+    /// Whether the environment is production now, at the decision: then the latest version needs a second approval by another
+    /// approver, and the first leaves the request submitted.
+    /// </param>
+    public ChangeRequestDecision Approve(int expectedVersion, Guid creationKey, int approverUserId, string bundleHash, bool isProduction, DateTimeOffset decidedAtUtc) =>
+        Decide(expectedVersion, creationKey, ChangeRequestOutcome.Approved, approverUserId, bundleHash, isProduction, decidedAtUtc);
 
     /// <param name="bundleHash">The hash the approver was shown; it must still be the latest version's.</param>
-    public ChangeRequestDecision Reject(int expectedVersion, Guid creationKey, int approverUserId, string bundleHash, DateTimeOffset decidedAtUtc) =>
-        Decide(expectedVersion, creationKey, ChangeRequestOutcome.Rejected, approverUserId, bundleHash, decidedAtUtc);
+    /// <param name="isProduction">Whether the environment is production now; the decision records it.</param>
+    public ChangeRequestDecision Reject(int expectedVersion, Guid creationKey, int approverUserId, string bundleHash, bool isProduction, DateTimeOffset decidedAtUtc) =>
+        Decide(expectedVersion, creationKey, ChangeRequestOutcome.Rejected, approverUserId, bundleHash, isProduction, decidedAtUtc);
 
     /// <summary>Stage 1: a person records that the approved version was run by hand. A run request frees its stack.</summary>
     public void MarkRun(int expectedVersion)
@@ -170,11 +208,18 @@ public sealed class ChangeRequest : AuditableEntity
         Touch();
     }
 
+    /// <summary>The run was checked and did what was approved. Closed, like every status after Run.</summary>
+    public void MarkVerified(int expectedVersion) => FinishRun(expectedVersion, ChangeRequestStatus.Verified);
+
+    /// <summary>The run failed or did something other than what was approved. Closed: a fix is a new request.</summary>
+    public void MarkFailed(int expectedVersion) => FinishRun(expectedVersion, ChangeRequestStatus.Failed);
+
     public void Cancel(int expectedVersion)
     {
         RequireVersion(expectedVersion);
         RequireStatus(ChangeRequestStatus.Draft, ChangeRequestStatus.Submitted, ChangeRequestStatus.Approved);
         Status = ChangeRequestStatus.Cancelled;
+        FirstApproverUserId = null;
         Touch();
     }
 
@@ -186,7 +231,7 @@ public sealed class ChangeRequest : AuditableEntity
         }
     }
 
-    private ChangeRequestDecision Decide(int expectedVersion, Guid creationKey, ChangeRequestOutcome outcome, int approverUserId, string bundleHash, DateTimeOffset decidedAtUtc)
+    private ChangeRequestDecision Decide(int expectedVersion, Guid creationKey, ChangeRequestOutcome outcome, int approverUserId, string bundleHash, bool isProduction, DateTimeOffset decidedAtUtc)
     {
         RequireVersion(expectedVersion);
         RequireStatus(ChangeRequestStatus.Submitted);
@@ -201,11 +246,34 @@ public sealed class ChangeRequest : AuditableEntity
             throw new DomainException(ChangeRequestErrorCodes.BundleChanged, DomainErrorKind.Conflict, "The request has a newer version than the one decided on.");
         }
 
-        var decision = ChangeRequestDecision.Create(this, creationKey, outcome, approverUserId, decidedAtUtc);
+        if (approverUserId == FirstApproverUserId)
+        {
+            throw new DomainException(
+                ChangeRequestErrorCodes.ApproverAlreadyDecided, DomainErrorKind.Forbidden, "The second approval of a production change comes from another approver.");
+        }
+
+        var decision = ChangeRequestDecision.Create(this, creationKey, outcome, approverUserId, isProduction, decidedAtUtc);
         _decisions.Add(decision);
-        Status = outcome == ChangeRequestOutcome.Approved ? ChangeRequestStatus.Approved : ChangeRequestStatus.Rejected;
+        if (outcome == ChangeRequestOutcome.Approved && isProduction && FirstApproverUserId is null)
+        {
+            FirstApproverUserId = approverUserId;
+        }
+        else
+        {
+            Status = outcome == ChangeRequestOutcome.Approved ? ChangeRequestStatus.Approved : ChangeRequestStatus.Rejected;
+            FirstApproverUserId = null;
+        }
+
         Touch();
         return decision;
+    }
+
+    private void FinishRun(int expectedVersion, ChangeRequestStatus outcome)
+    {
+        RequireVersion(expectedVersion);
+        RequireStatus(ChangeRequestStatus.Run);
+        Status = outcome;
+        Touch();
     }
 
     private void RequireVersion(int expectedVersion)

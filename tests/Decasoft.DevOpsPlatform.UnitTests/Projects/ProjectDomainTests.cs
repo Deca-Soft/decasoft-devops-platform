@@ -238,17 +238,33 @@ public sealed class ProjectDomainTests
     }
 
     [TestMethod]
-    public void AnEnvironmentWithOpenChangeRequestsMayBeRenamedRaisedToProductionOrMovedBetweenProductionKinds()
+    public void AnEnvironmentWithOpenChangeRequestsMayBeRenamedOrMovedBetweenProductionKinds()
+    {
+        var project = Project.Create(Guid.NewGuid(), "payments", "Payments");
+        var environment = project.AddEnvironment(0, Guid.NewGuid(), "Testing", Subscription, "rg-payments", EnvironmentKind.Test, true);
+
+        environment.Change(0, "Payments", Subscription, "rg-payments", EnvironmentKind.Prod, true, hasOpenChangeRequests: true);
+        environment.Change(1, "Payments", Subscription, "RG-Payments", EnvironmentKind.Other, true, hasOpenChangeRequests: true);
+
+        Assert.AreEqual($"Payments|{EnvironmentKind.Other}|True|RG-Payments|2", $"{environment.Name}|{environment.Kind}|{environment.IsProduction}|{environment.ResourceGroup}|{environment.Version}",
+            "The group's name in another case is the same group: Azure names ignore case.");
+    }
+
+    // A request approved once outside production would otherwise stay approved, on that one approval, in production.
+    [TestMethod]
+    public void AnEnvironmentWithOpenChangeRequestsCanNotBeMadeProduction()
     {
         var project = Project.Create(Guid.NewGuid(), "payments", "Payments");
         var environment = project.AddEnvironment(0, Guid.NewGuid(), "Testing", Subscription, "rg-payments", EnvironmentKind.Test, false);
 
-        environment.Change(0, "Testing", Subscription, "rg-payments", EnvironmentKind.Test, true, hasOpenChangeRequests: true);
-        environment.Change(1, "Payments", Subscription, "rg-payments", EnvironmentKind.Prod, true, hasOpenChangeRequests: true);
-        environment.Change(2, "Payments", Subscription, "RG-Payments", EnvironmentKind.Other, true, hasOpenChangeRequests: true);
+        var error = Assert.ThrowsExactly<DomainException>(() =>
+            environment.Change(0, "Testing", Subscription, "rg-payments", EnvironmentKind.Test, true, hasOpenChangeRequests: true));
+        var unchanged = $"{environment.IsProduction}|{environment.Version}";
+        environment.Change(0, "Testing", Subscription, "rg-payments", EnvironmentKind.Test, true, hasOpenChangeRequests: false);
 
-        Assert.AreEqual($"Payments|{EnvironmentKind.Other}|True|RG-Payments|3", $"{environment.Name}|{environment.Kind}|{environment.IsProduction}|{environment.ResourceGroup}|{environment.Version}",
-            "The group's name in another case is the same group: Azure names ignore case.");
+        Assert.AreEqual($"{ProjectErrorCodes.EnvironmentHasOpenChangeRequests}|{DomainErrorKind.Rule}", $"{error.Code}|{error.Kind}");
+        Assert.AreEqual("False|0", unchanged);
+        Assert.AreEqual("True|1", $"{environment.IsProduction}|{environment.Version}", "With no open request the same change is saved.");
     }
 
     [TestMethod]

@@ -22,12 +22,12 @@ public sealed class ChangeRequestAuditTests
         entries.Add(AuditEntry.RequestVersionAdded(Guid.NewGuid(), Requester, created, At));
         created.Submit(created.Version);
         entries.Add(AuditEntry.RequestSubmitted(Guid.NewGuid(), Requester, created, At));
-        entries.Add(AuditEntry.RequestApproved(Guid.NewGuid(), created.Approve(created.Version, Guid.NewGuid(), Approver, Hash, At), At));
+        entries.Add(AuditEntry.RequestApproved(Guid.NewGuid(), created.Approve(created.Version, Guid.NewGuid(), Approver, Hash, isProduction: false, At), At));
         entries.Add(AuditEntry.RequestCancelled(Guid.NewGuid(), Requester, created, At));
         var rejected = Saved(43);
         rejected.AddVersion(rejected.Version, Guid.NewGuid(), Requester, Hash, [], At);
         rejected.Submit(rejected.Version);
-        entries.Add(AuditEntry.RequestRejected(Guid.NewGuid(), rejected.Reject(rejected.Version, Guid.NewGuid(), Approver, Hash, At), At));
+        entries.Add(AuditEntry.RequestRejected(Guid.NewGuid(), rejected.Reject(rejected.Version, Guid.NewGuid(), Approver, Hash, isProduction: false, At), At));
 
         Assert.AreEqual(
             $"change_request.created|7|42||;change_request.version_added|7|42|1|{Hash};change_request.submitted|7|42|1|{Hash};"
@@ -42,7 +42,7 @@ public sealed class ChangeRequestAuditTests
         var request = Saved(42);
         request.AddVersion(request.Version, Guid.NewGuid(), Requester, Hash, [], At);
         request.Submit(request.Version);
-        request.Approve(request.Version, Guid.NewGuid(), Approver, Hash, At);
+        request.Approve(request.Version, Guid.NewGuid(), Approver, Hash, isProduction: false, At);
         request.MarkRun(request.Version);
 
         var entry = AuditEntry.RequestMarkedRun(Guid.NewGuid(), Requester, request, At);
@@ -51,12 +51,34 @@ public sealed class ChangeRequestAuditTests
     }
 
     [TestMethod]
+    public void VerifyingAndFailingARunRecordWhoAndTheRunVersion()
+    {
+        var verified = Saved(42);
+        var failed = Saved(43);
+        foreach (var request in new[] { verified, failed })
+        {
+            request.AddVersion(request.Version, Guid.NewGuid(), Requester, Hash, [], At);
+            request.Submit(request.Version);
+            request.Approve(request.Version, Guid.NewGuid(), Approver, Hash, isProduction: false, At);
+            request.MarkRun(request.Version);
+        }
+
+        verified.MarkVerified(verified.Version);
+        failed.MarkFailed(failed.Version);
+        var entries = new[] { AuditEntry.RequestVerified(Guid.NewGuid(), Requester, verified, At), AuditEntry.RequestFailed(Guid.NewGuid(), Requester, failed, At) };
+
+        Assert.AreEqual(
+            $"change_request.verified|7|42|1|{Hash};change_request.failed|7|43|1|{Hash}",
+            string.Join(';', entries.Select(e => $"{e.Action}|{e.ActorUserId}|{e.ChangeRequestId}|{e.ChangeRequestVersion}|{e.BundleHash}")));
+    }
+
+    [TestMethod]
     public void ADecisionIsAuditedOnlyUnderItsOwnOutcome()
     {
         var request = Saved(42);
         request.AddVersion(request.Version, Guid.NewGuid(), Requester, Hash, [], At);
         request.Submit(request.Version);
-        var approval = request.Approve(request.Version, Guid.NewGuid(), Approver, Hash, At);
+        var approval = request.Approve(request.Version, Guid.NewGuid(), Approver, Hash, isProduction: false, At);
 
         Assert.ThrowsExactly<ArgumentException>(() => AuditEntry.RequestRejected(Guid.NewGuid(), approval, At));
     }

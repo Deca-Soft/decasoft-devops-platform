@@ -43,8 +43,8 @@ public sealed class GeneratedDeployment
 public sealed partial class DeploymentScriptGenerator(ISecretScanner secrets)
 {
     /// <summary>
-    /// Part of the bundle. Stays 1 until the first approval is stored (DOP-100); from then on, every change to what the
-    /// scripts do raises it, so a stored approval never covers scripts it did not see.
+    /// Part of the bundle, and so of every stored approval (DOP-100): every change to what the scripts do raises it. Approving
+    /// rebuilds the bundle with it and refuses a hash that no longer matches, so an approval never covers scripts it did not see.
     /// </summary>
     public const int Version = 1;
 
@@ -64,28 +64,8 @@ public sealed partial class DeploymentScriptGenerator(ISecretScanner secrets)
     {
         ArgumentNullException.ThrowIfNull(prepared);
         ArgumentNullException.ThrowIfNull(settings);
-
+        DemandDeployable(prepared, settings);
         var scope = prepared.Scope;
-
-        // az reads a leading hyphen as an option, and on Windows az is az.cmd, which expands its arguments inside a
-        // parenthesised block: cmd.exe ends it at a value's ")".
-        if (scope.ResourceGroupName.StartsWith('-') || scope.ResourceGroupName.AsSpan().ContainsAny('(', ')'))
-        {
-            throw new DomainException(
-                DeploymentErrorCodes.ResourceGroupNotScriptSafe,
-                DomainErrorKind.Rule,
-                "A resource group whose name starts with a hyphen or holds parentheses can be previewed but not deployed by script: the Azure CLI would not receive the name whole.");
-        }
-
-        // az deployment group what-if ignores --action-on-unmanage (docs/08-review C11), so a mode that deletes would reach Azure
-        // unpreviewed until the stack what-if comes (DOP-99, DOP-100).
-        if (settings.ActionOnUnmanage != ActionOnUnmanage.DetachAll)
-        {
-            throw new DomainException(
-                DeploymentErrorCodes.UnmanageModeNotPreviewable,
-                DomainErrorKind.Rule,
-                "Only detachAll can be deployed for now: no preview shows what deleteResources or deleteAll would delete.");
-        }
 
         // A second guard: Prepare already scanned the same bytes with the gate's scanner.
         using (var parameters = JsonDocument.Parse(prepared.ParametersFile))
@@ -118,6 +98,40 @@ public sealed partial class DeploymentScriptGenerator(ISecretScanner secrets)
             new DeploymentFile(PreparedDeployment.ParametersFileName, bundle.ParametersFile),
             new DeploymentFile(BashFileName, RenderBash(input)),
             new DeploymentFile(PowerShellFileName, RenderPowerShell(input)));
+    }
+
+    /// <summary>
+    /// What the scripts can't deploy. A version, a preview and an approval demand it too, so none of them stores a bundle
+    /// <see cref="Generate"/> would refuse.
+    /// </summary>
+    /// <exception cref="DomainException">
+    /// <see cref="DeploymentErrorCodes.ResourceGroupNotScriptSafe"/> or <see cref="DeploymentErrorCodes.UnmanageModeNotPreviewable"/>.
+    /// </exception>
+    public static void DemandDeployable(PreparedDeployment prepared, StackSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(prepared);
+        ArgumentNullException.ThrowIfNull(settings);
+
+        // az reads a leading hyphen as an option, and on Windows az is az.cmd, which expands its arguments inside a
+        // parenthesised block: cmd.exe ends it at a value's ")".
+        var resourceGroup = prepared.Scope.ResourceGroupName;
+        if (resourceGroup.StartsWith('-') || resourceGroup.AsSpan().ContainsAny('(', ')'))
+        {
+            throw new DomainException(
+                DeploymentErrorCodes.ResourceGroupNotScriptSafe,
+                DomainErrorKind.Rule,
+                "A resource group whose name starts with a hyphen or holds parentheses can't be deployed by script: the Azure CLI would not receive the name whole.");
+        }
+
+        // az deployment group what-if ignores --action-on-unmanage (docs/08-review C11), so a mode that deletes would reach Azure
+        // unpreviewed until the stack what-if comes.
+        if (settings.ActionOnUnmanage != ActionOnUnmanage.DetachAll)
+        {
+            throw new DomainException(
+                DeploymentErrorCodes.UnmanageModeNotPreviewable,
+                DomainErrorKind.Rule,
+                "Only detachAll can be deployed for now: no preview shows what deleteResources or deleteAll would delete.");
+        }
     }
 
     internal static string RenderBash(ScriptInput input)

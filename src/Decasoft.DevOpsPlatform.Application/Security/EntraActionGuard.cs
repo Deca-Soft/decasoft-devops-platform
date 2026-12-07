@@ -23,7 +23,7 @@ internal sealed partial class EntraActionGuard(
         RoleNotAssigned,
     }
 
-    public async Task DemandAsync(AppAction action, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<string>> DemandAsync(AppAction action, CancellationToken cancellationToken)
     {
         if (!authorizer.IsAllowed(action))
         {
@@ -32,7 +32,7 @@ internal sealed partial class EntraActionGuard(
 
         if (!AuthorizationTable.IsWrite(action) || settings.Application is not { } application)
         {
-            return;
+            return user.Roles;
         }
 
         EntraAccount? account;
@@ -55,7 +55,8 @@ internal sealed partial class EntraActionGuard(
         };
         if (refusal is not { } reason)
         {
-            return;
+            // Both must hold a role: one Entra ID assigned since sign-in isn't in the token the action was allowed on.
+            return [.. user.Roles.Where(account!.AssignedRoles.Contains)];
         }
 
         try
