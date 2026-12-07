@@ -64,6 +64,20 @@ returning every field error (no FluentValidation); DataAnnotations only on ViewM
 Bind forms to classes with settable properties; if an attribute sits on a positional record parameter,
 check which validator actually reads it and cover it with a test.
 
+### Results, size and interfaces
+
+The rules are in docs/17 "Honest results" and CLAUDE.md invariants 16 and 17. Craft for meeting them:
+
+- Give a result type a state for "could not check" with its reason, instead of a boolean that only says
+  found or not found. Callers then cannot turn an incomplete check into a clean or a generic refusal.
+- Catch `OperationCanceledException` only when the token that fired is the caller's or the host's, and
+  leave the work in a state that can be resumed or retried; record a failure only for a deadline the
+  platform owns.
+- Split a large class along a seam that already has its own state or loop (a timer follower, a dialog
+  flow, a walk over one input). When several services take the same cross-cutting ports, look at that
+  group before adding an eighth parameter.
+- Add an interface for a port or a test seam, and write the fake with it.
+
 ### Logging
 
 See `references/logging.md` whenever a log line is added or changed.

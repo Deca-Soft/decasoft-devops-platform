@@ -134,6 +134,28 @@ public sealed class ChangeRequestService(IChangeRequestRepository requests, IUni
 | Interface segregation | Small ports: `IInventoryReader` separate from `ISettingsReader` |
 | Dependency inversion | Domain and Application depend on interfaces; infrastructure plugs in from outside |
 
+## Honest results (DOP-126, 2026-12-07)
+
+Four rules taken from a sibling project's rules and checked against this code.
+
+| Rule | What it means here |
+| --- | --- |
+| Nothing unchecked shows as clean (CLAUDE.md invariant 16) | A result says only what was checked. If a check could not run (a time or size limit, Azure or Graph unreachable, a value that does not fit), the result says that it could not, and why; it never reads as clean, done or "no change". Failing closed is not enough: a refusal gives the true reason. |
+| A cancellation is not a failure (invariant 17) | Shutdown, the client gone or a deadline the person chose leaves the work "not finished", never `Failed`. A platform deadline on work that was attempted (a preview past its expiry) is a real timeout. |
+| Size | A class over about 400 lines, or a constructor over about 7 dependencies, is split (first into internal helpers) or carries a one-line justification in its file. The third copy of a block becomes a helper or a list. Generated code and table data (migrations, `Confusables`) are exempt. |
+| Interfaces | A new interface needs a second real implementation or a test that substitutes it. Exception: a read-only or publish-only slice of one class that an architecture test keeps apart (`IInventoryRunEvents`, `IInventoryRunPublisher`, `IRequestEvents`). |
+
+Audit of 2026-12-07 (recorded in DOP-126):
+
+| Finding | Ticket |
+| --- | --- |
+| A preview cut off by shutdown or never started reads as failed; "no change" shown when changes were counted but not listed | DOP-139 |
+| A secret scan that could not finish is reported as "looks like a secret" | DOP-140 |
+| Inventory resources read but not recorded count as seen; a crashed requested scan reads as "taking longer" | DOP-141 |
+| Third copies (lease pass, background loop, group matching, test helpers); `RequestDetail`, `Inventory.razor`, `SecretScanner.cs`; constructors of 8 to 14 dependencies | DOP-142 |
+
+Justified as they are: `SecretScanner.Rules.cs` and `.Patterns.cs` (rule tables and thresholds), `TemplateGate` (one rule set over one document), `InventorySyncCoordinator` and `InventorySync` (at the limit, cohesive), `ProjectViewModels.cs` (nine small types). Compliant areas: the inventory coordinator, runs, lease and removal guard; unscanned groups; the template gate's size and parse checks; the Entra check; the notification cleanup.
+
 ## Security patterns in code
 
 | Pattern | Purpose |
