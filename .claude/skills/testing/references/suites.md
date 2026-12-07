@@ -3,7 +3,7 @@
 | Project under `tests/` | Holds | Runs in CI |
 | --- | --- | --- |
 | `Decasoft.DevOpsPlatform.UnitTests` | Domain rules and state transitions, Application services with hand-written fakes, mappers, validators, parsers, the authorizer, the template gate; no I/O, except blueprint tests that read the template files and reviewed snapshots in the repository, and `BicepRecompileTests`, which starts the pinned Bicep CLI | Yes; `BicepRecompileTests` is `LocalOnly`, gated by `DEVOPSAPP_BICEP_TESTS=1`, which PR CI sets after installing the pinned Bicep; the secret scanner's wall-clock `ScanCostTests` are `LocalOnly`, gated by `DEVOPSAPP_TIMING_TESTS=1`, which the nightly sets |
-| `Decasoft.DevOpsPlatform.ComponentTests` | bUnit: one page or component rendered alone, with the services the host gives it, Fluent's real dialog service and provider included, and a hand-written runner answering by service and result type: each state it shows (loading, empty, error, no permission) and what a click or key press does; references Web.UI and Application only | Yes |
+| `Decasoft.DevOpsPlatform.ComponentTests` | bUnit: one page or component rendered alone, with Fluent's real services (the dialog provider where the test renders it), the other services its components inject, and a hand-written runner in place of the circuit's: each state it shows (loading, empty, error, no permission) and what a click or key press does. No host, layout or sign-in, so a cascading value the layout gives is passed by the test. Its `.csproj` references Web.UI and Application only | Yes |
 | `Decasoft.DevOpsPlatform.WebTests` | The page or endpoint reached through the real Web host (`WebApplicationFactory`): `Program.cs`, sign-in, authorization policies, the circuit runner and the real Application services over in-memory repositories, logs, start-up checks | Yes |
 | `Decasoft.DevOpsPlatform.ArchitectureTests` | The rules in `docs/17-code-architecture.md` "Enforced by architecture tests": project references, no DTO in Persistence, no `Include` outside `GetForUpdate*`, lifetimes, what components may inject; reads `.csproj` files and sources, and reflects over the Application, Web.UI and Hosts.Web assemblies; no third-party library | Yes |
 | `Decasoft.DevOpsPlatform.IntegrationTests` | Repositories, projections, migrations, unique indexes and concurrency against real SQL Server | `LocalOnly`: local `.\LOCALHOST`, and a SQL Server container (Testcontainers) in the nightly pipeline; never in PR CI |
@@ -22,6 +22,11 @@ Put each claim in the cheapest suite that can break the way production breaks:
   passed to Fluent. A key press reaches Fluent's handler only where the script call it asks first is set
   up (bUnit's Loose mode answers every call with its default: false, null, zero); prove such a test can
   fail with a sibling that expects the opposite outcome (Enter saves a dialog with fields).
+  The fake runner answers each call by service and result type. It records every call with the values its
+  operation captured, so a test can check which command ran and with which `ExpectedVersion`; it answers a
+  cancelled token with `OperationCanceledException`; and a call it had no answer for fails the test. Two
+  reads with the same service and result type (the rows count with and without hidden rows) get the same
+  answer: the fake can't tell them apart.
 - **WebTests**: the claim crosses the page: who may open it, what the real service saves or refuses,
   what is logged, how the host starts.
 - **E2E**: only a browser can break it: Fluent's scripts, focus, layout widths, axe, images, two events
@@ -38,6 +43,13 @@ Put each claim in the cheapest suite that can break the way production breaks:
   `AzureTests/LiveAzure.cs`), while the scanner's timing tests simply run.
 - Seeds and fixtures use fake data only, dates relative to a fixed `FakeTimeProvider` instant, and a
   throwaway database per test class (ledger tables can't be cleaned with DELETE).
-- Selectors in UI tests use the shared `TestIds` class, never text or CSS. An element without one (a row
-  action) is found by its accessible name: `GetByRole` in Playwright, its `aria-label` in bUnit. A dialog's
-  footer buttons are Fluent's and take no attribute, so they are found by their exact text.
+- Selectors in UI tests, to find an element or to check that it is absent, are only these, in this order:
+  - a `TestIds` value;
+  - for an element without one (a row action, an overflow menu), its accessible name: `GetByRole` or
+    `GetByLabel` in Playwright, its `aria-label` in bUnit;
+  - for a Fluent dialog's footer buttons, which take no attribute, their exact text (in bUnit, among the
+    `fluent-button` elements of the `fluent-dialog` around the dialog's TestId);
+  - inside an element already found by one of these, a child tag or an exact text (the empty state's `h2`,
+    the menu item "Rename" inside the menu found by its `aria-label`).
+
+  Never a CSS class, and never a tag searched across the whole page.

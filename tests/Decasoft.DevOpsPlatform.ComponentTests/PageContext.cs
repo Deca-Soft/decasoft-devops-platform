@@ -9,7 +9,6 @@ using Microsoft.FluentUI.AspNetCore.Components;
 
 namespace Decasoft.DevOpsPlatform.ComponentTests;
 
-/// <summary>A bUnit context with the services the host's Program.cs gives a page, the runner replaced by the test's.</summary>
 internal static class PageContext
 {
     public static readonly DateTimeOffset Now = new(2026, 12, 7, 10, 0, 0, TimeSpan.Zero);

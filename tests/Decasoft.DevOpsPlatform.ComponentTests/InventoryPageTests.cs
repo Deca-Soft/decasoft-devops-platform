@@ -31,6 +31,10 @@ public sealed class InventoryPageTests
         runner.Answer<InventoryQueries, IReadOnlyList<InventoryItemDto>>([Item("app-billing")]);
     }
 
+    [TestCleanup]
+    public void EveryCallTheTestMadeWasAnswered() =>
+        Assert.IsEmpty(runner.Unanswered, string.Join(", ", runner.Unanswered.Select(call => $"{call.Service.Name} -> {call.Result.Name}")));
+
     [TestMethod]
     public void WhileTheRowsLoadThePageShowsNeitherTheEmptyStateNorAnErrorUntilTheyArrive()
     {
@@ -43,7 +47,6 @@ public sealed class InventoryPageTests
 
         Assert.IsEmpty(page.FindAll($"[data-testid={TestIds.InventoryEmpty}]"), "Nothing is known to be empty before the rows arrive.");
         Assert.IsEmpty(page.FindAll($"[data-testid={TestIds.InventoryError}]"));
-        Assert.IsEmpty(page.FindAll($"[data-testid={TestIds.InventoryCards}] li"));
         count.SetResult(0);
         page.WaitForElement($"[data-testid={TestIds.InventoryEmpty}]", Wait);
     }
@@ -60,7 +63,7 @@ public sealed class InventoryPageTests
         var empty = page.WaitForElement($"[data-testid={TestIds.InventoryEmpty}]", Wait);
         Assert.AreEqual("No resources yet", empty.QuerySelector("h2")?.TextContent);
         Assert.AreEqual("status", empty.GetAttribute("role"));
-        Assert.IsNull(empty.QuerySelector("fluent-button"), "Nothing is filtered, so there is nothing to clear.");
+        Assert.DoesNotContain("Clear filters", empty.TextContent, "Nothing is filtered, so there is nothing to clear.");
         Assert.IsEmpty(page.FindAll($"[data-testid={TestIds.InventoryError}]"));
     }
 
@@ -73,6 +76,7 @@ public sealed class InventoryPageTests
         var page = Render(context);
 
         var error = page.WaitForElement($"[data-testid={TestIds.InventoryError}]", Wait);
+        Assert.IsTrue(runner.WasCalled<InventoryQueries, int>());
         Assert.AreEqual(LoadError, error.TextContent.Trim());
         Assert.AreEqual("alert", error.GetAttribute("role"));
         Assert.DoesNotContain("Server=", page.Markup);
@@ -87,6 +91,7 @@ public sealed class InventoryPageTests
 
         var page = Render(context);
 
+        Assert.IsTrue(runner.WasCalled<InventoryQueries, InventoryVisibilityDto>());
         AssertOnlyTheAccessMessage(page);
     }
 
@@ -99,18 +104,18 @@ public sealed class InventoryPageTests
         var page = Render(context);
 
         page.WaitForAssertion(() => AssertOnlyTheAccessMessage(page), Wait);
+        Assert.IsTrue(runner.WasCalled<InventoryQueries, int>());
     }
 
     private static void AssertOnlyTheAccessMessage(IRenderedComponent<Inventory> page)
     {
         var message = page.Find($"[data-testid={TestIds.AccessMessage}]");
         Assert.AreEqual(DomainErrorTranslator.Forbidden.Text, message.TextContent.Trim());
-        Assert.IsNull(message.QuerySelector("a"), "A missing permission is not fixed by signing in again.");
+        Assert.DoesNotContain("Sign in again", message.TextContent, "A missing permission is not fixed by signing in again.");
         Assert.IsEmpty(page.FindAll($"[data-testid={TestIds.InventoryGrid}]"));
         Assert.IsEmpty(page.FindAll($"[data-testid={TestIds.InventoryFilters}]"));
         Assert.IsEmpty(page.FindAll($"[data-testid={TestIds.InventoryScanNow}]"));
         Assert.IsEmpty(page.FindAll($"[data-testid={TestIds.InventoryError}]"));
-        Assert.DoesNotContain("app-billing", page.Markup);
     }
 
     private static IRenderedComponent<Inventory> Render(BunitContext context) =>

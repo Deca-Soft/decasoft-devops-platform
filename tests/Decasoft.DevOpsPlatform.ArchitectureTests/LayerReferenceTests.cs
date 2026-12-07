@@ -37,8 +37,39 @@ public sealed class LayerReferenceTests
         AssertReferences("src", "Web.UI", "Application");
 
     [TestMethod]
-    public void ComponentTestsReferenceOnlyWebUiAndApplication() =>
+    public void ComponentTestsReferenceOnlyWebUiAndApplication()
+    {
         AssertReferences("tests", "ComponentTests", "Application", "Web.UI");
+
+        var root = RepositoryRoot();
+        var project = Path.Combine(root, "tests", Prefix + "ComponentTests", Prefix + "ComponentTests.csproj");
+        var projectFolder = Path.GetDirectoryName(project)! + Path.DirectorySeparatorChar;
+        var elements = XDocument.Load(project).Descendants().ToArray();
+        var assemblies = elements
+            .Where(element => element.Name.LocalName == "Reference")
+            .Select(element => ((string?)element.Attribute("Include") ?? string.Empty).Split(',')[0].Trim());
+        foreach (var assembly in assemblies)
+        {
+            Assert.IsFalse(
+                assembly.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase),
+                $"ComponentTests references the assembly {assembly}: it gets the app's code only through its two project references.");
+        }
+
+        var files = elements
+            .Where(element => element.Name.LocalName == "HintPath" && element.Parent?.Name.LocalName == "Reference")
+            .Select(hint => hint.Value)
+            .Concat(elements
+                .Where(element => element.Name.LocalName == "Compile")
+                .Select(element => (string?)element.Attribute("Include") ?? string.Empty))
+            .Select(include => Path.GetFullPath(Path.Combine(projectFolder, include.Trim().Replace('\\', Path.DirectorySeparatorChar))));
+        foreach (var file in files)
+        {
+            Assert.IsFalse(
+                file.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                    && !file.StartsWith(projectFolder, StringComparison.OrdinalIgnoreCase),
+                $"ComponentTests takes {file} from another project's folder: it gets the app's code only through its two project references.");
+        }
+    }
 
     [TestMethod]
     public void NoProjectUsesLazyLoadingProxies()

@@ -10,11 +10,11 @@ using Microsoft.FluentUI.AspNetCore.Components;
 
 namespace Decasoft.DevOpsPlatform.ComponentTests;
 
-// The page with Fluent's real dialog service and provider, as the host's layout renders them; only the runner is fake.
 [TestClass]
 public sealed class ProjectsPageTests
 {
-    private const string AnyDialog = "fluent-dialog";
+    private const string Dialogs = $"[data-testid={TestIds.ProjectsDialog}]";
+    private const int BillingVersion = 4;
     private static readonly Guid Subscription = Guid.Parse("00000000-0000-0000-0000-0000000000a1");
     private static readonly Guid MemberObjectId = Guid.Parse("00000000-0000-0000-0000-0000000000d1");
 
@@ -26,31 +26,35 @@ public sealed class ProjectsPageTests
         runner.Complete<ProjectAdministration>();
     }
 
+    [TestCleanup]
+    public void EveryCallTheTestMadeWasAnswered() =>
+        Assert.IsEmpty(runner.Unanswered, string.Join(", ", runner.Unanswered.Select(call => $"{call.Service.Name} -> {call.Result.Name}")));
+
     [TestMethod]
-    [DataRow($"[data-testid={TestIds.ProjectsNew}]")]
-    [DataRow("fluent-button[aria-label='Rename Billing']")]
-    [DataRow("fluent-button[aria-label='Remove Ada Lovelace']")]
-    [DataRow($"[data-testid={TestIds.ProjectAddMember}]")]
-    [DataRow("[aria-label='Actions for Billing'] .overflow-item")]
-    public void ASecondClickWhileADialogIsOpenOpensNoSecondDialogAndTheTriggerOpensOneAgainOnceItCloses(string trigger)
+    [DataRow($"[data-testid={TestIds.ProjectsNew}]", null)]
+    [DataRow("[aria-label='Rename Billing']", null)]
+    [DataRow("[aria-label='Remove Ada Lovelace']", null)]
+    [DataRow($"[data-testid={TestIds.ProjectAddMember}]", null)]
+    [DataRow("[aria-label='Actions for Billing']", "Rename")]
+    public void ASecondClickWhileADialogIsOpenOpensNoSecondDialogAndTheTriggerOpensOneAgainOnceItCloses(string trigger, string? menuItem)
     {
         using var context = PageContext.Create(runner);
         var page = RenderPage(context);
 
-        page.Find(trigger).Click();
-        page.Find(trigger).Click();
+        Trigger(page, trigger, menuItem).Click();
+        Trigger(page, trigger, menuItem).Click();
 
-        Assert.HasCount(1, page.FindAll(AnyDialog));
+        Assert.HasCount(1, page.FindAll(Dialogs));
         FooterButton(page, "Cancel").Click();
-        Assert.IsEmpty(page.FindAll(AnyDialog));
-        page.Find(trigger).Click();
-        Assert.HasCount(1, page.FindAll(AnyDialog));
+        Assert.IsEmpty(page.FindAll(Dialogs));
+        Trigger(page, trigger, menuItem).Click();
+        Assert.HasCount(1, page.FindAll(Dialogs));
     }
 
     [TestMethod]
-    [DataRow("fluent-button[aria-label='Remove Ada Lovelace']", "Remove member")]
-    [DataRow("fluent-button[aria-label='Remove Billing test']", "Remove environment")]
-    [DataRow("fluent-button[aria-label='Delete project Empty']", "Delete project")]
+    [DataRow("[aria-label='Remove Ada Lovelace']", "Remove member")]
+    [DataRow("[aria-label='Remove Billing test']", "Remove environment")]
+    [DataRow("[aria-label='Delete project Empty']", "Delete project")]
     public void EnterOnAConfirmationWithoutFieldsConfirmsNothingAndLeavesItOpen(string trigger, string confirm)
     {
         using var context = PageContext.Create(runner);
@@ -60,8 +64,8 @@ public sealed class ProjectsPageTests
 
         PressEnter(page);
 
-        Assert.AreEqual(0, runner.CommandsRunOn<ProjectAdministration>(), "Enter must not run the confirmation's command.");
-        Assert.HasCount(1, page.FindAll(AnyDialog));
+        Assert.IsEmpty(runner.CommandsRunOn<ProjectAdministration>(), "Enter must not run the confirmation's command.");
+        Assert.HasCount(1, page.FindAll(Dialogs));
     }
 
     // Proves Enter reaches Fluent's shortcut in this test, so the confirmation test above can't pass for want of a key press.
@@ -70,12 +74,16 @@ public sealed class ProjectsPageTests
     {
         using var context = PageContext.Create(runner);
         var page = RenderPage(context);
-        page.Find("fluent-button[aria-label='Rename Billing']").Click();
+        page.Find("[aria-label='Rename Billing']").Click();
 
         PressEnter(page);
 
-        Assert.AreEqual(1, runner.CommandsRunOn<ProjectAdministration>());
-        Assert.IsEmpty(page.FindAll(AnyDialog));
+        var call = Assert.ContainsSingle(runner.CommandsRunOn<ProjectAdministration>());
+        var rename = Assert.ContainsSingle(call.Captured.OfType<RenameProjectCommand>());
+        Assert.AreEqual(1, rename.ProjectId);
+        Assert.AreEqual(BillingVersion, rename.ExpectedVersion);
+        Assert.AreEqual("Billing", rename.Name);
+        Assert.IsEmpty(page.FindAll(Dialogs));
     }
 
     [TestMethod]
@@ -102,6 +110,7 @@ public sealed class ProjectsPageTests
         var page = RenderPage(context);
 
         var error = page.Find($"[data-testid={TestIds.ProjectsError}]");
+        Assert.IsTrue(runner.WasCalled<ProjectAdministration, ProjectsOverviewDto>());
         Assert.AreEqual("The projects couldn't be loaded. Try again in a moment.", error.TextContent.Trim());
         Assert.AreEqual("alert", error.GetAttribute("role"));
         Assert.DoesNotContain("Server=", page.Markup);
@@ -121,14 +130,20 @@ public sealed class ProjectsPageTests
         });
     }
 
-    private static void PressEnter(IRenderedComponent<ContainerFragment> page) =>
-        page.Find(AnyDialog).KeyDown(new KeyboardEventArgs { Key = "Enter", Code = "Enter" });
+    private static IElement Trigger(IRenderedComponent<ContainerFragment> page, string selector, string? menuItem) =>
+        menuItem is null
+            ? page.Find(selector)
+            : page.FindAll($"{selector} button").Single(item => item.TextContent.Trim() == menuItem);
 
+    private static void PressEnter(IRenderedComponent<ContainerFragment> page) =>
+        page.Find(Dialogs).KeyDown(new KeyboardEventArgs { Key = "Enter", Code = "Enter" });
+
+    // Fluent renders the footer outside the dialog's own content, so its buttons are looked for in the dialog element around it.
     private static IElement FooterButton(IRenderedComponent<ContainerFragment> page, string text) =>
-        page.FindAll($"{AnyDialog} [slot=action] fluent-button").Single(button => button.TextContent.Trim() == text);
+        page.Find(Dialogs).Closest("fluent-dialog")!.QuerySelectorAll("fluent-button").Single(button => button.TextContent.Trim() == text);
 
     private static ProjectsOverviewDto Overview(IReadOnlyList<ProjectDto>? projects = null) => new(
-        Projects: projects ?? [new ProjectDto(ProjectId: 1, Version: 1, Key: "billing", Name: "Billing"), new ProjectDto(ProjectId: 2, Version: 1, Key: "empty", Name: "Empty")],
+        Projects: projects ?? [new ProjectDto(ProjectId: 1, Version: BillingVersion, Key: "billing", Name: "Billing"), new ProjectDto(ProjectId: 2, Version: 1, Key: "empty", Name: "Empty")],
         Environments: projects is null
             ? [new ProjectEnvironmentDto(EnvironmentId: 1, Version: 1, ProjectId: 1, "Billing test", Subscription, "rg-billing", EnvironmentKind.Test, IsProduction: false, Scanned: true)]
             : [],
