@@ -105,7 +105,7 @@ Options:
 
 | Parameter | Use it when |
 | --- | --- |
-| `-DisplayName <name>` | Another environment, or another name than `DevopsApp-local`. Letters, digits, spaces, `-`, `_` and `.` only: on Windows `az` runs through `cmd`, which would act on `&` or `\|` in the name |
+| `-DisplayName <name>` | Another environment, or another name than `DevopsApp-local`. ASCII letters, digits, spaces, `-`, `_` and `.` only: on Windows `az` runs through `cmd`, which would act on `&` or `\|` in the name |
 | `-ClientId <client-id>` | The registration has no `DevopsApp` tag yet, or several registrations share the display name. The script stops and asks for it in both cases |
 | `-RedirectBaseUrl <url>, <url>` | The environment is not `https://localhost` (step 3) |
 | `-LogoutUrl <url>` | A new registration's front-channel logout URL should not be `<first base URL>/signout-oidc` |
@@ -325,6 +325,12 @@ Open `https://localhost:7082` and sign in with the account you made Admin in ste
 **The script notes "The front-channel logout URL is ..., not ...".** Someone set another logout URL, and the script leaves it. If sign-out from another app should also sign people out here, set it to `<base URL>/signout-oidc` in App registrations, the registration, Authentication.
 
 **The script stops with "Role '...' exists with another id".** The registration already has a role with that value under another id, usually because it was made by hand. The script will not move it: deleting a role drops its assignments. Either keep the old registration and its ids and manage it by hand (the app reads role values, not ids), or note who holds the role, disable and delete the old role in App roles, run the script, and assign the people again.
+
+**The script stops with "Conflict: Role '...' (id ...) looks like DevopsApp's role '...'".** The registration has a role, under another id, whose value differs from a DevopsApp role's only by an invisible character, as `Admin\u{00AD}` does from `Admin`. Adding DevopsApp's role beside it would leave two roles that look the same in App roles, and people assigned to the wrong one would lose access. Note who holds that role (deleting a role drops its assignments), rename or delete it in App roles, and run the script again.
+
+**The script stops with "A registration looks like '...' but differs by an invisible character".** A registration's display name matches `-DisplayName` only when invisible characters are ignored. The script neither takes it for this environment's registration nor creates a second one beside it. The message shows the name with each such character as `\u{XXXX}`, and the registration's client ID. Rename the registration in App registrations, or, if it is DevopsApp's registration for this environment, run the script with that `-ClientId`.
+
+**Two values that look the same differ by an invisible character.** The script compares names, tags, role values, display names, descriptions, member types, permission types, redirect URIs and the logout URL character by character. Case is ignored only for the registration's display name, its sign-in audience and the service principal's tag. A value edited by hand with an invisible character, such as a soft hyphen, a zero-width space or a byte order mark, is a different value: the script reports it as a change, a note or a conflict. Its messages show every character of a value read from Entra that is outside printable ASCII as `\u{XXXX}`, its code point: `Admin\u{00AD}` is `Admin` followed by a soft hyphen. Correct the value by hand, or let the script set it back (`-ApplyRoleChanges` for a role's value or member types). The script refuses a `-RedirectBaseUrl` or `-LogoutUrl` that holds a control or format character.
 
 **The script stops with "app registrations are named ...".** Display names are not unique in Entra. Run it with `-ClientId <client-id>` of the one you mean.
 
