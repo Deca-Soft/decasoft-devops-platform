@@ -10,6 +10,9 @@ public sealed class JsonContextTests
 {
     private static readonly string Pw = Password("json-context");
 
+    // A password strong enough on its own to count under any name would hide a name read wrongly as a field.
+    private const string Weak = "Xk9!mP2vLq" + "7";
+
     public static IEnumerable<object[]> Documents =>
     [
         ["property named password", "{\"password\":\"" + Pw + "\"}", 1],
@@ -36,6 +39,10 @@ public sealed class JsonContextTests
         ["r7 a single word in an array named passwords", "{\"passwords\":[\"sunshine\"]}", 1],
         ["r7 a single word as the default under passwords", "{\"passwords\":{\"default\":\"sunshine\"}}", 2],
         ["r7 a name written with the Kelvin sign", "{\"api\u212Aey\":\"" + Chars(Alphanumeric, 40, "json-kelvin") + "\"}", 1],
+        ["r20 arm parameter for tomcat, not a name ending in at", "{\"parameters\":{\"adminPasswordForTomcat\":{\"value\":\"" + Weak + "\"}}}", 3],
+        ["r20 arm parameter for a grid, not a name ending in id", "{\"parameters\":{\"sqlAdminPasswordGrid\":{\"value\":\"" + Weak + "\"}}}", 3],
+        ["r20 upper-case druid password, not a name ending in id", "{\"PASSWORD_DRUID\":\"" + Weak + "\"}", 1],
+        ["r20 heritage password, not a name ending in age", "{\"adminPasswordHeritage\":\"" + Weak + "\"}", 1],
     ];
 
     [TestMethod]

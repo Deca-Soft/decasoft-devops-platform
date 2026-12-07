@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.RegularExpressions;
 using Decasoft.DevOpsPlatform.Application.Secrets;
 using Microsoft.Security.Utilities;
 using Microsoft.Extensions.Time.Testing;
@@ -841,7 +842,7 @@ public sealed class EvasionCorpusTests
         ["r17 label line naming when a pwd was last set, then a password", "pwd_last_set yesterday; admin password\n", "Xk9!mP2vLq", ""],
         ["r17 label line naming a password's last change, then a new password", "password_last_changed and the new password\n", "Xk9!mP2vLq", ""],
 
-        // "pass" as a verb is a lower-case word after a blank, before ":"; a name holding pass is still a label.
+        // "pass" as a verb is a lower-case word after a word that passes ("tests pass:"); a name holding pass is still a label.
         ["r17 camel-case pass label before a passphrase led by a number", "dbPass: ", "42 correct horse " + "battery", ""],
         ["r17 upper-case pass label before a passphrase led by a number", "DB_PASS: ", "42 correct horse " + "battery", ""],
         ["r17 snake-case pass label before a passphrase led by a number", "db_pass: ", "42 correct horse " + "battery", ""],
@@ -882,23 +883,141 @@ public sealed class EvasionCorpusTests
         ["r18 semicolon-separated header with a column of owners, a word in the password column", "Name;Owner(s);Password\nsql;team;", "sunshine", ""],
         ["r18 csv header with a column of owners, a word in the password column", "Name,Owner(s),Password\nsql,team,", "sunshine", ""],
         ["r18 fixed-width header with a creation time in UTC", "Name    Created(UTC)  Password\n----    ------------  --------\nsql     2026-11-02    ", "Xk9mP2vLq" + "7!", ""],
+        ["r18 a value in a code tag on the line after a sensitive placeholder", "password = <sensitive>\n<code>", "Xk9!mP2vLq" + "7", "</code>"],
+        ["r18 a value in a cell tag on the line after a sensitive placeholder", "password = <sensitive>\n<td>", "Xk9!mP2vLq" + "7", "</td>"],
+
+        // DOP-124: an ordered-list marker before "pass:" is not a word the verb follows.
+        ["r19 numbered list item pass label before a passphrase led by a number", "1. pass: ", "42 correct horse " + "battery", ""],
+        ["r19 second numbered list item pass label before a passphrase led by a number", "2. pass: ", "7 blue ocean " + "tango", ""],
+        ["r19 lettered list item pass label before a passphrase led by a number", "a) pass: ", "42 correct horse " + "battery", ""],
+        ["r19 roman numeral list item pass label before a passphrase led by a number", "iv. pass: ", "42 correct horse " + "battery", ""],
+        ["r19 hash-numbered list item pass label before a passphrase led by a number", "#1 pass: ", "42 correct horse " + "battery", ""],
+
+        // "pass:" after a word that is not a subject that passes is a label.
+        ["r19 pass label after a login pair before a passphrase led by a number", "login: admin pass: ", "7 blue ocean " + "tango", ""],
+        ["r19 pass label after an ssid assignment before a passphrase led by a number", "ssid=home pass: ", "42 correct horse " + "battery", ""],
+        ["r19 pass label after a word before a passphrase led by a number", "wifi pass: ", "42 correct horse " + "battery", ""],
+        ["r19 pass label after a word, no blank before a passphrase led by a number", "wifi pass:", "42 correct horse " + "battery", ""],
+
+        // A value in a tag under Terraform's placeholder is still read as the placeholder's value.
+        ["r19 a value in a bold tag on the line after a sensitive placeholder", "password = <sensitive>\n<b>", "Xk9!mP2vLq" + "7", "</b>"],
+        ["r19 a value in a span on the line after a sensitive placeholder", "password = <sensitive>\n<span>", "Xk9!mP2vLq" + "7", "</span>"],
+        ["r19 a value in a pre tag on the line after a sensitive placeholder", "password = <sensitive>\n<pre>", "Xk9!mP2vLq" + "7", "</pre>"],
+        ["r19 a value in a code tag on the line after a db_password placeholder", "db_password = <sensitive>\n<code>", "Xk9!mP2vLq" + "7", "</code>"],
+
+        // A label line naming a password's state, then a password word joined to a name.
+        ["r19 label line naming when a pwd was last set, then a kebab-case password name", "pwd_last_set yesterday; db-password\n", "Xk9!mP2vLq", ""],
+        ["r19 label line naming when a pwd was last set, then a snake-case password name", "pwd_last_set yesterday; db_password\n", "Xk9!mP2vLq", ""],
+        ["r19 label line naming when a pwd was last set, then a dotted password name", "pwd_last_set yesterday; admin.password\n", "Xk9!mP2vLq", ""],
+        ["r19 label line naming when a pwd was last set, then a password path", "pwd_last_set yesterday; secrets/password\n", "Xk9!mP2vLq", ""],
+        ["r19 label line naming when a pwd was last set, then an upper-case password name", "pwd_last_set yesterday; ADMIN_PASSWORD\n", "Xk9!mP2vLq", ""],
+        ["r19 label line naming when a pwd was last set, then a new password name", "pwd_last_set yesterday; new-password\n", "Xk9!mP2vLq", ""],
+        ["r19 label line naming when a pwd was last set, then a password led by a digit", "pwd_last_set yesterday; 1password\n", "Xk9!mP2vLq", ""],
+        ["r19 label line naming a password's last change, then a kebab-case password name", "password_last_changed and db-password\n", "Xk9!mP2vLq", ""],
+        ["r19 label line naming a password's last change, then an upper-case password name", "password_last_changed and ADMIN_PASSWORD\n", "Xk9!mP2vLq", ""],
+        ["r19 label line naming a password's last change, then a password path", "password_last_changed and secrets/password\n", "Xk9!mP2vLq", ""],
+
+        // DOP-124 round 1: Terraform's placeholder is read as a tag like any other, so the tagged value joins its assignment.
+        ["r20 a tagged value after a sensitive placeholder, then another placeholder", "password = <sensitive>\n<code>", "Xk9!mP2vLq" + "7", "</code>\nstorage_key = <sensitive>"],
+        ["r20 a value in a cell after a sensitive placeholder, then another cell", "password = <sensitive>\n<td>", "Xk9!mP2vLq" + "7", "</td><td>prod</td>"],
+        ["r20 a tagged value after a sensitive placeholder, then words", "password = <sensitive>\n<code>", "Xk9!mP2vLq" + "7", "</code> rotated today"],
+        ["r20 a value in a paragraph after a sensitive placeholder, then words", "password = <sensitive>\n<p>", "Xk9!mP2vLq" + "7", " is the value</p>"],
+        ["r20 a storage key in a tag after a sensitive placeholder", "storage_key = <sensitive>\n<code>", "Xk9mP2vLq7AbCdEf" + "12345ZzQwErTy", "</code>"],
+        ["r20 a hexadecimal key1 in a tag after a sensitive placeholder", "key1 = <sensitive>\n<code>", "0123456789abcdef" + "0123456789abcdef", "</code>"],
+        ["r20 a function key in a cell after a sensitive placeholder", "functionKey = <sensitive>\n<td>", "Xk9mP2vLq7AbCdEf" + "12345ZzQwErTy", "</td>"],
+        ["r20 a hexadecimal subscription key in a bold tag after a sensitive placeholder", "subscription_key = <sensitive>\n<b>", "0123456789abcdef" + "0123456789abcdef", "</b>"],
+        ["r20 a host key in a tag after a sensitive placeholder", "host_key = <sensitive>\n<code>", "Xk9mP2vLq7AbCdEf" + "12345ZzQwErTy", "</code>"],
+        ["r20 an 88-character base64 storage key in a tag after a sensitive placeholder", "storage_key = <sensitive>\n<code>", "Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4" + "Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmE9==", "</code>"],
+
+        // A name suffix counts only as a whole segment: "tomcat" does not end in "at", nor "druid" in "id".
+        ["r20 label line naming a password for tomcat", "password_for_tomcat\n", "Xk9!mP2vLq", ""],
+        ["r20 label line naming an upper-case tomcat password", "PASSWORD_TOMCAT\n", "Xk9!mP2vLq", ""],
+        ["r20 label line naming a druid password", "password_druid\n", "Xk9!mP2vLq", ""],
+        ["r20 label line naming a squid password in camel case", "passwordSquid\n", "Xk9!mP2vLq", ""],
+        ["r20 label line naming a password for david", "password_for_david\n", "Xk9!mP2vLq", ""],
+        ["r20 label line naming a wifi password for an ssid", "wifi_password_for_ssid\n", "Xk9!mP2vLq", ""],
+        ["r20 label line naming an android pwd", "pwd_android\n", "Xk9!mP2vLq", ""],
+        ["r20 label line naming a sandbox environment password", "password_sandbox_env\n", "Xk9!mP2vLq", ""],
+        ["r20 label line naming a password for corporate", "password_for_corporate\n", "Xk9!mP2vLq", ""],
+        ["r20 label line naming a service account password", "password_svc_account\n", "Xk9!mP2vLq", ""],
+        ["r20 label line naming an account password", "password_account\n", "Xk9!mP2vLq", ""],
+        ["r20 label line naming a service account pwd joined", "pwd_serviceaccount\n", "Xk9!mP2vLq", ""],
+        ["r20 label line naming a storage password", "password_storage\n", "Xk9!mP2vLq", ""],
+        ["r20 label line naming a keystore password", "password_keystore\n", "Xk9!mP2vLq", ""],
+        ["r20 label line naming a madrid password", "password-madrid\n", "Xk9!mP2vLq", ""],
+        ["r20 label line naming an sa account password in a sentence", "sql password_sa_account below\n", "Xk9!mP2vLq", ""],
+        ["r20 upper-case druid password assignment", "PASSWORD_DRUID=", "Xk9!mP2vLq" + "7", ""],
+        ["r20 heritage password assignment", "db_password_heritage = ", "Xk9!mP2vLq" + "7", ""],
+
+        // A name naming when the password was set, changed or rotated, in any segment, is a state.
+        ["r20 label line naming a password's last change time in camel case, then a password name", "passwordLastChangedAt, db-password\n", "Xk9!mP2vLq", ""],
+        ["r20 label line naming a password's last change time, then a password name", "password_last_changed_at; db-password\n", "Xk9!mP2vLq", ""],
+        ["r20 label line naming when a pwd was set and the date, then a password name", "pwd_set_at 2026-01-01; db-password\n", "Xk9!mP2vLq", ""],
+        ["r20 label line naming a password's update time, then an upper-case password name", "password_updated_at, ADMIN_PASSWORD\n", "Xk9!mP2vLq", ""],
+        ["r20 label line naming a password's change time in camel case, then a password name", "passwordChangedAt db-password\n", "Xk9!mP2vLq", ""],
+        ["r20 label line naming a password's rotation time, then a password name", "password_rotated_at; db-password\n", "Xk9!mP2vLq", ""],
+        ["r20 label line naming when a pwd was last set in camel case, then a password path", "pwdLastSetAt; secrets/password\n", "Xk9!mP2vLq", ""],
+        ["r20 label line naming a password's last rotation, then a password name", "password_last_rotation; db-password\n", "Xk9!mP2vLq", ""],
+
+        // A pronoun before "pass:" may name who holds the password.
+        ["r20 pass label after both, a passphrase led by a number", "root and admin, both pass: ", "7 blue ocean " + "tango", ""],
+        ["r20 pass label after all, a passphrase led by a number", "all pass: ", "7 blue ocean " + "tango", ""],
+        ["r20 pass label after they, a passphrase led by a number", "they pass: ", "42 correct horse " + "battery", ""],
+
+        // DOP-124 round 2: only the word straight after the password word, or "last" and the word after it, names a state.
+        ["r21 label line naming a password for a date service in camel case", "passwordForDateService\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a time machine password in camel case", "passwordTimeMachine\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a password for a time machine", "password_for_time_machine\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a second time machine password", "password2_time_machine\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a version 2 time password", "password_v2_time\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a password for an age check", "password_for_age_check\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a pwd for an age database in kebab case", "pwd-for-age-db\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming an upper-case pwd for a used database", "PWD_FOR_USED_DB\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a password for a used cars database", "password_for_used_cars_db\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a password for a ttl cache", "password_for_ttl_cache\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a password for a password reset tool", "password_for_password_reset_tool\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a password for a reset page", "password_for_reset_page\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a password for a reset page, a blank line between", "password_for_reset_page\n\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming an upper-case password set for prod", "PASSWORD_SET_PROD\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming password set 2", "password_set_2\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a password to set up", "password_set_up\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a password set in pascal case", "PasswordSet\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming an admin password set", "admin_password_set\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a contraseña set for prod in camel case", "contraseñaSetProd\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming an updated database password", "db_password_updated\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming an updated database password in camel case", "dbPasswordUpdated\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a modified password", "password_modified\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a rotated password", "password_rotated\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming an age check password in camel case", "passwordAgeCheck\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a set password", "password_set\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming an updated pwd", "pwd_updated\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming an updated contraseña in camel case", "contraseñaUpdated\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a clave set for prod", "clave_set_prod\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a pass for an age database", "pass_for_age_db\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a password for set up in camel case", "passwordForSetUp\n", "Xk9!mP2vLq", ""],
+        ["r21 label line naming a rotated password, a code fence between", "password_rotated\n```\n", "Xk9!mP2vLq", ""],
+
+        // A header cell naming a password keeps its column though it opens a paren it does not close.
+        ["r21 markdown table whose password header opens a paren", "| user | password(prod |\n|---|---|\n| admin | ", "Xk9!mP2vLq", " |"],
+        ["r21 markdown table whose third header, a password, opens a paren", "| user | host | password(prod |\n|---|---|---|\n| admin | db1 | ", "Xk9!mP2vLq", " |"],
+        ["r21 tab-separated table whose password header opens a paren", "user\tpassword(prod\nadmin\t", "Xk9!mP2vLq", ""],
     ];
 
     // Technical lines the scanner does not catch yet, listed in docs/23 §9 "Known gaps". A row moves to Rows when its gap is
     // closed; it is never deleted.
     public static IEnumerable<object[]> KnownGaps =>
     [
-        ["r5 pgpass", "db.fake.invalid:5432:app:admin:", Plain, ""],
-        ["r5 postfix sasl", "[smtp.fake.invalid]:587 user@fake.invalid:", Plain, ""],
-        ["r7 a single word in an array named passwords, as text", "{\"passwords\":[\"", "sunshine", "\"]}"],
-        ["r10 name, type and value table with an empty type", "Name                           Type   Value\n----                           ----   -----\nAzure SQL Admin Password              ", "sunshine", ""],
-        ["r13 env table row whose name is two blanks short of its column, past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\nAzure SQL Admin Password Prod  ", "sunshine", ""],
-        ["r13 env table row whose lower-case name fills its column, past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\nsql admin password for prod db ", "sunshine", ""],
-        ["r14 env table row whose name holds a lower-case article and fills its column, past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\nSQL Admin Password for the DBs ", "sunshine", ""],
-        ["r14 narrow env table row whose name holds a zero-width space and a lower-case article, one blank before a word", NarrowEnvTable + "the Admin\u200B Password ", "sunshine", ""],
-        ["r15 narrow env table row whose kebab-case name holds a zero-width space, two blanks before a word", NarrowEnvTable + "db-admin\u200B-password  ", "sunshine", ""],
-        ["r18 a value in a code tag on the line after a sensitive placeholder", "password = <sensitive>\n<code>", "Xk9!mP2vLq" + "7", "</code>"],
-        ["r18 a value in a cell tag on the line after a sensitive placeholder", "password = <sensitive>\n<td>", "Xk9!mP2vLq" + "7", "</td>"],
+        ["gap-pgpass: r5 pgpass", "db.fake.invalid:5432:app:admin:", Plain, ""],
+        ["gap-sasl-passwd: r5 postfix sasl", "[smtp.fake.invalid]:587 user@fake.invalid:", Plain, ""],
+        ["gap-passwords-array-as-text: r7 a single word in an array named passwords, as text", "{\"passwords\":[\"", "sunshine", "\"]}"],
+        ["gap-empty-type-column: r10 name, type and value table with an empty type", "Name                           Type   Value\n----                           ----   -----\nAzure SQL Admin Password              ", "sunshine", ""],
+        ["gap-name-two-blanks-short: r13 env table row whose name is two blanks short of its column, past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\nAzure SQL Admin Password Prod  ", "sunshine", ""],
+        ["gap-lower-case-name-fills-column: r13 env table row whose lower-case name fills its column, past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\nsql admin password for prod db ", "sunshine", ""],
+        ["gap-article-in-name: r14 env table row whose name holds a lower-case article and fills its column, past a line of dots", EnvTable + "PATH                           C:\\Windows\n...\nSQL Admin Password for the DBs ", "sunshine", ""],
+        ["gap-invisible-and-article: r14 narrow env table row whose name holds a zero-width space and a lower-case article, one blank before a word", NarrowEnvTable + "the Admin\u200B Password ", "sunshine", ""],
+        ["gap-invisible-in-kebab-name: r15 narrow env table row whose kebab-case name holds a zero-width space, two blanks before a word", NarrowEnvTable + "db-admin\u200B-password  ", "sunshine", ""],
+        ["gap-tests-pass-count: r19 pass label after a word that passes, a passphrase led by a number", "tests pass: ", "7 blue ocean " + "tango", ""],
+        ["gap-state-name-above-token: r21 a token alone under a name for when a password was last set", "pwd_last_set\n", "Xk9!mP2vLq", ""],
     ];
 
     [TestMethod]
@@ -926,13 +1045,30 @@ public sealed class EvasionCorpusTests
     [TestMethod]
     public void TheCorpusHasEveryRow()
     {
-        Assert.IsGreaterThanOrEqualTo(733, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
+        Assert.IsGreaterThanOrEqualTo(831, Rows.Count(), string.Create(CultureInfo.InvariantCulture, $"rows: {Rows.Count()}"));
     }
 
     [TestMethod]
     public void TheKnownGapsAreTheOnesDocs23Lists()
     {
-        Assert.HasCount(11, KnownGaps);
+        var rows = KnownGaps.Select(row => RowId((string)row[0])).Order(StringComparer.Ordinal);
+
+        var listed = Docs23Ids("Known gaps", "gap-").Order(StringComparer.Ordinal);
+
+        Assert.AreEqual(string.Join(", ", listed), string.Join(", ", rows));
+    }
+
+    internal static string RowId(string label) => label[..label.IndexOf(':', StringComparison.Ordinal)];
+
+    // Each row's id, in backticks, under its bullet of a docs/23 §9 list.
+    internal static IEnumerable<string> Docs23Ids(string list, string prefix)
+    {
+        var doc = File.ReadAllText(Path.Combine(Blueprints.BlueprintFiles.RepositoryRoot(), "docs", "23-agent-chat-design.md")).ReplaceLineEndings("\n");
+        var start = doc.IndexOf($"\n- **{list}.**", StringComparison.Ordinal);
+        Assert.IsGreaterThanOrEqualTo(0, start, $"docs/23 has no \"{list}\" list");
+        var ends = new[] { doc.IndexOf("\n- **", start + 1, StringComparison.Ordinal), doc.IndexOf("\n\n", start, StringComparison.Ordinal), doc.Length };
+        var section = doc[start..ends.Where(end => end > start).Min()];
+        return Regex.Matches(section, "`(" + Regex.Escape(prefix) + "[a-z0-9-]+)`").Select(match => match.Groups[1].Value);
     }
 
     private static SecretScanner Scanner() => new(CanarySet.None, new FakeTimeProvider());
