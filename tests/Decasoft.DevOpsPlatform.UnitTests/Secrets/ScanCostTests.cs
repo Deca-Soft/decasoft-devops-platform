@@ -56,6 +56,7 @@ public sealed class ScanCostTests
         ["code fences", CodeFences(), true],
         ["mixed lines with one tag", MixedLines(), true],
         ["name and value table rows with an invisible character in each name", NameValueRows(), false],
+        ["name and value tables past a line of dots, six-word names holding an invisible character", NamesFillingTheirColumn(), false],
     ];
 
     // A quarter megabyte of an IIS log, read with a clock that runs twice as fast as the real one.
@@ -213,6 +214,24 @@ public sealed class ScanCostTests
             }
 
             builder.Append(System.Globalization.CultureInfo.InvariantCulture, $"VAR\u200B_{row,-25} C:\\Windows\\x{row}\n");
+        }
+
+        return builder.ToString();
+    }
+
+    // Every name fills its column to one blank, by its readable or its written characters, so each row is judged as a name.
+    private static string NamesFillingTheirColumn()
+    {
+        var builder = new System.Text.StringBuilder();
+        for (var row = 0; builder.Length < 250 * 1024; row++)
+        {
+            if (row % 900 == 0)
+            {
+                builder.Append("Name                           Value\n----                           -----\n...\n");
+            }
+
+            var name = row % 2 == 0 ? $"Azure SQL\u200B Admin Pass For Prod{row % 10}" : "Azure SQL\u200B Admin Pass For Prod";
+            builder.Append(System.Globalization.CultureInfo.InvariantCulture, $"{name} C:\\Windows\\x{row}\n");
         }
 
         return builder.ToString();

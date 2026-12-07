@@ -27,9 +27,9 @@ public sealed class PersonaInitialsTests
     [TestMethod]
     public void AnAccentWrittenAsTwoCodePointsKeepsItsMark()
     {
-        var initials = PersonaInitials.Of("Émile Zola");
+        var initials = PersonaInitials.Of("E\u0301mile Zola");
 
-        Assert.AreEqual("ÉZ", initials);
+        Assert.AreEqual("E\u0301Z", initials);
     }
 
     [TestMethod]
