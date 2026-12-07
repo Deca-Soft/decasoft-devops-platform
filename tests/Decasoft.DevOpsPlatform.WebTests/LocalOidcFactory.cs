@@ -4,8 +4,10 @@ using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Identity.Web;
 
 namespace Decasoft.DevOpsPlatform.WebTests;
@@ -75,6 +77,13 @@ internal sealed class LocalOidcFactory(string environment = "Development", TimeP
                 services.AddSingleton(timeProvider);
             });
         }
+    }
+
+    // Program refuses to start outside Development before any host exists to dispose, so its appsettings must not be watched.
+    protected override IHost CreateHost(IHostBuilder builder)
+    {
+        builder.ConfigureHostConfiguration(configuration => configuration.AddInMemoryCollection([new("hostBuilder:reloadConfigOnChange", "false")]));
+        return base.CreateHost(builder);
     }
 
     private ProviderOnlyHandler CreateHandler() => new(this) { InnerHandler = Server.CreateHandler() };
