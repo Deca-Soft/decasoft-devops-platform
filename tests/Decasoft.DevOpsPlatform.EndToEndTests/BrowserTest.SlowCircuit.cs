@@ -24,6 +24,7 @@ public abstract partial class BrowserTest
         var page = await OpenScreenAsync(Screen.Projects, DesktopWidth);
         var circuit = await SlowDownCircuitAsync(page);
         await Expect(page.GetByTestId(TestIds.ProjectCard)).ToHaveCountAsync(2);
+        circuit.AssertCountsRenders();
         return (page, circuit);
     }
 
@@ -67,6 +68,7 @@ internal sealed class DelayedCircuit(TimeSpan delay)
     private int _jsCalls;
     private int _jsAnswers;
     private byte[]? _holdFrom;
+    private bool _heldFromMarker;
 
     public int Connections => Volatile.Read(ref _connections);
 
@@ -93,6 +95,18 @@ internal sealed class DelayedCircuit(TimeSpan delay)
     }
 
     public int RenderBatchesApplied => Volatile.Read(ref _applied);
+
+    /// <summary>A frame carrying the marker given to <see cref="HoldFrom"/> came, and the hold began there.</summary>
+    public bool HeldFromMarker
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _heldFromMarker;
+            }
+        }
+    }
 
     /// <summary>From now on the server's frames wait, after their delay, until a release lets them through.</summary>
     public void Hold()
@@ -154,6 +168,8 @@ internal sealed class DelayedCircuit(TimeSpan delay)
     /// <summary>Every render batch is applied and every JavaScript call answered, and nothing new came for 500 ms.</summary>
     public async Task QuietAsync()
     {
+        AssertCountsRenders();
+        Assert.IsGreaterThan(0, Volatile.Read(ref _jsCalls), $"No JavaScript call was counted on the circuit: is {Encoding.ASCII.GetString(JsCall)} still what the server sends?");
         var seen = (-1, -1);
         while (true)
         {
@@ -172,8 +188,15 @@ internal sealed class DelayedCircuit(TimeSpan delay)
     }
 
     /// <summary>The browser has applied every render batch the server sent.</summary>
-    public Task SettleAsync() =>
-        BrowserTest.WaitForAsync(() => RenderBatchesApplied >= RenderBatchesSent, "the browser to apply every render batch");
+    public Task SettleAsync()
+    {
+        AssertCountsRenders();
+        return BrowserTest.WaitForAsync(() => RenderBatchesApplied >= RenderBatchesSent, "the browser to apply every render batch");
+    }
+
+    /// <summary>Called once the page has rendered over the circuit: a marker that no longer matches would let every wait pass at once.</summary>
+    public void AssertCountsRenders() =>
+        Assert.IsGreaterThan(0, RenderBatchesSent, $"No render batch was counted on the circuit: is {Encoding.ASCII.GetString(RenderBatch)} still what the server sends?");
 
     public void Route(IWebSocketRoute browser)
     {
@@ -197,6 +220,7 @@ internal sealed class DelayedCircuit(TimeSpan delay)
                 {
                     _passThrough = Math.Min(_passThrough, number - 1);
                     _holdFrom = null;
+                    _heldFromMarker = true;
                 }
 
                 for (var i = Count(frame, RenderBatch); i > 0; i--)

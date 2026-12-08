@@ -138,7 +138,7 @@ else
         @<div class="field">
             <label for="@($"new-request-{testId}")">@label</label>
             <span class="select-wrap">
-                <select @key="drawn" @ref="selects[testId]" id="@($"new-request-{testId}")" class="select" disabled="@disabled" data-testid="@testId"
+                <select @key="drawn" id="@($"new-request-{testId}")" data-keeps-focus class="select" disabled="@disabled" data-testid="@testId"
                         @bind:get="selected" @bind:set="text => picked(drawn, text)">
                     <option value="">@prompt</option>
                     @foreach (var (value, text) in options)

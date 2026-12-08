@@ -200,6 +200,35 @@ public sealed class ProjectsDialogFormTests
     }
 
     [TestMethod]
+    public void EachKeyTheNameSuggestsDrawsTheKeysBoxAnewAndAnUnchangedSuggestionDoesNot()
+    {
+        var form = NewProject();
+        var name = form.Field(ProjectField.Name);
+        var key = form.Field(ProjectField.Key);
+
+        form.Type(name, name.Drawn, "Pagos");
+        var suggested = key.Drawn;
+        form.Type(name, name.Drawn, "Pagos ");
+
+        Assert.AreEqual("1|1|0", $"{suggested}|{key.Drawn}|{name.Drawn}");
+    }
+
+    [TestMethod]
+    public void KeyTextFromABoxDrawnBeforeTheLastSuggestionIsKeptAndStopsTheFollowing()
+    {
+        var form = NewProject();
+        var name = form.Field(ProjectField.Name);
+        var key = form.Field(ProjectField.Key);
+        var typedIn = key.Drawn;
+        form.Type(name, name.Drawn, "Pagos");
+
+        form.Type(key, typedIn, "core");
+        form.Type(name, name.Drawn, "Pagos Europa");
+
+        Assert.AreEqual("core|2", $"{form.Value(ProjectField.Key)}|{key.Drawn}");
+    }
+
+    [TestMethod]
     public void OnceTheAdminEditsTheKeyTheNameNoLongerChangesIt()
     {
         var form = NewProject();

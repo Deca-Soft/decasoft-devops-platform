@@ -490,6 +490,8 @@ public sealed class ProjectPickerTests : BrowserTest
         await Expect(key).ToHaveValueAsync("pagos");
         await Expect(name).ToHaveValueAsync(string.Empty);
         Assert.AreEqual(1, circuit.Connections, "The circuit's socket went through the delaying route.");
+        Assert.IsTrue(await page.EvaluateAsync<bool>($"typeof {LateFocus} === 'function'"), $"{LateFocus} is not what Fluent calls any more.");
+        Assert.IsFalse(circuit.HeldFromMarker, "Fluent's late focus was sent.");
     }
 
     [TestMethod]
@@ -522,6 +524,108 @@ public sealed class ProjectPickerTests : BrowserTest
         circuit.ReleaseAll();
 
         await AssertShownIsSavedAsync(circuit, dialog, "late-fill");
+    }
+
+    [TestMethod]
+    public async Task TabbingOnBeforeASubscriptionsPickArrivesLeavesFocusAndTypingInTheNextBox()
+    {
+        var (page, circuit) = await OpenProjectsOverASlowCircuitAsync();
+        await ChooseProjectActionAsync(page, ProjectCard(page, "billing"), "Add environment");
+        var dialog = ProjectsDialog(page);
+        await WaitForScopeListsAsync(dialog);
+        var subscription = FieldInput(dialog, ProjectField.Subscription);
+        var group = FieldInput(dialog, ProjectField.ResourceGroup);
+        var options = dialog.GetByTestId(TestIds.FieldOptions).GetByRole(AriaRole.Option);
+        await subscription.ClickAsync();
+        await Expect(options).ToHaveCountAsync(2);
+        await subscription.PressAsync("ArrowDown");
+        await subscription.PressAsync("ArrowDown");
+        await Expect(options.Nth(1)).ToHaveAttributeAsync("aria-selected", "true");
+        await circuit.SettleAsync();
+        circuit.Hold();
+        var settled = circuit.RenderBatchesSent;
+
+        await page.Keyboard.PressAsync("Enter");
+        var picked = await circuit.RendersAfterAsync(settled);
+        await page.Keyboard.PressAsync("Tab");
+        await page.Keyboard.TypeAsync("rg-typed");
+        await circuit.RendersAfterAsync(picked);
+        circuit.ReleaseAll();
+        await circuit.QuietAsync();
+        await page.Keyboard.TypeAsync("-2");
+
+        await Expect(group).ToHaveValueAsync("rg-typed-2");
+        await Expect(group).ToBeFocusedAsync();
+        await Expect(subscription).ToHaveValueAsync(ReadableScopes.Production.ToString("D"));
+    }
+
+    [TestMethod]
+    public async Task KeysTypedAsAGroupsPickArrivesLandInTheBoxDrawnForIt()
+    {
+        var (page, circuit, dialog) = await OpenAGroupPickAsync("keys-on-arrival");
+        var group = FieldInput(dialog, ProjectField.ResourceGroup);
+        circuit.Hold();
+        var settled = circuit.RenderBatchesSent;
+
+        await page.Keyboard.PressAsync("Enter");
+        var picked = await circuit.RendersAfterAsync(settled);
+        circuit.ReleaseThroughBatch(picked);
+        await WaitForAsync(() => circuit.RenderBatchesApplied >= picked, "the browser to apply the pick's renders");
+        await page.Keyboard.TypeAsync("-2");
+        circuit.ReleaseAll();
+        await circuit.QuietAsync();
+
+        await Expect(group).ToHaveValueAsync("rg-app-prod-2");
+        await Expect(group).ToBeFocusedAsync();
+    }
+
+    [TestMethod]
+    public async Task FocusMovedOffTheBoxBeforeAGroupsPickArrivesStaysWhereItWent()
+    {
+        var (page, circuit, dialog) = await OpenAGroupPickAsync("focus-moved-off");
+        var group = FieldInput(dialog, ProjectField.ResourceGroup);
+        circuit.Hold();
+        var settled = circuit.RenderBatchesSent;
+
+        await page.Keyboard.PressAsync("Enter");
+        await circuit.RendersAfterAsync(settled);
+        await group.BlurAsync();
+        circuit.ReleaseAll();
+        await circuit.QuietAsync();
+
+        await Expect(group).ToHaveValueAsync("rg-app-prod");
+        await Expect(group).Not.ToBeFocusedAsync();
+        await Expect(FieldInput(dialog, ProjectField.Subscription)).Not.ToBeFocusedAsync();
+    }
+
+    [TestMethod]
+    public async Task AKeyTypedBeforeTheNamesSuggestionsArriveIsTheKeyShownAndSaved()
+    {
+        var (page, circuit) = await OpenProjectsOverASlowCircuitAsync();
+        await page.GetByTestId(TestIds.ProjectsNew).ClickAsync();
+        var dialog = ProjectsDialog(page);
+        var name = FieldInput(dialog, ProjectField.Name);
+        var key = FieldInput(dialog, ProjectField.Key);
+        await Expect(name).ToBeFocusedAsync();
+        await circuit.SettleAsync();
+        circuit.Hold();
+        var settled = circuit.RenderBatchesSent;
+
+        await page.Keyboard.TypeAsync("Pagos");
+        await circuit.RendersAfterAsync(settled);
+        await key.ClickAsync();
+        await page.Keyboard.TypeAsync("core");
+        circuit.ReleaseAll();
+        await circuit.QuietAsync();
+        await page.Keyboard.TypeAsync("s");
+        await circuit.QuietAsync();
+        var shown = await key.InputValueAsync();
+        await FooterButton(dialog, "Create project").ClickAsync();
+
+        await Expect(dialog).ToHaveCountAsync(0);
+        Assert.AreEqual("cores", shown);
+        var created = Assert.ContainsSingle(Inventory.Projects.Projects.Where(p => p.Name == "Pagos"));
+        Assert.AreEqual("cores", created.Key);
     }
 
     /// <summary>Add environment over a slow circuit, settled, with "rg-app" typed and rg-app-prod, under Production, active.</summary>

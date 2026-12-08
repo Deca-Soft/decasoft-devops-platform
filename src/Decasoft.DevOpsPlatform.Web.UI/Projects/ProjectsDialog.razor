@@ -24,6 +24,10 @@
                 {
                     @Choice(field, choices)
                 }
+                else if (field.Follows is not null)
+                {
+                    @Follower(field)
+                }
                 else
                 {
                     <FluentTextInput Label="@field.Label" Value="@field.Value" ValueChanged="@((string? value) => Form.Change(field, value))"
@@ -81,9 +85,7 @@
 @code {
     private readonly string id = $"field-{Guid.NewGuid():N}";
     private readonly CancellationTokenSource closing = new();
-    private readonly Dictionary<string, ElementReference> boxes = new(StringComparer.Ordinal);
     private bool saving;
-    private string? refocus;
 
     [Parameter, EditorRequired]
     public required DialogForm Form { get; set; }
@@ -110,13 +112,13 @@
             <label for="@InputId(field)">@field.Label</label>
             @* Bound, and drawn anew whenever the dialog sets the value itself: no value on its way to the browser lands in a box
                being typed in, so the box shows what the field holds (DOP-181). *@
-            <input @key="drawn" @ref="boxes[field.Name]" id="@InputId(field)" class="text" type="text" autocomplete="off" spellcheck="false"
+            <input @key="drawn" id="@InputId(field)" data-keeps-focus class="text" type="text" autocomplete="off" spellcheck="false"
                    role="@(listing ? "combobox" : null)" aria-autocomplete="@(listing ? "list" : null)"
                    aria-expanded="@(listing ? (Listed(choices) ? "true" : "false") : null)"
                    aria-controls="@(Listed(choices) ? ListId(field) : null)" aria-activedescendant="@ActiveOptionId(field, choices)"
                    aria-describedby="@DescribedBy(field)" aria-invalid="@(field.Error is null ? null : "true")"
                    maxlength="@field.MaxLength" placeholder="@field.Placeholder"
-                   @bind:event="oninput" @bind:get="field.Value" @bind:set="text => Typed(field, drawn, text)" @onkeydown="key => Key(field, choices, key)"
+                   @bind:event="oninput" @bind:get="field.Value" @bind:set="text => Form.Type(field, drawn, text)" @onkeydown="key => Key(field, choices, key)"
                    @onkeyup="key => KeyUp(choices, key)" @onclick="() => Form.OpenChoices(field)" @onblur="choices.Close"
                    data-list-open="@(choices.IsOpen ? "true" : null)" data-field="@field.Name" />
             @if (Listed(choices))
@@ -127,7 +129,7 @@
                         var index = i;
                         var option = choices.Shown[index];
                         <li @key="OptionId(field, index)" id="@OptionId(field, index)" class="option" role="option" aria-selected="@(index == choices.Active ? "true" : "false")"
-                            @onclick="() => Pick(field, option)" @onmousedown:preventDefault>
+                            @onclick="() => Form.Pick(field, option)" @onmousedown:preventDefault>
                             <span class="option-name">@option.Name</span>
                             @if (option.Detail is { } detail)
                             {
@@ -145,6 +147,24 @@
             else if (field.Note is not null)
             {
                 <span id="@MessageId(field)" class="note" data-testid="@TestIds.FieldNote">@field.Note</span>
+            }
+        </div>;
+    }
+
+    // A native input, as the boxes with a list: it is drawn anew whenever the dialog suggests its value, and a FluentTextInput
+    // reports at blur, or after a delay its replacement cancels, so text typed in a box already replaced would be lost (DOP-181).
+    private RenderFragment Follower(DialogField field)
+    {
+        var drawn = field.Drawn;
+        return @<div class="field">
+            <label for="@InputId(field)">@field.Label</label>
+            <input @key="drawn" id="@InputId(field)" data-keeps-focus class="text" type="text" autocomplete="off" spellcheck="false"
+                   aria-describedby="@(field.Message is null ? null : MessageId(field))" aria-invalid="@(field.Error is null ? null : "true")"
+                   maxlength="@field.MaxLength" placeholder="@field.Placeholder"
+                   @bind:event="oninput" @bind:get="field.Value" @bind:set="text => Form.Type(field, drawn, text)" data-field="@field.Name" />
+            @if (field.Message is not null)
+            {
+                <span id="@MessageId(field)" class="@(field.Error is null ? "note" : "error")">@field.Message</span>
             }
         </div>;
     }
@@ -193,39 +213,8 @@
                 choices.MovePrevious();
                 break;
             case "Enter" when choices.ActiveOption is { } active:
-                Pick(field, active);
+                Form.Pick(field, active);
                 break;
-        }
-    }
-
-    private void Typed(DialogField field, int drawn, string? text)
-    {
-        Form.Type(field, drawn, text);
-        Refocus(field, drawn);
-    }
-
-    private void Pick(DialogField field, FieldOption option)
-    {
-        var drawn = field.Drawn;
-        Form.Pick(field, option);
-        Refocus(field, drawn);
-    }
-
-    private void Refocus(DialogField field, int drawn)
-    {
-        if (field.Drawn != drawn)
-        {
-            refocus = field.Name;
-        }
-    }
-
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        await base.OnAfterRenderAsync(firstRender);
-        if (refocus is { } name && boxes.TryGetValue(name, out var box))
-        {
-            refocus = null;
-            await RedrawnFocus.FocusAsync(box);
         }
     }
 

@@ -6,7 +6,6 @@ using static Microsoft.Playwright.Assertions;
 
 namespace Decasoft.DevOpsPlatform.EndToEndTests;
 
-// The new request form's chained selects over a slow circuit (DOP-181).
 public sealed partial class RequestFlowTests
 {
     private const string NoProposal = "The proposal builds here as you answer.";

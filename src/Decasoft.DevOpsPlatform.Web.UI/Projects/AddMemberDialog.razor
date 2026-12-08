@@ -23,7 +23,7 @@
                 <div class="search-wrap">
                     <FluentIcon Value="@(new Icons.Regular.Size20.Search())" aria-hidden="true" />
                     @{ var current = drawn; }
-                    <input @key="current" @ref="search" id="@SearchId" class="search" type="text" role="combobox" autocomplete="off" spellcheck="false"
+                    <input @key="current" id="@SearchId" data-keeps-focus class="search" type="text" role="combobox" autocomplete="off" spellcheck="false"
                            aria-autocomplete="list" aria-expanded="@(Form.Search.IsOpen ? "true" : "false")"
                            aria-controls="@(Form.Search.IsOpen ? ListId : null)" aria-activedescendant="@ActiveOptionId"
                            aria-describedby="@HintId" aria-invalid="@(Form.PersonError is null ? null : "true")"
@@ -81,8 +81,6 @@
     private readonly string id = $"member-{Guid.NewGuid():N}";
     private readonly CancellationTokenSource closing = new();
     private bool saving;
-    private bool refocus;
-    private ElementReference search;
 
     // Set only with a new box (a pick, or text from a box already replaced): a value rendered into the box being typed in could
     // arrive behind the typing and undo it (DOP-78, DOP-181).
@@ -163,17 +161,6 @@
     {
         shownText = text;
         drawn++;
-        refocus = true;
-    }
-
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        await base.OnAfterRenderAsync(firstRender);
-        if (refocus)
-        {
-            refocus = false;
-            await RedrawnFocus.FocusAsync(search);
-        }
     }
 
     protected override async Task OnActionClickedAsync(bool primary)

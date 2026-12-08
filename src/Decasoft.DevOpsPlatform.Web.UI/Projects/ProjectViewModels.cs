@@ -148,8 +148,8 @@ public sealed class DialogField(string name, string label, int maxLength, string
     public string? Note { get; internal set; }
 
     /// <summary>
-    /// Counts the times the dialog drew this field's box anew. It does so whenever it sets the value itself, so a value on its
-    /// way to the browser never lands in a box the person is typing in, and the box shows what the field holds.
+    /// Counts the times the dialog drew this field's box anew: whenever it sets the value itself (a pick, a suggestion) and when
+    /// text comes from a box already replaced, so a value on its way to the browser never lands in a box the person is typing in.
     /// </summary>
     public int Drawn { get; private set; }
 
@@ -231,6 +231,7 @@ public sealed class DialogForm
             {
                 follower.Value = suggested;
                 follower.Error = null;
+                follower.Redraw();
             }
         }
     }
