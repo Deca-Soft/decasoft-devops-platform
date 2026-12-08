@@ -16,7 +16,10 @@ public enum PreviewPassEnd
 }
 
 /// <param name="Previewed">Runs this pass took: each finished as succeeded or failed, or left running when neither could be recorded.</param>
-/// <param name="RetryAtUtc">For a pass that didn't run or stopped, when trying again can get the lease; null otherwise.</param>
+/// <param name="RetryAtUtc">
+/// For a pass that didn't run or stopped, when trying again can get the lease; for a pass that ran, or whose lease was taken
+/// over, when the first run it couldn't take or finish expires, so a pass then stores it as not finished; null otherwise.
+/// </param>
 public sealed record PreviewPassResult(PreviewPassEnd End, int Previewed, DateTimeOffset? RetryAtUtc);
 
 /// <summary>
@@ -46,23 +49,27 @@ public sealed partial class PreviewWorker(IBackgroundOperationRunner runner, IRe
         }
 
         var previewed = 0;
-        HashSet<int> leftRunning = [];
+        Dictionary<int, DateTimeOffset> unfinishedExpiries = [];
         try
         {
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                await lease.EnsureHeldAsync(cancellationToken).ConfigureAwait(false);
+                // Due or not: the call after the claim then ends within the lease, so a running run a claim finds is an orphan.
+                await lease.RenewAsync(cancellationToken).ConfigureAwait(false);
                 var claimKey = Guid.NewGuid();
-                var claimed = await runner.RunAsync<PreviewRuns, ClaimedPreview?>((runs, ct) => runs.ClaimNextAsync(claimKey, leftRunning, ct), cancellationToken).ConfigureAwait(false);
+                var claimed = await runner.RunAsync<PreviewRuns, ClaimedPreview?>(
+                    (runs, ct) => runs.ClaimNextAsync(claimKey, unfinishedExpiries.Keys, ct), cancellationToken).ConfigureAwait(false);
                 if (claimed is null)
                 {
-                    return new PreviewPassResult(PreviewPassEnd.Ran, previewed, RetryAtUtc: null);
+                    var firstExpiry = await runner.RunAsync<PreviewRuns, DateTimeOffset?>((runs, ct) => runs.GetEarliestOpenExpiryAsync(ct), cancellationToken).ConfigureAwait(false);
+                    return new PreviewPassResult(PreviewPassEnd.Ran, previewed, firstExpiry);
                 }
 
-                if (!await PreviewOneAsync(claimed, lease, leaseTiming, cancellationToken).ConfigureAwait(false))
+                unfinishedExpiries[claimed.PreviewRunId] = claimed.ExpiresAtUtc;
+                if (await PreviewOneAsync(claimed, lease, leaseTiming, cancellationToken).ConfigureAwait(false))
                 {
-                    leftRunning.Add(claimed.PreviewRunId);
+                    unfinishedExpiries.Remove(claimed.PreviewRunId);
                 }
 
                 previewed++;
@@ -72,8 +79,9 @@ public sealed partial class PreviewWorker(IBackgroundOperationRunner runner, IRe
         {
             var cause = lease.LostCause ?? error.Code;
             LogLeaseLost(logger, cause);
-            // Taken over: the new holder takes what is still queued or running. Unconfirmed: the lease is free once it expires.
-            var retryAt = cause == JobRunLease.TakenOver ? (DateTimeOffset?)null : time.GetUtcNow() + leaseTiming.Duration;
+            // Taken over: the new holder takes what this pass left, but it may stop too. Unconfirmed: the lease is free once it expires.
+            var retryAt = cause != JobRunLease.TakenOver ? time.GetUtcNow() + leaseTiming.Duration
+                : unfinishedExpiries.Count > 0 ? unfinishedExpiries.Values.Min() : (DateTimeOffset?)null;
             return new PreviewPassResult(PreviewPassEnd.LeaseLost, previewed, retryAt);
         }
         finally
@@ -85,7 +93,7 @@ public sealed partial class PreviewWorker(IBackgroundOperationRunner runner, IRe
     }
 
     /// <summary>
-    /// The call ends by the run's expiry and within half the lease, which the lease check before it leaves at least: a slow
+    /// The call ends by the run's expiry and within half the lease, renewed just before the claim: a slow
     /// what-if can't outlive the lease or turn a run that already reads as not finished into a success.
     /// </summary>
     /// <returns>Whether the run's result or failure was recorded; false leaves it running for a later pass or its expiry.</returns>

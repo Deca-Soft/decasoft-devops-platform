@@ -154,7 +154,10 @@ internal sealed class InMemoryRequests(InMemoryProjects projects, TimeProvider t
         Locked(() => _runs.FirstOrDefault(r => r.ChangeRequestId == changeRequestId && r.VersionNumber == versionNumber && IsOpen(r)));
 
     public Task<PreviewRun?> GetNextToTakeForUpdateAsync(DateTimeOffset nowUtc, IReadOnlyCollection<int> skippedRunIds, CancellationToken cancellationToken) =>
-        Locked(() => _runs.Where(r => (r.Status == PreviewRunStatus.Queued || (r.Status == PreviewRunStatus.Running && !skippedRunIds.Contains(r.Id))) && r.ExpiresAtUtc > nowUtc).OrderBy(r => r.Id).FirstOrDefault());
+        Locked(() => _runs.Where(r => (r.Status == PreviewRunStatus.Queued || (r.Status == PreviewRunStatus.Running && !skippedRunIds.Contains(r.Id))) && r.ExpiresAtUtc - nowUtc >= PreviewRun.MinimumTimeToStart).OrderBy(r => r.Id).FirstOrDefault());
+
+    public Task<DateTimeOffset?> GetEarliestOpenExpiryAsync(CancellationToken cancellationToken) =>
+        Locked(() => _runs.Where(IsOpen).Select(r => (DateTimeOffset?)r.ExpiresAtUtc).Min());
 
     public Task<IReadOnlyList<PreviewRun>> ListExpiredOpenForUpdateAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
         Locked<IReadOnlyList<PreviewRun>>(() => [.. _runs.Where(r => IsOpen(r) && r.ExpiresAtUtc <= nowUtc).OrderBy(r => r.Id).Take(PreviewRun.ExpiredBatchSize)]);

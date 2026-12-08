@@ -14,6 +14,8 @@ namespace Decasoft.DevOpsPlatform.Web.UI.Requests;
 /// <param name="NeedsAttention">Waiting on someone: the warning badge with only its icon red (docs/17 "UI component library").</param>
 public sealed record RequestBadge(string Text, BadgeColor Color, bool NeedsAttention);
 
+public sealed record PreviewNote(string Text, string TestId);
+
 /// <summary>A request in a list: what the list and inbox show, every name already looked up.</summary>
 /// <param name="IsProduction">Null when the environment couldn't be read: the list then claims neither.</param>
 public sealed record RequestListItem(
@@ -167,35 +169,39 @@ public static class RequestText
         ? $"The preview of {Version(versionNumber)} didn't start before it expired, so nothing was checked."
         : $"The preview of {Version(versionNumber)} was stopped before it finished, so nothing was checked.";
 
-    public static bool PredictsNoChange(PreviewRunDto preview)
+    /// <summary>The notes under a succeeded preview's list: "no change" only when Azure counted nothing else and nothing was left out.</summary>
+    public static IReadOnlyList<PreviewNote> PreviewNotes(PreviewRunDto preview)
     {
         ArgumentNullException.ThrowIfNull(preview);
-        return preview is { ChangesOmitted: 0, Counts: { Create: 0, Delete: 0, Deploy: 0, Ignore: 0, Modify: 0, Unsupported: 0, Unknown: 0 } };
+        List<PreviewNote> notes = [];
+        if (preview is { ChangesOmitted: 0, Counts: { Create: 0, Delete: 0, Deploy: 0, Ignore: 0, Modify: 0, Unsupported: 0, Unknown: 0 } })
+        {
+            notes.Add(new("Azure predicts no change to any resource.", TestIds.RequestPreviewNoChange));
+        }
+
+        // Omitted entries can be NoChange ones, which the counts strip calls "no change": they are resources, not changes.
+        if (NotListed(preview.ChangesOmitted, preview.Changes.Count) is { } notListed)
+        {
+            notes.Add(new(notListed, TestIds.RequestPreviewNotListed));
+        }
+
+        // Ignore is every other resource of the group under incremental what-if, and also the template's own past what-if's limits.
+        if (preview.Counts is { Ignore: > 0 and var ignored })
+        {
+            notes.Add(new(ignored == 1 ? "Azure did not compare 1 resource (marked Ignore)." : string.Create(CultureInfo.InvariantCulture, $"Azure did not compare {ignored} resources (marked Ignore)."), TestIds.RequestPreviewNotCompared));
+        }
+
+        return notes;
     }
 
-    public static string? NotListed(PreviewRunDto preview)
+    private static string? NotListed(int omitted, int listed) => (omitted, listed) switch
     {
-        ArgumentNullException.ThrowIfNull(preview);
-        return (preview.ChangesOmitted, preview.Changes.Count) switch
-        {
-            (0, _) => null,
-            (1, 0) => "Azure counted 1 change, but it can't be listed: its resource ID was missing or too long.",
-            (var omitted, 0) => string.Create(CultureInfo.InvariantCulture, $"Azure counted {omitted} changes, but none can be listed: their resource IDs were missing or too long."),
-            (1, _) => "1 more change was counted but isn't listed.",
-            (var omitted, _) => string.Create(CultureInfo.InvariantCulture, $"{omitted} more changes were counted but aren't listed."),
-        };
-    }
-
-    public static string? NotCompared(PreviewRunDto preview)
-    {
-        ArgumentNullException.ThrowIfNull(preview);
-        return preview.Counts?.Ignore switch
-        {
-            null or 0 => null,
-            1 => "1 other resource of the resource group was not compared.",
-            var ignored => string.Create(CultureInfo.InvariantCulture, $"{ignored} other resources of the resource group were not compared."),
-        };
-    }
+        (0, _) => null,
+        (1, 0) => "Azure counted 1 resource, but it can't be listed: its resource ID was missing or too long.",
+        (_, 0) => string.Create(CultureInfo.InvariantCulture, $"Azure counted {omitted} resources, but none can be listed: their resource IDs were missing or too long."),
+        (1, _) => "1 more resource was counted but isn't listed.",
+        _ => string.Create(CultureInfo.InvariantCulture, $"{omitted} more resources were counted but aren't listed."),
+    };
 
     public static string History(RequestHistoryEntryDto entry)
     {

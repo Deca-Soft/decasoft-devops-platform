@@ -209,6 +209,23 @@ public sealed partial class PreviewRunPersistenceTests
     }
 
     [TestMethod]
+    public async Task TheClaimLeavesARunWithLessThanAMinuteLeftAndTheEarliestOpenExpiryNamesIt()
+    {
+        var empty = await InScopeAsync<PreviewRuns, DateTimeOffset?>(runs => runs.GetEarliestOpenExpiryAsync(TestContext.CancellationToken));
+        await QueueAsync();
+        _time.Advance(PreviewRun.Timeout - TimeSpan.FromSeconds(59));
+
+        var claimed = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), [], TestContext.CancellationToken));
+        var firstExpiry = await InScopeAsync<PreviewRuns, DateTimeOffset?>(runs => runs.GetEarliestOpenExpiryAsync(TestContext.CancellationToken));
+
+        Assert.IsNull(empty);
+        Assert.IsNull(claimed);
+        Assert.AreEqual(At + PreviewRun.Timeout, firstExpiry);
+        var stored = await InScopeAsync<PlatformDbContext, PreviewRun>(db => db.Set<PreviewRun>().SingleAsync(TestContext.CancellationToken));
+        Assert.AreEqual(PreviewRunStatus.Queued, stored.Status);
+    }
+
+    [TestMethod]
     public async Task TheDatabaseRefusesAzureMessageTextAsAnErrorCode()
     {
         var previewRunId = await QueueAsync();
@@ -508,6 +525,8 @@ public sealed partial class PreviewRunPersistenceTests
 
         public Task<PreviewRun?> GetNextToTakeForUpdateAsync(DateTimeOffset nowUtc, IReadOnlyCollection<int> skippedRunIds, CancellationToken cancellationToken) =>
             inner.GetNextToTakeForUpdateAsync(nowUtc, skippedRunIds, cancellationToken);
+
+        public Task<DateTimeOffset?> GetEarliestOpenExpiryAsync(CancellationToken cancellationToken) => inner.GetEarliestOpenExpiryAsync(cancellationToken);
 
         public Task<IReadOnlyList<PreviewRun>> ListExpiredOpenForUpdateAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
             inner.ListExpiredOpenForUpdateAsync(nowUtc, cancellationToken);

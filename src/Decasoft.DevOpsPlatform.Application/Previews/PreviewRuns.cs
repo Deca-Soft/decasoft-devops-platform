@@ -23,7 +23,8 @@ public sealed class PreviewRuns(IPreviewRunRepository runs, IUnitOfWork unitOfWo
     /// <param name="claimKey">New for each claim, so a retried claim returns the run it took instead of taking another.</param>
     /// <param name="skippedRunIds">Runs this pass took and left running, so a run whose result can't be saved isn't previewed in a loop.</param>
     /// <returns>
-    /// The oldest run that hasn't expired, now running: a queued one, or a running one a stopped pass left; null when there is none.
+    /// The oldest run with at least <see cref="PreviewRun.MinimumTimeToStart"/> left, now running: a queued one, or a running one a
+    /// stopped pass left; null when there is none.
     /// </returns>
     public async Task<ClaimedPreview?> ClaimNextAsync(Guid claimKey, IReadOnlyCollection<int> skippedRunIds, CancellationToken cancellationToken)
     {
@@ -78,6 +79,9 @@ public sealed class PreviewRuns(IPreviewRunRepository runs, IUnitOfWork unitOfWo
         events.PublishNotificationsChanged(notified);
         return run is null ? null : new ClaimedPreview(run.Id, run.ChangeRequestId, run.Version, run.BundleHash, run.Deployment, run.ExpiresAtUtc);
     }
+
+    /// <summary>When the first run still queued or running expires, or already expired: one a pass left, or one with too little time to take.</summary>
+    public Task<DateTimeOffset?> GetEarliestOpenExpiryAsync(CancellationToken cancellationToken) => runs.GetEarliestOpenExpiryAsync(cancellationToken);
 
     /// <summary>
     /// Records the result; a run already finished, by a commit whose answer was lost or as not finished at its expiry, is left as it is.

@@ -276,10 +276,6 @@ else
             {
                 <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false">This change deletes resources. Check the red rows before you decide.</FluentMessageBar>
             }
-            @if (RequestText.PredictsNoChange(preview))
-            {
-                <p class="note" data-testid="@TestIds.RequestPreviewNoChange">Azure predicts no change to any resource.</p>
-            }
             @if (preview.Changes.Count > 0)
             {
                 <ul class="changes" aria-label="Predicted changes" data-testid="@TestIds.RequestChanges">
@@ -292,13 +288,9 @@ else
                     }
                 </ul>
             }
-            @if (RequestText.NotListed(preview) is { } notListed)
+            @foreach (var note in RequestText.PreviewNotes(preview))
             {
-                <p class="note" data-testid="@TestIds.RequestPreviewNotListed">@notListed</p>
-            }
-            @if (RequestText.NotCompared(preview) is { } notCompared)
-            {
-                <p class="note" data-testid="@TestIds.RequestPreviewNotCompared">@notCompared</p>
+                <p class="note" data-testid="@note.TestId">@note.Text</p>
             }
         </div>;
 }

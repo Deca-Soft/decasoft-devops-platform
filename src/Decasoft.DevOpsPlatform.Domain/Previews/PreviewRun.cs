@@ -96,6 +96,10 @@ public sealed partial class PreviewRun
     /// <summary>From queueing, and never extended by a pass taking the run again: a run still open by then is not finished, so one no pass can finish doesn't wait forever.</summary>
     public static readonly TimeSpan Timeout = TimeSpan.FromMinutes(15);
 
+    // A call given less would mostly be cut off and stored as "took too long", though the wait or a restart used the time up.
+    // A minute is a fifth of the default half-lease a call gets, and leaves 14 of the 15 minutes to take the run.
+    public static readonly TimeSpan MinimumTimeToStart = TimeSpan.FromMinutes(1);
+
     public const int MaxStoredChanges = 500;
 
     // One job previews every queued run in turn, so one person's backlog delays everyone else's previews.
@@ -220,8 +224,9 @@ public sealed partial class PreviewRun
         code is { Length: > 0 and <= AzureErrorCodeMaxLength } && AzureErrorCodePattern().IsMatch(code) ? code : null;
 
     /// <summary>
-    /// Takes a queued run, or again a running one whose pass stopped: the job's lease is exclusive, so no other pass still runs
-    /// it, and the new claim key and version make a late write of the stopped pass fail its version check.
+    /// Takes a queued run, or again a running one whose pass stopped, while at least <see cref="MinimumTimeToStart"/> is left: the
+    /// job's lease is exclusive, so no other pass still runs it, and the new claim key and version make a late write of the
+    /// stopped pass fail its version check.
     /// </summary>
     public void Start(int expectedVersion, Guid claimKey, DateTimeOffset nowUtc)
     {
@@ -232,9 +237,9 @@ public sealed partial class PreviewRun
             throw new DomainException(PreviewErrorCodes.CreationKeyRequired, DomainErrorKind.Validation, "Taking a preview needs a claim key.");
         }
 
-        if (nowUtc >= ExpiresAtUtc)
+        if (ExpiresAtUtc - nowUtc < MinimumTimeToStart)
         {
-            throw new DomainException(PreviewErrorCodes.NotAllowedInStatus, DomainErrorKind.Rule, "The preview expired before it started.");
+            throw new DomainException(PreviewErrorCodes.NotAllowedInStatus, DomainErrorKind.Rule, "The preview has too little time left before it expires to start.");
         }
 
         Status = PreviewRunStatus.Running;

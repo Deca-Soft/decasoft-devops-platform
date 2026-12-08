@@ -116,6 +116,20 @@ public sealed class PreviewRunDomainTests
     }
 
     [TestMethod]
+    public void ARunWithLessThanAMinuteLeftIsNotStartedNorTakenAgain()
+    {
+        var queued = Queued();
+        var running = Running();
+        var late = queued.ExpiresAtUtc - TimeSpan.FromSeconds(59);
+
+        var notStarted = Assert.ThrowsExactly<DomainException>(() => queued.Start(queued.Version, Guid.NewGuid(), late));
+        var notRetaken = Assert.ThrowsExactly<DomainException>(() => running.Start(running.Version, Guid.NewGuid(), late));
+
+        Assert.AreEqual($"{PreviewErrorCodes.NotAllowedInStatus}|{PreviewErrorCodes.NotAllowedInStatus}", $"{notStarted.Code}|{notRetaken.Code}");
+        Assert.AreEqual($"{PreviewRunStatus.Queued}|{PreviewRunStatus.Running}", $"{queued.Status}|{running.Status}");
+    }
+
+    [TestMethod]
     public void ASuccessCountsEveryKindAndStoresDeletesFirstUpToTheCap()
     {
         var run = Running();

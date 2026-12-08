@@ -67,7 +67,18 @@ public sealed partial class RequestPagesTests
         var shown = Rendered(Succeeded(Counts(create: 3), omitted: 3, []), page =>
             $"{Text(page, TestIds.RequestPreviewNotListed)}|{Text(page, TestIds.RequestPreviewNoChange)}|{page.FindAll($"[data-testid={TestIds.RequestChanges}]").Count}");
 
-        Assert.AreEqual("Azure counted 3 changes, but none can be listed: their resource IDs were missing or too long.||0", shown);
+        Assert.AreEqual("Azure counted 3 resources, but none can be listed: their resource IDs were missing or too long.||0", shown);
+    }
+
+    // The counts strip calls these "no change"; the line under the list must not call them changes.
+    [TestMethod]
+    public void UnchangedResourcesCountedButNotListedAreNotCalledChanges()
+    {
+        var noneListed = Rendered(Succeeded(Counts(noChange: 3), omitted: 3, []), page => Text(page, TestIds.RequestPreviewNotListed));
+        var someListed = Rendered(Succeeded(Counts(create: 1, noChange: 2), omitted: 2, [new(PreviewChangeKind.Create, StorageId)]), page => Text(page, TestIds.RequestPreviewNotListed));
+
+        Assert.AreEqual("Azure counted 3 resources, but none can be listed: their resource IDs were missing or too long.", noneListed);
+        Assert.AreEqual("2 more resources were counted but aren't listed.", someListed);
     }
 
     [TestMethod]
@@ -75,7 +86,7 @@ public sealed partial class RequestPagesTests
     {
         var shown = Rendered(Succeeded(Counts(modify: 1), omitted: 1, []), page => Text(page, TestIds.RequestPreviewNotListed));
 
-        Assert.AreEqual("Azure counted 1 change, but it can't be listed: its resource ID was missing or too long.", shown);
+        Assert.AreEqual("Azure counted 1 resource, but it can't be listed: its resource ID was missing or too long.", shown);
     }
 
     [TestMethod]
@@ -84,13 +95,13 @@ public sealed partial class RequestPagesTests
         var shown = Rendered(Succeeded(Counts(create: 3), omitted: 2, [new(PreviewChangeKind.Create, StorageId)]), page =>
             $"{Text(page, TestIds.RequestPreviewNotListed)}|{Text(page, TestIds.RequestPreviewNoChange)}|{page.FindAll($"[data-testid={TestIds.RequestChanges}] li").Count}");
 
-        Assert.AreEqual("2 more changes were counted but aren't listed.||1", shown);
+        Assert.AreEqual("2 more resources were counted but aren't listed.||1", shown);
     }
 
-    // Incremental what-if lists every other resource of the group as Ignore: counted, never named, and never a "no change".
+    // Ignore is every other resource of the group under incremental what-if, and also the template's own past what-if's limits.
     [TestMethod]
-    [DataRow(4, "4 other resources of the resource group were not compared.")]
-    [DataRow(1, "1 other resource of the resource group was not compared.")]
+    [DataRow(4, "Azure did not compare 4 resources (marked Ignore).")]
+    [DataRow(1, "Azure did not compare 1 resource (marked Ignore).")]
     public void IgnoredResourcesAreSaidToBeNotCompared(int ignored, string text)
     {
         var shown = Rendered(Succeeded(Counts(create: 1, ignore: ignored), omitted: 0, [new(PreviewChangeKind.Create, StorageId)]), page =>

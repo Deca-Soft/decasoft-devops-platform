@@ -96,7 +96,10 @@ internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRe
         Task.FromResult(Runs.FirstOrDefault(r => r.ChangeRequestId == changeRequestId && r.VersionNumber == versionNumber && IsOpen(r)));
 
     public Task<PreviewRun?> GetNextToTakeForUpdateAsync(DateTimeOffset nowUtc, IReadOnlyCollection<int> skippedRunIds, CancellationToken cancellationToken) =>
-        Task.FromResult(Runs.Where(r => (r.Status == PreviewRunStatus.Queued || (r.Status == PreviewRunStatus.Running && !skippedRunIds.Contains(r.Id))) && r.ExpiresAtUtc > nowUtc).OrderBy(r => r.Id).FirstOrDefault());
+        Task.FromResult(Runs.Where(r => (r.Status == PreviewRunStatus.Queued || (r.Status == PreviewRunStatus.Running && !skippedRunIds.Contains(r.Id))) && r.ExpiresAtUtc - nowUtc >= PreviewRun.MinimumTimeToStart).OrderBy(r => r.Id).FirstOrDefault());
+
+    public Task<DateTimeOffset?> GetEarliestOpenExpiryAsync(CancellationToken cancellationToken) =>
+        Task.FromResult(Runs.Where(IsOpen).Select(r => (DateTimeOffset?)r.ExpiresAtUtc).Min());
 
     public Task<IReadOnlyList<PreviewRun>> ListExpiredOpenForUpdateAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<PreviewRun>>([.. Runs

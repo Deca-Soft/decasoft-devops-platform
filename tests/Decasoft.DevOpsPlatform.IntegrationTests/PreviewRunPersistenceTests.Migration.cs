@@ -80,6 +80,12 @@ public sealed partial class PreviewRunPersistenceTests
             var script = db.GetService<IMigrator>().GenerateScript(from, to);
             await using var connection = new SqlConnection(db.Database.GetConnectionString());
             await connection.OpenAsync(TestContext.CancellationToken);
+            // As sqlcmd runs a script without -I; the UPDATEs on PreviewRuns fail with it off because of its filtered indexes.
+            await using (var sqlcmdDefault = new SqlCommand("SET QUOTED_IDENTIFIER OFF;", connection))
+            {
+                await sqlcmdDefault.ExecuteNonQueryAsync(TestContext.CancellationToken);
+            }
+
             foreach (var batch in Regex.Split(script, @"^\s*GO\s*$", RegexOptions.Multiline).Where(b => !string.IsNullOrWhiteSpace(b)))
             {
                 await using var command = new SqlCommand(batch, connection);

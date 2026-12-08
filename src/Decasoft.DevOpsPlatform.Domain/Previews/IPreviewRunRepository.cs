@@ -20,10 +20,13 @@ public interface IPreviewRunRepository
     Task<PreviewRun?> GetOpenForVersionForUpdateAsync(int changeRequestId, int versionNumber, CancellationToken cancellationToken);
 
     /// <summary>
-    /// The oldest run still queued, or running and not in <paramref name="skippedRunIds"/>, that is not expired at
-    /// <paramref name="nowUtc"/>; its changes are not loaded.
+    /// The oldest run still queued, or running and not in <paramref name="skippedRunIds"/>, with at least
+    /// <see cref="PreviewRun.MinimumTimeToStart"/> left before its expiry at <paramref name="nowUtc"/>; its changes are not loaded.
     /// </summary>
     Task<PreviewRun?> GetNextToTakeForUpdateAsync(DateTimeOffset nowUtc, IReadOnlyCollection<int> skippedRunIds, CancellationToken cancellationToken);
+
+    /// <summary>The earliest expiry of the runs whose row still says queued or running, expired or not; null when there is none.</summary>
+    Task<DateTimeOffset?> GetEarliestOpenExpiryAsync(CancellationToken cancellationToken);
 
     /// <summary>
     /// Up to <see cref="PreviewRun.ExpiredBatchSize"/> runs whose row still says queued or running at or after their expiry,
