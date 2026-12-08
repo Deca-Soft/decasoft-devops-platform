@@ -67,7 +67,7 @@ public sealed partial class RequestNotifications(INotificationRepository notific
         [actorUserId, .. await AskedToDecideAsync(changeRequestId, cancellationToken).ConfigureAwait(false)];
 
     /// <summary>To whoever queued the run, which only the requester does.</summary>
-    /// <param name="run">A saved run that has just succeeded or failed.</param>
+    /// <param name="run">A saved run that has just succeeded, failed or expired as not finished.</param>
     public IReadOnlyList<int> AddPreviewFinished(PreviewRun run)
     {
         ArgumentNullException.ThrowIfNull(run);
@@ -75,6 +75,7 @@ public sealed partial class RequestNotifications(INotificationRepository notific
         {
             PreviewRunStatus.Succeeded => NotificationType.PreviewSucceeded,
             PreviewRunStatus.Failed => NotificationType.PreviewFailed,
+            PreviewRunStatus.NotFinished => NotificationType.PreviewNotFinished,
             _ => throw new InvalidOperationException("Only a finished preview is notified."),
         };
         notifications.Add(Notification.Create(run.RequestedByUserId, type, run.ChangeRequestId, NotificationSource.PreviewRun, run.Id, time.GetUtcNow()));

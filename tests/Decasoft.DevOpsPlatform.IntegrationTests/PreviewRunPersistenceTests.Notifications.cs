@@ -16,7 +16,7 @@ public sealed partial class PreviewRunPersistenceTests
     public async Task AResultCommitsOneNotificationForTheRequesterAndRecordingItAgainAddsNone()
     {
         var previewRunId = await QueueAsync();
-        var claimed = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken));
+        var claimed = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), [], TestContext.CancellationToken));
 
         await InScopeAsync<PreviewRuns>(runs => runs.FailAsync(claimed!.PreviewRunId, claimed.Version, PreviewFailureCodes.Error, azureErrorCode: null, TestContext.CancellationToken));
         await InScopeAsync<PreviewRuns>(runs => runs.FailAsync(claimed!.PreviewRunId, claimed.Version, PreviewFailureCodes.Error, azureErrorCode: null, TestContext.CancellationToken));
@@ -30,9 +30,9 @@ public sealed partial class PreviewRunPersistenceTests
         var expired = await QueueAsync();
         _time.Advance(PreviewRun.Timeout);
 
-        await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken));
+        await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), [], TestContext.CancellationToken));
 
-        Assert.AreEqual($"{_requesterId}|{NotificationType.PreviewFailed}|{_requestId}|{NotificationSource.PreviewRun}|{expired}", await OnlyNotificationAsync());
+        Assert.AreEqual($"{_requesterId}|{NotificationType.PreviewNotFinished}|{_requestId}|{NotificationSource.PreviewRun}|{expired}", await OnlyNotificationAsync());
     }
 
     [TestMethod]
@@ -43,14 +43,14 @@ public sealed partial class PreviewRunPersistenceTests
 
         await QueueAsync();
 
-        Assert.AreEqual($"{_requesterId}|{NotificationType.PreviewFailed}|{_requestId}|{NotificationSource.PreviewRun}|{expired}", await OnlyNotificationAsync());
+        Assert.AreEqual($"{_requesterId}|{NotificationType.PreviewNotFinished}|{_requestId}|{NotificationSource.PreviewRun}|{expired}", await OnlyNotificationAsync());
     }
 
     [TestMethod]
     public async Task AResultWhoseCommitAnswerWasLostIsStoredOnceAndTellsTheRequesterWhenItRunsAgain()
     {
         var previewRunId = await QueueAsync();
-        var claimed = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken));
+        var claimed = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), [], TestContext.CancellationToken));
         var (_, heard) = Listen();
 
         _commits.LoseNextAnswer();
@@ -69,10 +69,10 @@ public sealed partial class PreviewRunPersistenceTests
         var (changes, heard) = Listen();
 
         _commits.LoseNextAnswer();
-        await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken));
+        await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), [], TestContext.CancellationToken));
 
         Assert.AreEqual(1, _commits.Lost);
-        Assert.AreEqual($"{_requesterId}|{NotificationType.PreviewFailed}|{_requestId}|{NotificationSource.PreviewRun}|{expired}", await OnlyNotificationAsync());
+        Assert.AreEqual($"{_requesterId}|{NotificationType.PreviewNotFinished}|{_requestId}|{NotificationSource.PreviewRun}|{expired}", await OnlyNotificationAsync());
         Assert.AreEqual(new RequestEvent(RequestEventKind.PreviewFinished, _requestId, Version: null, RequesterUserId: null), Assert.ContainsSingle(changes));
         CollectionAssert.AreEqual(new[] { _requesterId }, Assert.ContainsSingle(heard).ToArray());
     }
@@ -88,7 +88,7 @@ public sealed partial class PreviewRunPersistenceTests
         await QueueAsync();
 
         Assert.AreEqual(1, _commits.Lost);
-        Assert.AreEqual($"{_requesterId}|{NotificationType.PreviewFailed}|{_requestId}|{NotificationSource.PreviewRun}|{expired}", await OnlyNotificationAsync());
+        Assert.AreEqual($"{_requesterId}|{NotificationType.PreviewNotFinished}|{_requestId}|{NotificationSource.PreviewRun}|{expired}", await OnlyNotificationAsync());
         Assert.AreEqual(new RequestEvent(RequestEventKind.PreviewFinished, _requestId, Version: null, RequesterUserId: null), Assert.ContainsSingle(changes));
         CollectionAssert.AreEqual(new[] { _requesterId }, Assert.ContainsSingle(heard).ToArray());
     }

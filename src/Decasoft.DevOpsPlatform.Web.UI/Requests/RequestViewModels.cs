@@ -125,9 +125,12 @@ public static class RequestText
     };
 
     /// <summary>A draft as the Home page lists it to its requester, who is the one it waits for.</summary>
-    public static RequestBadge Draft(bool latestPreviewFailed) => latestPreviewFailed
-        ? new("Preview failed", BadgeColor.Danger, NeedsAttention: false)
-        : new("Not submitted", BadgeColor.Informative, NeedsAttention: false);
+    public static RequestBadge Draft(PreviewRunStatus? latestPreview) => latestPreview switch
+    {
+        PreviewRunStatus.Failed => new("Preview failed", BadgeColor.Danger, NeedsAttention: false),
+        PreviewRunStatus.NotFinished => new("Preview didn't finish", BadgeColor.Warning, NeedsAttention: true),
+        _ => new("Not submitted", BadgeColor.Informative, NeedsAttention: false),
+    };
 
     public static string Kind(EnvironmentKind kind) => kind switch
     {
@@ -159,6 +162,40 @@ public static class RequestText
         _ when failureCode is not null && DomainErrorTranslator.Describe(failureCode) is { } known => known,
         _ => "The preview failed. Preview again in a moment.",
     };
+
+    public static string PreviewNotFinished(int versionNumber, string? reason) => reason == PreviewNotFinishedReasons.NotStarted
+        ? $"The preview of {Version(versionNumber)} didn't start before it expired, so nothing was checked."
+        : $"The preview of {Version(versionNumber)} was stopped before it finished, so nothing was checked.";
+
+    public static bool PredictsNoChange(PreviewRunDto preview)
+    {
+        ArgumentNullException.ThrowIfNull(preview);
+        return preview is { ChangesOmitted: 0, Counts: { Create: 0, Delete: 0, Deploy: 0, Ignore: 0, Modify: 0, Unsupported: 0, Unknown: 0 } };
+    }
+
+    public static string? NotListed(PreviewRunDto preview)
+    {
+        ArgumentNullException.ThrowIfNull(preview);
+        return (preview.ChangesOmitted, preview.Changes.Count) switch
+        {
+            (0, _) => null,
+            (1, 0) => "Azure counted 1 change, but it can't be listed: its resource ID was missing or too long.",
+            (var omitted, 0) => string.Create(CultureInfo.InvariantCulture, $"Azure counted {omitted} changes, but none can be listed: their resource IDs were missing or too long."),
+            (1, _) => "1 more change was counted but isn't listed.",
+            (var omitted, _) => string.Create(CultureInfo.InvariantCulture, $"{omitted} more changes were counted but aren't listed."),
+        };
+    }
+
+    public static string? NotCompared(PreviewRunDto preview)
+    {
+        ArgumentNullException.ThrowIfNull(preview);
+        return preview.Counts?.Ignore switch
+        {
+            null or 0 => null,
+            1 => "1 other resource of the resource group was not compared.",
+            var ignored => string.Create(CultureInfo.InvariantCulture, $"{ignored} other resources of the resource group were not compared."),
+        };
+    }
 
     public static string History(RequestHistoryEntryDto entry)
     {

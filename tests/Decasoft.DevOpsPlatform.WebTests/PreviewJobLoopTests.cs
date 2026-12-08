@@ -18,7 +18,7 @@ namespace Decasoft.DevOpsPlatform.WebTests;
 public sealed class PreviewJobLoopTests
 {
     private const int TestTimeout = 60_000;
-    private const string GivesUp = "queued previews run at the next request, or read as failed once they expire.";
+    private const string GivesUp = "open previews run at the next request, or read as not finished once they expire.";
     private static readonly TimeSpan RenewAfter = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
 

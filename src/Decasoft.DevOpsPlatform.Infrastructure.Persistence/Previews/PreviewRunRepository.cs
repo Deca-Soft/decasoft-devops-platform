@@ -25,10 +25,10 @@ internal sealed class PreviewRunRepository(PlatformDbContext db) : IPreviewRunRe
                 r => r.ChangeRequestId == changeRequestId && r.VersionNumber == versionNumber && (r.Status == PreviewRunStatus.Queued || r.Status == PreviewRunStatus.Running),
                 cancellationToken);
 
-    public Task<PreviewRun?> GetNextQueuedForUpdateAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+    public Task<PreviewRun?> GetNextToTakeForUpdateAsync(DateTimeOffset nowUtc, IReadOnlyCollection<int> skippedRunIds, CancellationToken cancellationToken) =>
         db.Set<PreviewRun>()
             .AsTracking()
-            .Where(r => r.Status == PreviewRunStatus.Queued && r.ExpiresAtUtc > nowUtc)
+            .Where(r => (r.Status == PreviewRunStatus.Queued || (r.Status == PreviewRunStatus.Running && !skippedRunIds.Contains(r.Id))) && r.ExpiresAtUtc > nowUtc)
             .OrderBy(r => r.Id)
             .FirstOrDefaultAsync(cancellationToken);
 

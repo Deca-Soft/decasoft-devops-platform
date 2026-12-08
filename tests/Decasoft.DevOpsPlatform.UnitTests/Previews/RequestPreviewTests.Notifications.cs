@@ -5,7 +5,7 @@ using Decasoft.DevOpsPlatform.UnitTests.Deployments;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Previews;
 
-// A preview's end tells its requester: succeeded, failed, or expired before the job finished it.
+// A preview's end tells its requester: succeeded, failed, or not finished because it expired before any pass finished it.
 public sealed partial class RequestPreviewTests
 {
     [TestMethod]
@@ -31,7 +31,7 @@ public sealed partial class RequestPreviewTests
     {
         var setup = new Setup();
         var previewRunId = await setup.QueueAsync();
-        var claimed = (await setup.Runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken))!;
+        var claimed = (await setup.Runs.ClaimNextAsync(Guid.NewGuid(), [], TestContext.CancellationToken))!;
 
         await setup.Runs.FailAsync(previewRunId, claimed.Version, PreviewFailureCodes.Error, azureErrorCode: null, TestContext.CancellationToken);
         await setup.Runs.FailAsync(previewRunId, claimed.Version, PreviewFailureCodes.Error, azureErrorCode: null, TestContext.CancellationToken);
@@ -49,7 +49,7 @@ public sealed partial class RequestPreviewTests
 
         await setup.RunPassAsync(TestContext.CancellationToken);
 
-        Assert.AreEqual($"{Requester}|{NotificationType.PreviewFailed}|{DeploymentFixture.RequestId}|{NotificationSource.PreviewRun}|{expired}", Row(setup));
+        Assert.AreEqual($"{Requester}|{NotificationType.PreviewNotFinished}|{DeploymentFixture.RequestId}|{NotificationSource.PreviewRun}|{expired}", Row(setup));
         Assert.AreEqual(
             new Application.Requests.RequestEvent(Application.Requests.RequestEventKind.PreviewFinished, DeploymentFixture.RequestId, Version: null, RequesterUserId: null),
             Assert.ContainsSingle(setup.Events.Published));
@@ -65,7 +65,7 @@ public sealed partial class RequestPreviewTests
 
         await setup.QueueAsync();
 
-        Assert.AreEqual($"{Requester}|{NotificationType.PreviewFailed}|{DeploymentFixture.RequestId}|{NotificationSource.PreviewRun}|{expired}", Row(setup));
+        Assert.AreEqual($"{Requester}|{NotificationType.PreviewNotFinished}|{DeploymentFixture.RequestId}|{NotificationSource.PreviewRun}|{expired}", Row(setup));
         Assert.AreEqual(
             new Application.Requests.RequestEvent(Application.Requests.RequestEventKind.PreviewFinished, DeploymentFixture.RequestId, Version: null, RequesterUserId: null),
             Assert.ContainsSingle(setup.Events.Published));
@@ -95,7 +95,7 @@ public sealed partial class RequestPreviewTests
     {
         var setup = new Setup();
         var previewRunId = await setup.QueueAsync();
-        var claimed = (await setup.Runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken))!;
+        var claimed = (await setup.Runs.ClaimNextAsync(Guid.NewGuid(), [], TestContext.CancellationToken))!;
         setup.Store.LoseNextCommitAnswer = true;
         setup.Store.RecipientsReadFailsOutsideTransactions = FailureIf(recipientsReadFailsAfterCommit);
 
@@ -116,9 +116,9 @@ public sealed partial class RequestPreviewTests
         setup.Store.LoseNextCommitAnswer = true;
         setup.Store.RecipientsReadFailsOutsideTransactions = FailureIf(recipientsReadFailsAfterCommit);
 
-        await setup.Runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken);
+        await setup.Runs.ClaimNextAsync(Guid.NewGuid(), [], TestContext.CancellationToken);
 
-        Assert.AreEqual($"{Requester}|{NotificationType.PreviewFailed}|{DeploymentFixture.RequestId}|{NotificationSource.PreviewRun}|{expired}", Row(setup));
+        Assert.AreEqual($"{Requester}|{NotificationType.PreviewNotFinished}|{DeploymentFixture.RequestId}|{NotificationSource.PreviewRun}|{expired}", Row(setup));
         Assert.AreEqual(
             new Application.Requests.RequestEvent(Application.Requests.RequestEventKind.PreviewFinished, DeploymentFixture.RequestId, Version: null, RequesterUserId: null),
             Assert.ContainsSingle(setup.Events.Published));
@@ -138,7 +138,7 @@ public sealed partial class RequestPreviewTests
 
         await setup.QueueAsync();
 
-        Assert.AreEqual($"{Requester}|{NotificationType.PreviewFailed}|{DeploymentFixture.RequestId}|{NotificationSource.PreviewRun}|{expired}", Row(setup));
+        Assert.AreEqual($"{Requester}|{NotificationType.PreviewNotFinished}|{DeploymentFixture.RequestId}|{NotificationSource.PreviewRun}|{expired}", Row(setup));
         Assert.AreEqual(
             new Application.Requests.RequestEvent(Application.Requests.RequestEventKind.PreviewFinished, DeploymentFixture.RequestId, Version: null, RequesterUserId: null),
             Assert.ContainsSingle(setup.Events.Published));

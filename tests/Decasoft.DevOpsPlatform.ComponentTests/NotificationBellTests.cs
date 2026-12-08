@@ -252,6 +252,21 @@ public sealed class NotificationBellTests : ComponentTest
         Assert.HasCount(2, Runner.CallsTo<NotificationInbox, NotificationBadgeDto>());
     }
 
+    [TestMethod]
+    public void APreviewThatDidNotFinishIsListedAsSuchNeverAsFailed()
+    {
+        Runner.Answer<NotificationInbox, NotificationBadgeDto>(new NotificationBadgeDto(Reader, 1, MoreThanCounted: false));
+        Runner.Answer<NotificationInbox, NotificationListDto>(new NotificationListDto(Reader,
+            [new NotificationItemDto(9, NotificationType.PreviewNotFinished, 40, "Storage account stlogs01", Now.AddMinutes(-5), NotificationState.Unread, null)],
+            MoreThanListed: false));
+        using var context = CreateContext();
+        var bell = context.Render<NotificationBell>();
+
+        bell.Find(Bell).Click();
+
+        Assert.AreEqual("Preview didn't finish|Unread|CR-40 · Storage account stlogs01|5 min ago", Parts(Assert.ContainsSingle(bell.FindAll(Items))));
+    }
+
     private static string Parts(AngleSharp.Dom.IElement item) =>
         string.Join('|', item.QuerySelectorAll(".item-type, .item-state, .item-title, .item-reason, .item-time").Select(part => part.TextContent.Trim()));
 }

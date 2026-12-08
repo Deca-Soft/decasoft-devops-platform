@@ -20,10 +20,10 @@ public sealed partial class PreviewRunPersistenceTests
     public async Task EachRequestsNewestRunIsReadByRequestIdAndOlderRunsAreNot()
     {
         await QueueAsync();
-        var succeeded = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken));
+        var succeeded = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), [], TestContext.CancellationToken));
         await InScopeAsync<PreviewRuns>(runs => runs.SucceedAsync(succeeded!.PreviewRunId, succeeded.Version, new PreviewResult([]), TestContext.CancellationToken));
         await QueueAsync();
-        var failed = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken));
+        var failed = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), [], TestContext.CancellationToken));
         await InScopeAsync<PreviewRuns>(runs => runs.FailAsync(failed!.PreviewRunId, failed.Version, PreviewFailureCodes.AzureError, "InvalidTemplateDeployment", TestContext.CancellationToken));
         var (secondRequestId, secondInputs) = await AddDraftAsync("stpayments02");
         await using (var scope = _services!.CreateAsyncScope())
@@ -48,7 +48,7 @@ public sealed partial class PreviewRunPersistenceTests
             await Service(scope.ServiceProvider).QueueAsync(new QueuePreviewCommand(_requestId, 2, Guid.NewGuid()), latestInputs, StackSettings.Default, TestContext.CancellationToken);
         }
 
-        var failed = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken));
+        var failed = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), [], TestContext.CancellationToken));
         await InScopeAsync<PreviewRuns>(runs => runs.FailAsync(failed!.PreviewRunId, failed.Version, PreviewFailureCodes.AzureError, "InvalidTemplateDeployment", TestContext.CancellationToken));
         await QueueAsync();
 
