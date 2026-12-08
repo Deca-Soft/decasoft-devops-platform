@@ -38,6 +38,17 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.Property<int?>("ActorUserId")
                         .HasColumnType("int");
 
+                    b.Property<byte?>("AgentTurnAttempt")
+                        .HasColumnType("tinyint");
+
+                    b.Property<int?>("AgentTurnId")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("ArgumentsSha256")
+                        .HasMaxLength(32)
+                        .HasColumnType("binary(32)")
+                        .IsFixedLength();
+
                     b.Property<string>("BundleHash")
                         .HasMaxLength(64)
                         .IsUnicode(false)
@@ -53,6 +64,9 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.Property<int?>("ChangeRequestVersion")
                         .HasColumnType("int");
 
+                    b.Property<int?>("ConversationId")
+                        .HasColumnType("int");
+
                     b.Property<Guid>("CreationKey")
                         .HasColumnType("uniqueidentifier");
 
@@ -64,6 +78,10 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                     b.Property<DateTimeOffset>("OccurredAtUtc")
                         .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("OutcomeCode")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
 
                     b.Property<int?>("PreviewRunId")
                         .HasColumnType("int");
@@ -87,6 +105,11 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .HasMaxLength(90)
                         .HasColumnType("nvarchar(90)");
 
+                    b.Property<byte[]>("ResultSha256")
+                        .HasMaxLength(32)
+                        .HasColumnType("binary(32)")
+                        .IsFixedLength();
+
                     b.Property<string>("Subject")
                         .HasMaxLength(16)
                         .HasColumnType("nvarchar(16)");
@@ -96,6 +119,14 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                     b.Property<Guid?>("SubscriptionId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ToolName")
+                        .HasMaxLength(96)
+                        .HasColumnType("nvarchar(96)");
+
+                    b.Property<string>("ToolUseId")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
 
                     b.Property<int?>("Total")
                         .HasColumnType("int");
@@ -115,9 +146,16 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.HasIndex("OccurredAtUtc", "Id")
                         .HasDatabaseName("IX_AuditEntries_OccurredAtUtc_Id");
 
+                    b.HasIndex("ConversationId", "ToolUseId", "Action", "AgentTurnAttempt")
+                        .IsUnique()
+                        .HasDatabaseName("UX_AuditEntries_ConversationId_ToolUseId_Action_AgentTurnAttempt")
+                        .HasFilter("[ToolUseId] IS NOT NULL");
+
                     b.ToTable("AuditEntries", null, t =>
                         {
                             t.HasCheckConstraint("CK_AuditEntries_BundleHash", "[BundleHash] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
+
+                            t.HasCheckConstraint("CK_AuditEntries_ToolUseKey", "[ToolUseId] IS NULL OR ([ConversationId] IS NOT NULL AND [AgentTurnAttempt] IS NOT NULL)");
                         });
                 });
 
