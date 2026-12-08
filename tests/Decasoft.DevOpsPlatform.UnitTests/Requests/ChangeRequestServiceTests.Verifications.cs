@@ -272,7 +272,7 @@ public sealed partial class ChangeRequestServiceTests
         var setup = new Setup();
         var requestId = await FailedAsync(setup);
         await VerifyAgainAsync(setup, requestId, new RequestUser(Approver, AppRoles.Approver));
-        setup.Reader.Changes = [];
+        setup.Reader.Changes = [new(Storage, PreviewChangeKind.NoChange, [])];
 
         await setup.PassAsync();
 

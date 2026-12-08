@@ -35,6 +35,21 @@ public static class VerificationFailureCodes
     /// <summary>Azure couldn't compare a resource of the template: a Deploy, Unsupported or Unknown change.</summary>
     public const string NotComparable = "verifications.not_comparable";
 
+    /// <summary>The deployment stack is still being deployed, so what it holds isn't final yet.</summary>
+    public const string DeploymentInProgress = "verifications.deployment_in_progress";
+
+    /// <summary>The deployment stack ended Failed or Canceled, or holds resources that failed to apply.</summary>
+    public const string DeploymentFailed = "verifications.deployment_failed";
+
+    /// <summary>Azure has no deployment stack of the request's name: the scripts didn't create it.</summary>
+    public const string DeploymentNotFound = "verifications.deployment_not_found";
+
+    /// <summary>What-if compared no resource of the template: it answered nothing, or only resources outside the request.</summary>
+    public const string NothingCompared = "verifications.nothing_compared";
+
+    /// <summary>What-if answered with diagnostics, so its comparison may be incomplete.</summary>
+    public const string WhatIfDiagnostics = "verifications.what_if_diagnostics";
+
     public const string Error = "verifications.error";
 }
 

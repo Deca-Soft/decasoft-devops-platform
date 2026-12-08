@@ -26,6 +26,10 @@ public sealed partial class ChangeRequestServicePersistenceTests
     private const string VerificationsMigration = "RunVerifications";
     private const string Storage = "/subscriptions/55555555-5555-5555-5555-555555555555/resourceGroups/rg-billing-dev/providers/Microsoft.Storage/storageAccounts/stbilling01";
 
+    private static readonly StackReading Succeeded = new("succeeded", []);
+
+    private static VerificationReading NoDifference => new([new(Storage, PreviewChangeKind.NoChange, [])], Succeeded);
+
     private readonly CountingWakes _wakes = new();
 
     [TestMethod]
@@ -51,7 +55,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
                 new ComparedChange(Storage + "-logs", PreviewChangeKind.Create, []),
                 new ComparedChange("/subscriptions/55555555-5555-5555-5555-555555555555/resourceGroups/rg-billing-dev/providers/Microsoft.KeyVault/vaults/kv-other", PreviewChangeKind.Ignore, []),
             ],
-            new StackReading("failed", [new(Storage, StackResourceState.Applied, null), new(Storage + "-logs", StackResourceState.Failed, "Conflict")])), TestContext.CancellationToken));
+            new StackReading("succeeded", [new(Storage, StackResourceState.Applied, null), new(Storage + "-logs", StackResourceState.Applied, null)])), TestContext.CancellationToken));
         var shown = (await PageAsync(requestId)).LatestVerification!;
 
         Assert.AreEqual($"{ChangeRequestStatus.Failed}|{VerificationStatus.Differences}|2|1", $"{(await DetailAsync(requestId)).Summary.Status}|{shown.Status}|{shown.DifferenceCount}|{shown.NotComparedCount}");
@@ -59,7 +63,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
             $"{Storage} Modify properties.minimumTlsVersion Modify;{Storage}-logs Create  ",
             string.Join(';', shown.Changes.Select(c => $"{c.ResourceId} {c.Kind} {c.PropertyPath} {c.PropertyChange}")));
         Assert.AreEqual(
-            $"True|failed|{Storage}-logs Failed Conflict;{Storage} Applied |{TemplateHashChecks.NotChecked}",
+            $"True|succeeded|{Storage} Applied ;{Storage}-logs Applied |{TemplateHashChecks.NotChecked}",
             $"{shown.StackFound}|{shown.StackProvisioningState}|{string.Join(';', shown.StackResources.Select(r => $"{r.ResourceId} {r.State} {r.ErrorCode}"))}|{shown.TemplateHashCheck}");
         Assert.AreEqual(
             "Id,Kind,PropertyChange,PropertyPath,ResourceId,RunVerificationId",
@@ -75,7 +79,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
         var previewRunsBefore = await PreviewRunCountAsync();
         var claimed = await ClaimAsync();
 
-        await InScopeAsync<VerificationResults>(results => results.RecordAsync(claimed.RunVerificationId, claimed.Version, new VerificationReading([], null), TestContext.CancellationToken));
+        await InScopeAsync<VerificationResults>(results => results.RecordAsync(claimed.RunVerificationId, claimed.Version, NoDifference, TestContext.CancellationToken));
 
         var page = await PageAsync(requestId);
         var latest = await InScopeAsync<IPreviewRunRepository, int>(async previews =>
@@ -91,7 +95,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
         var claimed = await ClaimAsync();
         var auditBefore = await AuditCountAsync();
 
-        await InScopeAsync<VerificationResults>(results => results.RecordAsync(claimed.RunVerificationId, claimed.Version, new VerificationReading([], null), TestContext.CancellationToken));
+        await InScopeAsync<VerificationResults>(results => results.RecordAsync(claimed.RunVerificationId, claimed.Version, NoDifference, TestContext.CancellationToken));
 
         var entry = (await LedgerAsync()).Skip(auditBefore).Single();
         var modifiedBy = await InScopeAsync<PlatformDbContext, int?>(db => db.Set<ChangeRequest>().Where(r => r.Id == requestId).Select(r => r.ModifiedByUserId).SingleAsync(TestContext.CancellationToken));
@@ -108,7 +112,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
         var auditBefore = await AuditCountAsync();
 
         _commits.LoseNextAnswer();
-        await InScopeAsync<VerificationResults>(results => results.RecordAsync(claimed.RunVerificationId, claimed.Version, new VerificationReading([], null), TestContext.CancellationToken));
+        await InScopeAsync<VerificationResults>(results => results.RecordAsync(claimed.RunVerificationId, claimed.Version, NoDifference, TestContext.CancellationToken));
 
         var after = (await DetailAsync(requestId)).Summary;
         Assert.AreEqual(1, _commits.Lost);
@@ -122,7 +126,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
         var requestId = await RunRequestAsync();
         var claimed = await ClaimAsync();
         await InScopeAsync<VerificationResults>(results => results.RecordAsync(
-            claimed.RunVerificationId, claimed.Version, new VerificationReading([new(Storage, PreviewChangeKind.Delete, [])], null), TestContext.CancellationToken));
+            claimed.RunVerificationId, claimed.Version, new VerificationReading([new(Storage, PreviewChangeKind.Delete, [])], Succeeded), TestContext.CancellationToken));
 
         await VerifyAgainAsync(_approverId, requestId, [AppRoles.Approver]);
         await VerifyAgainAsync(_requesterId, requestId, [AppRoles.Requester]);

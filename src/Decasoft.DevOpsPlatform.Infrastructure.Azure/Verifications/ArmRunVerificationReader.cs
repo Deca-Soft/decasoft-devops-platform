@@ -79,9 +79,20 @@ internal sealed class ArmRunVerificationReader([FromKeyedServices(PreviewIdentit
             throw new VerificationFailedException(VerificationFailureCodes.IdentityUnavailable, azureErrorCode: null);
         }
 
+        return ToChanges(result);
+    }
+
+    // Diagnostics can mean what-if skipped part of the template (a nested deployment it couldn't expand), so they decide nothing.
+    internal static IReadOnlyList<ComparedChange> ToChanges(WhatIfOperationResult result)
+    {
         if (result.Error is not null)
         {
             throw Refused(result.Error.Code);
+        }
+
+        if (result.Diagnostics is { Count: > 0 } diagnostics)
+        {
+            throw new VerificationFailedException(VerificationFailureCodes.WhatIfDiagnostics, diagnostics[0].Code);
         }
 
         return [.. result.Changes.Select(ToChange)];
@@ -90,7 +101,13 @@ internal sealed class ArmRunVerificationReader([FromKeyedServices(PreviewIdentit
     internal static ComparedChange ToChange(WhatIfChange change) => new(
         change.ResourceId ?? string.Empty,
         Map(change.ChangeType),
-        [.. (change.Delta ?? []).Select(property => new ComparedProperty(property.Path ?? string.Empty, Map(property.PropertyChangeType)))]);
+        [.. (change.Delta ?? []).Select(property => new ComparedProperty(property.Path ?? string.Empty, Map(property)))]);
+
+    // What-if reports an array as changed when only its elements' formatting differs; it is a change only if an element is.
+    internal static PropertyChangeKind Map(WhatIfPropertyChange property) =>
+        property.PropertyChangeType == WhatIfPropertyChangeType.Array && property.Children is { Count: > 0 } children && children.All(child => Map(child) == PropertyChangeKind.NoEffect)
+            ? PropertyChangeKind.NoEffect
+            : Map(property.PropertyChangeType);
 
     internal static StackReading ToReading(DeploymentStackData stack) => new(
         stack.ProvisioningState?.ToString(),

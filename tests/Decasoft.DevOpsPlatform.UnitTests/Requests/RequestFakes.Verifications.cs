@@ -89,7 +89,8 @@ internal sealed class RecordingJobActor : IJobActor
 /// <summary>Azure for a verification: answers what a test set, counts the calls, and can hold them or fail them.</summary>
 internal sealed class FakeVerificationReader : IRunVerificationReader
 {
-    public List<ComparedChange> Changes { get; set; } = [];
+    /// <summary>By default one template resource Azure holds as approved: no difference.</summary>
+    public List<ComparedChange> Changes { get; set; } = [new("/subscriptions/0000/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/st1", PreviewChangeKind.NoChange, [])];
 
     public StackReading? Stack { get; set; } = new("succeeded", []);
 

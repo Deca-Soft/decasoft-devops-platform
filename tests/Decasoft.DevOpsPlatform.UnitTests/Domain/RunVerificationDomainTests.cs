@@ -7,7 +7,7 @@ namespace Decasoft.DevOpsPlatform.UnitTests.Domain;
 
 // What a recorded verification counts as a difference (docs/05 first layer, DOP-191 question 1), and what it keeps.
 [TestClass]
-public sealed class RunVerificationDomainTests
+public sealed partial class RunVerificationDomainTests
 {
     private const string Storage = "/subscriptions/0000/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/st1";
     private const string Outside = "/subscriptions/0000/resourceGroups/rg/providers/Microsoft.KeyVault/vaults/kv-not-in-the-request";
@@ -62,7 +62,7 @@ public sealed class RunVerificationDomainTests
     [TestMethod]
     public void IgnoredResourcesAreCountedAndNeverStored()
     {
-        var verification = Recorded(new ComparedChange(Outside, PreviewChangeKind.Ignore, []), new ComparedChange(Outside + "2", PreviewChangeKind.Ignore, []));
+        var verification = Recorded(new ComparedChange(Outside, PreviewChangeKind.Ignore, []), new ComparedChange(Outside + "2", PreviewChangeKind.Ignore, []), new ComparedChange(Storage, PreviewChangeKind.NoChange, []));
 
         Assert.AreEqual($"{VerificationStatus.Verified}|2", $"{verification.Status}|{verification.NotComparedCount}");
         Assert.IsFalse(verification.Changes.Any(change => change.ResourceId.StartsWith(Outside, StringComparison.Ordinal)));
@@ -90,7 +90,7 @@ public sealed class RunVerificationDomainTests
     {
         var verification = Recorded(stack: null, new ComparedChange(Storage, PreviewChangeKind.Create, []));
 
-        Assert.AreEqual($"False|{VerificationStatus.Differences}", $"{verification.StackFound}|{verification.Status}");
+        Assert.AreEqual($"False|{VerificationStatus.CouldNotVerify}", $"{verification.StackFound}|{verification.Status}");
     }
 
     [TestMethod]

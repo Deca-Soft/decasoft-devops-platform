@@ -166,8 +166,10 @@ public sealed partial class RunVerification
     /// <summary>
     /// Records what Azure answered (docs/05, first rule layer): NoChange, and a Modify whose every property change is NoEffect, are
     /// no difference; Create, Delete and any other Modify are; Deploy, Unsupported and Unknown can't be compared, so the
-    /// verification could not verify; Ignore is a count only. A result that arrives at or after <see cref="ExpiresAtUtc"/> is
-    /// recorded as timed out, so a verification that reads as not finished never turns into a result.
+    /// verification could not verify; Ignore is a count only. The stack decides first: missing, still deploying, or ended failed,
+    /// canceled or with failed resources, the verification could not verify, and so it does when no template resource was compared.
+    /// A result that arrives at or after <see cref="ExpiresAtUtc"/> is recorded as timed out, so a verification that reads as not
+    /// finished never turns into a result.
     /// </summary>
     /// <param name="stack">The stack as read; null when Azure has no stack of that name.</param>
     public void Record(int expectedVersion, IReadOnlyList<ComparedChange> changes, StackReading? stack, DateTimeOffset nowUtc)
@@ -217,15 +219,29 @@ public sealed partial class RunVerification
         RecordStack(stack);
         TemplateHashCheck = TemplateHashChecks.NotChecked;
 
-        if (NotComparableCount > 0)
+        var couldNotVerify = StackProblem(stack)
+            ?? (NotComparableCount > 0 ? VerificationFailureCodes.NotComparable : null)
+            ?? (DifferenceCount + NoDifferenceCount == 0 ? VerificationFailureCodes.NothingCompared : null);
+        if (couldNotVerify is not null)
         {
-            Finish(VerificationStatus.CouldNotVerify, VerificationFailureCodes.NotComparable, azureErrorCode: null, nowUtc);
+            Finish(VerificationStatus.CouldNotVerify, couldNotVerify, azureErrorCode: null, nowUtc);
         }
         else
         {
             Finish(DifferenceCount > 0 ? VerificationStatus.Differences : VerificationStatus.Verified, failureCode: null, azureErrorCode: null, nowUtc);
         }
     }
+
+    // Azure's terminal stack states (DeploymentStackProvisioningState); every other state is still on its way to one of them.
+    private string? StackProblem(StackReading? stack) => stack?.ProvisioningState switch
+    {
+        _ when stack is null => VerificationFailureCodes.DeploymentNotFound,
+        { } state when state.Equals("Succeeded", StringComparison.OrdinalIgnoreCase) =>
+            FailedCount > 0 ? VerificationFailureCodes.DeploymentFailed : null,
+        { } state when state.Equals("Failed", StringComparison.OrdinalIgnoreCase) || state.Equals("Canceled", StringComparison.OrdinalIgnoreCase) =>
+            VerificationFailureCodes.DeploymentFailed,
+        _ => VerificationFailureCodes.DeploymentInProgress,
+    };
 
     public void Expire(int expectedVersion, DateTimeOffset nowUtc)
     {

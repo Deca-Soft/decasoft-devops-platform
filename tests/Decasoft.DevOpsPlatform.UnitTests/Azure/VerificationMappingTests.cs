@@ -10,7 +10,7 @@ namespace Decasoft.DevOpsPlatform.UnitTests.Azure;
 
 // What the verification keeps of Azure's answers (DOP-191): paths and change types, never a property's value.
 [TestClass]
-public sealed class VerificationMappingTests
+public sealed partial class VerificationMappingTests
 {
     private const string Storage = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/st1";
     private const string Secret = "DefaultEndpointsProtocol=https;AccountKey=c2VjcmV0LXZhbHVl";
