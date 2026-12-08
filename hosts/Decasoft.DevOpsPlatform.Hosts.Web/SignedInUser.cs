@@ -104,6 +104,8 @@ internal sealed class SignedInUser : ICurrentUser
 
     public DateTimeOffset SessionIssuedAtUtc { get; }
 
+    DateTimeOffset? ICurrentUser.SessionIssuedAtUtc => SessionIssuedAtUtc;
+
     /// <returns>
     /// Null unless the principal is an unexpired session of a platform user. Sign-out is not checked here: the claims don't
     /// change when it happens (UserSessions, SessionAuthenticationStateProvider).

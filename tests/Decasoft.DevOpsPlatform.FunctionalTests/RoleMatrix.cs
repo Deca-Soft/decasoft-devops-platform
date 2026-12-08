@@ -62,6 +62,7 @@ internal static class RoleMatrix
     {
         [AppAction.ApproveInventoryRemoval] = "Approve removal shows only on a refused removal of a finished scan, and a scan needs the inventory reader, which these tests refuse.",
         [AppAction.ReadOwnConversations] = "No page shows a conversation until the New request page's chat column (DOP-165).",
+        [AppAction.Chat] = "No page sends a message or stops an answer until the New request page's chat column (DOP-165).",
     };
 
     /// <summary>The table's answer for a person holding <paramref name="roles"/>.</summary>

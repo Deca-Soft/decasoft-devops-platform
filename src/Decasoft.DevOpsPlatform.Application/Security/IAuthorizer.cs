@@ -32,6 +32,9 @@ public enum AppAction
 
     /// <summary>Record that an approved request's version was run by hand.</summary>
     MarkRequestRun = 16,
+
+    /// <summary>Send a message to the agent, or stop its answer, in one's own conversation.</summary>
+    Chat = 17,
 }
 
 /// <summary>Decides for the operation's current user. Deny by default: an action with no row, or a user with no listed role, is refused.</summary>

@@ -4,6 +4,7 @@ using System.Text.Json;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Users;
 using Decasoft.DevOpsPlatform.TestAuth;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -33,13 +34,15 @@ internal sealed class WebHostFactory(
     Action<IServiceCollection>? configureServices = null,
     IServiceProviderFactory<IServiceCollection>? serviceProviderFactory = null,
     bool useGraphDirectory = false,
-    string? allowedHubOrigin = "https://localhost") : WebApplicationFactory<Program>
+    string? allowedHubOrigin = "https://localhost",
+    LocalEntra? internalAgentKeys = null) : WebApplicationFactory<Program>
 {
     public const string TestingEnvironment = "Testing";
     public const string TenantId = "11111111-2222-3333-4444-555555555555";
     public const string ClientId = "66666666-7777-8888-9999-aaaaaaaaaaaa";
     public const string LoginHost = "https://login.microsoftonline.com/";
     public const string ServicePrincipalId = "5a1f0c3e-7b2d-4e8f-9a6c-1d2e3f4a5b6c";
+    public const string InternalAgentScheme = "InternalAgent";
 
     public HttpClient CreateHttpsClient() => CreateClient(new WebApplicationFactoryClientOptions
     {
@@ -104,6 +107,9 @@ internal sealed class WebHostFactory(
                 signInAuthority.ConfigureServices(services);
             }
 
+            // Without InternalAgent:ClientId no scheme of this name is built, and this never runs.
+            services.PostConfigure<JwtBearerOptions>(InternalAgentScheme, options =>
+                options.ConfigurationManager = StaticEntraMetadata(options.Authority!.TrimEnd('/'), internalAgentKeys));
             services.AddTransient<IStartupFilter, ClaimsEchoStartupFilter>();
 
             if (!useGraphDirectory)
@@ -180,7 +186,27 @@ internal sealed class WebHostFactory(
 
     private void UseStaticEntraMetadata(OpenIdConnectOptions options)
     {
-        var authority = options.Authority!.TrimEnd('/');
+        options.ConfigurationManager = StaticEntraMetadata(options.Authority!.TrimEnd('/'), localEntra);
+
+        if (localEntra is not null)
+        {
+            // The Entra issuer validator reads the issuer from live metadata; the local issuer is pinned instead.
+            options.TokenValidationParameters.IssuerValidator = null;
+            options.TokenValidationParameters.ValidIssuer = LocalEntra.Issuer;
+            // Stands in for Microsoft.Identity.Web's redemption, handing over both tokens; everything after it is the real
+            // handler. The sign-in posts its nonce as the code, so simultaneous sign-ins each get their own token.
+            options.Events.OnAuthorizationCodeReceived = context =>
+            {
+                context.HandleCodeRedemption(
+                    Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32)),
+                    localEntra.CreateIdToken(context.ProtocolMessage.Code));
+                return Task.CompletedTask;
+            };
+        }
+    }
+
+    private static ConfigurationManager<OpenIdConnectConfiguration> StaticEntraMetadata(string authority, LocalEntra? localEntra)
+    {
         Assert.EndsWith("/v2.0", authority);
         var root = authority[..^"/v2.0".Length];
         var configuration = new OpenIdConnectConfiguration
@@ -199,24 +225,8 @@ internal sealed class WebHostFactory(
             [configuration.JwksUri] = JsonSerializer.Serialize(new { keys = keys.Select(key => new { kty = key.Kty, use = "sig", kid = key.Kid, n = key.N, e = key.E }) }),
         };
         // The manager type and discovery address the host requires; only the document retriever, which the host cannot see, answers from memory.
-        options.ConfigurationManager = new ConfigurationManager<OpenIdConnectConfiguration>(
+        return new ConfigurationManager<OpenIdConnectConfiguration>(
             metadataAddress, new OpenIdConnectConfigurationRetriever(), new InMemoryDocuments(documents));
-
-        if (localEntra is not null)
-        {
-            // The Entra issuer validator reads the issuer from live metadata; the local issuer is pinned instead.
-            options.TokenValidationParameters.IssuerValidator = null;
-            options.TokenValidationParameters.ValidIssuer = LocalEntra.Issuer;
-            // Stands in for Microsoft.Identity.Web's redemption, handing over both tokens; everything after it is the real
-            // handler. The sign-in posts its nonce as the code, so simultaneous sign-ins each get their own token.
-            options.Events.OnAuthorizationCodeReceived = context =>
-            {
-                context.HandleCodeRedemption(
-                    Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32)),
-                    localEntra.CreateIdToken(context.ProtocolMessage.Code));
-                return Task.CompletedTask;
-            };
-        }
     }
 
     private sealed class InMemoryDocuments(IReadOnlyDictionary<string, string> documents) : IDocumentRetriever

@@ -243,6 +243,21 @@ public sealed class AuditEntry
         return Removal(ApprovalUseKey(approvalKey, inventoryRunId), InventoryRemovalApprovalUsed, refusal, inventoryRunId, occurredAtUtc);
     }
 
+    /// <summary>An agent chat entry; <see cref="AgentAuditEntries"/> checks its values first.</summary>
+    internal static AuditEntry Agent(
+        Guid creationKey, string action, int actorUserId, int? conversationId, int? agentTurnId, string? outcomeCode, string? changeJson, DateTimeOffset occurredAtUtc) =>
+        new()
+        {
+            CreationKey = creationKey,
+            Action = action,
+            ActorUserId = actorUserId,
+            OccurredAtUtc = occurredAtUtc.ToUniversalTime(),
+            ConversationId = conversationId,
+            AgentTurnId = agentTurnId,
+            OutcomeCode = outcomeCode,
+            ChangeJson = changeJson,
+        };
+
     private static Guid ApprovalUseKey(Guid approvalKey, int inventoryRunId)
     {
         Span<byte> input = stackalloc byte[20];

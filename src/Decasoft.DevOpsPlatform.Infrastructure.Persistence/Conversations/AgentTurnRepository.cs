@@ -1,0 +1,212 @@
+using System.Linq.Expressions;
+using Decasoft.DevOpsPlatform.Domain.Conversations;
+using Decasoft.DevOpsPlatform.Domain.Users;
+using Microsoft.EntityFrameworkCore;
+
+namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Conversations;
+
+// Each bulk statement re-checks its condition on the rows it locks: the ids it read first may have changed since.
+internal sealed class AgentTurnRepository(PlatformDbContext db) : IAgentTurnRepository
+{
+    private const int TakeCandidates = 5;
+
+    // Found by text: a property named untrusted at any depth, as a compact serializer writes it. A string value escapes its
+    // quotes, so it can't produce the match; a property name, such as a tag key, can.
+    private const string UntrustedProperty = "\"untrusted\":";
+
+    public Task<LeasedTurn?> FindLeasedAsync(Guid claimKey, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+    {
+        var now = nowUtc.ToUniversalTime();
+        return db.Set<AgentTurn>()
+            .AsNoTracking()
+            .Where(t => t.LeaseOwner == claimKey && t.Status == AgentTurnStatus.Running && t.LeaseExpiresAtUtc > now)
+            .Join(db.Set<Conversation>(), t => t.ConversationId, c => c.Id, (t, c) => new { Turn = t, c.OwnerUserId })
+            .Join(db.Set<User>(), tc => tc.OwnerUserId, u => u.Id, (tc, u) => new LeasedTurn(
+                tc.Turn.Id,
+                tc.Turn.ConversationId,
+                tc.OwnerUserId,
+                u.ObjectId,
+                tc.Turn.SenderRoles,
+                tc.Turn.SenderSessionIssuedAtUtc,
+                claimKey,
+                tc.Turn.LeaseExpiresAtUtc!.Value,
+                tc.Turn.DeadlineUtc,
+                tc.Turn.Attempt))
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    public Task<bool> PromptVersionExistsAsync(string promptVersion, CancellationToken cancellationToken) =>
+        db.Set<AgentPromptVersion>().AnyAsync(p => p.PromptVersion == promptVersion, cancellationToken);
+
+    public void AddPromptVersion(AgentPromptVersion promptVersion) => db.Set<AgentPromptVersion>().Add(promptVersion);
+
+    public async Task MarkPromptVersionClaimedAsync(string promptVersion, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+    {
+        var now = nowUtc.ToUniversalTime();
+        await db.Set<AgentPromptVersion>()
+            .Where(p => p.PromptVersion == promptVersion && (p.LastClaimUtc == null || p.LastClaimUtc < now))
+            .ExecuteUpdateAsync(set => set.SetProperty(p => p.LastClaimUtc, now), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async Task<int> RetireConversationsAsync(string role, DateTimeOffset idleSinceUtc, int maxCount, CancellationToken cancellationToken)
+    {
+        var idleSince = idleSinceUtc.ToUniversalTime();
+        var versions = db.Set<AgentPromptVersion>();
+        var retired = versions.Where(v => v.Role == role
+            && (v.LastClaimUtc == null || v.LastClaimUtc < idleSince)
+            && versions.Any(w => w.Role == role && w.PromptVersion != v.PromptVersion && w.LastClaimUtc >= idleSince));
+        Expression<Func<Conversation, bool>> eligible = c => c.Status == ConversationStatus.Open && retired.Any(v => v.PromptVersion == c.PromptVersion);
+        var ids = await db.Set<Conversation>().Where(eligible).OrderBy(c => c.Id).Take(maxCount).Select(c => c.Id).ToListAsync(cancellationToken).ConfigureAwait(false);
+        return ids.Count == 0 ? 0 : await db.Set<Conversation>()
+            .Where(eligible)
+            .Where(c => ids.Contains(c.Id))
+            .ExecuteUpdateAsync(
+                set => set
+                    .SetProperty(c => c.Status, ConversationStatus.ReadOnly)
+                    .SetProperty(c => c.CloseReason, Conversation.PromptVersionRetiredCloseReason)
+                    .SetProperty(c => c.Version, c => c.Version + 1),
+                cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public Task<int> FailQueuedOfRetiredAsync(int maxCount, CancellationToken cancellationToken)
+    {
+        var readOnly = db.Set<Conversation>().Where(c => c.Status == ConversationStatus.ReadOnly).Select(c => c.Id);
+        return EndAsync(t => t.Status == AgentTurnStatus.Queued && readOnly.Contains(t.ConversationId), AgentTurnStatus.Failed, AgentErrors.PromptVersionRetired, maxCount, cancellationToken);
+    }
+
+    public Task<int> InterruptExpiredAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken)
+    {
+        var now = nowUtc.ToUniversalTime();
+        return EndAsync(
+            t => t.DeadlineUtc <= now && (t.Status == AgentTurnStatus.Queued || (t.Status == AgentTurnStatus.Running && t.LeaseExpiresAtUtc <= now)),
+            AgentTurnStatus.Interrupted,
+            AgentErrors.TurnInterrupted,
+            maxCount,
+            cancellationToken);
+    }
+
+    public Task<int> AbandonExpiredAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken)
+    {
+        var now = nowUtc.ToUniversalTime();
+        return EndAsync(
+            t => t.Status == AgentTurnStatus.Running && t.LeaseExpiresAtUtc <= now && t.DeadlineUtc > now && t.Attempt >= AgentTurn.MaxAttempts,
+            AgentTurnStatus.Failed,
+            AgentErrors.TurnAbandoned,
+            maxCount,
+            cancellationToken);
+    }
+
+    public async Task<bool> TryTakeAsync(Guid claimKey, string promptVersion, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, CancellationToken cancellationToken)
+    {
+        var now = nowUtc.ToUniversalTime();
+        var expires = leaseExpiresAtUtc.ToUniversalTime();
+        var conversations = db.Set<Conversation>();
+        Expression<Func<AgentTurn, bool>> claimable = t => t.Kind == AgentTurnKind.Chat
+            && (t.Status == AgentTurnStatus.Queued || (t.Status == AgentTurnStatus.Running && t.LeaseExpiresAtUtc <= now))
+            && t.DeadlineUtc > now
+            && t.Attempt < AgentTurn.MaxAttempts
+            && conversations.Any(c => c.Id == t.ConversationId && c.Status == ConversationStatus.Open && (c.PromptVersion == null || c.PromptVersion == promptVersion));
+        var candidates = await db.Set<AgentTurn>()
+            .Where(claimable)
+            .OrderBy(t => t.Id)
+            .Take(TakeCandidates)
+            .Select(t => new { t.Id, t.ConversationId })
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        foreach (var candidate in candidates)
+        {
+            // Another claim may have taken it since the read: the WHERE is checked again on the locked row.
+            var taken = await db.Set<AgentTurn>()
+                .Where(claimable)
+                .Where(t => t.Id == candidate.Id)
+                .ExecuteUpdateAsync(
+                    set => set
+                        .SetProperty(t => t.Status, AgentTurnStatus.Running)
+                        .SetProperty(t => t.LeaseOwner, claimKey)
+                        .SetProperty(t => t.LeaseExpiresAtUtc, expires)
+                        .SetProperty(t => t.Attempt, t => (byte)(t.Attempt + 1))
+                        .SetProperty(t => t.Version, t => t.Version + 1),
+                    cancellationToken)
+                .ConfigureAwait(false);
+            if (taken == 1)
+            {
+                await conversations
+                    .Where(c => c.Id == candidate.ConversationId && c.PromptVersion == null)
+                    .ExecuteUpdateAsync(
+                        set => set
+                            .SetProperty(c => c.PromptVersion, promptVersion)
+                            .SetProperty(c => c.Version, c => c.Version + 1),
+                        cancellationToken)
+                    .ConfigureAwait(false);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public async Task<IReadOnlyList<TResult>> ListNewestContextAsync<TResult>(
+        int conversationId, int maxCount, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        var newestFirst = await db.Set<ConversationMessage>()
+            .AsNoTracking()
+            .Where(m => m.ConversationId == conversationId && m.InContext)
+            .OrderByDescending(m => m.Sequence).ThenByDescending(m => m.Id)
+            .Take(Math.Clamp(maxCount, 1, ConversationMessage.ReadMaxCount + 1))
+            .Select(selector)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        newestFirst.Reverse();
+        return newestFirst;
+    }
+
+    public async Task<bool> RenewLeaseAsync(int turnId, Guid leaseOwner, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, CancellationToken cancellationToken)
+    {
+        var now = nowUtc.ToUniversalTime();
+        var expires = leaseExpiresAtUtc.ToUniversalTime();
+        return await db.Set<AgentTurn>()
+            .Where(t => t.Id == turnId && t.Status == AgentTurnStatus.Running && t.LeaseOwner == leaseOwner && t.LeaseExpiresAtUtc > now)
+            .ExecuteUpdateAsync(
+                set => set
+                    .SetProperty(t => t.LeaseExpiresAtUtc, expires)
+                    .SetProperty(t => t.Version, t => t.Version + 1),
+                cancellationToken)
+            .ConfigureAwait(false) == 1;
+    }
+
+    public Task<TResult?> GetAsync<TResult>(int turnId, Expression<Func<AgentTurn, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        return db.Set<AgentTurn>().AsNoTracking().Where(t => t.Id == turnId).Select(selector).FirstOrDefaultAsync(cancellationToken);
+    }
+
+    public Task<AgentTurn?> GetForUpdateAsync(int turnId, CancellationToken cancellationToken) =>
+        db.Set<AgentTurn>().AsTracking().FirstOrDefaultAsync(t => t.Id == turnId, cancellationToken);
+
+    public Task<bool> HasUntrustedToolResultAsync(int turnId, CancellationToken cancellationToken)
+    {
+        var starts = db.Set<AgentToolCallStart>().Where(s => s.TurnId == turnId);
+        return db.Set<AgentToolCallResult>()
+            .AnyAsync(
+                r => starts.Any(s => s.ConversationId == r.ConversationId && s.ToolUseId == r.ToolUseId) && r.ResultJson.Contains(UntrustedProperty),
+                cancellationToken);
+    }
+
+    private async Task<int> EndAsync(Expression<Func<AgentTurn, bool>> condition, AgentTurnStatus status, string errorCode, int maxCount, CancellationToken cancellationToken)
+    {
+        var ids = await db.Set<AgentTurn>().Where(condition).OrderBy(t => t.Id).Take(maxCount).Select(t => t.Id).ToListAsync(cancellationToken).ConfigureAwait(false);
+        return ids.Count == 0 ? 0 : await db.Set<AgentTurn>()
+            .Where(condition)
+            .Where(t => ids.Contains(t.Id))
+            .ExecuteUpdateAsync(
+                set => set
+                    .SetProperty(t => t.Status, status)
+                    .SetProperty(t => t.ErrorCode, errorCode)
+                    .SetProperty(t => t.Version, t => t.Version + 1),
+                cancellationToken)
+            .ConfigureAwait(false);
+    }
+}

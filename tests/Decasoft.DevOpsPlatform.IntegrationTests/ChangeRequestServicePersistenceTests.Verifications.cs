@@ -22,7 +22,7 @@ namespace Decasoft.DevOpsPlatform.IntegrationTests;
 // Verification after a run (DOP-191) over SQL: what a result stores and reads back, who it names, its lost commit, and its migration.
 public sealed partial class ChangeRequestServicePersistenceTests
 {
-    private const string MigrationBeforeVerifications = "20261208182034_PreviewNotFinished";
+    private const string MigrationBeforeVerifications = "20261208195538_AgentTurnLeases";
     private const string VerificationsMigration = "RunVerifications";
     private const string Storage = "/subscriptions/55555555-5555-5555-5555-555555555555/resourceGroups/rg-billing-dev/providers/Microsoft.Storage/storageAccounts/stbilling01";
 
@@ -155,7 +155,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
         await InScopeAsync<PlatformDbContext>(db => db.Database.MigrateAsync(MigrationBeforeVerifications, TestContext.CancellationToken));
         var script = await InScopeAsync<PlatformDbContext, string>(db => Task.FromResult(db.GetService<IMigrator>().GenerateScript(MigrationBeforeVerifications, VerificationsMigration)));
 
-        await InScopeAsync<PlatformDbContext>(db => MigrationScript.ApplyWithQuotedIdentifierOffAsync(db.Database.GetConnectionString()!, script, TestContext.CancellationToken));
+        await InScopeAsync<PlatformDbContext>(db => MigrationScript.RunAsSqlcmdAsync(db.Database.GetConnectionString()!, script, TestContext.CancellationToken));
         var requestId = await ApprovedAsync();
         await MarkRunAsync(_requesterId, requestId, Guid.NewGuid());
 

@@ -35,6 +35,7 @@
     <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\CookieSignInStartupFilter.cs" Link="WebHost\CookieSignInStartupFilter.cs" />
     <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\InMemoryUserRepository.cs" Link="WebHost\InMemoryUserRepository.cs" />
     <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\LogRecorder.cs" Link="WebHost\LogRecorder.cs" />
+    <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\InternalAgentHost.cs" Link="WebHost\InternalAgentHost.cs" />
   </ItemGroup>
 
   <!-- The insert-only list the architecture test checks in code, checked here against the database's DENY list. -->

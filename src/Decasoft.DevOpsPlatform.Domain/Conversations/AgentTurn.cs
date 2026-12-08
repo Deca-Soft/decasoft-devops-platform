@@ -1,4 +1,5 @@
 using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Users;
 
 namespace Decasoft.DevOpsPlatform.Domain.Conversations;
 
@@ -31,6 +32,9 @@ public sealed class AgentTurn
     public const int ReviewerRoleMaxLength = 32;
 
     public const int ErrorCodeMaxLength = 64;
+
+    /// <summary>A turn is claimed at most this often; a claim that would pass it fails the turn (docs/23 §6.2 step 5).</summary>
+    public const byte MaxAttempts = 2;
 
     private AgentTurn()
     {
@@ -75,7 +79,14 @@ public sealed class AgentTurn
 
     public int Version { get; private set; }
 
-    public static AgentTurn QueueChat(Guid creationKey, int conversationId, DateTimeOffset deadlineUtc, DateTimeOffset nowUtc)
+    /// <summary>The roles the person's Send acted with, which the turn's ticket carries (docs/23 §3).</summary>
+    public UserRoles SenderRoles { get; private set; }
+
+    /// <summary>When the session the person sent from was issued: the ticket is refused once their sessions end after it.</summary>
+    public DateTimeOffset? SenderSessionIssuedAtUtc { get; private set; }
+
+    public static AgentTurn QueueChat(
+        Guid creationKey, int conversationId, DateTimeOffset deadlineUtc, DateTimeOffset nowUtc, UserRoles senderRoles = UserRoles.None, DateTimeOffset? senderSessionIssuedAtUtc = null)
     {
         if (creationKey == Guid.Empty || conversationId < 1 || deadlineUtc <= nowUtc)
         {
@@ -90,6 +101,55 @@ public sealed class AgentTurn
             Status = AgentTurnStatus.Queued,
             DeadlineUtc = deadlineUtc.ToUniversalTime(),
             CreatedAtUtc = nowUtc.ToUniversalTime(),
+            SenderRoles = senderRoles,
+            SenderSessionIssuedAtUtc = senderSessionIssuedAtUtc?.ToUniversalTime(),
         };
     }
+
+    /// <summary>
+    /// Ends the turn its worker ran (docs/23 §6.2). Saved with the <see cref="Version"/> it was loaded with, which every claim,
+    /// renewal and Stop raises, so a finish prepared before any of them is a conflict and is read again.
+    /// </summary>
+    /// <param name="errorCode">
+    /// A stable code, required for Failed; for Refused the turn records <see cref="AgentErrors.ModelRefused"/>, for TimedOut
+    /// <see cref="AgentErrors.TurnTimedOut"/>.
+    /// </param>
+    public void Finish(Guid leaseOwner, AgentTurnStatus outcome, string? errorCode)
+    {
+        if (Status != AgentTurnStatus.Running || LeaseOwner != leaseOwner)
+        {
+            throw AgentErrors.LeaseLostError();
+        }
+
+        if (!IsFinishOutcome(outcome)
+            || (outcome == AgentTurnStatus.Failed) != (errorCode is not null)
+            || (errorCode is not null && !IsStableCode(errorCode))
+            || (outcome == AgentTurnStatus.Cancelled && !CancelRequested))
+        {
+            throw AgentErrors.FinishInvalidError();
+        }
+
+        Status = outcome;
+        ErrorCode = StoredCode(outcome, errorCode);
+        Version++;
+    }
+
+    /// <summary>Whether <see cref="Finish"/> with these values already happened: a repeat changes nothing more.</summary>
+    public bool HasFinishedAs(Guid leaseOwner, AgentTurnStatus outcome, string? errorCode) =>
+        LeaseOwner == leaseOwner && Status == outcome && IsFinishOutcome(outcome)
+        && string.Equals(ErrorCode, StoredCode(outcome, errorCode), StringComparison.Ordinal);
+
+    private static string? StoredCode(AgentTurnStatus outcome, string? errorCode) => outcome switch
+    {
+        AgentTurnStatus.Refused => AgentErrors.ModelRefused,
+        AgentTurnStatus.TimedOut => AgentErrors.TurnTimedOut,
+        _ => errorCode,
+    };
+
+    private static bool IsFinishOutcome(AgentTurnStatus outcome) =>
+        outcome is AgentTurnStatus.Completed or AgentTurnStatus.Cancelled or AgentTurnStatus.Refused or AgentTurnStatus.Failed or AgentTurnStatus.TimedOut;
+
+    // CK_AgentTurns_ErrorCode: [a-z0-9._] only.
+    private static bool IsStableCode(string value) =>
+        value.Length is > 0 and <= ErrorCodeMaxLength && value.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c is '.' or '_');
 }

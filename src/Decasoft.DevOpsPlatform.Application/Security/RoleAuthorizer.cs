@@ -35,6 +35,7 @@ public static class AuthorizationTable
 
         // The chat roles of docs/23 §4.2: a Viewer may not chat. Ownership is the repository's filter, never a role.
         [AppAction.ReadOwnConversations] = new[] { AppRoles.Requester, AppRoles.Approver, AppRoles.BackupApprover, AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
+        [AppAction.Chat] = new[] { AppRoles.Requester, AppRoles.Approver, AppRoles.BackupApprover, AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
     }.ToFrozenDictionary();
 
     /// <summary>Every other action is a write, so a new action left off this list gets the Entra check (fails closed).</summary>

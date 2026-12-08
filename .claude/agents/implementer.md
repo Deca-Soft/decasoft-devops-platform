@@ -44,8 +44,8 @@ when nothing ran, is the most damaging thing you can write.
 
 - Never commit, push, merge or create a branch. Leave the files changed, say what changed, and stop.
 - Do not modify or weaken a test to make a change pass. If a test contradicts the change, that is a finding.
-- `dotnet ef database update` only against the local development database with an explicit
-  `--connection` (see `CLAUDE.md` "Traps"); never against Azure SQL. No `az` command or Azure MCP write.
+- Databases only as `CLAUDE.md` "Implementer rules" allows: `.\LOCALHOST` freely, without dropping a database
+  that isn't throwaway; in Azure, `dotnet ef database update` on `DevopsAppDb` only. No `az` command or Azure MCP write.
 - Never set `DEVOPSAPP_AZURE_TESTS` or `DEVOPSAPP_CLAUDE_LIVE`; `DEVOPSAPP_SQL_TESTS` only through the
   SQL command in `CLAUDE.md` ("Build and test").
 - Do not touch `.claude/`, `CLAUDE.md`, `azure-pipelines.yml` or `appsettings*.json` unless that is the change.

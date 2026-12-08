@@ -20,8 +20,8 @@ internal sealed class NotSignedInUser : ICurrentUser
 }
 
 /// <summary>
-/// The scope's <see cref="ICurrentUser"/>: nobody until the circuit runner signs its user in, or a background job acts for the
-/// person who started its work (<see cref="IJobActor"/>).
+/// The scope's <see cref="ICurrentUser"/>: nobody until the circuit runner signs its user in, the Internal Agent API the
+/// person its verified ticket names, or a background job acts for the person who started its work (<see cref="IJobActor"/>).
 /// </summary>
 internal sealed class OperationUser : ICurrentUser, IJobActor
 {
@@ -33,16 +33,12 @@ internal sealed class OperationUser : ICurrentUser, IJobActor
 
     public IReadOnlyList<string> Roles => _user.Roles;
 
-    public void SignIn(SignedInUser user)
-    {
-        ArgumentNullException.ThrowIfNull(user);
-        if (_user is not NotSignedInUser)
-        {
-            throw new InvalidOperationException("This scope already has a user.");
-        }
+    public DateTimeOffset? SessionIssuedAtUtc => _user.SessionIssuedAtUtc;
 
-        _user = user;
-    }
+    public void SignIn(SignedInUser user) => Take(user);
+
+    /// <summary>For an Internal Agent API request only, after its ticket passed every check (docs/23 §3).</summary>
+    public void SignInForTurn(InternalAgent.TicketUser user) => Take(user);
 
     public void ActAs(int userId)
     {
@@ -52,12 +48,18 @@ internal sealed class OperationUser : ICurrentUser, IJobActor
             return;
         }
 
+        Take(new JobActor(userId));
+    }
+
+    private void Take(ICurrentUser user)
+    {
+        ArgumentNullException.ThrowIfNull(user);
         if (_user is not NotSignedInUser)
         {
             throw new InvalidOperationException("This scope already has a user.");
         }
 
-        _user = new JobActor(userId);
+        _user = user;
     }
 
     // Who a job's write is recorded for; no roles and no object ID, so nothing can be authorized as them.

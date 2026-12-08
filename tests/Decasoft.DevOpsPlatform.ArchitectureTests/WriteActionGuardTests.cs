@@ -25,6 +25,7 @@ public sealed class WriteActionGuardTests
         ("RequestPreviews.cs", "QueueRefusal"),
         ("ChangeRequestRuns.cs", "ListReadyToMarkAsync"),
         ("ChangeRequestRuns.cs", "MayMark"),
+        ("AgentChat.cs", "MayChat"),
     ];
 
     private static readonly HashSet<string> WriteActions = [.. Enum.GetValues<AppAction>().Where(AuthorizationTable.IsWrite).Select(action => action.ToString())];
