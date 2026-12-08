@@ -95,9 +95,8 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
-            // On a ledger DROP COLUMN only hides a column and Up then adds empty ones, so a tool call already recorded could be
-            // recorded again (invariant 7): refuse while any agent column holds a value. EXEC, because an idempotent script compiles
-            // this on databases that never had the columns.
+            // A ledger only hides dropped columns, so a later Up would let a recorded tool call be recorded again.
+            // EXEC: an idempotent script compiles this on databases that never had the columns.
             migrationBuilder.Sql(
                 "EXEC(N'IF EXISTS (SELECT 1 FROM [AuditEntries] WHERE [ConversationId] IS NOT NULL OR [AgentTurnId] IS NOT NULL "
                 + "OR [AgentTurnAttempt] IS NOT NULL OR [ToolUseId] IS NOT NULL OR [ToolName] IS NOT NULL OR [ArgumentsSha256] IS NOT NULL "
