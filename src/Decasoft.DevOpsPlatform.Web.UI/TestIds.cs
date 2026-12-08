@@ -136,6 +136,12 @@ public static class TestIds
     public const string RequestDownload = "request-download";
     public const string RequestRun = "request-run";
     public const string RequestMarkRun = "request-mark-run";
+    public const string RequestVerification = "request-verification";
+    public const string RequestVerificationChanges = "request-verification-changes";
+    public const string RequestVerificationNotCompared = "request-verification-not-compared";
+    public const string RequestVerificationStack = "request-verification-stack";
+    public const string RequestVerificationTemplateHash = "request-verification-template-hash";
+    public const string RequestVerifyAgain = "request-verify-again";
     public const string RequestHistory = "request-history";
     public const string RequestDialog = "request-dialog";
     public const string RequestDialogReason = "request-dialog-reason";

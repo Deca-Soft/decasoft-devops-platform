@@ -219,8 +219,9 @@ public static class RequestText
             AuditEntry.ChangeRequestCancelled => $"{who} cancelled the request",
             AuditEntry.ChangeRequestScriptDownloaded => $"{who} downloaded the scripts of{version}",
             AuditEntry.ChangeRequestMarkedRun => $"{who} marked{version} as run",
-            AuditEntry.ChangeRequestVerified => $"{who} marked the run verified",
-            AuditEntry.ChangeRequestFailed => $"{who} marked the run failed",
+            AuditEntry.ChangeRequestVerified => "The verification found no difference: the run is verified",
+            AuditEntry.ChangeRequestFailed => "The verification found differences: the run failed",
+            AuditEntry.ChangeRequestVerificationQueued => $"{who} asked to verify the run again",
             _ => $"{who} changed the request",
         };
     }
@@ -231,7 +232,7 @@ public static class RequestText
         RequestActor.Requester => "The requester",
         _ => entry.Action switch
         {
-            AuditEntry.ChangeRequestApproved or AuditEntry.ChangeRequestRejected or AuditEntry.ChangeRequestMarkedRun => "An approver",
+            AuditEntry.ChangeRequestApproved or AuditEntry.ChangeRequestRejected or AuditEntry.ChangeRequestMarkedRun or AuditEntry.ChangeRequestVerificationQueued => "An approver",
             AuditEntry.ChangeRequestCancelled => "An Admin",
             _ => "Someone else",
         },
