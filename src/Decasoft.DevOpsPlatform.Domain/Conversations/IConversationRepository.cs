@@ -2,8 +2,39 @@ using System.Linq.Expressions;
 
 namespace Decasoft.DevOpsPlatform.Domain.Conversations;
 
+/// <summary>A conversation tracked for a Send, with the facts its rules need, read in one query.</summary>
+/// <param name="UserMessages">The messages the person typed; notices and tool results don't count.</param>
+public sealed record ConversationForSend(Conversation Conversation, int UserMessages, int LastSequence, bool AnswerActive);
+
+/// <summary>What a Send's keys already stored: its message, in a conversation, and its turn.</summary>
+public sealed record SendKeyUse(Guid ConversationPublicId, int OwnerUserId, MessageOrigin Origin, int? TurnId);
+
 public interface IConversationRepository
 {
+    void Add(Conversation conversation);
+
+    void AddMessage(ConversationMessage message);
+
+    void AddTurn(AgentTurn turn);
+
+    /// <returns>Null for a conversation that doesn't exist and for one <paramref name="ownerUserId"/> doesn't own alike.</returns>
+    Task<ConversationForSend?> GetOwnedForSendAsync(Guid publicId, int ownerUserId, CancellationToken cancellationToken);
+
+    /// <returns>Null when no message has <paramref name="messageKey"/>; the turn only when it has <paramref name="turnKey"/>.</returns>
+    Task<SendKeyUse?> FindSendAsync(Guid messageKey, Guid turnKey, CancellationToken cancellationToken);
+
+    Task<bool> HasActiveTurnAsync(Guid publicId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Whether <paramref name="promptVersion"/> last claimed before <paramref name="idleSinceUtc"/>, or never, while another
+    /// version of its role claimed since then (docs/23 §6.2 step 6).
+    /// </summary>
+    Task<bool> IsPromptVersionRetiredAsync(string promptVersion, DateTimeOffset idleSinceUtc, CancellationToken cancellationToken);
+
+    /// <summary>Stop: one conditional UPDATE of a Queued or Running turn of the conversation not yet asked to stop.</summary>
+    /// <returns>1 when it asked the turn to stop; 0 when the turn had finished, was asked already or isn't the conversation's.</returns>
+    Task<int> RequestStopAsync(int turnId, int conversationId, CancellationToken cancellationToken);
+
     /// <returns>Null for a conversation that doesn't exist and for one <paramref name="ownerUserId"/> doesn't own alike.</returns>
     Task<TResult?> GetOwnedAsync<TResult>(Guid publicId, int ownerUserId, Expression<Func<Conversation, TResult>> selector, CancellationToken cancellationToken);
 

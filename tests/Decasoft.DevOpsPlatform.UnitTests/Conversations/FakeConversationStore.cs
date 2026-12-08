@@ -1,14 +1,36 @@
 using System.Linq.Expressions;
+using Decasoft.DevOpsPlatform.Domain.Abstractions;
+using Decasoft.DevOpsPlatform.Domain.Audit;
+using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Conversations;
 
-/// <summary>Conversations as the SQL repository keeps them: owner-filtered reads, id order, and a retention delete per call.</summary>
-internal sealed class FakeConversationStore : IConversationRepository
+/// <summary>
+/// Conversations as the SQL repository keeps them: owner-filtered reads, id order, and a retention delete per call. Its unit
+/// of work keeps what an operation added only when the operation ends without an error, as the transaction does.
+/// </summary>
+internal sealed class FakeConversationStore : IConversationRepository, IUnitOfWork, IAuditEntryRepository
 {
     private readonly List<(int Id, Conversation Conversation)> _conversations = [];
     private readonly List<(int ConversationId, ConversationMessage Message)> _messages = [];
     private readonly HashSet<int> _deleted = [];
+    private readonly List<object> _pending = [];
+
+    public List<AgentTurn> Turns { get; } = [];
+
+    public List<AuditEntry> Ledger { get; } = [];
+
+    /// <summary>Prompt versions that read as retired.</summary>
+    public HashSet<string> RetiredPromptVersions { get; } = new(StringComparer.Ordinal);
+
+    public IEnumerable<ConversationMessage> Messages => _messages.Select(m => m.Message);
+
+    public int ConversationCount => _conversations.Count;
+
+    public IEnumerable<Conversation> Conversations => _conversations.Select(c => c.Conversation);
+
+    public int IdOf(Conversation conversation) => _conversations.Single(c => ReferenceEquals(c.Conversation, conversation)).Id;
 
     public List<int> Deleted { get; } = [];
 
@@ -88,6 +110,119 @@ internal sealed class FakeConversationStore : IConversationRepository
             ? _messages.Where(m => m.ConversationId == conversationId && m.Message.Sequence > afterSequence && m.Message.Sequence <= throughSequence)
                 .Select(m => m.Message).OrderBy(m => m.Sequence).Take(maxCount)
             : [];
+
+    void IConversationRepository.Add(Conversation conversation) => _pending.Add(conversation);
+
+    public void AddMessage(ConversationMessage message) => _pending.Add(message);
+
+    public void AddTurn(AgentTurn turn) => _pending.Add(turn);
+
+    public Task<ConversationForSend?> GetOwnedForSendAsync(Guid publicId, int ownerUserId, CancellationToken cancellationToken)
+    {
+        var found = _conversations.Where(c => c.Conversation.PublicId == publicId && c.Conversation.OwnerUserId == ownerUserId).ToList();
+        if (found.Count == 0)
+        {
+            return Task.FromResult<ConversationForSend?>(null);
+        }
+
+        var id = found[0].Id;
+        var messages = _messages.Where(m => m.ConversationId == id).Select(m => m.Message).ToList();
+        return Task.FromResult<ConversationForSend?>(new ConversationForSend(
+            WithId(found[0]),
+            messages.Count(m => m.Origin == MessageOrigin.UserTyped),
+            messages.Count == 0 ? 0 : messages.Max(m => m.Sequence),
+            Turns.Any(t => t.ConversationId == id && t.Status is AgentTurnStatus.Queued or AgentTurnStatus.Running)));
+    }
+
+    public Task<SendKeyUse?> FindSendAsync(Guid messageKey, Guid turnKey, CancellationToken cancellationToken)
+    {
+        var message = _messages.FirstOrDefault(m => m.Message.CreationKey == messageKey);
+        if (message.Message is null)
+        {
+            return Task.FromResult<SendKeyUse?>(null);
+        }
+
+        var conversation = _conversations.Single(c => c.Id == message.ConversationId).Conversation;
+        var turn = Turns.FirstOrDefault(t => t.CreationKey == turnKey && t.ConversationId == message.ConversationId);
+        return Task.FromResult<SendKeyUse?>(new SendKeyUse(conversation.PublicId, conversation.OwnerUserId, message.Message.Origin, turn?.Id));
+    }
+
+    public Task<bool> HasActiveTurnAsync(Guid publicId, CancellationToken cancellationToken)
+    {
+        var ids = _conversations.Where(c => c.Conversation.PublicId == publicId).Select(c => c.Id).ToHashSet();
+        return Task.FromResult(Turns.Any(t => ids.Contains(t.ConversationId) && t.Status is AgentTurnStatus.Queued or AgentTurnStatus.Running));
+    }
+
+    public Task<bool> IsPromptVersionRetiredAsync(string promptVersion, DateTimeOffset idleSinceUtc, CancellationToken cancellationToken) =>
+        Task.FromResult(RetiredPromptVersions.Contains(promptVersion));
+
+    public Task<int> RequestStopAsync(int turnId, int conversationId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("Stop is a single SQL statement; the SQL tests cover it.");
+
+    public Task SaveAsync(CancellationToken cancellationToken)
+    {
+        foreach (var row in _pending)
+        {
+            switch (row)
+            {
+                case Conversation conversation:
+                    _conversations.Add((_conversations.Count + 1, conversation));
+                    SetId(conversation, _conversations.Count);
+                    break;
+                case ConversationMessage message:
+                    if (_messages.Any(m => m.Message.CreationKey == message.CreationKey || (m.ConversationId == message.ConversationId && m.Message.Sequence == message.Sequence)))
+                    {
+                        _pending.Clear();
+                        throw new DomainException(PersistenceErrorCodes.DuplicateKey, DomainErrorKind.Conflict, "The row already exists.");
+                    }
+
+                    _messages.Add((message.ConversationId, message));
+                    break;
+                case AgentTurn turn:
+                    Turns.Add(turn);
+                    SetId(turn, Turns.Count);
+                    break;
+                case AuditEntry entry:
+                    Ledger.Add(entry);
+                    break;
+            }
+        }
+
+        _pending.Clear();
+        return Task.CompletedTask;
+    }
+
+    public async Task ExecuteInTransactionAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken)
+    {
+        _pending.Clear();
+        try
+        {
+            await operation(cancellationToken);
+            await SaveAsync(cancellationToken);
+        }
+        finally
+        {
+            _pending.Clear();
+        }
+    }
+
+    void IAuditEntryRepository.Add(AuditEntry entry) => _pending.Add(entry);
+
+    public Task<bool> ExistsAsync(Guid creationKey, CancellationToken cancellationToken) => Task.FromResult(Ledger.Any(e => e.CreationKey == creationKey));
+
+    public Task<TResult?> GetByCreationKeyAsync<TResult>(Guid creationKey, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken)
+    {
+        var entry = Ledger.FirstOrDefault(e => e.CreationKey == creationKey);
+        return Task.FromResult(entry is null ? default : selector.Compile()(entry));
+    }
+
+    public Task<IReadOnlyList<TResult>> ListLatestForChangeRequestAsync<TResult>(int changeRequestId, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<IReadOnlyList<TResult>> ListRequestEntriesAmongAsync<TResult>(IReadOnlyCollection<int> auditEntryIds, Expression<Func<AuditEntry, TResult>> selector, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    private static void SetId(object row, int id) => row.GetType().GetProperty("Id")!.SetValue(row, id);
 
     // The fake has no SQL to give the conversation its id, so the selector reads it from the list instead.
     private static Conversation WithId((int Id, Conversation Conversation) row)

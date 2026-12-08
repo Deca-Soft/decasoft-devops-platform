@@ -37,6 +37,7 @@ public sealed class LoneWriteTests
         ["UserSessions.cs:RevokeOnceAsync"] = "A stamp: the repeat's stale Version is a conflict, and RevokeAllAsync reads the user again and stamps a time never earlier.",
         ["ChangeFeedIngestion.cs:RecordAsync"] = "Insert on the event's source and id: the repeat's DuplicateKey counts as already recorded.",
         ["ConversationRepository.cs:DeleteExpiredAsync"] = "Transcript retention: the procedure deletes one conversation in its own transaction, so a repeat finds it gone and reports 0.",
+        ["ConversationRepository.cs:RequestStopAsync"] = "Stop: conditional UPDATE of an active turn not yet asked to stop; a repeat finds CancelRequested set and changes nothing.",
     };
 
     [TestMethod]

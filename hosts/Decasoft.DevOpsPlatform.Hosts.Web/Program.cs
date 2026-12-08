@@ -1,4 +1,5 @@
 using Decasoft.DevOpsPlatform.Application;
+using Decasoft.DevOpsPlatform.Application.Conversations;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Application.Previews;
@@ -100,6 +101,14 @@ builder.Services.AddOptions<TranscriptRetentionOptions>()
 builder.Services.AddSingleton<IValidateOptions<TranscriptRetentionOptions>, TranscriptRetentionOptionsValidator>();
 // Singleton, as every hosted service: one loop for the app's lifetime.
 builder.Services.AddHostedService<TranscriptRetentionJob>();
+
+builder.Services.AddOptions<AgentLimits>()
+    .BindConfiguration(AgentLimits.SectionName)
+    .ValidateOnStart();
+// Singleton: stateless, like the validators the options system registers itself.
+builder.Services.AddSingleton<IValidateOptions<AgentLimits>, AgentLimitsValidator>();
+// Singleton: immutable, the validated options themselves.
+builder.Services.AddSingleton(sp => sp.GetRequiredService<IOptions<AgentLimits>>().Value);
 
 builder.Services.AddOptions<EntraSignInOptions>()
     .BindConfiguration(EntraSignInOptions.SectionName)

@@ -72,6 +72,9 @@ public static class DependencyInjection
 
         services.AddScoped<Conversations.ConversationReads>();
         services.AddScoped<Conversations.TranscriptRetention>();
+        services.AddScoped<Conversations.AgentNewTurnCheck>();
+        services.AddScoped<Conversations.AgentMessageGate>();
+        services.AddScoped<Conversations.AgentChat>();
         // Singleton: stateless; it opens a scope per step through the IBackgroundOperationRunner (itself a Singleton).
         services.AddSingleton<Conversations.TranscriptRetentionWorker>();
 

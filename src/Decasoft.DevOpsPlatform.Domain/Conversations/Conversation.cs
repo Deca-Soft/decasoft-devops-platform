@@ -81,6 +81,35 @@ public sealed class Conversation
         };
     }
 
+    /// <summary>Takes the owner's next message (docs/23 §6.2 step 1).</summary>
+    /// <param name="userMessages">The messages the person typed so far; notices and tool results don't count.</param>
+    /// <param name="answerActive">Whether a turn of the conversation is Queued or Running.</param>
+    public void AcceptUserMessage(int userMessages, int maxUserMessages, bool answerActive, DateTimeOffset nowUtc)
+    {
+        if (Status == ConversationStatus.ReadOnly)
+        {
+            throw AgentErrors.PromptVersionRetiredError();
+        }
+
+        if (Status != ConversationStatus.Open)
+        {
+            throw AgentErrors.ConversationClosedError();
+        }
+
+        if (userMessages >= maxUserMessages)
+        {
+            throw AgentErrors.LimitRefusedError(AgentErrors.UserMessagesLimit);
+        }
+
+        if (answerActive)
+        {
+            throw AgentErrors.TurnActiveError();
+        }
+
+        LastActivityUtc = nowUtc.ToUniversalTime();
+        Version++;
+    }
+
     /// <summary>The same answer for a conversation that doesn't exist and one the reader doesn't own.</summary>
     public static DomainException NotFoundError() =>
         new(ConversationErrorCodes.NotFound, DomainErrorKind.NotFound, "The conversation doesn't exist.");

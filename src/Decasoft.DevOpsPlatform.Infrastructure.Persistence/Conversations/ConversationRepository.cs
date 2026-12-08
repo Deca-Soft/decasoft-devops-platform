@@ -11,6 +11,70 @@ internal sealed class ConversationRepository(PlatformDbContext db) : IConversati
 {
     public const string RetentionProcedure = "dbo.DeleteExpiredConversation";
 
+    public void Add(Conversation conversation) => db.Set<Conversation>().Add(conversation);
+
+    public void AddMessage(ConversationMessage message) => db.Set<ConversationMessage>().Add(message);
+
+    public void AddTurn(AgentTurn turn) => db.Set<AgentTurn>().Add(turn);
+
+    public Task<ConversationForSend?> GetOwnedForSendAsync(Guid publicId, int ownerUserId, CancellationToken cancellationToken)
+    {
+        var messages = db.Set<ConversationMessage>();
+        var turns = db.Set<AgentTurn>();
+        return db.Set<Conversation>()
+            .AsTracking()
+            .Where(c => c.PublicId == publicId && c.OwnerUserId == ownerUserId)
+            .Select(c => new ConversationForSend(
+                c,
+                messages.Count(m => m.ConversationId == c.Id && m.Origin == MessageOrigin.UserTyped),
+                messages.Where(m => m.ConversationId == c.Id).Max(m => (int?)m.Sequence) ?? 0,
+                turns.Any(t => t.ConversationId == c.Id && (t.Status == AgentTurnStatus.Queued || t.Status == AgentTurnStatus.Running))))
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    public Task<SendKeyUse?> FindSendAsync(Guid messageKey, Guid turnKey, CancellationToken cancellationToken)
+    {
+        var turns = db.Set<AgentTurn>();
+        return db.Set<ConversationMessage>()
+            .AsNoTracking()
+            .Where(m => m.CreationKey == messageKey)
+            .Join(db.Set<Conversation>(), m => m.ConversationId, c => c.Id, (m, c) => new SendKeyUse(
+                c.PublicId,
+                c.OwnerUserId,
+                m.Origin,
+                turns.Where(t => t.CreationKey == turnKey && t.ConversationId == c.Id).Select(t => (int?)t.Id).FirstOrDefault()))
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    public Task<bool> HasActiveTurnAsync(Guid publicId, CancellationToken cancellationToken)
+    {
+        var conversation = db.Set<Conversation>().Where(c => c.PublicId == publicId).Select(c => c.Id);
+        return db.Set<AgentTurn>()
+            .AnyAsync(t => conversation.Contains(t.ConversationId) && (t.Status == AgentTurnStatus.Queued || t.Status == AgentTurnStatus.Running), cancellationToken);
+    }
+
+    public Task<bool> IsPromptVersionRetiredAsync(string promptVersion, DateTimeOffset idleSinceUtc, CancellationToken cancellationToken)
+    {
+        var idleSince = idleSinceUtc.ToUniversalTime();
+        var versions = db.Set<AgentPromptVersion>();
+        return versions.AnyAsync(
+            v => v.PromptVersion == promptVersion
+                && (v.LastClaimUtc == null || v.LastClaimUtc < idleSince)
+                && versions.Any(w => w.Role == v.Role && w.PromptVersion != v.PromptVersion && w.LastClaimUtc >= idleSince),
+            cancellationToken);
+    }
+
+    public async Task<int> RequestStopAsync(int turnId, int conversationId, CancellationToken cancellationToken) =>
+        await db.Set<AgentTurn>()
+            .Where(t => t.Id == turnId && t.ConversationId == conversationId && !t.CancelRequested
+                && (t.Status == AgentTurnStatus.Queued || t.Status == AgentTurnStatus.Running))
+            .ExecuteUpdateAsync(
+                set => set
+                    .SetProperty(t => t.CancelRequested, true)
+                    .SetProperty(t => t.Version, t => t.Version + 1),
+                cancellationToken)
+            .ConfigureAwait(false);
+
     public async Task<TResult?> GetOwnedAsync<TResult>(Guid publicId, int ownerUserId, Expression<Func<Conversation, TResult>> selector, CancellationToken cancellationToken)
     {
         ReadSelectorGuard.EnsureNoEntity(db.Model, selector);

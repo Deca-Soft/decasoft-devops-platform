@@ -418,6 +418,22 @@ public sealed class ServiceRoleCheckTests
 
         public Task<int> DeleteExpiredAsync(int conversationId, int retentionDays, DateTimeOffset nowUtc, CancellationToken cancellationToken) => Counted(0);
 
+        public void Add(Conversation conversation) => Interlocked.Increment(ref _calls);
+
+        public void AddMessage(ConversationMessage message) => Interlocked.Increment(ref _calls);
+
+        public void AddTurn(AgentTurn turn) => Interlocked.Increment(ref _calls);
+
+        public Task<ConversationForSend?> GetOwnedForSendAsync(Guid publicId, int ownerUserId, CancellationToken cancellationToken) => Counted<ConversationForSend?>(null);
+
+        public Task<SendKeyUse?> FindSendAsync(Guid messageKey, Guid turnKey, CancellationToken cancellationToken) => Counted<SendKeyUse?>(null);
+
+        public Task<bool> HasActiveTurnAsync(Guid publicId, CancellationToken cancellationToken) => Counted(false);
+
+        public Task<bool> IsPromptVersionRetiredAsync(string promptVersion, DateTimeOffset idleSinceUtc, CancellationToken cancellationToken) => Counted(false);
+
+        public Task<int> RequestStopAsync(int turnId, int conversationId, CancellationToken cancellationToken) => Counted(0);
+
         private Task<T> Counted<T>(T value)
         {
             Interlocked.Increment(ref _calls);
