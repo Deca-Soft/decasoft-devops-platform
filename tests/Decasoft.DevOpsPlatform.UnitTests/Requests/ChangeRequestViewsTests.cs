@@ -5,6 +5,7 @@ using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Deployments;
+using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.UnitTests.Deployments;
@@ -114,6 +115,23 @@ public sealed partial class ChangeRequestServiceTests
             $"{DeploymentScriptGenerator.BashFileName},{DeploymentScriptGenerator.PowerShellFileName},template.json,params.json",
             string.Join(",", requester.Deployment.Script!.Files.Select(f => f.Name)));
         Assert.AreEqual(setup.Request(requestId).LatestBundleHash, requester.Deployment.Script.BundleHash);
+    }
+
+    [TestMethod]
+    public async Task ThePageSaysWhoMayPreviewTheLatestVersion()
+    {
+        var setup = new Setup();
+        var admin = new RequestUser(Admin, AppRoles.Admin);
+        var adminsDraft = await setup.DraftWithVersionAsync(admin);
+        var requestersDraft = await setup.DraftWithVersionAsync(instanceName: "stbilling02");
+
+        var adminOwn = await setup.Views(admin).GetPageAsync(adminsDraft, CancellationToken.None);
+        var requesterOwn = await setup.Views(new RequestUser(Requester, AppRoles.Requester)).GetPageAsync(requestersDraft, CancellationToken.None);
+        var approverOther = await setup.Views(new RequestUser(Approver, AppRoles.Approver)).GetPageAsync(requestersDraft, CancellationToken.None);
+
+        Assert.AreEqual(
+            $"||{PreviewErrorCodes.NotAuthor}",
+            $"{adminOwn.PreviewRefusalCode}|{requesterOwn.PreviewRefusalCode}|{approverOther.PreviewRefusalCode}");
     }
 
     [TestMethod]

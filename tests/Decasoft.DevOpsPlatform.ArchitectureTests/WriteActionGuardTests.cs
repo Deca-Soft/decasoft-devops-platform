@@ -22,6 +22,7 @@ public sealed class WriteActionGuardTests
         ("InventoryRemovalApprovals.cs", "ListOpenAsync"),
         ("ChangeRequestApprovals.cs", "ListAwaitingDecisionAsync"),
         ("ChangeRequestApprovals.cs", "GetDecisionAccessAsync"),
+        ("RequestPreviews.cs", "QueueRefusal"),
     ];
 
     private static readonly HashSet<string> WriteActions = [.. Enum.GetValues<AppAction>().Where(AuthorizationTable.IsWrite).Select(action => action.ToString())];

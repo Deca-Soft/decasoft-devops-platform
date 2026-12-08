@@ -69,6 +69,7 @@ public static class DomainErrorTranslator
         [PreviewErrorCodes.CreationKeyInUse] = "The preview couldn't be queued. Reload the page and try again.",
         [PreviewErrorCodes.TooManyOpen] = "You already have 5 previews waiting or running. Wait for one to finish, then try again.",
         [PreviewErrorCodes.OpenRunExists] = "This version already has a preview waiting or running.",
+        [PreviewErrorCodes.RoleNotAllowed] = "Your role can't preview requests. Ask an Admin for the Requester role.",
         [PreviewFailureCodes.AzureError] = "Azure refused the preview. Change the parameters and preview again.",
         [PreviewFailureCodes.IdentityUnavailable] = "The preview couldn't sign in to Azure. Try again later; an Admin may need to check the preview identity.",
         [PreviewFailureCodes.TimedOut] = "The preview took too long and stopped. Preview again.",

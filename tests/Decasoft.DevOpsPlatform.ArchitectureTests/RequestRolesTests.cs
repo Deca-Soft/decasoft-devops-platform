@@ -12,6 +12,7 @@ public sealed class RequestRolesTests
 {
     [TestMethod]
     [DataRow(RequestRoles.Drafting, AppAction.DraftRequest)]
+    [DataRow(RequestRoles.Drafting, AppAction.RequestPreview)]
     [DataRow(RequestRoles.Deciding, AppAction.ApproveRequest)]
     [DataRow(RequestRoles.Reading, AppAction.ReadRequests)]
     public void EachPageRoleListIsExactlyItsActionsRow(string roles, AppAction action) =>

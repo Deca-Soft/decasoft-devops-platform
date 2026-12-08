@@ -117,6 +117,7 @@ public static class TestIds
     public const string RequestEdit = "request-edit";
     public const string RequestSaveVersion = "request-save-version";
     public const string RequestPreview = "request-preview";
+    public const string RequestNoPreview = "request-no-preview";
     public const string RequestPreviewPending = "request-preview-pending";
     public const string RequestPreviewFailed = "request-preview-failed";
     public const string RequestChanges = "request-changes";

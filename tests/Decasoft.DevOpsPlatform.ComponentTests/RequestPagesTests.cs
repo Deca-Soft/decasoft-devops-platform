@@ -796,6 +796,53 @@ public sealed class RequestPagesTests : ComponentTest
     }
 
     [TestMethod]
+    [DataRow(PreviewErrorCodes.RoleNotAllowed, true, ChangeRequestStatus.Draft)]
+    [DataRow(PreviewErrorCodes.NotAuthor, false, ChangeRequestStatus.Submitted)]
+    [DataRow(PreviewErrorCodes.NotAllowedInStatus, true, ChangeRequestStatus.Cancelled)]
+    public void AReaderWhoCanNotPreviewTheVersionIsToldWhyInsteadOfABareNoPreviewYet(string refusal, bool isMine, ChangeRequestStatus status)
+    {
+        Decides(false);
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(isMine: isMine, status: status, previewed: false, previewRefusalCode: refusal));
+        using var context = CreateContext();
+
+        var page = RenderDetail(context);
+
+        Assert.AreEqual($"No preview of v1 yet. {DomainErrorTranslator.Describe(refusal)}", page.Find($"[data-testid={TestIds.RequestNoPreview}]").TextContent.Trim());
+    }
+
+    [TestMethod]
+    public void TheRoleRefusalSaysTheRoleCanNotPreview() =>
+        Assert.StartsWith("Your role can't preview requests.", DomainErrorTranslator.Describe(PreviewErrorCodes.RoleNotAllowed)!);
+
+    [TestMethod]
+    public void ARequesterWhoMayPreviewTheirUnpreviewedDraftIsToldToEditTheParametersToPreviewANewVersion()
+    {
+        Decides(false);
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(isMine: true, status: ChangeRequestStatus.Draft, previewed: false));
+        using var context = CreateContext();
+
+        var page = RenderDetail(context);
+
+        Assert.AreEqual(
+            "No preview of v1 yet. Edit the parameters to save and preview a new version.",
+            page.Find($"[data-testid={TestIds.RequestNoPreview}]").TextContent.Trim());
+        Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.RequestEditParameters}]"));
+    }
+
+    [TestMethod]
+    public void AnUnpreviewedDraftWhoseBlueprintIsGoneIsNotToldToEditParametersThePageDoesNotOffer()
+    {
+        Decides(false);
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(isMine: true, status: ChangeRequestStatus.Draft, previewed: false) with { Blueprint = null });
+        using var context = CreateContext();
+
+        var page = RenderDetail(context);
+
+        Assert.AreEqual("No preview of v1 yet.", page.Find($"[data-testid={TestIds.RequestNoPreview}]").TextContent.Trim());
+        Assert.IsEmpty(page.FindAll($"[data-testid={TestIds.RequestEditParameters}]"));
+    }
+
+    [TestMethod]
     public void TheReasonLimitIsWordedAsTheLimitTheServiceApplies() =>
         Assert.Contains($"at most {ChangeRequestApprovals.ReasonMaxLength} characters", DomainErrorTranslator.Describe(ChangeRequestErrorCodes.ReasonTooLong)!);
 
@@ -975,7 +1022,9 @@ public sealed class RequestPagesTests : ComponentTest
         bool superseded = false,
         bool approvedLatest = false,
         bool showsDeployment = true,
-        PreviewRunStatus previewStatus = PreviewRunStatus.Succeeded)
+        PreviewRunStatus previewStatus = PreviewRunStatus.Succeeded,
+        bool previewed = true,
+        string? previewRefusalCode = null)
     {
         var versionCount = superseded ? 2 : 1;
         var summary = new ChangeRequestSummaryDto(
@@ -1000,12 +1049,13 @@ public sealed class RequestPagesTests : ComponentTest
             showsDeployment,
             Blueprint(),
             "stbilling01",
-            showsDeployment ? preview : null,
-            showsDeployment
+            showsDeployment && previewed ? preview : null,
+            showsDeployment && previewed
                 ? new RequestDeploymentDto(BlueprintRegistry.StoragePrivate.Key, 1, new Dictionary<string, string?> { ["accountName"] = "stbilling01", ["sku"] = "Standard_LRS" }, script, null)
                 : null,
             [new RequestHistoryEntryDto(AuditEntry.ChangeRequestCreated, isMine ? RequestActor.You : RequestActor.Requester, Now, null, null)],
-            MoreHistoryThanListed: false);
+            MoreHistoryThanListed: false,
+            previewRefusalCode);
     }
 
     // Each list read waits until the test answers it by its number, so a test sees which reads overlap.

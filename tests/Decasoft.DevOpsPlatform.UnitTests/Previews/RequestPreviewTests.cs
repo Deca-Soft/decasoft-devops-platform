@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Frozen;
 using Decasoft.DevOpsPlatform.Application.Azure.Previews;
 using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Application.Jobs;
@@ -221,6 +222,49 @@ public sealed partial class RequestPreviewTests
 
         Assert.AreEqual($"{PreviewErrorCodes.NotAuthor}|{DomainErrorKind.Forbidden}", $"{error.Code}|{error.Kind}");
         Assert.AreEqual("0|0", $"{setup.Store.Runs.Count}|{setup.Store.Audit.Count}");
+    }
+
+    [TestMethod]
+    public async Task AnAdminQueuesThePreviewOfAVersionTheyWrote()
+    {
+        var setup = new Setup();
+
+        var previewRunId = await setup.QueueAsync(user: new PreviewUser(Requester, AppRoles.Admin));
+
+        var run = setup.Store.Runs.Single();
+        Assert.AreEqual($"{previewRunId}|{Requester}|{PreviewRunStatus.Queued}", $"{run.Id}|{run.RequestedByUserId}|{run.Status}");
+        Assert.AreEqual(1, setup.Trigger.Requests);
+    }
+
+    [TestMethod]
+    public async Task AnAdminStillCanNotPreviewAVersionSomeoneElseWrote()
+    {
+        var setup = new Setup();
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => setup.QueueAsync(user: new PreviewUser(Approver, AppRoles.Admin)));
+
+        Assert.AreEqual(PreviewErrorCodes.NotAuthor, error.Code);
+        Assert.IsEmpty(setup.Store.Runs);
+    }
+
+    [TestMethod]
+    public void TheRequestPageIsToldWhyItsReaderCanNotQueueAPreview()
+    {
+        var withoutAdminPreviews = new Dictionary<AppAction, FrozenSet<string>>(AuthorizationTable.Rows)
+        {
+            [AppAction.RequestPreview] = new[] { AppRoles.Requester }.ToFrozenSet(StringComparer.Ordinal),
+        };
+        var admin = new RoleAuthorizer(new PreviewUser(Requester, AppRoles.Admin), withoutAdminPreviews);
+        var requester = new RoleAuthorizer(new PreviewUser(Requester, AppRoles.Requester));
+
+        Assert.AreEqual(
+            $"|{PreviewErrorCodes.NotAuthor}|{PreviewErrorCodes.NotAllowedInStatus}|{PreviewErrorCodes.RoleNotAllowed}",
+            string.Join('|', [
+                RequestPreviews.QueueRefusal(requester, isRequester: true, ChangeRequestStatus.Draft),
+                RequestPreviews.QueueRefusal(requester, isRequester: false, ChangeRequestStatus.Draft),
+                RequestPreviews.QueueRefusal(requester, isRequester: true, ChangeRequestStatus.Cancelled),
+                RequestPreviews.QueueRefusal(admin, isRequester: true, ChangeRequestStatus.Draft),
+            ]));
     }
 
     [TestMethod]

@@ -22,6 +22,9 @@ public static class PreviewErrorCodes
 
     /// <summary>The database refused a second run waiting or running for the same version.</summary>
     public const string OpenRunExists = "previews.open_run_exists";
+
+    /// <summary>Why a request page offers its requester no preview: their roles don't allow one. The queue itself refuses with auth.forbidden.</summary>
+    public const string RoleNotAllowed = "previews.role_not_allowed";
 }
 
 /// <summary>Why a run failed, as stored. Azure's own error code, when there is one, is kept apart in <see cref="PreviewRun.AzureErrorCode"/>.</summary>

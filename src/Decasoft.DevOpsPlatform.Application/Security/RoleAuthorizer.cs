@@ -16,12 +16,12 @@ public static class AuthorizationTable
         [AppAction.ManageProjects] = new[] { AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
         [AppAction.SearchPeople] = new[] { AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
         [AppAction.ListAzureScopes] = new[] { AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
-        [AppAction.RequestPreview] = new[] { AppRoles.Requester, AppRoles.Approver, AppRoles.BackupApprover }.ToFrozenSet(StringComparer.Ordinal),
         [AppAction.ReadPreviews] = new[] { AppRoles.Requester, AppRoles.Approver, AppRoles.BackupApprover, AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
         [AppAction.ReadAnyRequestPreview] = new[] { AppRoles.Approver, AppRoles.BackupApprover, AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
 
         // The requester-capable roles of docs/23 §4.2.
         [AppAction.DraftRequest] = new[] { AppRoles.Requester, AppRoles.Approver, AppRoles.BackupApprover, AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
+        [AppAction.RequestPreview] = new[] { AppRoles.Requester, AppRoles.Approver, AppRoles.BackupApprover, AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
         [AppAction.ApproveRequest] = new[] { AppRoles.Approver, AppRoles.BackupApprover, AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
 
         // A Viewer passes, and its request scope is empty: a request reads as not found to it, as to a non-member.
