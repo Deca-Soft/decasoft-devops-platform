@@ -241,6 +241,26 @@ public sealed class MemberPickerTests : BrowserTest
         await Expect(page.Locator("#blazor-error-ui")).ToBeHiddenAsync();
     }
 
+    [TestMethod]
+    public async Task EveryCharacterTypedInTheSearchStaysWhenTheDialogsRendersArriveLate()
+    {
+        const string typed = "anahi.ruiz@contoso";
+        var (page, circuit) = await OpenProjectsOverASlowCircuitAsync();
+        await ChooseProjectActionAsync(page, ProjectCard(page, "billing"), "Add member");
+        var dialog = ProjectsDialog(page);
+        var search = dialog.GetByTestId(TestIds.MemberSearch);
+        await Expect(search).ToBeFocusedAsync();
+
+        await search.PressSequentiallyAsync(typed, new() { Delay = KeyGapMilliseconds });
+
+        await Expect(search).ToHaveValueAsync(typed);
+        var options = dialog.GetByTestId(TestIds.MemberOptions).GetByRole(AriaRole.Option);
+        await Expect(options).ToHaveCountAsync(1);
+        await Expect(options).ToContainTextAsync("Anahí Ruiz");
+        Assert.AreEqual(1, circuit.Connections, "The circuit's socket went through the delaying route.");
+        Assert.IsGreaterThan(0, circuit.DelayedFrames, "The server's frames were held.");
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         var until = DateTime.UtcNow.AddSeconds(10);

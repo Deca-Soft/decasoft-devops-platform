@@ -418,6 +418,48 @@ public sealed class ProjectPickerTests : BrowserTest
         await Expect(dialog.GetByTestId(TestIds.FieldOptions).GetByRole(AriaRole.Option)).ToHaveCountAsync(2);
     }
 
+    [TestMethod]
+    [DataRow(ProjectField.Subscription, "contoso-nowhere-typed")]
+    [DataRow(ProjectField.ResourceGroup, "rg-nowhere-typed")]
+    public async Task EveryTypedCharacterStaysWhenTheDialogsRendersArriveLate(string field, string typed)
+    {
+        var (page, circuit) = await OpenProjectsOverASlowCircuitAsync();
+        await ChooseProjectActionAsync(page, ProjectCard(page, "billing"), "Add environment");
+        var dialog = ProjectsDialog(page);
+        await WaitForScopeListsAsync(dialog);
+        var input = FieldInput(dialog, field);
+
+        await input.PressSequentiallyAsync(typed, new() { Delay = KeyGapMilliseconds });
+
+        await Expect(input).ToHaveValueAsync(typed);
+        Assert.AreEqual(1, circuit.Connections, "The circuit's socket went through the delaying route.");
+        Assert.IsGreaterThan(0, circuit.DelayedFrames, "The server's frames were held.");
+    }
+
+    [TestMethod]
+    public async Task AnArrowKeyOnTheKindWhileRendersArriveLateStepsFromTheKindShown()
+    {
+        var (page, circuit) = await OpenProjectsOverASlowCircuitAsync();
+        await ChooseProjectActionAsync(page, ProjectCard(page, "billing"), "Add environment");
+        var dialog = ProjectsDialog(page);
+        await WaitForScopeListsAsync(dialog);
+        var kind = dialog.GetByTestId(TestIds.EnvironmentKind);
+        await Expect(kind).ToHaveValueAsync(nameof(EnvironmentKind.Prod));
+        await kind.FocusAsync();
+
+        // The third key goes out after the first key's render has arrived and before the second one's.
+        await page.Keyboard.PressAsync("ArrowUp");
+        await Task.Delay(ServerFrameDelay / 2);
+        await page.Keyboard.PressAsync("ArrowUp");
+        await Task.Delay(ServerFrameDelay * 3 / 4);
+        await page.Keyboard.PressAsync("ArrowDown");
+
+        await Expect(kind).ToHaveValueAsync(nameof(EnvironmentKind.Test));
+        await Expect(dialog.GetByTestId(TestIds.EnvironmentProduction)).ToHaveJSPropertyAsync("checked", false);
+        Assert.AreEqual(1, circuit.Connections, "The circuit's socket went through the delaying route.");
+        Assert.IsGreaterThan(0, circuit.DelayedFrames, "The server's frames were held.");
+    }
+
     // Each field's drawn box, not FieldInput: the Fluent text input's own input sits a border's width inside it.
     private static async Task<double[]> FieldTopsAsync(ILocator dialog) =>
     [

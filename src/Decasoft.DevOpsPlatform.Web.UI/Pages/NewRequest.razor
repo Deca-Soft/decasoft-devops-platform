@@ -139,14 +139,19 @@ else
             <label for="@($"new-request-{testId}")">@label</label>
             <span class="select-wrap">
                 <select id="@($"new-request-{testId}")" class="select" disabled="@disabled" data-testid="@testId"
-                        @onchange="change => changed(int.TryParse(change.Value as string, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var value) ? value : null)">
-                    <option value="" selected="@(selected is null)">@prompt</option>
+                        @bind:get="ChoiceText(selected)" @bind:set="text => changed(ChoiceValue(text))">
+                    <option value="">@prompt</option>
                     @foreach (var (value, text) in options)
                     {
-                        <option value="@value" selected="@(value == selected)">@text</option>
+                        <option value="@ChoiceText(value)">@text</option>
                     }
                 </select>
                 <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" aria-hidden="true" />
             </span>
         </div>;
+
+    private static string ChoiceText(int? value) => value?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
+
+    private static int? ChoiceValue(string? text) =>
+        int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var value) ? value : null;
 }

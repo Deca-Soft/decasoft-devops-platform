@@ -39,7 +39,7 @@
                 <div class="field">
                     <label for="@KindId">Kind</label>
                     <span class="select-wrap">
-                        <select id="@KindId" class="select" value="@environment.Kind.ToString()" @onchange="change => environment.Choose(change.Value as string)"
+                        <select id="@KindId" class="select" @bind:get="environment.Kind.ToString()" @bind:set="text => environment.Choose(text)"
                                 aria-describedby="@(environment.ProductionLocked ? ProductionNoteId : null)" data-testid="@TestIds.EnvironmentKind">
                             @foreach (var kind in EnvironmentKindChoice.Kinds)
                             {
@@ -94,6 +94,8 @@
 
     // A native input in the WAI-ARIA combobox pattern, as Add member's search: in 5.1 FluentCombobox and FluentSelect pair
     // aria-haspopup with aria-controls, which axe always reports as undecided. With no list it is a plain text box.
+    // Bound, not value plus @oninput: Blazor then tracks what the browser holds, so a render arriving behind the typing
+    // writes no older value back (DOP-181).
     private RenderFragment Choice(DialogField field, FieldChoices choices)
     {
         var listing = choices.State != ChoicesState.Unavailable;
@@ -104,8 +106,8 @@
                    aria-expanded="@(listing ? (Listed(choices) ? "true" : "false") : null)"
                    aria-controls="@(Listed(choices) ? ListId(field) : null)" aria-activedescendant="@ActiveOptionId(field, choices)"
                    aria-describedby="@DescribedBy(field)" aria-invalid="@(field.Error is null ? null : "true")"
-                   maxlength="@field.MaxLength" placeholder="@field.Placeholder" value="@field.Value"
-                   @oninput="change => Form.Type(field, change.Value as string)" @onkeydown="key => Key(field, choices, key)"
+                   maxlength="@field.MaxLength" placeholder="@field.Placeholder"
+                   @bind:event="oninput" @bind:get="field.Value" @bind:set="text => Form.Type(field, text)" @onkeydown="key => Key(field, choices, key)"
                    @onkeyup="key => KeyUp(choices, key)" @onclick="() => Form.OpenChoices(field)" @onblur="choices.Close"
                    data-list-open="@(choices.IsOpen ? "true" : null)" data-field="@field.Name" />
             @if (Listed(choices))
