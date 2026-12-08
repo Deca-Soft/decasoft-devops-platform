@@ -148,9 +148,20 @@ public sealed class FlowTests : FunctionalTest
             "Exactly one download audited, by the requester.");
 
         await MarkRunAsync(requester, changeRequestId);
+        Assert.AreEqual("Verified", await WaitForVerificationAsync(requester, changeRequestId), "The scripted what-if finds no difference.");
+        await ExpectStatusAsync(requester, "Verified");
+        await Expect(requester.Page.GetByTestId(TestIds.RequestVerification)).ToContainTextAsync("Verified: Azure holds what v1 deploys.");
         var requesterId = await Database.UserIdAsync(LocalOidcUsers.Get("requester").ObjectId);
         Assert.AreEqual(
-            $"Run|1|{requesterId}|1",
+            $"Verified|1|1|{requesterId}",
+            await Database.ScalarAsync<string>(
+                "SELECT CONCAT(v.Status, '|', v.VersionNumber, '|', v.Attempt, '|', a.ActorUserId) FROM dbo.RunVerifications v "
+                + "JOIN dbo.AuditEntries a ON a.ChangeRequestId = v.ChangeRequestId AND a.Action = @action WHERE v.ChangeRequestId = @id",
+                ("@action", AuditEntry.ChangeRequestVerified),
+                ("@id", changeRequestId)),
+            "One verification, Verified, for version 1's first run, and one verified entry recorded for the requester who marked it.");
+        Assert.AreEqual(
+            $"Verified|1|{requesterId}|1",
             await Database.ScalarAsync<string>(
                 "SELECT CONCAT(r.Status, '|', (SELECT COUNT(*) FROM dbo.ChangeRequestRuns WHERE ChangeRequestId = r.Id), '|', "
                 + "(SELECT MIN(MarkedByUserId) FROM dbo.ChangeRequestRuns WHERE ChangeRequestId = r.Id), '|', "
@@ -158,13 +169,13 @@ public sealed class FlowTests : FunctionalTest
                 ("@action", AuditEntry.ChangeRequestMarkedRun),
                 ("@id", changeRequestId),
                 ("@user", requesterId!.Value)),
-            "Status Run, one run marked by the requester and one marked-run entry by the requester.");
+            "Status Verified, one run marked by the requester and one marked-run entry by the requester.");
 
         var next = await CreateRequestAsync(requester, project, TestProject.Dev, account);
         Assert.AreEqual(
             "Draft",
             await Database.ScalarAsync<string>("SELECT Status FROM dbo.ChangeRequests WHERE Id = @id", ("@id", next)),
-            "Once the request is run, its stack takes a new request.");
+            "Once the request is verified, its stack takes a new request.");
     }
 
     [TestMethod]
