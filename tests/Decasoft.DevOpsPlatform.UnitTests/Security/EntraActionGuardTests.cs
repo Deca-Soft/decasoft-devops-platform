@@ -19,6 +19,7 @@ public sealed class EntraActionGuardTests
     private readonly FakeCurrentUser _admin = new(AppRoles.Admin);
     private readonly SingleUserStore _store = new();
     private readonly RecordingLogger<EntraActionGuard> _logger = new();
+    private readonly SessionEndNotifier _sessionEnds = new(new RecordingLogger<SessionEndNotifier>());
 
     // A request scope resolved from the token would outlive a role Entra ID removed.
     [TestMethod]
@@ -212,6 +213,31 @@ public sealed class EntraActionGuardTests
         Assert.AreEqual(nameof(TimeoutException), warning.State.Single(p => p.Key == "ErrorType").Value);
     }
 
+    [TestMethod]
+    public async Task ARefusalTellsTheUsersOpenCircuitsTheirSessionsEnded()
+    {
+        var heard = new List<SessionsRevoked>();
+        using var subscription = _sessionEnds.Subscribe(heard.Add);
+        var directory = new ScriptedDirectory(new EntraAccount(AccountEnabled: false, [AppRoles.Admin]));
+
+        await Assert.ThrowsExactlyAsync<DomainException>(() => Guard(directory).DemandAsync(AppAction.RequestInventoryScan, CancellationToken.None));
+
+        Assert.AreEqual(new SessionsRevoked(_store.Stored.Id, Now), Assert.ContainsSingle(heard));
+    }
+
+    [TestMethod]
+    public async Task ARefusalWhoseRevocationFailedTellsNoCircuit()
+    {
+        var heard = new List<SessionsRevoked>();
+        using var subscription = _sessionEnds.Subscribe(heard.Add);
+        _store.SaveFailure = new TimeoutException("The database did not answer.");
+        var directory = new ScriptedDirectory(new EntraAccount(AccountEnabled: false, [AppRoles.Admin]));
+
+        await Assert.ThrowsExactlyAsync<DomainException>(() => Guard(directory).DemandAsync(AppAction.RequestInventoryScan, CancellationToken.None));
+
+        Assert.IsEmpty(heard);
+    }
+
     private void AssertRefusedAndRevoked(DomainException error)
     {
         Assert.AreEqual(AuthErrorCodes.AccountRevoked, error.Code);
@@ -227,7 +253,7 @@ public sealed class EntraActionGuardTests
             new RoleAuthorizer(user),
             user,
             directory,
-            new UserSessions(_store, _store, new FakeTimeProvider(Now)),
+            new UserSessions(_store, _store, _sessionEnds, new FakeTimeProvider(Now)),
             settings ?? new EntraCheckSettings(Application),
             _logger);
     }

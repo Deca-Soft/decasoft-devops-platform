@@ -679,7 +679,7 @@ public sealed partial class ChangeRequestServiceTests
         {
             var authorizer = new RoleAuthorizer(user);
             var guard = new EntraActionGuard(
-                authorizer, user, new ListedRoles(entraRoles), new UserSessions(new NoUsers(), Store, Time), new EntraCheckSettings(EntraApp), NullLogger<EntraActionGuard>.Instance);
+                authorizer, user, new ListedRoles(entraRoles), new UserSessions(new NoUsers(), Store, new SessionEndNotifier(NullLogger<SessionEndNotifier>.Instance), Time), new EntraCheckSettings(EntraApp), NullLogger<EntraActionGuard>.Instance);
             return new ChangeRequestDrafts(Store, Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, guard, new VisibleScopeResolver(user), user, DraftNotices, Time);
         }
 

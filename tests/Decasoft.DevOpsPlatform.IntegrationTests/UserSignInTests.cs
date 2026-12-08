@@ -12,6 +12,7 @@ using Decasoft.DevOpsPlatform.WebTests;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 
 namespace Decasoft.DevOpsPlatform.IntegrationTests;
 
@@ -198,6 +199,34 @@ public sealed class UserSignInTests
     }
 
     [TestMethod]
+    public async Task AnIdleCircuitSendsNoSqlToCheckItsSession()
+    {
+        var connectionString = RequireDatabase();
+        using var entra = new LocalEntra { Roles = ["Viewer"], ObjectId = Guid.NewGuid().ToString() };
+        var log = new LogRecorder();
+        await using var factory = new WebHostFactory(
+            localEntra: entra,
+            sqlConnectionString: connectionString,
+            settings: new Dictionary<string, string>
+            {
+                ["Session:RevalidationInterval"] = "00:00:00.100",
+                ["Logging:LogLevel:Microsoft.EntityFrameworkCore.Database.Command"] = "Information",
+            },
+            configureServices: services => services.AddSingleton<ILoggerProvider>(log));
+        using var client = factory.CreateHttpsClient();
+        await EntraSignIn.SignInThroughTheCallbackAsync(client, TestContext.CancellationToken);
+        await using var circuit = TestCircuit.Open(factory.Services, await EntraSignIn.ReadSessionUserAsync(client, TestContext.CancellationToken));
+        var before = UsersCommands(log);
+
+        await Task.Delay(TimeSpan.FromSeconds(2), TestContext.CancellationToken);
+
+        var during = UsersCommands(log) - before;
+        TestContext.WriteLine($"SQL commands on Users from about 20 idle revalidations in 2 s: {during}.");
+        Assert.AreEqual(0, during);
+        Assert.IsTrue((await circuit.Authentication.GetAuthenticationStateAsync()).User.Identity?.IsAuthenticated ?? false);
+    }
+
+    [TestMethod]
     [DataRow(2)]
     [DataRow(3)]
     [DataRow(5)]
@@ -324,6 +353,10 @@ public sealed class UserSignInTests
             .Select(u => u.Version)
             .SingleAsync(TestContext.CancellationToken);
     }
+
+    private static int UsersCommands(LogRecorder log) =>
+        log.Lines.Count(line => line.EventName == "Microsoft.EntityFrameworkCore.Database.Command.CommandExecuted"
+            && line.Message.Contains("[Users]", StringComparison.Ordinal));
 
     private static string RequireDatabase()
     {

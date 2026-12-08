@@ -3,6 +3,7 @@ using Decasoft.DevOpsPlatform.Application.Users;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Users;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Users;
@@ -37,6 +38,58 @@ public sealed class UserSessionsTests
     }
 
     [TestMethod]
+    public async Task ASignOutTellsTheUsersCircuitsTheMomentItSaved()
+    {
+        var store = new FakeUserStore { ConflictsBeforeSaving = 1 };
+        var heard = new List<SessionsRevoked>();
+        var sessionEnds = Notifier();
+        using var subscription = sessionEnds.Subscribe(heard.Add);
+
+        await Sessions(store, sessionEnds).RevokeAllAsync(UserId, CancellationToken.None);
+
+        Assert.AreEqual(new SessionsRevoked(UserId, Now), Assert.ContainsSingle(heard), "Told once, after the attempt that saved.");
+    }
+
+    [TestMethod]
+    public async Task ASignOutBehindALaterOneTellsTheLaterStampTheRowKept()
+    {
+        var store = new FakeUserStore { CommittedRevokedAtUtc = Now.AddSeconds(5) };
+        var heard = new List<SessionsRevoked>();
+        var sessionEnds = Notifier();
+        using var subscription = sessionEnds.Subscribe(heard.Add);
+
+        await Sessions(store, sessionEnds).RevokeAllAsync(UserId, CancellationToken.None);
+
+        Assert.AreEqual(new SessionsRevoked(UserId, Now.AddSeconds(5)), Assert.ContainsSingle(heard));
+    }
+
+    [TestMethod]
+    public async Task ASignOutThatNeverSavesTellsNoCircuit()
+    {
+        var store = new FakeUserStore { ConflictsBeforeSaving = 5 };
+        var heard = new List<SessionsRevoked>();
+        var sessionEnds = Notifier();
+        using var subscription = sessionEnds.Subscribe(heard.Add);
+
+        await Assert.ThrowsExactlyAsync<DomainException>(() => Sessions(store, sessionEnds).RevokeAllAsync(UserId, CancellationToken.None));
+
+        Assert.IsEmpty(heard);
+    }
+
+    [TestMethod]
+    public async Task ASignOutOfAnUnknownUserTellsNoCircuit()
+    {
+        var store = new FakeUserStore { HasNoUser = true };
+        var heard = new List<SessionsRevoked>();
+        var sessionEnds = Notifier();
+        using var subscription = sessionEnds.Subscribe(heard.Add);
+
+        await Sessions(store, sessionEnds).RevokeAllAsync(UserId, CancellationToken.None);
+
+        Assert.IsEmpty(heard);
+    }
+
+    [TestMethod]
     public void ASignOutStampedEarlierThanTheStoredOneNeverReopensSessions()
     {
         var user = User.Register(Guid.Parse("33333333-3333-3333-3333-333333333333"), UserRoles.None, Now);
@@ -48,7 +101,10 @@ public sealed class UserSessionsTests
         Assert.AreEqual(2, user.Version);
     }
 
-    private static UserSessions Sessions(FakeUserStore store) => new(store, store, new FakeTimeProvider(Now));
+    private static UserSessions Sessions(FakeUserStore store, SessionEndNotifier? sessionEnds = null) =>
+        new(store, store, sessionEnds ?? Notifier(), new FakeTimeProvider(Now));
+
+    private static SessionEndNotifier Notifier() => new(NullLogger<SessionEndNotifier>.Instance);
 
     /// <summary>Each load is a fresh copy of the committed row; a conflicting save stores nothing, as the database would.</summary>
     private sealed class FakeUserStore : IUserRepository, IUnitOfWork
@@ -61,6 +117,8 @@ public sealed class UserSessionsTests
 
         public int Loads { get; private set; }
 
+        public bool HasNoUser { get; init; }
+
         public Task<TResult?> FindByObjectIdAsync<TResult>(Guid objectId, Expression<Func<User, TResult>> selector, CancellationToken cancellationToken) =>
             throw new NotSupportedException("Signing out looks the user up by id.");
 
@@ -70,6 +128,11 @@ public sealed class UserSessionsTests
         public Task<User?> GetForUpdateAsync(int userId, CancellationToken cancellationToken)
         {
             Loads++;
+            if (HasNoUser)
+            {
+                return Task.FromResult<User?>(null);
+            }
+
             var user = User.Register(Guid.Parse("33333333-3333-3333-3333-333333333333"), UserRoles.None, Now.AddDays(-1));
             typeof(User).GetProperty(nameof(User.Id))!.SetValue(user, userId);
             if (CommittedRevokedAtUtc is { } committed)

@@ -4,6 +4,7 @@ using System.Security.Claims;
 using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Users;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
@@ -105,6 +106,23 @@ public sealed class CircuitUserTests
         Assert.IsFalse((await circuit.Authentication.GetAuthenticationStateAsync()).User.Identity?.IsAuthenticated ?? false);
         var error = await Assert.ThrowsExactlyAsync<DomainException>(() => circuit.RunReadingTheCurrentUserAsync(TestContext.CancellationToken));
         Assert.AreEqual("auth.session_ended", error.Code);
+    }
+
+    [TestMethod]
+    public async Task AnIdleCircuitRevalidatesWithoutReadingItsUser()
+    {
+        using var entra = new LocalEntra { Roles = ["Viewer"] };
+        await using var factory = new WebHostFactory(localEntra: entra, settings: new Dictionary<string, string> { ["Session:RevalidationInterval"] = "00:00:00.100" });
+        using var client = factory.CreateHttpsClient();
+        await EntraSignIn.SignInThroughTheCallbackAsync(client, TestContext.CancellationToken);
+        await using var circuit = TestCircuit.Open(factory.Services, await EntraSignIn.ReadSessionUserAsync(client, TestContext.CancellationToken));
+        var users = (InMemoryUserRepository)factory.Services.GetRequiredService<IUserRepository>();
+        var before = users.ReadsById;
+
+        await Task.Delay(TimeSpan.FromSeconds(1), TestContext.CancellationToken);
+
+        Assert.AreEqual(0, users.ReadsById - before, "Revalidation reads nothing from the database.");
+        Assert.IsTrue((await circuit.Authentication.GetAuthenticationStateAsync()).User.Identity?.IsAuthenticated ?? false);
     }
 
     [TestMethod]

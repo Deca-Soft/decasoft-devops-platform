@@ -3,6 +3,7 @@ using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Common;
+using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Http.Resilience;
@@ -36,6 +37,27 @@ public sealed class EntraAccountCheckTests
         Assert.AreEqual(Guid.Parse(LocalEntra.DefaultObjectId), Assert.ContainsSingle(directory.Calls).ObjectId);
         Assert.AreEqual(new EntraApplication(Guid.Parse(WebHostFactory.ServicePrincipalId), Guid.Parse(WebHostFactory.ClientId)), directory.Calls[0].Application, "The service principal of the app people sign in to.");
         Assert.AreEqual(AuthErrorCodes.SessionEnded, afterwards.Code, "Every session of the user ended, this circuit's included.");
+    }
+
+    [TestMethod]
+    public async Task ARefusalEndsTheUsersOtherCircuitAtOnce()
+    {
+        var directory = new ScriptedDirectory { Account = new EntraAccount(AccountEnabled: false, [AppRoles.Admin]) };
+        using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
+        await using var factory = new WebHostFactory(
+            localEntra: entra,
+            settings: new Dictionary<string, string> { ["Session:RevalidationInterval"] = "01:00:00" },
+            configureServices: services => Replace(services, new CountingTrigger(), directory));
+        await using var acting = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+        await using var other = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+        var signedOut = new TaskCompletionSource<AuthenticationState>(TaskCreationOptions.RunContinuationsAsynchronously);
+        other.Authentication.AuthenticationStateChanged += state => _ = state.ContinueWith(t => signedOut.TrySetResult(t.Result), TaskScheduler.Default);
+
+        await Assert.ThrowsExactlyAsync<DomainException>(() =>
+            acting.Runner.RunAsync<InventoryScanRequests>((requests, ct) => requests.RequestScanAsync(ct), TestContext.CancellationToken));
+
+        var state = await signedOut.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationToken);
+        Assert.IsFalse(state.User.Identity?.IsAuthenticated ?? false);
     }
 
     [TestMethod]
