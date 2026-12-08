@@ -61,7 +61,7 @@ internal sealed partial class EntraActionGuard(
 
         try
         {
-            await sessions.RevokeAllAsync(user.UserId, cancellationToken).ConfigureAwait(false);
+            await sessions.RevokeAllAsync(user.UserId, SessionEndReason.EntraRefused, cancellationToken).ConfigureAwait(false);
             LogRevoked(logger, action, user.UserId, reason);
         }
         catch (Exception error) when (!cancellationToken.IsCancellationRequested)

@@ -105,8 +105,8 @@ internal sealed class SignedInUser : ICurrentUser
     public DateTimeOffset SessionIssuedAtUtc { get; }
 
     /// <returns>
-    /// Null unless the principal is an unexpired session of a platform user. Sign-out is not checked here: that needs the
-    /// database (UserSessions).
+    /// Null unless the principal is an unexpired session of a platform user. Sign-out is not checked here: the claims don't
+    /// change when it happens (UserSessions, SessionAuthenticationStateProvider).
     /// </returns>
     public static SignedInUser? FromPrincipal(ClaimsPrincipal principal, DateTimeOffset utcNow)
     {

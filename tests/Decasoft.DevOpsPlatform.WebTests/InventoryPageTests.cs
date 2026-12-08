@@ -127,7 +127,7 @@ public sealed class InventoryPageTests
         await using var factory = CreateFactory(entra);
         using var client = factory.CreateHttpsClient();
         await EntraSignIn.SignInThroughTheCallbackAsync(client, TestContext.CancellationToken);
-        await using var circuit = TestCircuit.Open(factory.Services, await EntraSignIn.ReadSessionUserAsync(client, TestContext.CancellationToken));
+        await using var circuit = await TestCircuit.OpenAsync(factory.Services, await EntraSignIn.ReadSessionUserAsync(client, TestContext.CancellationToken), TestContext.CancellationToken);
         await EntraSignIn.SignOutAsync(client, TestContext.CancellationToken);
 
         await using var page = await RenderedPage.RenderAsync<Inventory>(circuit, "/inventory");
@@ -136,6 +136,69 @@ public sealed class InventoryPageTests
         Assert.Contains("Your session ended. Sign in again.", html);
         Assert.Contains("<a href=\"https://localhost/inventory\" target=\"_top\">Sign in again</a>", html);
         Assert.DoesNotContain(Resource, html);
+    }
+
+    [TestMethod]
+    public async Task ASignOutInAnotherBrowserReplacesTheRowsWithTheSessionEndedMessage()
+    {
+        using var entra = new LocalEntra { Roles = ["Viewer"] };
+        await using var factory = CreateFactory(entra, settings: new Dictionary<string, string> { ["Session:RevalidationInterval"] = "01:00:00" });
+        using var signsOut = factory.CreateHttpsClient();
+        await EntraSignIn.SignInThroughTheCallbackAsync(signsOut, TestContext.CancellationToken);
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+        await using var page = await RenderedPage.RenderAsync<Routes>(circuit, "/inventory");
+        Assert.Contains(Resource, WebUtility.HtmlDecode(await page.HtmlAsync()), "The rows must be on screen before the sign-out.");
+
+        await EntraSignIn.SignOutAsync(signsOut, TestContext.CancellationToken);
+        await page.SettleAsync();
+        var html = WebUtility.HtmlDecode(await page.HtmlAsync());
+
+        Assert.Contains(DomainErrorTranslator.SessionEnded.Text, html);
+        Assert.DoesNotContain(DomainErrorTranslator.AccountChanged.Text, html);
+        Assert.DoesNotContain(Resource, html);
+    }
+
+    // The page subscribed after the provider: a sign-out raised while Blazor is still announcing the reconnect must reach it last.
+    [TestMethod]
+    public async Task AReconnectWhoseSessionEndedUnheardReplacesThePageWithTheSessionEndedMessage()
+    {
+        using var entra = new LocalEntra { Roles = ["Viewer"] };
+        await using var factory = CreateFactory(entra, settings: new Dictionary<string, string> { ["Session:RevalidationInterval"] = "01:00:00" });
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+        var user = (await circuit.Authentication.GetAuthenticationStateAsync()).User;
+        await using var page = await RenderedPage.RenderAsync<Routes>(circuit, "/inventory");
+        Assert.Contains(Resource, WebUtility.HtmlDecode(await page.HtmlAsync()), "The rows must be on screen before the reconnect.");
+        await TestCircuit.RevokeWithoutPushAsync(factory.Services, (await circuit.RunReadingTheCurrentUserAsync(TestContext.CancellationToken)).UserId, TestContext.CancellationToken);
+
+        circuit.Reconnect(user);
+        await page.SettleAsync();
+        var html = WebUtility.HtmlDecode(await page.HtmlAsync());
+
+        Assert.Contains(DomainErrorTranslator.SessionEnded.Text, html);
+        Assert.DoesNotContain($"data-testid=\"{TestIds.InventoryTitle}\"", html);
+        Assert.IsFalse((await circuit.Authentication.GetAuthenticationStateAsync()).User.Identity?.IsAuthenticated ?? false);
+    }
+
+    [TestMethod]
+    public async Task AReconnectAfterAHeardSignOutKeepsTheSessionEndedMessage()
+    {
+        using var entra = new LocalEntra { Roles = ["Viewer"] };
+        await using var factory = CreateFactory(entra, settings: new Dictionary<string, string> { ["Session:RevalidationInterval"] = "01:00:00" });
+        using var signsOut = factory.CreateHttpsClient();
+        await EntraSignIn.SignInThroughTheCallbackAsync(signsOut, TestContext.CancellationToken);
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+        var user = (await circuit.Authentication.GetAuthenticationStateAsync()).User;
+        await using var page = await RenderedPage.RenderAsync<Routes>(circuit, "/inventory");
+        await EntraSignIn.SignOutAsync(signsOut, TestContext.CancellationToken);
+        await page.SettleAsync();
+        Assert.Contains(DomainErrorTranslator.SessionEnded.Text, WebUtility.HtmlDecode(await page.HtmlAsync()), "Arranged: the push ended the page.");
+
+        circuit.Reconnect(user);
+        await page.SettleAsync();
+        var html = WebUtility.HtmlDecode(await page.HtmlAsync());
+
+        Assert.Contains(DomainErrorTranslator.SessionEnded.Text, html);
+        Assert.DoesNotContain($"data-testid=\"{TestIds.InventoryTitle}\"", html);
     }
 
     [TestMethod]
@@ -173,7 +236,7 @@ public sealed class InventoryPageTests
         var userId = int.Parse((await circuit.Authentication.GetAuthenticationStateAsync()).User.FindFirst("platform_user_id")!.Value, CultureInfo.InvariantCulture);
         // The user signs out elsewhere while the grid counts: the grid's next operation is refused.
         inventory.DuringFirstCount = () => factory.Services.GetRequiredService<IBackgroundOperationRunner>()
-            .RunAsync<UserSessions>((sessions, ct) => sessions.RevokeAllAsync(userId, ct), TestContext.CancellationToken);
+            .RunAsync<UserSessions>((sessions, ct) => sessions.RevokeAllAsync(userId, SessionEndReason.SignedOut, ct), TestContext.CancellationToken);
 
         await using var page = await RenderedPage.RenderAsync<Inventory>(circuit, "/inventory");
         var html = WebUtility.HtmlDecode(await page.HtmlAsync());
