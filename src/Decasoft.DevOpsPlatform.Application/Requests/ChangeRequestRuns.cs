@@ -37,11 +37,12 @@ public sealed class ChangeRequestRuns(
     /// As <see cref="MarkRunAsync"/>, except that the request must be in Run or Failed; nothing is queued while a verification
     /// of the request waits or runs.
     /// </exception>
-    public async Task VerifyAgainAsync(ChangeRequestStepCommand command, CancellationToken cancellationToken)
+    /// <returns>Whether a check was queued: false when one was already waiting or running.</returns>
+    public async Task<bool> VerifyAgainAsync(ChangeRequestStepCommand command, CancellationToken cancellationToken)
     {
         var roles = await guard.DemandAsync(AppAction.MarkRequestRun, cancellationToken).ConfigureAwait(false);
         ArgumentNullException.ThrowIfNull(command);
-        await recorder.VerifyAgainAsync(command, MarkerOf(roles), cancellationToken).ConfigureAwait(false);
+        return await recorder.VerifyAgainAsync(command, MarkerOf(roles), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>

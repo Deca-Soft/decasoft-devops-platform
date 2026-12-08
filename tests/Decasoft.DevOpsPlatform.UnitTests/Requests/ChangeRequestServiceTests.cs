@@ -726,6 +726,8 @@ public sealed partial class ChangeRequestServiceTests
 
         public RecordingJobActor Actor { get; } = new();
 
+        public RecordingLogger<VerificationWorker> WorkerLogs { get; } = new();
+
         public FakeJobLeaseStore Leases { get; } = new();
 
         public VerificationResults Results => new(Store, Store, Store, Store, Actor, Events, Time);
@@ -739,7 +741,7 @@ public sealed partial class ChangeRequestServiceTests
                 Results,
                 new VerificationExecution(BlueprintFiles.Gate(), Reader),
                 new JobLeases(Leases, Leases, Time));
-            var verifications = new VerificationWorker(runner, Time, NullLogger<VerificationWorker>.Instance);
+            var verifications = new VerificationWorker(runner, Time, WorkerLogs);
             return new PreviewWorker(runner, Events, verifications, Time, NullLogger<PreviewWorker>.Instance).RunAsync(TestLeases.Timing, cancellationToken);
         }
 

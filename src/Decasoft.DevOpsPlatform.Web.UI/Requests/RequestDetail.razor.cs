@@ -511,6 +511,14 @@ public partial class RequestDetail
         return error is { InDialog: true } ? error.Text : null;
     }
 
+    // As above, for a command whose answer says what happened.
+    private async Task<string?> DecideAsync(Func<Task<string>> command)
+    {
+        string? answered = null;
+        var error = await CommandAsync(async () => answered = await command(), null, reload: true, changesRequest: true, () => answered);
+        return error is { InDialog: true } ? error.Text : null;
+    }
+
     private async Task<bool> SendAsync(Func<Task> command, string? notice, bool reload = true, bool changesRequest = true)
     {
         var error = await CommandAsync(command, notice, reload, changesRequest);
@@ -522,7 +530,7 @@ public partial class RequestDetail
         return error is null;
     }
 
-    private async Task<CommandError?> CommandAsync(Func<Task> command, string? done, bool reload, bool changesRequest)
+    private async Task<CommandError?> CommandAsync(Func<Task> command, string? done, bool reload, bool changesRequest, Func<string?>? answered = null)
     {
         busy = true;
         commandError = null;
@@ -531,7 +539,7 @@ public partial class RequestDetail
         try
         {
             await command();
-            notice = done;
+            notice = answered is null ? done : answered();
             if (reload)
             {
                 heardWhileBusy = false;

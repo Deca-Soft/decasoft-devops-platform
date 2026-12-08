@@ -75,7 +75,8 @@ public sealed class RequestRunRecorder(
     /// Queues a new verification of the latest run of a request in Run or Failed. It changes no status: only the recorded result
     /// does. While one waits or runs, the command queues nothing and the page keeps showing that one.
     /// </summary>
-    public async Task VerifyAgainAsync(ChangeRequestStepCommand command, RunMarker marker, CancellationToken cancellationToken)
+    /// <returns>Whether a check was queued: false when one was already waiting or running.</returns>
+    public async Task<bool> VerifyAgainAsync(ChangeRequestStepCommand command, RunMarker marker, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(command);
         ArgumentNullException.ThrowIfNull(marker);
@@ -102,17 +103,17 @@ public sealed class RequestRunRecorder(
                     {
                         throw VersionConflict();
                     }
-    
+
                     if (request.Status is not (ChangeRequestStatus.Run or ChangeRequestStatus.Failed))
                     {
                         throw new DomainException(ChangeRequestErrorCodes.NotAllowedInStatus, DomainErrorKind.Rule, "Only a run or failed request is verified again.");
                     }
-    
+
                     if (await verifications.GetOpenAsync(request.Id, ct).ConfigureAwait(false) is not null)
                     {
                         return KeyedOutcome.Nothing;
                     }
-    
+
                     verifications.Add(command.CommandKey, request, marker.UserId);
                     audit.Add(AuditEntry.RequestVerificationQueued(command.CommandKey, marker.UserId, request, time.GetUtcNow()));
                     queued = true;
@@ -124,7 +125,7 @@ public sealed class RequestRunRecorder(
         catch (DomainException error) when (error.Code == VerificationErrorCodes.OpenExists)
         {
             // Another press queued one between the read and the insert; the page shows that one.
-            return;
+            return false;
         }
 
         if (queued)
@@ -132,6 +133,8 @@ public sealed class RequestRunRecorder(
             verifications.Wake();
             events.PublishVerificationChanged(command.ChangeRequestId);
         }
+
+        return queued;
     }
 
     private static void RequireMarker(int requesterUserId, RunMarker marker)

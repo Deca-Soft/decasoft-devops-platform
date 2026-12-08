@@ -27,14 +27,14 @@
         }
         else if (Page.LatestVerification is not { } verification)
         {
-            <p class="note">Version @Request.VersionCount was marked as run. Nothing has checked the run yet.</p>
+            <p class="note">@RunVerificationText.WithoutCheck(Request.Status, Request.VersionCount, Page.ShowsDeployment)</p>
         }
         else
         {
             <div class="verification" data-testid="@TestIds.RequestVerification" data-status="@verification.Status">
                 <FluentMessageBar Intent="@IntentOf(verification.Status)" AllowDismiss="false" Class="@(verification.Status is VerificationStatus.Differences ? "attn" : null)"
                                   role="@(verification.Status is VerificationStatus.Queued or VerificationStatus.Running ? "status" : null)">
-                    @RunVerificationText.Headline(verification)
+                    @RunVerificationText.Headline(verification, Request.Status)
                 </FluentMessageBar>
                 @if (verification.Changes.Count > 0)
                 {
@@ -88,7 +88,7 @@
 
     /// <summary>The page's command, which reads the request again and shows a refusal the dialog can't explain in the page's bars.</summary>
     [Parameter, EditorRequired]
-    public required Func<Func<Task>, string, Task<string?>> Send { get; set; }
+    public required Func<Func<Task<string>>, Task<string?>> Send { get; set; }
 
     private ChangeRequestSummaryDto Request => Page.Request.Summary;
 
@@ -124,7 +124,11 @@
             SaveAsync = _ =>
             {
                 var command = new ChangeRequestStepCommand(Guid.NewGuid(), changeRequestId, expectedVersion);
-                return Send(() => Runner.RunAsync<ChangeRequestRuns>((s, ct) => s.MarkRunAsync(command, ct), CancellationToken.None), "Marked as run.");
+                return Send(async () =>
+                {
+                    await Runner.RunAsync<ChangeRequestRuns>((s, ct) => s.MarkRunAsync(command, ct), CancellationToken.None);
+                    return "Marked as run.";
+                });
             },
         }, "Cancel");
     }
@@ -137,6 +141,8 @@
         }
 
         var command = new ChangeRequestStepCommand(Guid.NewGuid(), Request.ChangeRequestId, Request.Version);
-        return Send(() => Runner.RunAsync<ChangeRequestRuns>((s, ct) => s.VerifyAgainAsync(command, ct), CancellationToken.None), "Verification queued.");
+        return Send(async () => await Runner.RunAsync<ChangeRequestRuns, bool>((s, ct) => s.VerifyAgainAsync(command, ct), CancellationToken.None)
+            ? "Verification queued."
+            : "A check is already running.");
     }
 }

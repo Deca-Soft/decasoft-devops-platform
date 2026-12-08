@@ -26,24 +26,27 @@ public sealed class VerificationResults(
     TimeProvider time)
 {
     /// <summary>Records what Azure answered; a verification already finished, by a lost commit or by its expiry, is left as it is.</summary>
-    public Task RecordAsync(int runVerificationId, int expectedVersion, VerificationReading reading, CancellationToken cancellationToken)
+    public Task<bool> RecordAsync(int runVerificationId, int expectedVersion, VerificationReading reading, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reading);
         return FinishAsync(runVerificationId, verification => verification.Record(expectedVersion, reading.Changes, reading.Stack, time.GetUtcNow()), cancellationToken);
     }
 
     /// <param name="azureErrorCode">Kept only when it reads as an Azure error code.</param>
-    public Task FailAsync(int runVerificationId, int expectedVersion, string failureCode, string? azureErrorCode, CancellationToken cancellationToken) =>
+    public Task<bool> FailAsync(int runVerificationId, int expectedVersion, string failureCode, string? azureErrorCode, CancellationToken cancellationToken) =>
         FinishAsync(runVerificationId, verification => verification.Fail(expectedVersion, failureCode, azureErrorCode, time.GetUtcNow()), cancellationToken);
 
-    private async Task FinishAsync(int runVerificationId, Action<RunVerification> finish, CancellationToken cancellationToken)
+    // True only when this call finished the verification. A retry after a lost commit finds it finished and answers false too.
+    private async Task<bool> FinishAsync(int runVerificationId, Action<RunVerification> finish, CancellationToken cancellationToken)
     {
         var changeRequestId = 0;
+        var recorded = false;
         ChangedRequest? changed = null;
         await unitOfWork.ExecuteInTransactionAsync(
             async ct =>
             {
                 changed = null;
+                recorded = false;
                 var verification = await verifications.GetForUpdateAsync(runVerificationId, ct).ConfigureAwait(false)
                     ?? throw new DomainException(VerificationErrorCodes.NotFound, DomainErrorKind.NotFound, "The verification doesn't exist.");
                 changeRequestId = verification.ChangeRequestId;
@@ -53,6 +56,7 @@ public sealed class VerificationResults(
                 }
 
                 finish(verification);
+                recorded = true;
                 changed = await SettleRequestAsync(verification, ct).ConfigureAwait(false);
             },
             cancellationToken).ConfigureAwait(false);
@@ -62,6 +66,8 @@ public sealed class VerificationResults(
         {
             events.PublishRequestChanged(changeRequestId, changed.Version, changed.RequesterUserId);
         }
+
+        return recorded;
     }
 
     private async Task<ChangedRequest?> SettleRequestAsync(RunVerification verification, CancellationToken cancellationToken)

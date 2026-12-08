@@ -113,14 +113,14 @@ public sealed partial class RequestPagesTests
         {
             LatestVerification = VerificationOf(VerificationStatus.Differences),
         });
-        Runner.Complete<ChangeRequestRuns>();
+        Runner.Answer<ChangeRequestRuns, bool>(true);
         using var context = CreateContext();
         var page = RenderDetail(context);
 
         page.Find(VerifyAgain).Click();
         WaitForTheDispatcher(page);
 
-        var command = Assert.ContainsSingle(Runner.CommandsRunOn<ChangeRequestRuns>()).Captured.OfType<ChangeRequestStepCommand>().Single();
+        var command = Assert.ContainsSingle(Runner.CallsTo<ChangeRequestRuns, bool>()).Captured.OfType<ChangeRequestStepCommand>().Single();
         Assert.AreEqual($"{RequestId}|{RequestVersion}", $"{command.ChangeRequestId}|{command.ExpectedVersion}");
         page.WaitForAssertion(() => Assert.AreEqual("Verification queued.", page.Find($"[data-testid={TestIds.RequestNotice}]").TextContent.Trim()));
     }

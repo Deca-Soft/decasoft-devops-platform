@@ -357,7 +357,7 @@ public sealed partial class ChangeRequestServiceTests
         return requestId;
     }
 
-    private static Task VerifyAgainAsync(Setup setup, int requestId, RequestUser user) =>
+    private static Task<bool> VerifyAgainAsync(Setup setup, int requestId, RequestUser user) =>
         setup.Runs(user).VerifyAgainAsync(new(Guid.NewGuid(), requestId, setup.Request(requestId).Version), CancellationToken.None);
 
     private static RunVerification Latest(Setup setup) => setup.Store.Verifications[^1];

@@ -65,8 +65,17 @@ public sealed partial class VerificationWorker(IBackgroundOperationRunner runner
             await lease.EnsureHeldAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                await runner.RunAsync<VerificationResults>((results, ct) => results.RecordAsync(claimed.RunVerificationId, claimed.Version, reading, ct), cancellationToken).ConfigureAwait(false);
-                LogVerified(logger, claimed.RunVerificationId, reading.Changes.Count);
+                var recorded = await runner.RunAsync<VerificationResults, bool>(
+                    (results, ct) => results.RecordAsync(claimed.RunVerificationId, claimed.Version, reading, ct), cancellationToken).ConfigureAwait(false);
+                if (recorded)
+                {
+                    LogVerified(logger, claimed.RunVerificationId, reading.Changes.Count);
+                }
+                else
+                {
+                    LogAlreadyFinished(logger, claimed.RunVerificationId);
+                }
+
                 return true;
             }
             catch (Exception error) when (!cancellationToken.IsCancellationRequested && !JobRunLease.IsLost(error))
@@ -93,6 +102,9 @@ public sealed partial class VerificationWorker(IBackgroundOperationRunner runner
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Verification {RunVerificationId} recorded {ChangeCount} changes Azure predicted.")]
     private static partial void LogVerified(ILogger logger, int runVerificationId, int changeCount);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Verification {RunVerificationId} was already finished when its result came; the result was not recorded.")]
+    private static partial void LogAlreadyFinished(ILogger logger, int runVerificationId);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Verification {RunVerificationId} could not verify: {FailureCode} (Azure error code {AzureErrorCode}).")]
     private static partial void LogCouldNotVerify(ILogger logger, int runVerificationId, string failureCode, string? azureErrorCode);
