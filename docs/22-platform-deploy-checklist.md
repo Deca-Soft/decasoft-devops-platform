@@ -70,6 +70,17 @@ The `PreviewNotFinished` migration adds the status `NotFinished` to `PreviewRuns
 | The build with DOP-139 and the `PreviewNotFinished` migration go out together: the migration runs before the new build serves | The new build writes `NotFinished` rows, which the old constraints refuse |
 | A rollback to a build from before DOP-139 runs the migration's `Down` first (`dotnet ef database update MarkAsRun` with the deploy identity), then deploys the old build | `Down` turns `NotFinished` runs into `Failed` / `previews.timed_out` and their notifications into `PreviewFailed`, which the old build reads; skipped, the old build fails on every page that shows one of those rows |
 
+## Verification after a run (DOP-191)
+
+The `RunVerifications` migration adds the tables `RunVerifications`, `RunVerificationChanges` and `RunVerificationStackResources`, and an alternate key on `ChangeRequestRuns` for their foreign key. A build from before it never reads them, and requests it finds in Verified or Failed read as before: both statuses existed already.
+
+| Check | Why |
+| --- | --- |
+| The build with DOP-191 and the `RunVerifications` migration go out together: the migration runs before the new build serves | Mark as run inserts a verification in its own transaction; without the table every Mark as run fails |
+| A rollback to a build from before DOP-191 may run the migration's `Down` (`dotnet ef database update PreviewNotFinished` with the deploy identity), or leave the tables | The old build doesn't read them; `Down` drops them and every verification with them |
+| The preview identity needs no new role: its custom role (docs/16 V5) holds `*/read` and `Microsoft.Resources/deployments/whatIf/action`, and `*/read` covers `Microsoft.Resources/deploymentStacks/read` ([Microsoft.Resources permissions](https://learn.microsoft.com/azure/role-based-access-control/permissions/management-and-governance#microsoftresources)). A role narrowed below `*/read` keeps `Microsoft.Resources/deploymentStacks/read` on the environment's resource group | Without it every stack read is refused (`AuthorizationFailed`) and every verification ends as could not verify, never Verified |
+| The runtime role needs nothing more: its grant is on the `dbo` schema (DOP-187) | New tables in `dbo` are covered |
+
 ## Review history
 
 - 2026-12-07, general documentation review: "Session cookie" said the first deploy with DOP-125 signs everyone out. Nothing was deployed before DOP-125, so nobody holds the old cookie; the section says so.
