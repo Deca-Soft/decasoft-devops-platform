@@ -33,6 +33,7 @@
     <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\ClaimsEchoStartupFilter.cs" Link="WebHost\ClaimsEchoStartupFilter.cs" />
     <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\CookieSignInStartupFilter.cs" Link="WebHost\CookieSignInStartupFilter.cs" />
     <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\InMemoryUserRepository.cs" Link="WebHost\InMemoryUserRepository.cs" />
+    <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\LogRecorder.cs" Link="WebHost\LogRecorder.cs" />
   </ItemGroup>
 
 </Project>

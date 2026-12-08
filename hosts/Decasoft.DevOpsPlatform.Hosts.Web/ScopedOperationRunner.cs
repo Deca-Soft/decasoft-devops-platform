@@ -51,11 +51,13 @@ internal sealed class ScopedOperationRunner(
         return SignedInUser.FromPrincipal(state.User, time.GetUtcNow()) ?? throw SessionEnded();
     }
 
-    private static async Task SignInAsync(IServiceProvider operationServices, SignedInUser user, CancellationToken cancellationToken)
+    private async Task SignInAsync(IServiceProvider operationServices, SignedInUser user, CancellationToken cancellationToken)
     {
         var sessions = operationServices.GetRequiredService<UserSessions>();
         if (!await sessions.IsOpenAsync(user.UserId, user.SessionIssuedAtUtc, cancellationToken).ConfigureAwait(false))
         {
+            // An ending no push carried (another process, a save that threw after its commit) ends the tab now, not at its lifetime.
+            (authentication as SessionAuthenticationStateProvider)?.EndSession(user);
             throw SessionEnded();
         }
 
