@@ -26,6 +26,7 @@ public sealed partial class AgentChatPersistenceTests
     private readonly TestCurrentUser _user = new();
     private ServiceProvider? _services;
     private int _owner;
+    private AgentLimits _limits = new();
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -46,7 +47,7 @@ public sealed partial class AgentChatPersistenceTests
         services.AddScoped<ICurrentUser>(_ => _user);
         services.AddSingleton<IEntraDirectory>(new WebTests.EntitledEntraDirectory());
         services.AddSingleton(new EntraCheckSettings(Application: null));
-        services.AddSingleton(new AgentLimits());
+        services.AddSingleton(_ => _limits);
         _services = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
 
         // A test database only: production migrations run from a script or bundle, never from code (docs/18).
@@ -56,6 +57,7 @@ public sealed partial class AgentChatPersistenceTests
         _user.UserId = _owner;
         _user.ObjectId = objectId;
         _user.Roles = [AppRoles.Requester];
+        _user.SessionIssuedAtUtc = Now.AddHours(-1);
     }
 
     [TestCleanup]
@@ -228,6 +230,8 @@ public sealed partial class AgentChatPersistenceTests
             inner.IsPromptVersionRetiredAsync(promptVersion, idleSinceUtc, cancellationToken);
 
         public Task<int> RequestStopAsync(int turnId, int conversationId, CancellationToken cancellationToken) => inner.RequestStopAsync(turnId, conversationId, cancellationToken);
+
+        public Task<Conversation?> GetForUpdateAsync(int conversationId, CancellationToken cancellationToken) => inner.GetForUpdateAsync(conversationId, cancellationToken);
 
         public Task<TResult?> GetOwnedAsync<TResult>(Guid publicId, int ownerUserId, Expression<Func<Conversation, TResult>> selector, CancellationToken cancellationToken) =>
             inner.GetOwnedAsync(publicId, ownerUserId, selector, cancellationToken);

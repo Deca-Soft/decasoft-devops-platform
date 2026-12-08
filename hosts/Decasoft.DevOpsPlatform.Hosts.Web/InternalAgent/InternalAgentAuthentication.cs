@@ -30,6 +30,8 @@ internal static class InternalAgentAuthentication
             .ValidateOnStart();
         // Singleton: stateless, like the validators the options system registers itself.
         builder.Services.AddSingleton<IValidateOptions<InternalAgentOptions>, InternalAgentOptionsValidator>();
+        // Singleton: stateless over the host's one key ring; a ticket minted by one request is verified by later ones.
+        builder.Services.AddSingleton<AgentTickets>();
         if (string.IsNullOrEmpty(builder.Configuration[$"{InternalAgentOptions.SectionName}:{nameof(InternalAgentOptions.ClientId)}"]))
         {
             return;
@@ -103,6 +105,7 @@ internal static class InternalAgentAuthentication
             .RequireAuthorization(PolicyName)
             .WithMetadata(new InternalAgentEndpoint());
         agent.MapGet("/ping", () => Results.NoContent());
+        agent.MapAgentTurns();
     }
 
     private static AuthorizationPolicy CallerPolicy(InternalAgentOptions settings)

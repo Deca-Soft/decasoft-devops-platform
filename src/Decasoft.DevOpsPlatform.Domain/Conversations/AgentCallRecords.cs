@@ -39,7 +39,8 @@ public sealed class AgentModelCall
 
     public long CacheWriteTokens { get; private set; }
 
-    public long SettledMicroUsd { get; private set; }
+    /// <summary>Null until the call is priced: a 0 would read as a call measured at no cost (DOP-160 decision 1).</summary>
+    public long? SettledMicroUsd { get; private set; }
 
     public string? SystemNoticeCode { get; private set; }
 
@@ -47,7 +48,7 @@ public sealed class AgentModelCall
 
     public static AgentModelCall Record(
         int turnId, int sequence, byte attempt, string? stopReason, string? servedModel, string? usageJson, long cacheReadTokens, long cacheWriteTokens,
-        long settledMicroUsd, string? systemNoticeCode, DateTimeOffset completedAtUtc)
+        long? settledMicroUsd, string? systemNoticeCode, DateTimeOffset completedAtUtc)
     {
         if (turnId < 1 || sequence < 1 || attempt < 1 || cacheReadTokens < 0 || cacheWriteTokens < 0 || settledMicroUsd < 0
             || stopReason?.Length > StopReasonMaxLength || servedModel?.Length > ModelMaxLength || usageJson?.Length > UsageMaxLength

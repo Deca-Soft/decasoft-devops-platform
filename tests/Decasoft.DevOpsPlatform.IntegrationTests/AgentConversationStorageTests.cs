@@ -143,6 +143,7 @@ public sealed partial class AgentConversationStorageTests
         Assert.AreEqual(1, await ScalarAsync<int>("SELECT COUNT(*) AS [Value] FROM sys.procedures WHERE [name] = N'DeleteExpiredConversation'"));
         Assert.AreEqual(1, await ScalarAsync<int>("SELECT OBJECTPROPERTY(OBJECT_ID(N'dbo.DeleteExpiredConversation'), 'ExecIsQuotedIdentOn') AS [Value]"), "Its DELETE on AgentTurns needs it: the table has a filtered index.");
         Assert.AreEqual(1, await ScalarAsync<int>("SELECT COUNT(*) AS [Value] FROM sys.check_constraints WHERE [name] = N'CK_AuditEntries_ReviewerPromptVersion' AND [is_not_trusted] = 0 AND [is_disabled] = 0"), "Validated against the ledger's rows.");
+        await MigrateAsync();
         var conversation = await SeedConversationAsync(owner, Now.AddDays(-400));
         Assert.AreEqual(1, await DeleteExpiredAsync(conversation.ConversationId, 365), "The procedure the script made works.");
     }

@@ -18,7 +18,10 @@ internal sealed class NotSignedInUser : ICurrentUser
         new("No signed-in user in this scope: only operations run from a circuit act as a user.");
 }
 
-/// <summary>The scope's <see cref="ICurrentUser"/>: nobody until the circuit runner signs its user in.</summary>
+/// <summary>
+/// The scope's <see cref="ICurrentUser"/>: nobody until the circuit runner signs its user in, or the Internal Agent API the
+/// person its verified ticket names.
+/// </summary>
 internal sealed class OperationUser : ICurrentUser
 {
     private ICurrentUser _user = new NotSignedInUser();
@@ -29,10 +32,17 @@ internal sealed class OperationUser : ICurrentUser
 
     public IReadOnlyList<string> Roles => _user.Roles;
 
-    public void SignIn(SignedInUser user)
+    public DateTimeOffset? SessionIssuedAtUtc => _user.SessionIssuedAtUtc;
+
+    public void SignIn(SignedInUser user) => Take(user);
+
+    /// <summary>For an Internal Agent API request only, after its ticket passed every check (docs/23 §3).</summary>
+    public void SignInForTurn(InternalAgent.TicketUser user) => Take(user);
+
+    private void Take(ICurrentUser user)
     {
         ArgumentNullException.ThrowIfNull(user);
-        if (_user is SignedInUser)
+        if (_user is not NotSignedInUser)
         {
             throw new InvalidOperationException("This scope already has a user.");
         }

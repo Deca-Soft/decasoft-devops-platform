@@ -1,0 +1,75 @@
+using System.Linq.Expressions;
+using Decasoft.DevOpsPlatform.Domain.Users;
+
+namespace Decasoft.DevOpsPlatform.Domain.Conversations;
+
+/// <summary>A Running turn and its lease, with what its ticket names: the conversation's owner and what the Send acted with.</summary>
+public sealed record LeasedTurn(
+    int TurnId,
+    int ConversationId,
+    int OwnerUserId,
+    Guid OwnerObjectId,
+    UserRoles SenderRoles,
+    DateTimeOffset? SenderSessionIssuedAtUtc,
+    Guid LeaseOwner,
+    DateTimeOffset LeaseExpiresAtUtc,
+    DateTimeOffset DeadlineUtc,
+    byte Attempt);
+
+/// <summary>
+/// The turn as a job row (docs/23 §6): every write but a lifecycle save is one conditional UPDATE that also raises
+/// <see cref="AgentTurn.Version"/>. The claim's statements run only inside the claim's transaction.
+/// </summary>
+public interface IAgentTurnRepository
+{
+    /// <returns>The Running turn whose lease <paramref name="claimKey"/> holds and is still valid at <paramref name="nowUtc"/>.</returns>
+    Task<LeasedTurn?> FindLeasedAsync(Guid claimKey, DateTimeOffset nowUtc, CancellationToken cancellationToken);
+
+    Task<bool> PromptVersionExistsAsync(string promptVersion, CancellationToken cancellationToken);
+
+    void AddPromptVersion(AgentPromptVersion promptVersion);
+
+    /// <summary>Moves the version's <see cref="AgentPromptVersion.LastClaimUtc"/> forward to <paramref name="nowUtc"/>, never back.</summary>
+    Task MarkPromptVersionClaimedAsync(string promptVersion, DateTimeOffset nowUtc, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Makes ReadOnly, lowest id first, at most <paramref name="maxCount"/> open conversations whose prompt version of
+    /// <paramref name="role"/> last claimed before <paramref name="idleSinceUtc"/>, or never, while another version claimed since.
+    /// </summary>
+    Task<int> RetireConversationsAsync(string role, DateTimeOffset idleSinceUtc, int maxCount, CancellationToken cancellationToken);
+
+    /// <summary>Fails with <see cref="AgentErrors.PromptVersionRetired"/> at most <paramref name="maxCount"/> Queued turns of ReadOnly conversations.</summary>
+    Task<int> FailQueuedOfRetiredAsync(int maxCount, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Ends as Interrupted, never TimedOut, at most <paramref name="maxCount"/> turns past their deadline that no worker runs:
+    /// Queued, or Running with an expired lease (CLAUDE.md invariant 17).
+    /// </summary>
+    Task<int> InterruptExpiredAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken);
+
+    /// <summary>Fails with <see cref="AgentErrors.TurnAbandoned"/> at most <paramref name="maxCount"/> Running turns whose lease expired before their deadline after <see cref="AgentTurn.MaxAttempts"/> claims.</summary>
+    Task<int> AbandonExpiredAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Takes the lowest Queued Chat turn, or Running one whose lease expired, before its deadline and under its attempt cap, of
+    /// an open conversation whose prompt version is null or <paramref name="promptVersion"/>: one conditional UPDATE that sets
+    /// the lease, raises Attempt and Version, then stamps the conversation's prompt version when it was null.
+    /// </summary>
+    /// <returns>Whether a turn was taken; <see cref="FindLeasedAsync"/> reads it.</returns>
+    Task<bool> TryTakeAsync(Guid claimKey, string promptVersion, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, CancellationToken cancellationToken);
+
+    /// <summary>The conversation's in-context messages after <paramref name="afterSequence"/>, in order, at most <paramref name="maxCount"/>.</summary>
+    Task<IReadOnlyList<TResult>> ListContextAsync<TResult>(
+        int conversationId, int afterSequence, int maxCount, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken);
+
+    /// <summary>Heartbeat: extends a Running turn's lease that <paramref name="leaseOwner"/> holds and is still valid.</summary>
+    /// <returns>Whether the lease was renewed.</returns>
+    Task<bool> RenewLeaseAsync(int turnId, Guid leaseOwner, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, CancellationToken cancellationToken);
+
+    Task<TResult?> GetAsync<TResult>(int turnId, Expression<Func<AgentTurn, TResult>> selector, CancellationToken cancellationToken);
+
+    Task<AgentTurn?> GetForUpdateAsync(int turnId, CancellationToken cancellationToken);
+
+    /// <summary>Whether a tool result of the turn put Azure text under an <c>untrusted</c> object (docs/23 §4.3).</summary>
+    Task<bool> HasUntrustedToolResultAsync(int turnId, CancellationToken cancellationToken);
+}

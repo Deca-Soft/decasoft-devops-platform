@@ -265,7 +265,7 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .IsUnicode(false)
                         .HasColumnType("varchar(64)");
 
-                    b.Property<long>("SettledMicroUsd")
+                    b.Property<long?>("SettledMicroUsd")
                         .HasColumnType("bigint");
 
                     b.Property<string>("StopReason")
@@ -515,6 +515,12 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .IsUnicode(false)
                         .HasColumnType("varchar(32)");
 
+                    b.Property<int>("SenderRoles")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset?>("SenderSessionIssuedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(16)
@@ -556,6 +562,8 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("CK_AgentTurns_Kind", "[Kind] COLLATE Latin1_General_100_BIN2 IN (N'Chat', N'Review')");
 
                             t.HasCheckConstraint("CK_AgentTurns_PromptVersion", "[PromptVersion] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
+
+                            t.HasCheckConstraint("CK_AgentTurns_SenderRoles", "[SenderRoles] BETWEEN 0 AND 31");
 
                             t.HasCheckConstraint("CK_AgentTurns_Status", "[Status] COLLATE Latin1_General_100_BIN2 IN (N'Queued', N'Running', N'Completed', N'Failed', N'Cancelled', N'Refused', N'LimitReached', N'TimedOut', N'Interrupted')");
                         });

@@ -17,4 +17,10 @@ public interface ICurrentUser
     /// nothing re-reads them. Write actions ask Entra ID itself first (IActionGuard in Application).
     /// </summary>
     IReadOnlyList<string> Roles { get; }
+
+    /// <summary>
+    /// When the sign-in session the operation acts in was issued; null outside one. An agent turn keeps it, so its ticket is
+    /// refused once the person's sessions were ended after it (docs/23 §3).
+    /// </summary>
+    DateTimeOffset? SessionIssuedAtUtc => null;
 }

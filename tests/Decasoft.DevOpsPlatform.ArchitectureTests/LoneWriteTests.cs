@@ -38,6 +38,12 @@ public sealed class LoneWriteTests
         ["ChangeFeedIngestion.cs:RecordAsync"] = "Insert on the event's source and id: the repeat's DuplicateKey counts as already recorded.",
         ["ConversationRepository.cs:DeleteExpiredAsync"] = "Transcript retention: the procedure deletes one conversation in its own transaction, so a repeat finds it gone and reports 0.",
         ["ConversationRepository.cs:RequestStopAsync"] = "Stop: conditional UPDATE of an active turn not yet asked to stop; a repeat finds CancelRequested set and changes nothing.",
+        ["AgentTurnClaims.cs:ClaimInTransactionAsync"] = "Called only inside the claim's operation: a new prompt version saved by its natural key in the same transaction, which a re-run finds.",
+        ["AgentTurnRepository.cs:MarkPromptVersionClaimedAsync"] = "Called only inside the claim's operation; moves LastClaimUtc forward only, so a repeat changes nothing.",
+        ["AgentTurnRepository.cs:RetireConversationsAsync"] = "Called only inside the claim's operation; a repeat finds those conversations ReadOnly already.",
+        ["AgentTurnRepository.cs:EndAsync"] = "Called only inside the claim's operation, to interrupt, abandon or fail turns; a repeat finds them ended already.",
+        ["AgentTurnRepository.cs:TryTakeAsync"] = "Called only inside the claim's operation, whose re-run first finds the turn its claim key took.",
+        ["AgentTurnRepository.cs:RenewLeaseAsync"] = "Heartbeat: conditional UPDATE of a Running turn whose lease the owner still holds, to the same expiry; a repeat raises Version once more, which only a finish prepared before it notices, and that finish reads the turn again.",
     };
 
     [TestMethod]

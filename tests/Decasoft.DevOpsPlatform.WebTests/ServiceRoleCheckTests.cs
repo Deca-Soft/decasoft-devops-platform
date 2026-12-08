@@ -434,6 +434,8 @@ public sealed class ServiceRoleCheckTests
 
         public Task<int> RequestStopAsync(int turnId, int conversationId, CancellationToken cancellationToken) => Counted(0);
 
+        public Task<Conversation?> GetForUpdateAsync(int conversationId, CancellationToken cancellationToken) => Counted<Conversation?>(null);
+
         private Task<T> Counted<T>(T value)
         {
             Interlocked.Increment(ref _calls);

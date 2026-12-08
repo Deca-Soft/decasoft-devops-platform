@@ -10,6 +10,11 @@ public static class AgentAuditEntries
 
     public const string LimitRefusedAction = "agent.limit_refused";
 
+    public const string ModelRefusedAction = "agent.model_refused";
+
+    /// <summary>The category a refusal records when the API's is missing or not a stable code.</summary>
+    public const string OtherCategory = "other";
+
     /// <param name="where">A stable code for the text the scan refused, such as <c>user_text</c>; never the text.</param>
     /// <param name="detectorKinds">The scanner's numbers for the kinds it found, never what matched.</param>
     public static AuditEntry SecretBlocked(
@@ -24,15 +29,25 @@ public static class AgentAuditEntries
     public static AuditEntry LimitRefused(Guid creationKey, int actorUserId, int? conversationId, string limit, DateTimeOffset occurredAtUtc) =>
         Entry(creationKey, LimitRefusedAction, actorUserId, conversationId, limit, changeJson: null, occurredAtUtc);
 
+    /// <param name="category">The API's <c>stop_details.category</c> when it is a stable code; <see cref="OtherCategory"/> otherwise.</param>
+    /// <param name="counted">Whether the refusal counts toward closing the conversation (docs/23 §12).</param>
+    public static AuditEntry ModelRefused(Guid creationKey, int actorUserId, int conversationId, int agentTurnId, string? category, bool counted, DateTimeOffset occurredAtUtc)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(conversationId);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(agentTurnId);
+        var code = IsCode(category) ? category! : OtherCategory;
+        return Entry(creationKey, ModelRefusedAction, actorUserId, conversationId, code, JsonSerializer.Serialize(new { counted }), occurredAtUtc, agentTurnId);
+    }
+
     private static AuditEntry Entry(
-        Guid creationKey, string action, int actorUserId, int? conversationId, string outcomeCode, string? changeJson, DateTimeOffset occurredAtUtc)
+        Guid creationKey, string action, int actorUserId, int? conversationId, string outcomeCode, string? changeJson, DateTimeOffset occurredAtUtc, int? agentTurnId = null)
     {
         if (creationKey == Guid.Empty || actorUserId < 1 || conversationId < 1 || !IsCode(outcomeCode))
         {
             throw new DomainException("audit.agent_entry_invalid", DomainErrorKind.Validation, "An agent audit entry needs its key, its actor and a stable code.");
         }
 
-        return AuditEntry.Agent(creationKey, action, actorUserId, conversationId, agentTurnId: null, outcomeCode, changeJson, occurredAtUtc);
+        return AuditEntry.Agent(creationKey, action, actorUserId, conversationId, agentTurnId, outcomeCode, changeJson, occurredAtUtc);
     }
 
     // The ledger's CK_AuditEntries_OutcomeCode: [a-z0-9._] only.

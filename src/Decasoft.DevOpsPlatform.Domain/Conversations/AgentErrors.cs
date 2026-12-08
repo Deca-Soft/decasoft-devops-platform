@@ -15,6 +15,12 @@ public static class AgentErrors
     public const string TurnActive = "agent.turn_active";
     public const string ConversationClosed = "agent.conversation_closed";
     public const string CreationKeyInUse = "agent.creation_key_in_use";
+    public const string TurnInterrupted = "agent.turn_interrupted";
+    public const string TurnAbandoned = "agent.turn_abandoned";
+    public const string ModelRefused = "agent.model_refused";
+    public const string TicketRejected = "agent.ticket_rejected";
+    public const string LeaseLost = "agent.lease_lost";
+    public const string FinishInvalid = "agent.finish_invalid";
 
     /// <summary>The limit a <see cref="LimitRefused"/> names in the ledger.</summary>
     public const string MessageCharactersLimit = "message_characters";
@@ -38,6 +44,16 @@ public static class AgentErrors
 
     public static DomainException CreationKeyInUseError() =>
         new(CreationKeyInUse, DomainErrorKind.Conflict, "That creation key was used for another message.");
+
+    public static DomainException TicketRejectedError() =>
+        new(TicketRejected, DomainErrorKind.Forbidden, "The turn's ticket was refused.");
+
+    /// <summary>The turn is no longer Running under this lease: another worker holds it, or it ended.</summary>
+    public static DomainException LeaseLostError() =>
+        new(LeaseLost, DomainErrorKind.Conflict, "The turn's lease belongs to another worker, or the turn ended.");
+
+    public static DomainException FinishInvalidError() =>
+        new(FinishInvalid, DomainErrorKind.Validation, "A turn ends as Completed, Cancelled after Stop, Refused, Failed with a stable code, or TimedOut.");
 
     public static DomainException MessageEmptyError() =>
         new(MessageEmpty, DomainErrorKind.Validation, "Type a message first.");

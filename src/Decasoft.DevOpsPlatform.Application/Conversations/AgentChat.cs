@@ -1,7 +1,9 @@
 using Decasoft.DevOpsPlatform.Application.Security;
+using Decasoft.DevOpsPlatform.Application.Users;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
+using Decasoft.DevOpsPlatform.Domain.Users;
 
 namespace Decasoft.DevOpsPlatform.Application.Conversations;
 
@@ -23,7 +25,7 @@ public sealed class AgentChat(
     /// </exception>
     public async Task<MessageSent> SendAsync(SendMessage command, CancellationToken cancellationToken)
     {
-        await guard.DemandAsync(AppAction.Chat, cancellationToken).ConfigureAwait(false);
+        var roles = await guard.DemandAsync(AppAction.Chat, cancellationToken).ConfigureAwait(false);
         ArgumentNullException.ThrowIfNull(command);
         ArgumentNullException.ThrowIfNull(command.Text);
         if (command.CreationKey == Guid.Empty)
@@ -45,7 +47,9 @@ public sealed class AgentChat(
         var turnKey = AgentMessageGate.DerivedKey(command.CreationKey, "turn");
         try
         {
-            return await StoreAsync(command, turnKey, contentJson, cancellationToken).ConfigureAwait(false);
+            var sent = await StoreAsync(command, turnKey, contentJson, SignInRoles.From(roles), cancellationToken).ConfigureAwait(false);
+            newTurn.Queued();
+            return sent;
         }
         catch (DomainException error) when (error.Code == AgentErrors.LimitRefused)
         {
@@ -80,7 +84,7 @@ public sealed class AgentChat(
         return await conversations.RequestStopAsync(turnId, conversation.ConversationId, cancellationToken).ConfigureAwait(false) == 1;
     }
 
-    private async Task<MessageSent> StoreAsync(SendMessage command, Guid turnKey, string contentJson, CancellationToken cancellationToken)
+    private async Task<MessageSent> StoreAsync(SendMessage command, Guid turnKey, string contentJson, UserRoles senderRoles, CancellationToken cancellationToken)
     {
         var limits = gate.Limits;
         var ownerUserId = user.UserId;
@@ -115,7 +119,7 @@ public sealed class AgentChat(
                 }
 
                 conversations.AddMessage(ConversationMessage.Record(command.CreationKey, conversation.Id, lastSequence + 1, MessageRole.User, MessageOrigin.UserTyped, contentJson, inContext: true, now));
-                var turn = AgentTurn.QueueChat(turnKey, conversation.Id, now + limits.MessageDeadline, now);
+                var turn = AgentTurn.QueueChat(turnKey, conversation.Id, now + limits.MessageDeadline, now, senderRoles, user.SessionIssuedAtUtc);
                 conversations.AddTurn(turn);
                 await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
                 sent = new MessageSent(conversation.PublicId, turn.Id);

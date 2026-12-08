@@ -37,6 +37,44 @@ public sealed class AgentLimitsConfigurationTests
     }
 
     [TestMethod]
+    [DataRow("00:03:15", "00:03:00", "00:00:30", "Agent:LeaseDuration must be more than Agent:ModelCallTimeout plus 15 seconds.", DisplayName = "Lease not above the model call timeout plus 15 s")]
+    [DataRow("00:01:30", "00:01:00", "00:00:20", "Agent:LeaseDuration must be more than the tool-call timeout (75 seconds) plus 15 seconds.", DisplayName = "Lease not above the tool-call timeout plus 15 s")]
+    [DataRow("00:03:30", "00:03:00", "00:00:53", "Agent:LeaseRenewAfter must be at most a quarter of Agent:LeaseDuration.", DisplayName = "Renewal above a quarter of the lease")]
+    public void ALeaseSettingThatBreaksItsStartUpRuleStopsTheHost(string leaseDuration, string modelCallTimeout, string leaseRenewAfter, string expected)
+    {
+        using var factory = new WebHostFactory(settings: new Dictionary<string, string>
+        {
+            ["Agent:LeaseDuration"] = leaseDuration,
+            ["Agent:ModelCallTimeout"] = modelCallTimeout,
+            ["Agent:LeaseRenewAfter"] = leaseRenewAfter,
+        });
+
+        var exception = Assert.Throws<OptionsValidationException>(() => factory.CreateHttpsClient());
+
+        Assert.Contains(expected, exception.Message);
+    }
+
+    [TestMethod]
+    public void TheHostStartsWithTheLeaseJustAboveEachRule()
+    {
+        using var factory = new WebHostFactory(settings: new Dictionary<string, string>
+        {
+            ["Agent:LeaseDuration"] = "00:01:31",
+            ["Agent:ModelCallTimeout"] = "00:01:15",
+            ["Agent:LeaseRenewAfter"] = "00:00:22.750",
+            ["Agent:ClaimWait"] = "00:00:25",
+        });
+
+        using var client = factory.CreateHttpsClient();
+
+        Assert.AreEqual("00:01:31|00:01:15|00:00:22.7500000|00:00:25", string.Join('|',
+            factory.Services.GetRequiredService<AgentLimits>().LeaseDuration.ToString("c"),
+            factory.Services.GetRequiredService<AgentLimits>().ModelCallTimeout.ToString("c"),
+            factory.Services.GetRequiredService<AgentLimits>().LeaseRenewAfter.ToString("c"),
+            factory.Services.GetRequiredService<AgentLimits>().ClaimWait.ToString("c")));
+    }
+
+    [TestMethod]
     public void TheHostStartsWithEveryLimitAtItsCeilingAndReadsThemThroughOneType()
     {
         using var factory = new WebHostFactory(settings: new Dictionary<string, string>

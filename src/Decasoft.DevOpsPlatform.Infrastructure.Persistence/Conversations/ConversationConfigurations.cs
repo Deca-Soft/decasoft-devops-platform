@@ -74,6 +74,7 @@ internal sealed class AgentTurnConfiguration : IEntityTypeConfiguration<AgentTur
             table.HasCheckConstraint("CK_AgentTurns_PromptVersion", BundleHashColumn.IsLowerHex("PromptVersion"));
             table.HasCheckConstraint("CK_AgentTurns_ErrorCode", $"[ErrorCode] NOT LIKE '%[^a-z0-9._]%' COLLATE {Collations.Binary}");
             table.HasCheckConstraint("CK_AgentTurns_Counts", "[ModelCalls] >= 0 AND [ToolCalls] >= 0");
+            table.HasCheckConstraint("CK_AgentTurns_SenderRoles", "[SenderRoles] BETWEEN 0 AND 31");
         });
         builder.HasKey(t => t.Id);
 

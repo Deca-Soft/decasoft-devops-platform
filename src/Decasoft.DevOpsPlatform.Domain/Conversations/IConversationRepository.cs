@@ -17,6 +17,8 @@ public interface IConversationRepository
 
     void AddTurn(AgentTurn turn);
 
+    Task<Conversation?> GetForUpdateAsync(int conversationId, CancellationToken cancellationToken);
+
     /// <returns>Null for a conversation that doesn't exist and for one <paramref name="ownerUserId"/> doesn't own alike.</returns>
     Task<ConversationForSend?> GetOwnedForSendAsync(Guid publicId, int ownerUserId, CancellationToken cancellationToken);
 

@@ -156,6 +156,9 @@ internal sealed class FakeConversationStore : IConversationRepository, IUnitOfWo
     public Task<bool> IsPromptVersionRetiredAsync(string promptVersion, DateTimeOffset idleSinceUtc, CancellationToken cancellationToken) =>
         Task.FromResult(RetiredPromptVersions.Contains(promptVersion));
 
+    public Task<Conversation?> GetForUpdateAsync(int conversationId, CancellationToken cancellationToken) =>
+        Task.FromResult(_conversations.Where(c => c.Id == conversationId).Select(WithId).FirstOrDefault());
+
     public Task<int> RequestStopAsync(int turnId, int conversationId, CancellationToken cancellationToken) =>
         throw new NotSupportedException("Stop is a single SQL statement; the SQL tests cover it.");
 

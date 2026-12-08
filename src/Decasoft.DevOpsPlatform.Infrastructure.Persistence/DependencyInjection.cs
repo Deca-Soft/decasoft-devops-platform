@@ -44,6 +44,7 @@ public static class DependencyInjection
         services.AddScoped<IPreviewRunRepository, Previews.PreviewRunRepository>();
         services.AddScoped<INotificationRepository, Notifications.NotificationRepository>();
         services.AddScoped<IConversationRepository, Conversations.ConversationRepository>();
+        services.AddScoped<IAgentTurnRepository, Conversations.AgentTurnRepository>();
         return services;
     }
 }

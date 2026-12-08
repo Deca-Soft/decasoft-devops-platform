@@ -27,6 +27,14 @@ public sealed class Conversation
 {
     public const int CloseReasonMaxLength = 64;
 
+    /// <summary>The counted refusals that close a conversation (docs/23 §12).</summary>
+    public const int MaxCountedRefusals = 3;
+
+    public const string RefusalsCloseReason = "refusals";
+
+    /// <summary>Why a conversation of a retired prompt version is ReadOnly (docs/23 §6.2 step 6).</summary>
+    public const string PromptVersionRetiredCloseReason = "prompt_version_retired";
+
     /// <summary>The retention procedure refuses anything shorter (docs/23 §11, D3).</summary>
     public const int MinimumRetentionDays = 90;
 
@@ -104,6 +112,26 @@ public sealed class Conversation
         if (answerActive)
         {
             throw AgentErrors.TurnActiveError();
+        }
+
+        LastActivityUtc = nowUtc.ToUniversalTime();
+        Version++;
+    }
+
+    /// <summary>
+    /// Records the model's refusal of a turn (docs/23 §12). Only a counted one moves toward closing the conversation: a turn
+    /// whose tool results carried untrusted Azure text is not counted, so text planted there can't close it.
+    /// </summary>
+    public void RecordRefusal(bool counted, DateTimeOffset nowUtc)
+    {
+        if (counted)
+        {
+            CountedRefusals++;
+            if (CountedRefusals >= MaxCountedRefusals && Status == ConversationStatus.Open)
+            {
+                Status = ConversationStatus.Closed;
+                CloseReason = RefusalsCloseReason;
+            }
         }
 
         LastActivityUtc = nowUtc.ToUniversalTime();

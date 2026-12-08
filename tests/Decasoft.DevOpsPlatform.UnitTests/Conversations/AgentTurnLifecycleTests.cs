@@ -1,0 +1,273 @@
+using System.Linq.Expressions;
+using Decasoft.DevOpsPlatform.Application.Conversations;
+using Decasoft.DevOpsPlatform.Application.Security;
+using Decasoft.DevOpsPlatform.Application.Users;
+using Decasoft.DevOpsPlatform.Domain.Audit;
+using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Conversations;
+using Decasoft.DevOpsPlatform.Domain.Users;
+using Decasoft.DevOpsPlatform.UnitTests.Inventory;
+using Microsoft.Extensions.Time.Testing;
+
+namespace Decasoft.DevOpsPlatform.UnitTests.Conversations;
+
+[TestClass]
+public sealed class AgentTurnLifecycleTests
+{
+    private const int Owner = 7;
+    private const int TurnId = 11;
+
+    private static readonly DateTimeOffset Now = new(2026, 12, 8, 9, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset SessionIssued = Now.AddHours(-1);
+    private static readonly Guid Lease = Guid.Parse("4b1c2d3e-0000-4000-8000-000000000001");
+
+    public TestContext TestContext { get; set; } = null!;
+
+    [TestMethod]
+    public async Task AValidTicketPassesEveryCheck()
+    {
+        var setup = new Setup();
+
+        await setup.Leases.VerifyAsync(setup.Ticket(), TurnId, TestContext.CancellationToken);
+
+        Assert.AreEqual(AgentTurnStatus.Running, setup.Turn.Status);
+    }
+
+    [TestMethod]
+    public async Task ATurnItsLeaseAlreadyEndedPassesOnlyTheFinishCheckSoALostFinishCanBeSentAgain()
+    {
+        var setup = new Setup();
+        await setup.Finish.FinishAsync(setup.Ticket(), new FinishTurn(AgentTurnStatus.Completed, null, null), TestContext.CancellationToken);
+
+        await setup.Leases.VerifyForFinishAsync(setup.Ticket(), TurnId, TestContext.CancellationToken);
+        var other = await Assert.ThrowsExactlyAsync<DomainException>(() => setup.Leases.VerifyAsync(setup.Ticket(), TurnId, TestContext.CancellationToken));
+
+        Assert.AreEqual(AgentErrors.TicketRejected, other.Code);
+    }
+
+    [TestMethod]
+    public async Task ATicketForAnotherTurnIsRefused()
+    {
+        var setup = new Setup();
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => setup.Leases.VerifyAsync(setup.Ticket(), TurnId + 1, TestContext.CancellationToken));
+
+        Assert.AreEqual(AgentErrors.TicketRejected, error.Code);
+    }
+
+    [TestMethod]
+    public async Task ATicketWhoseLeaseIsNoLongerTheTurnsIsRefused()
+    {
+        var setup = new Setup();
+        var ticket = setup.Ticket();
+        Set(setup.Turn, nameof(AgentTurn.LeaseOwner), Guid.NewGuid());
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => setup.Leases.VerifyAsync(ticket, TurnId, TestContext.CancellationToken));
+
+        Assert.AreEqual(AgentErrors.TicketRejected, error.Code);
+        Assert.AreEqual(AgentTurnStatus.Running, setup.Turn.Status, "A stale worker's ticket ends nothing.");
+    }
+
+    [TestMethod]
+    public async Task ATicketIssuedBeforeThePersonsSessionsWereEndedIsRefusedAndTheTurnFailsWithThatCode()
+    {
+        var setup = new Setup();
+        setup.Users.Revoke(Owner, SessionIssued.AddMinutes(5));
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => setup.Leases.VerifyAsync(setup.Ticket(), TurnId, TestContext.CancellationToken));
+
+        Assert.AreEqual($"{AuthErrorCodes.SessionEnded}|{DomainErrorKind.Forbidden}", $"{error.Code}|{error.Kind}");
+        Assert.AreEqual($"{AgentTurnStatus.Failed}|{AuthErrorCodes.SessionEnded}", $"{setup.Turn.Status}|{setup.Turn.ErrorCode}");
+    }
+
+    [TestMethod]
+    public async Task ATicketOfATurnSentFromNoSessionIsRefused()
+    {
+        var setup = new Setup();
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() =>
+            setup.Leases.VerifyAsync(setup.Ticket() with { SessionIssuedAtUtc = null }, TurnId, TestContext.CancellationToken));
+
+        Assert.AreEqual(AuthErrorCodes.SessionEnded, error.Code);
+    }
+
+    [TestMethod]
+    public async Task AThirdCountedRefusalClosesTheConversationWithRefusals()
+    {
+        var setup = new Setup(countedRefusals: 2);
+
+        var finished = await setup.Finish.FinishAsync(setup.Ticket(), new FinishTurn(AgentTurnStatus.Refused, null, "cyber"), TestContext.CancellationToken);
+
+        Assert.AreEqual($"{AgentTurnStatus.Refused}|{AgentErrors.ModelRefused}", $"{finished.Status}|{finished.ErrorCode}");
+        Assert.AreEqual($"3|{ConversationStatus.Closed}|{Conversation.RefusalsCloseReason}", $"{setup.Conversation.CountedRefusals}|{setup.Conversation.Status}|{setup.Conversation.CloseReason}");
+        var entry = Assert.ContainsSingle(setup.Store.Ledger);
+        Assert.AreEqual($"{AgentAuditEntries.ModelRefusedAction}|cyber|{TurnId}|{Owner}", $"{entry.Action}|{entry.OutcomeCode}|{entry.AgentTurnId}|{entry.ActorUserId}");
+        Assert.AreEqual("""{"counted":true}""", entry.ChangeJson);
+    }
+
+    [TestMethod]
+    public async Task ARefusalInATurnWhoseToolResultsCarriedUntrustedContentIsNotCounted()
+    {
+        var setup = new Setup(countedRefusals: 2);
+        setup.Turns.Untrusted.Add(TurnId);
+
+        await setup.Finish.FinishAsync(setup.Ticket(), new FinishTurn(AgentTurnStatus.Refused, null, "cyber"), TestContext.CancellationToken);
+
+        Assert.AreEqual($"2|{ConversationStatus.Open}", $"{setup.Conversation.CountedRefusals}|{setup.Conversation.Status}");
+        Assert.AreEqual("""{"counted":false}""", Assert.ContainsSingle(setup.Store.Ledger).ChangeJson);
+    }
+
+    [TestMethod]
+    public async Task AFinishRepeatedWithTheSameOutcomeAnswersAsTheFirstAndChangesNothingMore()
+    {
+        var setup = new Setup();
+        var command = new FinishTurn(AgentTurnStatus.Refused, null, "cyber");
+
+        var first = await setup.Finish.FinishAsync(setup.Ticket(), command, TestContext.CancellationToken);
+        var versions = $"{setup.Turn.Version}|{setup.Conversation.Version}|{setup.Conversation.CountedRefusals}";
+        var again = await setup.Finish.FinishAsync(setup.Ticket(), command, TestContext.CancellationToken);
+
+        Assert.AreEqual(first, again);
+        Assert.AreEqual(versions, $"{setup.Turn.Version}|{setup.Conversation.Version}|{setup.Conversation.CountedRefusals}");
+        Assert.HasCount(1, setup.Store.Ledger);
+    }
+
+    [TestMethod]
+    public async Task AFinishWithAnotherOutcomeAfterTheFirstIsRefused()
+    {
+        var setup = new Setup();
+        await setup.Finish.FinishAsync(setup.Ticket(), new FinishTurn(AgentTurnStatus.Completed, null, null), TestContext.CancellationToken);
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() =>
+            setup.Finish.FinishAsync(setup.Ticket(), new FinishTurn(AgentTurnStatus.Failed, "agent.busy", null), TestContext.CancellationToken));
+
+        Assert.AreEqual(AgentErrors.LeaseLost, error.Code);
+        Assert.AreEqual(AgentTurnStatus.Completed, setup.Turn.Status);
+    }
+
+    [TestMethod]
+    [DataRow(AgentTurnStatus.Cancelled, null, DisplayName = "Cancelled without Stop")]
+    [DataRow(AgentTurnStatus.Failed, null, DisplayName = "Failed without a code")]
+    [DataRow(AgentTurnStatus.Failed, "Not A Code", DisplayName = "Failed with free text")]
+    [DataRow(AgentTurnStatus.Completed, "agent.busy", DisplayName = "Completed with a code")]
+    [DataRow(AgentTurnStatus.Interrupted, null, DisplayName = "Interrupted, which only a claim decides")]
+    public async Task AFinishTheTurnCantEndWithIsRefusedAndChangesNothing(AgentTurnStatus outcome, string? code)
+    {
+        var setup = new Setup();
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() =>
+            setup.Finish.FinishAsync(setup.Ticket(), new FinishTurn(outcome, code, null), TestContext.CancellationToken));
+
+        Assert.AreEqual(AgentErrors.FinishInvalid, error.Code);
+        Assert.AreEqual(AgentTurnStatus.Running, setup.Turn.Status);
+    }
+
+    private static void Set(object target, string property, object? value) => target.GetType().GetProperty(property)!.SetValue(target, value);
+
+    private sealed class Setup
+    {
+        public Setup(int countedRefusals = 0)
+        {
+            Conversation = Conversation.Start(Guid.NewGuid(), Owner, Now.AddMinutes(-10));
+            Set(Conversation, nameof(Conversation.CountedRefusals), countedRefusals);
+            var conversationId = Store.Add(Conversation);
+            Turn = AgentTurn.QueueChat(Guid.NewGuid(), conversationId, Now.AddMinutes(4), Now.AddMinutes(-1), UserRoles.Requester, SessionIssued);
+            Set(Turn, nameof(AgentTurn.Id), TurnId);
+            Set(Turn, nameof(AgentTurn.Status), AgentTurnStatus.Running);
+            Set(Turn, nameof(AgentTurn.LeaseOwner), Lease);
+            Set(Turn, nameof(AgentTurn.LeaseExpiresAtUtc), Now.AddMinutes(3));
+            Set(Turn, nameof(AgentTurn.Attempt), (byte)1);
+            Turns.Rows.Add(Turn);
+            Users.Register(Owner);
+            var time = new FakeTimeProvider(Now);
+            Finish = new AgentTurnFinish(Turns, Store, Store, Store, time, new RecordingLogger<AgentTurnFinish>());
+            Leases = new AgentTurnLeases(Turns, new UserSessions(Users, Store, new SessionEndNotifier(new RecordingLogger<SessionEndNotifier>()), time), Finish, new AgentLimits(), time);
+        }
+
+        public FakeConversationStore Store { get; } = new();
+
+        public FakeAgentTurns Turns { get; } = new();
+
+        public SessionUsers Users { get; } = new();
+
+        public Conversation Conversation { get; }
+
+        public AgentTurn Turn { get; }
+
+        public AgentTurnFinish Finish { get; }
+
+        public AgentTurnLeases Leases { get; }
+
+        public AgentTicket Ticket() =>
+            new(Owner, Guid.NewGuid(), UserRoles.Requester, Turn.ConversationId, TurnId, Lease, SessionIssued, Turn.DeadlineUtc);
+    }
+}
+
+/// <summary>The turn rows a lease check, a heartbeat and a finish read; a claim's statements are SQL's and the SQL tests run them.</summary>
+internal sealed class FakeAgentTurns : IAgentTurnRepository
+{
+    public List<AgentTurn> Rows { get; } = [];
+
+    public HashSet<int> Untrusted { get; } = [];
+
+    public Task<TResult?> GetAsync<TResult>(int turnId, Expression<Func<AgentTurn, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult(Rows.Where(t => t.Id == turnId).Select(selector.Compile()).FirstOrDefault());
+
+    public Task<AgentTurn?> GetForUpdateAsync(int turnId, CancellationToken cancellationToken) => Task.FromResult(Rows.FirstOrDefault(t => t.Id == turnId));
+
+    public Task<bool> HasUntrustedToolResultAsync(int turnId, CancellationToken cancellationToken) => Task.FromResult(Untrusted.Contains(turnId));
+
+    public Task<bool> RenewLeaseAsync(int turnId, Guid leaseOwner, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<LeasedTurn?> FindLeasedAsync(Guid claimKey, DateTimeOffset nowUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<bool> PromptVersionExistsAsync(string promptVersion, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public void AddPromptVersion(AgentPromptVersion promptVersion) => throw new NotSupportedException();
+
+    public Task MarkPromptVersionClaimedAsync(string promptVersion, DateTimeOffset nowUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<int> RetireConversationsAsync(string role, DateTimeOffset idleSinceUtc, int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<int> FailQueuedOfRetiredAsync(int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<int> InterruptExpiredAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<int> AbandonExpiredAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<bool> TryTakeAsync(Guid claimKey, string promptVersion, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<IReadOnlyList<TResult>> ListContextAsync<TResult>(
+        int conversationId, int afterSequence, int maxCount, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+}
+
+/// <summary>Each user's row as far as their sessions go.</summary>
+internal sealed class SessionUsers : IUserRepository
+{
+    private readonly Dictionary<int, User> _users = [];
+
+    public void Register(int userId)
+    {
+        var user = User.Register(Guid.NewGuid(), UserRoles.Requester, Now.AddDays(-1));
+        typeof(User).GetProperty(nameof(User.Id))!.SetValue(user, userId);
+        _users[userId] = user;
+    }
+
+    public void Revoke(int userId, DateTimeOffset revokedAtUtc) => _users[userId].RevokeSessions(revokedAtUtc);
+
+    public Task<TResult?> FindByIdAsync<TResult>(int userId, Expression<Func<User, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult(_users.TryGetValue(userId, out var user) ? selector.Compile()(user) : default);
+
+    public Task<TResult?> FindByObjectIdAsync<TResult>(Guid objectId, Expression<Func<User, TResult>> selector, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<User?> GetForUpdateAsync(int userId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public void Add(User user) => throw new NotSupportedException();
+
+    public Task<IReadOnlyList<int>> ListIdsSignedInWithAnyAsync(UserRoles roles, int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    private static DateTimeOffset Now => new(2026, 12, 8, 9, 0, 0, TimeSpan.Zero);
+}

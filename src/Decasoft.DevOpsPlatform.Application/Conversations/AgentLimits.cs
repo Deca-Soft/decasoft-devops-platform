@@ -16,6 +16,12 @@ public sealed class AgentLimits
 
     public static readonly TimeSpan MessageDeadlineCeiling = TimeSpan.FromSeconds(600);
     public static readonly TimeSpan ToolTimeoutCeiling = TimeSpan.FromSeconds(60);
+    public static readonly TimeSpan ClaimWaitCeiling = TimeSpan.FromSeconds(25);
+
+    /// <summary>The Agents host's timeout for one tool call: a lease must outlast it, and a model call, by <see cref="LeaseMargin"/>.</summary>
+    public static readonly TimeSpan ToolCallClientTimeout = TimeSpan.FromSeconds(75);
+
+    public static readonly TimeSpan LeaseMargin = TimeSpan.FromSeconds(15);
 
     /// <summary>Off: Send is refused and nothing is claimed.</summary>
     public bool Enabled { get; init; } = true;
@@ -36,4 +42,19 @@ public sealed class AgentLimits
     public TimeSpan ToolTimeout { get; init; } = TimeSpan.FromSeconds(15);
 
     public int MaxToolResultBytes { get; init; } = 24 * 1024;
+
+    /// <summary>Each model call's timeout is the smaller of this and the turn's remaining deadline (docs/23 §6.2).</summary>
+    public TimeSpan ModelCallTimeout { get; init; } = TimeSpan.FromSeconds(180);
+
+    /// <summary>
+    /// Longer than a model call and a tool call, each by <see cref="LeaseMargin"/>: a stale worker's last call has ended before
+    /// anyone can claim its turn.
+    /// </summary>
+    public TimeSpan LeaseDuration { get; init; } = TimeSpan.FromSeconds(210);
+
+    /// <summary>The worker's heartbeat interval; at most a quarter of <see cref="LeaseDuration"/>.</summary>
+    public TimeSpan LeaseRenewAfter { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>How long a claim waits for a turn before it answers that there is none.</summary>
+    public TimeSpan ClaimWait { get; init; } = TimeSpan.FromSeconds(25);
 }

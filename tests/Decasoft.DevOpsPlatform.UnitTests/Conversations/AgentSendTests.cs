@@ -1,9 +1,11 @@
 using Decasoft.DevOpsPlatform.Application.Conversations;
 using Decasoft.DevOpsPlatform.Application.Secrets;
 using Decasoft.DevOpsPlatform.Application.Security;
+using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
+using Decasoft.DevOpsPlatform.Domain.Users;
 using Decasoft.DevOpsPlatform.UnitTests.Inventory;
 using Decasoft.DevOpsPlatform.UnitTests.Requests;
 using Decasoft.DevOpsPlatform.UnitTests.Secrets;
@@ -52,6 +54,21 @@ public sealed class AgentSendTests
 
         Assert.AreEqual(first, again);
         Assert.AreEqual("1|1|1", $"{store.ConversationCount}|{store.Messages.Count()}|{store.Turns.Count}");
+    }
+
+    [TestMethod]
+    public async Task TheTurnKeepsTheRolesTheSendActedWithAndTheSessionItWasSentFromAndWakesWaitingClaims()
+    {
+        var store = new FakeConversationStore();
+        var signal = new AgentTurnSignal();
+        var waiting = signal.Next;
+        var user = new SessionUser(Owner, Now.AddHours(-2), AppRoles.Requester, AppRoles.Viewer);
+
+        await Chat(store, user: user, signal: signal).SendAsync(new SendMessage(null, Guid.NewGuid(), "Hello."), TestContext.CancellationToken);
+
+        var turn = Assert.ContainsSingle(store.Turns);
+        Assert.AreEqual($"{UserRoles.Requester | UserRoles.Viewer}|{Now.AddHours(-2):O}", $"{turn.SenderRoles}|{turn.SenderSessionIssuedAtUtc:O}");
+        Assert.IsTrue(waiting.IsCompleted, "A claim waiting in this process is woken.");
     }
 
     [TestMethod]
@@ -254,12 +271,25 @@ public sealed class AgentSendTests
         AgentLimits? limits = null,
         ISecretScanner? scanner = null,
         FakeTimeProvider? time = null,
-        RecordingLogger<AgentMessageGate>? logger = null)
+        RecordingLogger<AgentMessageGate>? logger = null,
+        ICurrentUser? user = null,
+        AgentTurnSignal? signal = null)
     {
-        var user = new RequestUser(Owner, role);
+        user ??= new RequestUser(Owner, role);
         limits ??= new AgentLimits();
         var clock = time ?? new FakeTimeProvider(Now);
         var gate = new AgentMessageGate(scanner ?? ScanAnswers.Scanner(ScanAnswers.Finishing), store, store, user, limits, clock, logger ?? new RecordingLogger<AgentMessageGate>());
-        return new AgentChat(store, store, new TokenRoleGuard(user), user, new AgentNewTurnCheck(limits, store, clock), gate, clock);
+        return new AgentChat(store, store, new TokenRoleGuard(user), user, new AgentNewTurnCheck(limits, store, signal ?? new AgentTurnSignal(), clock), gate, clock);
     }
+}
+
+internal sealed class SessionUser(int userId, DateTimeOffset sessionIssuedAtUtc, params string[] roles) : ICurrentUser
+{
+    public int UserId => userId;
+
+    public Guid ObjectId { get; } = Guid.NewGuid();
+
+    public IReadOnlyList<string> Roles => roles;
+
+    public DateTimeOffset? SessionIssuedAtUtc => sessionIssuedAtUtc;
 }

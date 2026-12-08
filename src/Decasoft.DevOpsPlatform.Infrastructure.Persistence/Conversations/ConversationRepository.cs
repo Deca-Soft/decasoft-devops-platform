@@ -17,6 +17,9 @@ internal sealed class ConversationRepository(PlatformDbContext db) : IConversati
 
     public void AddTurn(AgentTurn turn) => db.Set<AgentTurn>().Add(turn);
 
+    public Task<Conversation?> GetForUpdateAsync(int conversationId, CancellationToken cancellationToken) =>
+        db.Set<Conversation>().AsTracking().FirstOrDefaultAsync(c => c.Id == conversationId, cancellationToken);
+
     public Task<ConversationForSend?> GetOwnedForSendAsync(Guid publicId, int ownerUserId, CancellationToken cancellationToken)
     {
         var messages = db.Set<ConversationMessage>();
