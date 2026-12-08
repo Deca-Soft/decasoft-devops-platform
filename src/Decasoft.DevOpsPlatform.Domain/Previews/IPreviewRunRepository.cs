@@ -32,4 +32,11 @@ public interface IPreviewRunRepository
     Task<int> CountOpenRequestedByAsync(int requestedByUserId, DateTimeOffset nowUtc, CancellationToken cancellationToken);
 
     Task<TResult?> GetLatestForVersionAsync<TResult>(int changeRequestId, int versionNumber, Expression<Func<PreviewRun, TResult>> selector, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The newest run of each of <paramref name="changeRequestIds"/> that has one, whatever version it is for, by request id; at
+    /// most <see cref="Requests.ChangeRequest.ListMaxCount"/>.
+    /// </summary>
+    Task<IReadOnlyList<TResult>> ListLatestForRequestsAsync<TResult>(
+        IReadOnlyCollection<int> changeRequestIds, Expression<Func<PreviewRun, TResult>> selector, CancellationToken cancellationToken);
 }

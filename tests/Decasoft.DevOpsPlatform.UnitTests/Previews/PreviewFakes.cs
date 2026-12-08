@@ -110,23 +110,23 @@ internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRe
     public Task<TResult?> GetVisibleAsync<TResult>(int environmentId, InventoryScope scope, Expression<Func<ProjectEnvironment, TResult>> selector, CancellationToken cancellationToken) =>
         throw new NotSupportedException("Requests are seen through their own scope, never the inventory's.");
 
-    // The scope as the SQL repository applies it to requests: a member sees the requests of their projects.
     public Task<IReadOnlyList<TResult>> ListVisibleAmongAsync<TResult>(IReadOnlyCollection<int> changeRequestIds, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
-        throw new NotSupportedException();
+        Task.FromResult<IReadOnlyList<TResult>>([.. Requests
+            .Where(r => changeRequestIds.Contains(r.Id) && Sees(scope, r))
+            .OrderBy(r => r.Id).Take(ChangeRequest.ListMaxCount).AsQueryable().Select(selector)]);
 
     public Task<TResult?> GetVisibleAsync<TResult>(int changeRequestId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
-        Task.FromResult(Requests
-            .Where(r => r.Id == changeRequestId && scope.Kind switch
-            {
-                RequestScopeKind.All => true,
-                RequestScopeKind.Member => Members.Contains((r.ProjectId, scope.MemberObjectId!.Value)),
-                _ => false,
-            })
-            .AsQueryable().Select(selector).FirstOrDefault());
+        Task.FromResult(Requests.Where(r => r.Id == changeRequestId && Sees(scope, r)).AsQueryable().Select(selector).FirstOrDefault());
 
     public Task<TResult?> GetLatestForVersionAsync<TResult>(int changeRequestId, int versionNumber, Expression<Func<PreviewRun, TResult>> selector, CancellationToken cancellationToken) =>
         Task.FromResult(Runs.Where(r => r.ChangeRequestId == changeRequestId && r.VersionNumber == versionNumber)
             .OrderByDescending(r => r.Id).AsQueryable().Select(selector).FirstOrDefault());
+
+    public Task<IReadOnlyList<TResult>> ListLatestForRequestsAsync<TResult>(
+        IReadOnlyCollection<int> changeRequestIds, Expression<Func<PreviewRun, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>([.. Runs
+            .Where(r => changeRequestIds.Contains(r.ChangeRequestId) && !Runs.Any(newer => newer.ChangeRequestId == r.ChangeRequestId && newer.Id > r.Id))
+            .OrderBy(r => r.ChangeRequestId).Take(ChangeRequest.ListMaxCount).AsQueryable().Select(selector)]);
 
     public Task<TResult?> GetAsync<TResult>(int changeRequestId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
         Task.FromResult(Requests.Where(r => r.Id == changeRequestId).AsQueryable().Select(selector).FirstOrDefault());
@@ -236,6 +236,14 @@ internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRe
     }
 
     private static bool IsOpen(PreviewRun run) => run.Status is PreviewRunStatus.Queued or PreviewRunStatus.Running;
+
+    // The scope as the SQL repository applies it to requests: a member sees the requests of their projects.
+    private bool Sees(RequestScope scope, ChangeRequest request) => scope.Kind switch
+    {
+        RequestScopeKind.All => true,
+        RequestScopeKind.Member => Members.Contains((request.ProjectId, scope.MemberObjectId!.Value)),
+        _ => false,
+    };
 
     private void Commit()
     {

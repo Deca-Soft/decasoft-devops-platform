@@ -209,6 +209,35 @@ public sealed class RequestPreviews(
         return row?.ToDto(time.GetUtcNow());
     }
 
+    /// <param name="changeRequestIds">At most <see cref="ChangeRequest.ListMaxCount"/>.</param>
+    /// <returns>
+    /// By request id, for each of the caller's own requests among <paramref name="changeRequestIds"/> whose latest version has a
+    /// preview; nothing for another person's request, one outside the caller's request scope, or a missing one.
+    /// </returns>
+    public async Task<IReadOnlyList<RequestPreviewStatusDto>> ListLatestOfMineAsync(IReadOnlyCollection<int> changeRequestIds, CancellationToken cancellationToken)
+    {
+        authorizer.Demand(AppAction.ReadPreviews);
+        ArgumentNullException.ThrowIfNull(changeRequestIds);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(changeRequestIds.Count, ChangeRequest.ListMaxCount);
+        if (changeRequestIds.Count == 0)
+        {
+            return [];
+        }
+
+        var visible = await requests.ListVisibleAmongAsync(changeRequestIds, visibility.ResolveRequests(), PreviewRunProjections.Owner, cancellationToken).ConfigureAwait(false);
+        var latestVersions = visible.Where(r => r.RequesterUserId == user.UserId).ToDictionary(r => r.ChangeRequestId, r => r.VersionCount);
+        if (latestVersions.Count == 0)
+        {
+            return [];
+        }
+
+        var newest = await runs.ListLatestForRequestsAsync([.. latestVersions.Keys], PreviewRunProjections.Latest, cancellationToken).ConfigureAwait(false);
+        var now = time.GetUtcNow();
+        return [.. newest
+            .Where(r => latestVersions.TryGetValue(r.ChangeRequestId, out var latest) && latest == r.VersionNumber)
+            .Select(r => new RequestPreviewStatusDto(r.ChangeRequestId, r.VersionNumber, PreviewRun.StatusAt(r.Status, r.ExpiresAtUtc, now)))];
+    }
+
     // NotFound alike for a missing request and a hidden one, before any Forbidden: the answer says nothing about the id.
     private async Task<PreviewTarget> GetVisibleTargetAsync(int changeRequestId, int versionNumber, RequestScope scope, CancellationToken cancellationToken) =>
         await requests.GetVisibleAsync(changeRequestId, scope, PreviewRunProjections.Target(versionNumber), cancellationToken).ConfigureAwait(false) ?? throw RequestNotFound();

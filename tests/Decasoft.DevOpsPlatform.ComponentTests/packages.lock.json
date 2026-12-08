@@ -93,15 +93,6 @@
         "resolved": "10.0.15",
         "contentHash": "C59X9e1JEbJyst7jF7dYxtF2XWn5CZq0ILBsuHLcBZPzNvOqUjdb9zlBWLx5XmCfXceKmwW0F6OMhuDY1FxO5w=="
       },
-      "Microsoft.AspNetCore.Components.Authorization": {
-        "type": "Transitive",
-        "resolved": "10.0.13",
-        "contentHash": "cIEc6Eqx2f6w4wXvuEBazpjjfgVcETIAHlBRN2LoneDziS1cup+Q3ddwpWNOoIbZ1RMRvITXKZDcuXif68iinQ==",
-        "dependencies": {
-          "Microsoft.AspNetCore.Authorization": "10.0.13",
-          "Microsoft.AspNetCore.Components": "10.0.13"
-        }
-      },
       "Microsoft.AspNetCore.Components.Forms": {
         "type": "Transitive",
         "resolved": "10.0.15",
@@ -427,10 +418,21 @@
         "type": "Project",
         "dependencies": {
           "Decasoft.DevOpsPlatform.Application": "[1.0.0, )",
+          "Microsoft.AspNetCore.Components.Authorization": "[10.0.15, )",
           "Microsoft.AspNetCore.Components.QuickGrid": "[10.0.15, )",
           "Microsoft.AspNetCore.Components.Web": "[10.0.15, )",
           "Microsoft.FluentUI.AspNetCore.Components": "[5.1.0, )",
           "Microsoft.FluentUI.AspNetCore.Components.Icons": "[5.1.0, )"
+        }
+      },
+      "Microsoft.AspNetCore.Components.Authorization": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.15, )",
+        "resolved": "10.0.15",
+        "contentHash": "dAaM1HXVcnVkZGdATMRNTlEPPemqKaIvTUrPVBy9yLrXDpealF7cdaccv6cQkU/JP8GYOcK6dbG0QepmLrihCw==",
+        "dependencies": {
+          "Microsoft.AspNetCore.Authorization": "10.0.15",
+          "Microsoft.AspNetCore.Components": "10.0.15"
         }
       },
       "Microsoft.AspNetCore.Components.QuickGrid": {

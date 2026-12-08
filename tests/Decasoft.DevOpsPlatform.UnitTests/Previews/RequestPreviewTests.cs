@@ -654,12 +654,13 @@ public sealed partial class RequestPreviewTests
         public RecordingRequestEvents Events { get; } = new();
 
         /// <param name="versionInputs">What the request's one version was built from; the request itself is always for environment 7.</param>
-        public ChangeRequest AddRequest(int requestId, DeploymentInputs versionInputs, string instanceName = DeploymentFixture.AccountName, StackSettings? settings = null)
+        public ChangeRequest AddRequest(
+            int requestId, DeploymentInputs versionInputs, string instanceName = DeploymentFixture.AccountName, StackSettings? settings = null, int requester = Requester)
         {
-            var request = ChangeRequest.Create(Guid.NewGuid(), Project, DeploymentFixture.EnvironmentId, BlueprintRegistry.StoragePrivate.Key, instanceName, Requester);
+            var request = ChangeRequest.Create(Guid.NewGuid(), Project, DeploymentFixture.EnvironmentId, BlueprintRegistry.StoragePrivate.Key, instanceName, requester);
             SetId(request, requestId);
             var bundleHash = ApprovalBundle.Create(PreparedDeployment.Prepare(BlueprintFiles.Gate(), versionInputs), settings ?? StackSettings.Default, DeploymentScriptGenerator.Version).Sha256;
-            request.AddVersion(request.Version, Guid.NewGuid(), Requester, bundleHash, [new("accountName", ParameterProvenance.Person), new("sku", ParameterProvenance.Person)], At);
+            request.AddVersion(request.Version, Guid.NewGuid(), requester, bundleHash, [new("accountName", ParameterProvenance.Person), new("sku", ParameterProvenance.Person)], At);
             Store.Requests.Add(request);
             return request;
         }
@@ -670,6 +671,9 @@ public sealed partial class RequestPreviewTests
 
         public Task<PreviewRunDto?> ReadAsync(int userId, string role = AppRoles.Requester, int changeRequestId = DeploymentFixture.RequestId) =>
             Service(new PreviewUser(userId, role)).GetLatestAsync(changeRequestId, 1, CancellationToken.None);
+
+        public Task<IReadOnlyList<RequestPreviewStatusDto>> ListLatestOfMineAsync(int userId, string role, params int[] changeRequestIds) =>
+            Service(new PreviewUser(userId, role)).ListLatestOfMineAsync(changeRequestIds, CancellationToken.None);
 
         public Task<PreviewPassResult> RunPassAsync(CancellationToken cancellationToken) => Worker(Preview).RunAsync(TestLeases.Timing, cancellationToken);
 

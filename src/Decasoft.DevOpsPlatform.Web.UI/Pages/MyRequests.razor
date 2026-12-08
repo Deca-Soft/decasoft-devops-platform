@@ -162,13 +162,7 @@ else
             return;
         }
 
-        var read = await TimeZone.ReadAsync();
-        if (read.FailedWith is { } errorType)
-        {
-            RequestsLog.TimeZoneReadFailed(Logger, errorType);
-        }
-
-        if (read.BecameKnown && !disposed)
+        if (await TimeZone.ReadAfterFirstRenderAsync(errorType => RequestsLog.TimeZoneReadFailed(Logger, errorType)) && !disposed)
         {
             StateHasChanged();
         }

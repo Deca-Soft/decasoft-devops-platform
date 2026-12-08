@@ -160,6 +160,12 @@ internal sealed class InMemoryRequests(InMemoryProjects projects, TimeProvider t
     public Task<TResult?> GetLatestForVersionAsync<TResult>(int changeRequestId, int versionNumber, Expression<Func<PreviewRun, TResult>> selector, CancellationToken cancellationToken) =>
         Locked(() => _runs.Where(r => r.ChangeRequestId == changeRequestId && r.VersionNumber == versionNumber).OrderByDescending(r => r.Id).AsQueryable().Select(selector).FirstOrDefault());
 
+    public Task<IReadOnlyList<TResult>> ListLatestForRequestsAsync<TResult>(
+        IReadOnlyCollection<int> changeRequestIds, Expression<Func<PreviewRun, TResult>> selector, CancellationToken cancellationToken) =>
+        Locked<IReadOnlyList<TResult>>(() => [.. _runs
+            .Where(r => changeRequestIds.Contains(r.ChangeRequestId) && !_runs.Any(newer => newer.ChangeRequestId == r.ChangeRequestId && newer.Id > r.Id))
+            .OrderBy(r => r.ChangeRequestId).Take(ChangeRequest.ListMaxCount).AsQueryable().Select(selector)]);
+
     private static bool IsOpen(PreviewRun run) => run.Status is PreviewRunStatus.Queued or PreviewRunStatus.Running;
 
     private static void SetId(AuditableEntity entity, int id) => typeof(AuditableEntity).GetProperty(nameof(AuditableEntity.Id))!.SetValue(entity, id);

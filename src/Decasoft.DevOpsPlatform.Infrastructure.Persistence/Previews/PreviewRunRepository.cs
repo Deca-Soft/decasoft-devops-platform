@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using Decasoft.DevOpsPlatform.Domain.Previews;
+using Decasoft.DevOpsPlatform.Domain.Requests;
 using Microsoft.EntityFrameworkCore;
 
 namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Previews;
@@ -54,5 +55,22 @@ internal sealed class PreviewRunRepository(PlatformDbContext db) : IPreviewRunRe
             .OrderByDescending(r => r.Id)
             .Select(selector)
             .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<TResult>> ListLatestForRequestsAsync<TResult>(
+        IReadOnlyCollection<int> changeRequestIds, Expression<Func<PreviewRun, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(changeRequestIds);
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        var runs = db.Set<PreviewRun>();
+        return await runs
+            .AsNoTracking()
+            .Where(r => changeRequestIds.Contains(r.ChangeRequestId) && !runs.Any(newer => newer.ChangeRequestId == r.ChangeRequestId && newer.Id > r.Id))
+            .OrderBy(r => r.ChangeRequestId)
+            .ThenBy(r => r.Id)
+            .Take(ChangeRequest.ListMaxCount)
+            .Select(selector)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
     }
 }
