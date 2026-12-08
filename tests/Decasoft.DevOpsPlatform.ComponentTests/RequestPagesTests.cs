@@ -736,6 +736,28 @@ public sealed class RequestPagesTests : ComponentTest
     }
 
     [TestMethod]
+    public void TheProposalShowsTheValuesTypedAndPickedInTheBlueprintsFields()
+    {
+        Runner.Answer<ChangeRequestViews, RequestFormDto>(Form());
+        using var context = CreateContext();
+        var page = context.Render<NewRequest>();
+        page.Find($"[data-testid={TestIds.NewRequestProject}]").Change("1");
+        page.WaitForElement($"[data-testid={TestIds.NewRequestEnvironment}] option[value='2']");
+        page.Find($"[data-testid={TestIds.NewRequestEnvironment}]").Change("2");
+        WaitForTheDispatcher(page);
+        Assert.AreEqual("—", ProposalValue(page, "Account name"), "Arranged: nothing typed yet.");
+
+        page.WaitForElement("[data-field='accountName']").Change("stbilling01");
+        WaitForTheDispatcher(page);
+        page.Find("select[data-field='sku']").Change("Standard_ZRS");
+        WaitForTheDispatcher(page);
+
+        Assert.AreEqual("stbilling01", ProposalValue(page, "Account name"));
+        Assert.AreEqual("Standard_ZRS", ProposalValue(page, "SKU"));
+        Assert.Contains("stbilling01", page.Find($"[data-testid={TestIds.NewRequestProposal}] .proposal-title").TextContent);
+    }
+
+    [TestMethod]
     public void EveryErrorCodeOfTheRequestServicesHasAnEnglishMessage()
     {
         var codes = new[]
@@ -902,6 +924,11 @@ public sealed class RequestPagesTests : ComponentTest
     // The click that opens the dialog may still be waiting for the dispatcher.
     private static IElement FooterButton(IRenderedComponent<ContainerFragment> page, string text) =>
         page.WaitForElement(Dialogs).Closest("fluent-dialog")!.QuerySelectorAll("fluent-button").Single(button => button.TextContent.Trim() == text);
+
+    private static string ProposalValue(IRenderedComponent<NewRequest> page, string label) =>
+        page.FindAll($"[data-testid={TestIds.NewRequestProposal}] .parameter")
+            .Single(parameter => parameter.QuerySelector("dt")!.TextContent == label)
+            .QuerySelector("dd")!.TextContent.Trim();
 
     private static BlueprintDto Blueprint() => new(
         BlueprintRegistry.StoragePrivate.Key,

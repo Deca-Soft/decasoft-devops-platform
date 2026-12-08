@@ -33,7 +33,7 @@ Before every write action the Web host asks Microsoft Graph whether the person's
 
 ## Session cookie (DOP-125)
 
-Deploying the first version with DOP-125 signs everyone out once: the session cookie's name changes from `.AspNetCore.Cookies` to `__Host-DevopsApp`, so the old cookie is no longer read.
+The session cookie is `__Host-DevopsApp` (`PlatformSignIn.SessionCookieName`). The Web host's first deploy (DOP-149) comes after DOP-125, so no browser holds the older `.AspNetCore.Cookies` and that deploy signs nobody out.
 
 ## Circuit hub origin (DOP-125)
 
@@ -50,3 +50,7 @@ A sign-out or an Entra refusal is pushed only to the circuits of the instance th
 | Check | Why |
 | --- | --- |
 | One instance only: no scale-out (instance count 1, no autoscale rule) and no deployment slot that uses the same database, until a backplane carries the push between instances | A tab on another instance hears nothing; it stays on screen as signed in until its next operation, reconnect or session end, up to the 8-hour session lifetime |
+
+## Review history
+
+- 2026-12-07, general documentation review: "Session cookie" said the first deploy with DOP-125 signs everyone out. Nothing was deployed before DOP-125, so nobody holds the old cookie; the section says so.

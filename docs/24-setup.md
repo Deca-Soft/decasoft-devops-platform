@@ -82,11 +82,13 @@ The roles are these. The app compares the **value** of each, case-sensitively, w
 
 | Value | Display name | Id | Allows today |
 | --- | --- | --- | --- |
-| `Admin` | Administrators | `8b8590fa-3241-4545-a45f-aa617291d8db` | Everything: Projects, scanning the inventory, approving removals |
-| `Approver` | Approvers | `35470d90-76c5-42b4-b765-4fb4d22f5044` | Reading the inventory |
-| `BackupApprover` | Backup approvers | `58ee4846-daeb-4656-aac5-a07350c342ec` | Reading the inventory |
-| `Requester` | Requesters | `50950409-54b6-42b4-9f8f-bc608e6ff088` | Reading the inventory |
-| `Viewer` | Viewers | `7d2afccf-8f9c-48ee-bace-60e80230c8af` | Reading the inventory |
+| `Admin` | Administrators | `8b8590fa-3241-4545-a45f-aa617291d8db` | Inventory: every resource group, "Scan now", approving the removals the deletion guard holds. Projects: the page, members and environments. Requests: reads every request and its previews, approves or rejects one it did not make, downloads approved scripts, creates requests and cancels any open request. It cannot queue a preview, so it cannot submit a request of its own yet (DOP-143) |
+| `Approver` | Approvers | `35470d90-76c5-42b4-b765-4fb4d22f5044` | Inventory: every resource group mapped to a project's environment. Requests: reads every request and its previews, approves or rejects one it did not make, downloads approved scripts, and creates, previews, submits and cancels its own requests in any project |
+| `BackupApprover` | Backup approvers | `58ee4846-daeb-4656-aac5-a07350c342ec` | The same as `Approver` |
+| `Requester` | Requesters | `50950409-54b6-42b4-9f8f-bc608e6ff088` | Inventory: the resource groups of their projects' environments. Requests: creates, previews, submits and cancels their own requests in their projects, reads every request of those projects, and downloads the scripts of their own approved requests |
+| `Viewer` | Viewers | `7d2afccf-8f9c-48ee-bace-60e80230c8af` | Inventory: the resource groups of their projects' environments. No requests |
+
+The code holds these rules in `AuthorizationTable` (`src/Decasoft.DevOpsPlatform.Application/Security/RoleAuthorizer.cs`) and `VisibilityTable` (`VisibleScopeResolver.cs` in the same folder). Someone with several roles gets the union of them.
 
 **Assignment required.** The script sets "Assignment required" on the service principal, so only people assigned one of these roles can sign in ([restrict an app to a set of users](https://learn.microsoft.com/entra/identity-platform/howto-restrict-your-app-to-a-set-of-users)). Two things follow:
 
@@ -339,3 +341,7 @@ Open `https://localhost:7082` and sign in with the account you made Admin in ste
 **The script stops with "Azure CLI is signed in to another tenant".** Run `az login --tenant <tenant-id>` with the tenant you passed in `-TenantId`.
 
 **Someone has the role in Entra but every write is refused.** Their role comes through a group, or `EntraCheck:ServicePrincipalId` names another app's service principal. Assign the role to the person directly (step 5), and compare the ID with the one the script prints.
+
+## Review history
+
+- 2026-12-07, general documentation review: the role table in step 2 said Approver, BackupApprover and Requester only read the inventory and Admin may do everything. It now lists each role's actions from `AuthorizationTable` and `VisibilityTable`, including the Admin's missing preview (DOP-143).

@@ -208,6 +208,7 @@ public sealed partial class RequestFlowTests : BrowserTest
         var account = page.Locator("[data-field='accountName'] input");
         await account.FillAsync(accountName);
         await account.BlurAsync();
+        await Expect(page.GetByTestId(TestIds.NewRequestProposal).Locator("dl.parameters")).ToContainTextAsync(accountName);
         await page.GetByTestId(TestIds.NewRequestCreate).ClickAsync();
         await page.WaitForURLAsync(url => new Uri(url).AbsolutePath.StartsWith("/requests/", StringComparison.Ordinal) && !url.EndsWith("/new", StringComparison.Ordinal));
     }
