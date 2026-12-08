@@ -18,7 +18,7 @@ namespace Decasoft.DevOpsPlatform.IntegrationTests;
 // Mark as run (DOP-190) over SQL with the real unit of work: the run it stores, what it frees, and its repeats.
 public sealed partial class ChangeRequestServicePersistenceTests
 {
-    private const string MigrationBeforeRuns = "20261208015757_AgentAuditColumns";
+    private const string MigrationBeforeRuns = "20261208153134_AgentConversations";
     private const string RunsMigration = "MarkAsRun";
 
     [TestMethod]

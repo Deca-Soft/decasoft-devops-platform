@@ -61,6 +61,7 @@ internal static class RoleMatrix
     public static IReadOnlyDictionary<AppAction, string> NoEntryPoint { get; } = new Dictionary<AppAction, string>
     {
         [AppAction.ApproveInventoryRemoval] = "Approve removal shows only on a refused removal of a finished scan, and a scan needs the inventory reader, which these tests refuse.",
+        [AppAction.ReadOwnConversations] = "No page shows a conversation until the New request page's chat column (DOP-165).",
     };
 
     /// <summary>The table's answer for a person holding <paramref name="roles"/>.</summary>

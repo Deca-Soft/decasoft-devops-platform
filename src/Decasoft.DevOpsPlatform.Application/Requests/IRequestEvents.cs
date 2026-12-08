@@ -38,7 +38,7 @@ public enum RequestEventKind
     /// <summary>A preview of the request succeeded or failed and its result is stored.</summary>
     PreviewFinished = 1,
 
-    /// <summary>A command on the request committed: created, a version added, submitted, approved, rejected or cancelled.</summary>
+    /// <summary>A command on the request committed: created, a version added, submitted, approved, rejected, cancelled or marked as run.</summary>
     RequestChanged = 2,
 }
 

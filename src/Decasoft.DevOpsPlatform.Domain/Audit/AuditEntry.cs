@@ -139,6 +139,9 @@ public sealed class AuditEntry
 
     public string? OutcomeCode { get; private set; }
 
+    /// <summary>A review step's reviewer prompt version (docs/23 §7); no entry writes it before increment 9.</summary>
+    public string? ReviewerPromptVersion { get; private set; }
+
     public static AuditEntry RequestCreated(Guid creationKey, int actorUserId, ChangeRequest request, DateTimeOffset occurredAtUtc) =>
         Request(creationKey, ChangeRequestCreated, actorUserId, request, occurredAtUtc);
 

@@ -1,7 +1,9 @@
 using Decasoft.DevOpsPlatform.Domain.Audit;
+using Decasoft.DevOpsPlatform.Domain.Conversations;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Domain.Users;
+using Decasoft.DevOpsPlatform.Infrastructure.Persistence.Conversations;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence.Requests;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
@@ -18,9 +20,10 @@ internal sealed class AuditEntryConfiguration : IEntityTypeConfiguration<AuditEn
             table.HasCheckConstraint("CK_AuditEntries_BundleHash", BundleHashColumn.IsLowerHex("BundleHash"));
             // The unique index treats NULLs as equal, so a tool-call key missing either part would not name one tool call.
             table.HasCheckConstraint("CK_AuditEntries_ToolUseKey", "[ToolUseId] IS NULL OR ([ConversationId] IS NOT NULL AND [AgentTurnAttempt] IS NOT NULL)");
-            table.HasCheckConstraint("CK_AuditEntries_ToolUseId", IsApiIdentifier("ToolUseId"));
-            table.HasCheckConstraint("CK_AuditEntries_ToolName", IsApiIdentifier("ToolName"));
+            table.HasCheckConstraint("CK_AuditEntries_ToolUseId", ToolColumns.IsApiIdentifier("ToolUseId"));
+            table.HasCheckConstraint("CK_AuditEntries_ToolName", ToolColumns.IsApiIdentifier("ToolName"));
             table.HasCheckConstraint("CK_AuditEntries_OutcomeCode", $"[OutcomeCode] NOT LIKE '%[^a-z0-9._]%' COLLATE {Collations.Binary}");
+            table.HasCheckConstraint("CK_AuditEntries_ReviewerPromptVersion", BundleHashColumn.IsLowerHex("ReviewerPromptVersion"));
         });
         builder.HasKey(a => a.Id);
 
@@ -35,6 +38,7 @@ internal sealed class AuditEntryConfiguration : IEntityTypeConfiguration<AuditEn
         builder.Property(a => a.ArgumentsSha256).HasMaxLength(AuditEntry.Sha256Length).IsFixedLength();
         builder.Property(a => a.ResultSha256).HasMaxLength(AuditEntry.Sha256Length).IsFixedLength();
         builder.Property(a => a.OutcomeCode).HasMaxLength(AuditEntry.OutcomeCodeMaxLength).IsUnicode(false);
+        builder.Property(a => a.ReviewerPromptVersion).HasMaxLength(AgentPromptVersion.PromptVersionLength).IsFixedLength().IsUnicode(false);
 
         builder.HasIndex(a => a.CreationKey)
             .IsUnique()
@@ -52,8 +56,4 @@ internal sealed class AuditEntryConfiguration : IEntityTypeConfiguration<AuditEn
 
         builder.HasOne<User>().WithMany().HasForeignKey(a => a.ActorUserId).OnDelete(DeleteBehavior.Restrict);
     }
-
-    // The Messages API's pattern for tool_use.id and tool names: ^[a-zA-Z0-9_-]+$.
-    private static string IsApiIdentifier(string column) =>
-        $"[{column}] <> '' AND [{column}] NOT LIKE '%[^A-Za-z0-9_-]%' COLLATE {Collations.Binary}";
 }

@@ -22,7 +22,7 @@ public sealed class LoneWriteTests
         ["InventorySync.cs:PassesGuardAsync"] = "Called only inside the operations of CompleteAsync and RemoveUnconfiguredGroupsAsync: the ledger row is saved before the delete, in the same transaction.",
         ["ChangeRequestDrafts.cs:StepAsync"] = "Inside the step KeyedRequestCommand.RunAsync passes to ExecuteInTransactionAsync: the audit entry is saved first, in the same transaction, so the notifications can name its id.",
         ["ChangeRequestApprovals.cs:DecideAsync"] = "Inside the decision KeyedRequestCommand.RunAsync passes to ExecuteInTransactionAsync: the audit entry is saved first, in the same transaction, so the notifications can name its id.",
-        ["InventorySync.cs:AddAsync"] ="Test seam, never called by the job: a scan outside a run, inserted on every call.",
+        ["InventorySync.cs:AddAsync"] = "Test seam, never called by the job: a scan outside a run, inserted on every call.",
         ["InventoryRepositories.cs:DeleteNotSeenAsync"] = "Called only inside the operation of InventorySync.CompleteAsync.",
         ["InventoryRepositories.cs:DeleteGroupAsync"] = "Called only inside the operation of InventorySync.RemoveUnconfiguredGroupsAsync.",
         ["InventoryRepositories.cs:DeleteExpiredAsync"] = "Retention, scans and runs: a repeat finds nothing more to delete and reports 0.",
@@ -36,6 +36,7 @@ public sealed class LoneWriteTests
         ["NotificationRepository.cs:DeleteExpiredAsync"] = "Retention, bounded by the batch's highest id read first: a repeat re-checks the same rows, finds nothing more and reports 0.",
         ["UserSessions.cs:RevokeOnceAsync"] = "A stamp: the repeat's stale Version is a conflict, and RevokeAllAsync reads the user again and stamps a time never earlier.",
         ["ChangeFeedIngestion.cs:RecordAsync"] = "Insert on the event's source and id: the repeat's DuplicateKey counts as already recorded.",
+        ["ConversationRepository.cs:DeleteExpiredAsync"] = "Transcript retention: the procedure deletes one conversation in its own transaction, so a repeat finds it gone and reports 0.",
     };
 
     [TestMethod]

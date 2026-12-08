@@ -91,6 +91,8 @@ internal sealed class PlatformHost : WebApplicationFactory<Program>
                 RemoveInventorySyncJob(services);
             }
 
+            // Nothing here stores a conversation, and its retention would only fail to reach the absent database.
+            services.Remove(services.Single(descriptor => descriptor.ServiceType == typeof(IHostedService) && descriptor.ImplementationType?.Name == "TranscriptRetentionJob"));
             _inventory.ReplaceRepositories(services);
             // An Admin's approval runs in a transaction; the in-memory lists need no database for it.
             InMemoryInventory.ReplaceUnitOfWork(services);
