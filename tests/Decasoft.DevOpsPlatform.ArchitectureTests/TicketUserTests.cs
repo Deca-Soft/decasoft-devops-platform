@@ -53,7 +53,7 @@ public sealed class TicketUserTests
             .Select(type => type.Name)
             .Order(StringComparer.Ordinal);
 
-        Assert.AreEqual("NotSignedInUser,OperationUser,SignedInUser,TicketUser", string.Join(',', users));
+        Assert.AreEqual("JobActor,NotSignedInUser,OperationUser,SignedInUser,TicketUser", string.Join(',', users));
     }
 
     private static IEnumerable<(string File, InvocationExpressionSyntax Call)> Calls(List<(string File, string Text)> sources, string name) =>
