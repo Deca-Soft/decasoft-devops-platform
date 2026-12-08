@@ -34,6 +34,14 @@ public sealed partial class SetupFilesTests
         ["Microsoft Graph delegated permission profile"] = Guid.Parse("14dad69e-099b-42c9-810b-d002981feec1"),
     };
 
+    // Set-InternalApiRegistration.ps1: Azure CLI's client ID (the same in every tenant) and the fixed ids it creates.
+    private static readonly Dictionary<string, Guid> InternalApiIds = new(StringComparer.Ordinal)
+    {
+        ["Azure CLI client ID"] = Guid.Parse("04b07795-8ddb-461a-bbee-02f9e1bf7b46"),
+        ["App role Agents.CatalogCaller"] = Guid.Parse("5d0f8a62-2c4e-4b7a-9f13-6e8d2a7c4b91"),
+        ["Scope Agents.DevCaller"] = Guid.Parse("8a3e6c15-7d2b-4f90-b4a8-1c5e9d7f2a63"),
+    };
+
     [TestMethod]
     public void TheScriptDefinesExactlyTheAppRolesTheCodeChecks()
     {
@@ -174,7 +182,9 @@ public sealed partial class SetupFilesTests
     private static List<string> ForeignGuids(string text) =>
         [.. GuidPattern().Matches(text)
             .Select(match => match.Value)
-            .Where(value => !FixedRoleIds.ContainsValue(Guid.Parse(value.Replace('_', '-'))) && !MicrosoftGraphIds.ContainsValue(Guid.Parse(value.Replace('_', '-'))))];
+            .Where(value => !FixedRoleIds.ContainsValue(Guid.Parse(value.Replace('_', '-')))
+                && !MicrosoftGraphIds.ContainsValue(Guid.Parse(value.Replace('_', '-')))
+                && !InternalApiIds.ContainsValue(Guid.Parse(value.Replace('_', '-'))))];
 
     private static Guid[] GuidsIn(string text) => [.. GuidPattern().Matches(text).Select(match => Guid.Parse(match.Value.Replace('_', '-')))];
 

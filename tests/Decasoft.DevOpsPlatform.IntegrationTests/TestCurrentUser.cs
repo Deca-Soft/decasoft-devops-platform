@@ -10,4 +10,6 @@ internal sealed class TestCurrentUser : ICurrentUser
     public Guid ObjectId { get; set; } = Guid.NewGuid();
 
     public IReadOnlyList<string> Roles { get; set; } = [];
+
+    public DateTimeOffset? SessionIssuedAtUtc { get; set; }
 }

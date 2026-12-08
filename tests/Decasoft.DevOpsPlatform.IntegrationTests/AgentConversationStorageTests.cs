@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.RegularExpressions;
 using Decasoft.DevOpsPlatform.Application;
 using Decasoft.DevOpsPlatform.Application.Users;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
@@ -118,22 +117,7 @@ public sealed partial class AgentConversationStorageTests
         var before = await LedgerAsync();
         var script = await InScopeAsync<PlatformDbContext, string>(db => Task.FromResult(db.GetService<IMigrator>().GenerateScript(PreviousMigration, ThisMigration)));
 
-        await InScopeAsync<PlatformDbContext>(async db =>
-        {
-            await using var connection = new SqlConnection(db.Database.GetConnectionString());
-            await connection.OpenAsync(TestContext.CancellationToken);
-            // As sqlcmd runs a script without -I; SqlClient alone would hide a procedure created with it off.
-            await using (var sqlcmdDefault = new SqlCommand("SET QUOTED_IDENTIFIER OFF;", connection))
-            {
-                await sqlcmdDefault.ExecuteNonQueryAsync(TestContext.CancellationToken);
-            }
-
-            foreach (var batch in Regex.Split(script, @"^\s*GO\s*$", RegexOptions.Multiline).Where(b => !string.IsNullOrWhiteSpace(b)))
-            {
-                await using var command = new SqlCommand(batch, connection);
-                await command.ExecuteNonQueryAsync(TestContext.CancellationToken);
-            }
-        });
+        await InScopeAsync<PlatformDbContext>(db => MigrationScript.RunAsSqlcmdAsync(db.Database.GetConnectionString()!, script, TestContext.CancellationToken));
 
         Assert.AreEqual(before, await LedgerAsync());
         Assert.IsTrue(
@@ -143,6 +127,7 @@ public sealed partial class AgentConversationStorageTests
         Assert.AreEqual(1, await ScalarAsync<int>("SELECT COUNT(*) AS [Value] FROM sys.procedures WHERE [name] = N'DeleteExpiredConversation'"));
         Assert.AreEqual(1, await ScalarAsync<int>("SELECT OBJECTPROPERTY(OBJECT_ID(N'dbo.DeleteExpiredConversation'), 'ExecIsQuotedIdentOn') AS [Value]"), "Its DELETE on AgentTurns needs it: the table has a filtered index.");
         Assert.AreEqual(1, await ScalarAsync<int>("SELECT COUNT(*) AS [Value] FROM sys.check_constraints WHERE [name] = N'CK_AuditEntries_ReviewerPromptVersion' AND [is_not_trusted] = 0 AND [is_disabled] = 0"), "Validated against the ledger's rows.");
+        await MigrateAsync();
         var conversation = await SeedConversationAsync(owner, Now.AddDays(-400));
         Assert.AreEqual(1, await DeleteExpiredAsync(conversation.ConversationId, 365), "The procedure the script made works.");
     }
