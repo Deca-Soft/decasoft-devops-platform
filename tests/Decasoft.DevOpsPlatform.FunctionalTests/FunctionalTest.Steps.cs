@@ -226,6 +226,15 @@ public abstract partial class FunctionalTest
         return (download.SuggestedFilename, path);
     }
 
+    internal async Task MarkRunAsync(Person person, int changeRequestId)
+    {
+        await OpenRequestAsync(person, changeRequestId);
+        await person.Page.GetByTestId(TestIds.RequestMarkRun).ClickAsync();
+        await ConfirmRequestDialogAsync(person, "Mark as run");
+        await ExpectStatusAsync(person, "Run");
+        await StepAsync(person, "marked-run");
+    }
+
     internal async Task OpenRequestAsync(Person person, int changeRequestId)
     {
         var path = string.Create(CultureInfo.InvariantCulture, $"/requests/{changeRequestId}");

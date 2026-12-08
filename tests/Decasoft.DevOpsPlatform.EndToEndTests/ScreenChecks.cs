@@ -56,6 +56,7 @@ internal static class ScreenChecks
         Screen.NewRequest => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NotificationBell, TestIds.NewRequestTitle, TestIds.NewRequestForm],
         Screen.RequestRequester => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NotificationBell, TestIds.RequestTitle, TestIds.RequestActions],
         Screen.Approvals => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NotificationBell, TestIds.ApprovalsTitle, TestIds.ApprovalsList],
+        Screen.ApprovalsReadyToRun => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NotificationBell, TestIds.ApprovalsTitle, TestIds.ApprovalsList, TestIds.ApprovalsRunList],
         Screen.Notifications => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NotificationBell, TestIds.NotificationItem],
         Screen.HomeApprover => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NotificationBell, TestIds.HomeTitle, TestIds.HomeDecideList, TestIds.HomeQuickActions],
         Screen.HomeRequester => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NotificationBell, TestIds.HomeTitle, TestIds.HomeMineList, TestIds.HomeActivityEmpty, TestIds.HomeQuickActions],

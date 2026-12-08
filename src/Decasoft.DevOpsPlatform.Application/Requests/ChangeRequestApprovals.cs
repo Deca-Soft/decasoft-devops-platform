@@ -121,66 +121,44 @@ public sealed class ChangeRequestApprovals(
         DecideRequestCommand command, string action, RequestScope scope, Func<ChangeRequest, bool, CancellationToken, Task<AuditEntry>> decide, CancellationToken cancellationToken)
     {
         var actor = user.UserId;
-        var attempts = 0;
-        ChangedRequest? changed = null;
-        IReadOnlyList<int> notified = [];
-        try
-        {
-            await unitOfWork.ExecuteInTransactionAsync(
-                async ct =>
-                {
-                    attempts++;
-                    changed = null;
-                    notified = [];
-                    if (await CommandKeys.EntryOfAsync(audit, command.CreationKey, action, command.ChangeRequestId, actor, ct).ConfigureAwait(false) is { } entryId)
-                    {
-                        // Only a re-run within this call publishes again. A separate repeat publishes nothing: its first call did, unless
-                        // that call's retries gave up after the commit, and then open pages and bells catch up only on their next read.
-                        if (attempts > 1)
-                        {
-                            var waitEnded = await notifications.WaitEndedAsync(command.ChangeRequestId, actor, ct).ConfigureAwait(false);
-                            (changed, notified) = await CommandKeys.ReadReplayAsync(requests, notifications, command.ChangeRequestId, scope, entryId, waitEnded, ct).ConfigureAwait(false);
-                        }
-
-                        return;
-                    }
-
-                    if (await requests.GetVisibleAsync(command.ChangeRequestId, scope, ChangeRequestProjections.Facts, ct).ConfigureAwait(false) is null)
-                    {
-                        throw ChangeRequest.NotFoundError();
-                    }
-
-                    // The environment's production flag can't change while this request is open (ProjectEnvironment.Change), so the
-                    // rule read here is still the environment's when the decision commits.
-                    var request = await requests.GetForUpdateAsync(command.ChangeRequestId, ct).ConfigureAwait(false) ?? throw ChangeRequest.NotFoundError();
-                    var environment = await environments.GetForUpdateAsync(request.EnvironmentId, ct).ConfigureAwait(false) ?? throw ChangeRequest.EnvironmentNotFoundError();
-                    var entry = await decide(request, environment.IsProduction, ct).ConfigureAwait(false);
-                    audit.Add(entry);
-                    // The notifications name the entry's id, which its insert gives.
-                    await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
-                    notified = [.. await NotifyAsync(request, entry.Id, ct).ConfigureAwait(false),
-                        .. await notifications.WaitEndedAsync(command.ChangeRequestId, actor, ct).ConfigureAwait(false)];
-                    changed = new ChangedRequest(request.Version, request.RequesterUserId);
-                },
-                cancellationToken).ConfigureAwait(false);
-        }
-        catch (DomainException error) when (error.Code is PersistenceErrorCodes.DuplicateKey or PersistenceErrorCodes.ConcurrencyConflict)
-        {
-            // Only a decision with this command's key is done: one taken by another approver meanwhile is a conflict.
-            if (!await CommandKeys.RanBeforeAsync(audit, command.CreationKey, action, command.ChangeRequestId, actor, cancellationToken).ConfigureAwait(false))
+        // Only a decision with this command's key is done: one taken by another approver meanwhile is a conflict.
+        var outcome = await KeyedRequestCommand.RunStepAsync(
+            unitOfWork,
+            audit,
+            new StepKey(command.CreationKey, action, command.ChangeRequestId, actor),
+            async (entryId, ct) =>
             {
-                throw;
-            }
+                var waitEnded = await notifications.WaitEndedAsync(command.ChangeRequestId, actor, ct).ConfigureAwait(false);
+                var (changed, told) = await CommandKeys.ReadReplayAsync(requests, notifications, command.ChangeRequestId, scope, entryId, waitEnded, ct).ConfigureAwait(false);
+                return new KeyedOutcome(changed, told);
+            },
+            async ct =>
+            {
+                if (await requests.GetVisibleAsync(command.ChangeRequestId, scope, ChangeRequestProjections.Facts, ct).ConfigureAwait(false) is null)
+                {
+                    throw ChangeRequest.NotFoundError();
+                }
 
-            notified = [];
-        }
-
-        if (changed is not null)
+                // The environment's production flag can't change while this request is open (ProjectEnvironment.Change), so the
+                // rule read here is still the environment's when the decision commits.
+                var request = await requests.GetForUpdateAsync(command.ChangeRequestId, ct).ConfigureAwait(false) ?? throw ChangeRequest.NotFoundError();
+                var environment = await environments.GetForUpdateAsync(request.EnvironmentId, ct).ConfigureAwait(false) ?? throw ChangeRequest.EnvironmentNotFoundError();
+                var entry = await decide(request, environment.IsProduction, ct).ConfigureAwait(false);
+                audit.Add(entry);
+                // The notifications name the entry's id, which its insert gives.
+                await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
+                IReadOnlyList<int> notified = [.. await NotifyAsync(request, entry.Id, ct).ConfigureAwait(false),
+                    .. await notifications.WaitEndedAsync(command.ChangeRequestId, actor, ct).ConfigureAwait(false)];
+                return new KeyedOutcome(new ChangedRequest(request.Version, request.RequesterUserId), notified);
+            },
+            otherwise: null,
+            cancellationToken).ConfigureAwait(false);
+        if (outcome.Changed is { } changed)
         {
             events.PublishRequestChanged(command.ChangeRequestId, changed.Version, changed.RequesterUserId);
         }
 
-        events.PublishNotificationsChanged(notified);
+        events.PublishNotificationsChanged(outcome.Told);
     }
 
     // A first production approval leaves the request submitted for a second approver; any other decision ends the wait.

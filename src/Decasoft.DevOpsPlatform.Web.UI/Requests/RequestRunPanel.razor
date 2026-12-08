@@ -1,0 +1,69 @@
+@using Decasoft.DevOpsPlatform.Application.Operations
+@using Decasoft.DevOpsPlatform.Application.Requests
+@using Decasoft.DevOpsPlatform.Domain.Requests
+@inject IOperationRunner Runner
+
+@if (Markable || Request.Status == ChangeRequestStatus.Run)
+{
+    <section class="panel" aria-label="Run" data-testid="@TestIds.RequestRun">
+        <div class="panel-head">
+            <h2 class="panel-title">Run</h2>
+            @if (Markable)
+            {
+                <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size16.CheckmarkCircle())"
+                              Disabled="Busy" OnClick="MarkRunAsync" data-testid="@TestIds.RequestMarkRun">Mark as run</FluentButton>
+            }
+        </div>
+        @if (Markable)
+        {
+            <p class="note">Run the approved scripts of version @Request.VersionCount yourself, then mark the request as run. The platform can't confirm what ran.</p>
+        }
+        else
+        {
+            <p class="note">Version @Request.VersionCount was marked as run. Nothing has checked the run yet.</p>
+        }
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public required ChangeRequestPageDto Page { get; set; }
+
+    [Parameter]
+    public bool Busy { get; set; }
+
+    /// <summary>The page's dialog: while it is open, a change the page hears offers its reload instead of reading under it.</summary>
+    [Parameter, EditorRequired]
+    public required Func<string, RequestDialogForm, string, Task> OpenDialog { get; set; }
+
+    /// <summary>The page's command, which reads the request again and shows a refusal the dialog can't explain in the page's bars.</summary>
+    [Parameter, EditorRequired]
+    public required Func<Func<Task>, string, Task<string?>> Send { get; set; }
+
+    private ChangeRequestSummaryDto Request => Page.Request.Summary;
+
+    private bool Markable => Page.MayMarkRun && Request.Status == ChangeRequestStatus.Approved;
+
+    private Task MarkRunAsync()
+    {
+        if (!Markable)
+        {
+            return Task.CompletedTask;
+        }
+
+        var changeRequestId = Request.ChangeRequestId;
+        var expectedVersion = Request.Version;
+        var versionNumber = Request.VersionCount;
+        return OpenDialog("Mark as run", new RequestDialogForm
+        {
+            Title = $"Mark {RequestText.Code(changeRequestId)} {RequestText.Version(versionNumber)} as run",
+            Message = $"Mark it only once you have run the approved scripts of version {versionNumber}. The platform can't confirm that the approved scripts "
+                + "are what ran: the request's history names you as the person who marked it.",
+            SaveAsync = _ =>
+            {
+                var command = new ChangeRequestStepCommand(Guid.NewGuid(), changeRequestId, expectedVersion);
+                return Send(() => Runner.RunAsync<ChangeRequestRuns>((s, ct) => s.MarkRunAsync(command, ct), CancellationToken.None), "Marked as run.");
+            },
+        }, "Cancel");
+    }
+}

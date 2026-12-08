@@ -53,6 +53,8 @@ internal static class RoleMatrix
         // No direct address: the download needs a one-time token the page hands only to a person it offers Download, so a
         // made-up token is refused for every role and tells none apart. RequestScriptsEndpointTests covers the endpoint's refusals.
         [AppAction.DownloadRequestScripts] = new(EntryOn.OwnApprovedRequest, TestIds.RequestDownload),
+        // No direct address: it is a command on the request's page. Checked after Download, which needs the request still approved.
+        [AppAction.MarkRequestRun] = new(EntryOn.OwnApprovedRequest, TestIds.RequestMarkRun),
     };
 
     /// <summary>Actions nothing in the UI offers, each with the reason.</summary>

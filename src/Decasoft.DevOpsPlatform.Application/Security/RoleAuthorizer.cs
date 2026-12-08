@@ -30,6 +30,9 @@ public static class AuthorizationTable
         // The requester-capable roles and those that read any request's previews; the service still asks which one applies.
         [AppAction.DownloadRequestScripts] = new[] { AppRoles.Requester, AppRoles.Approver, AppRoles.BackupApprover, AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
 
+        // Whoever may download the request's scripts (DOP-190); the service asks which of the two it is, as for the download.
+        [AppAction.MarkRequestRun] = new[] { AppRoles.Requester, AppRoles.Approver, AppRoles.BackupApprover, AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
+
         // The chat roles of docs/23 §4.2: a Viewer may not chat. Ownership is the repository's filter, never a role.
         [AppAction.ReadOwnConversations] = new[] { AppRoles.Requester, AppRoles.Approver, AppRoles.BackupApprover, AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
     }.ToFrozenDictionary();

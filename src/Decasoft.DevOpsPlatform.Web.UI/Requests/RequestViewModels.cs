@@ -188,7 +188,7 @@ public static class RequestText
         RequestActor.Requester => "The requester",
         _ => entry.Action switch
         {
-            AuditEntry.ChangeRequestApproved or AuditEntry.ChangeRequestRejected => "An approver",
+            AuditEntry.ChangeRequestApproved or AuditEntry.ChangeRequestRejected or AuditEntry.ChangeRequestMarkedRun => "An approver",
             AuditEntry.ChangeRequestCancelled => "An Admin",
             _ => "Someone else",
         },

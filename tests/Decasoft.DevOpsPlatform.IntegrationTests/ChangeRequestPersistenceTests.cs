@@ -290,11 +290,11 @@ public sealed class ChangeRequestPersistenceTests
                 break;
             case ChangeRequestStatus.Run:
                 await ChangeAsync(requestId, _approverId, (r, _) => r.Approve(r.Version, Guid.NewGuid(), _approverId, HashA, isProduction: false, At));
-                await ChangeAsync(requestId, _requesterId, (r, _) => r.MarkRun(r.Version));
+                await ChangeAsync(requestId, _requesterId, (r, _) => r.MarkRun(r.Version, Guid.NewGuid(), _requesterId, approvals: 1, isProduction: false, At));
                 break;
             case ChangeRequestStatus.Verified or ChangeRequestStatus.Failed:
                 await ChangeAsync(requestId, _approverId, (r, _) => r.Approve(r.Version, Guid.NewGuid(), _approverId, HashA, isProduction: false, At));
-                await ChangeAsync(requestId, _requesterId, (r, _) => r.MarkRun(r.Version));
+                await ChangeAsync(requestId, _requesterId, (r, _) => r.MarkRun(r.Version, Guid.NewGuid(), _requesterId, approvals: 1, isProduction: false, At));
                 await ChangeAsync(requestId, _requesterId, (r, _) => (status == ChangeRequestStatus.Verified ? (Action<int>)r.MarkVerified : r.MarkFailed)(r.Version));
                 break;
             case ChangeRequestStatus.Rejected:
@@ -448,7 +448,7 @@ public sealed class ChangeRequestPersistenceTests
                     request.Reject(request.Version, Guid.NewGuid(), _approverId, HashA, isProduction: false, At);
                     break;
                 case ChangeRequestStatus.Run:
-                    request.MarkRun(request.Version);
+                    request.MarkRun(request.Version, Guid.NewGuid(), _requesterId, approvals: 1, isProduction: false, At);
                     break;
                 default:
                     request.Cancel(request.Version);

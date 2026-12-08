@@ -29,6 +29,9 @@ public enum AppAction
 
     /// <summary>Read one's own agent conversations; no action reads another person's, approvers and Admin included (docs/23 D10).</summary>
     ReadOwnConversations = 15,
+
+    /// <summary>Record that an approved request's version was run by hand.</summary>
+    MarkRequestRun = 16,
 }
 
 /// <summary>Decides for the operation's current user. Deny by default: an action with no row, or a user with no listed role, is refused.</summary>

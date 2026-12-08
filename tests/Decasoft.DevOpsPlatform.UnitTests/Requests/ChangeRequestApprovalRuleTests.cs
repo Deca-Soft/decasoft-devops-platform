@@ -147,7 +147,7 @@ public sealed class ChangeRequestApprovalRuleTests
     {
         var request = Submitted();
         request.Approve(request.Version, Guid.NewGuid(), FirstApprover, HashA, isProduction: false, At);
-        request.MarkRun(request.Version);
+        request.MarkRun(request.Version, Guid.NewGuid(), Requester, approvals: 1, isProduction: false, At);
         return request;
     }
 

@@ -63,6 +63,12 @@ public abstract partial class BrowserTest
         await notifications.MarkReadAsync(notifications.Rows[0].Id, approver, now, TestContext.CancellationToken);
     }
 
+    /// <summary>The Approver's approval of a seeded dev request, ten minutes after the seeds: it waits to be marked as run.</summary>
+    internal async Task ApproveSeededAsync(ChangeRequest request) =>
+        Seeds.Approve(request, Inventory.Projects.Environments.Single(e => e.ResourceGroup == DevResourceGroup), await UserIdOfAsync(ApproverObjectId), RequestsSeededAt.AddMinutes(10));
+
+    internal static ILocator ReadyToRunItems(IPage page) => page.GetByTestId(TestIds.ApprovalsRunList).GetByTestId(TestIds.RequestListItem);
+
     internal static async Task OpenNotificationsAsync(IPage page)
     {
         await page.GetByTestId(TestIds.NotificationBell).ClickAsync();
@@ -118,10 +124,27 @@ public abstract partial class BrowserTest
                 await GoToAsync(page, "/requests/1");
                 await Expect(page.GetByTestId(TestIds.RequestChanges)).ToBeVisibleAsync();
                 break;
+            case Screen.RequestApproved:
+                await ApproveSeededAsync(dev);
+                await SignInAsync(page, "requester");
+                await GoToAsync(page, $"/requests/{dev.Id}");
+                await Expect(page.GetByTestId(TestIds.RequestMarkRun)).ToBeVisibleAsync();
+                await Expect(page.GetByTestId(TestIds.RequestChanges)).ToBeVisibleAsync();
+                // The panel sits below the scripts, out of the first view at either width; the shell scrolls inside its content area.
+                await page.GetByTestId(TestIds.RequestRun).EvaluateAsync("e => e.scrollIntoView({ block: 'center' })");
+                break;
             case Screen.Approvals:
                 await SignInAsync(page, "approver");
                 await GoToAsync(page, "/approvals");
                 await Expect(page.GetByTestId(TestIds.RequestListItem)).ToHaveCountAsync(2);
+                await Expect(page.GetByTestId(TestIds.RequestChanges)).ToBeVisibleAsync();
+                break;
+            case Screen.ApprovalsReadyToRun:
+                await ApproveSeededAsync(dev);
+                await SignInAsync(page, "approver");
+                await GoToAsync(page, "/approvals");
+                await Expect(ReadyToRunItems(page)).ToHaveCountAsync(1);
+                await Expect(page.GetByTestId(TestIds.ApprovalsList).GetByTestId(TestIds.RequestListItem)).ToHaveCountAsync(1);
                 await Expect(page.GetByTestId(TestIds.RequestChanges)).ToBeVisibleAsync();
                 break;
             case Screen.Notifications:

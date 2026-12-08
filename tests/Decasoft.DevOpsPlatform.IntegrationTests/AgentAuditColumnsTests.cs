@@ -329,11 +329,11 @@ public sealed class AgentAuditColumnsTests
 
         cancelled.Cancel(cancelled.Version);
         entries[nameof(AuditEntry.RequestCancelled)] = AuditEntry.RequestCancelled(Guid.NewGuid(), requester, cancelled, At);
-        verified.MarkRun(verified.Version);
+        verified.MarkRun(verified.Version, Guid.NewGuid(), requester, approvals: 1, isProduction: false, At);
         entries[nameof(AuditEntry.RequestMarkedRun)] = AuditEntry.RequestMarkedRun(Guid.NewGuid(), requester, verified, At);
         verified.MarkVerified(verified.Version);
         entries[nameof(AuditEntry.RequestVerified)] = AuditEntry.RequestVerified(Guid.NewGuid(), requester, verified, At);
-        failed.MarkRun(failed.Version);
+        failed.MarkRun(failed.Version, Guid.NewGuid(), requester, approvals: 1, isProduction: false, At);
         failed.MarkFailed(failed.Version);
         entries[nameof(AuditEntry.RequestFailed)] = AuditEntry.RequestFailed(Guid.NewGuid(), requester, failed, At);
 

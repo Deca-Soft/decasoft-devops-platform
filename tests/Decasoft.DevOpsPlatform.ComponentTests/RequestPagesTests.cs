@@ -25,7 +25,7 @@ using Microsoft.FluentUI.AspNetCore.Components;
 namespace Decasoft.DevOpsPlatform.ComponentTests;
 
 [TestClass]
-public sealed class RequestPagesTests : ComponentTest
+public sealed partial class RequestPagesTests : ComponentTest
 {
     private const int RequestId = 5;
     private const int RequestVersion = 3;
@@ -1024,7 +1024,8 @@ public sealed class RequestPagesTests : ComponentTest
         bool showsDeployment = true,
         PreviewRunStatus previewStatus = PreviewRunStatus.Succeeded,
         bool previewed = true,
-        string? previewRefusalCode = null)
+        string? previewRefusalCode = null,
+        bool mayMarkRun = false)
     {
         var versionCount = superseded ? 2 : 1;
         var summary = new ChangeRequestSummaryDto(
@@ -1055,7 +1056,8 @@ public sealed class RequestPagesTests : ComponentTest
                 : null,
             [new RequestHistoryEntryDto(AuditEntry.ChangeRequestCreated, isMine ? RequestActor.You : RequestActor.Requester, Now, null, null)],
             MoreHistoryThanListed: false,
-            previewRefusalCode);
+            previewRefusalCode,
+            mayMarkRun);
     }
 
     // Each list read waits until the test answers it by its number, so a test sees which reads overlap.

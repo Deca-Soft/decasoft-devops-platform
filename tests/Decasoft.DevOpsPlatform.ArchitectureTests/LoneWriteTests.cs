@@ -20,6 +20,8 @@ public sealed class LoneWriteTests
         ["EfUnitOfWork.cs:ExecuteInTransactionAsync"] = "The operation's own save, inside its transaction and the execution strategy.",
         ["EfUnitOfWork.cs:SaveAsync"] = "The unit of work's save itself.",
         ["InventorySync.cs:PassesGuardAsync"] = "Called only inside the operations of CompleteAsync and RemoveUnconfiguredGroupsAsync: the ledger row is saved before the delete, in the same transaction.",
+        ["ChangeRequestDrafts.cs:StepAsync"] = "Inside the step KeyedRequestCommand.RunAsync passes to ExecuteInTransactionAsync: the audit entry is saved first, in the same transaction, so the notifications can name its id.",
+        ["ChangeRequestApprovals.cs:DecideAsync"] = "Inside the decision KeyedRequestCommand.RunAsync passes to ExecuteInTransactionAsync: the audit entry is saved first, in the same transaction, so the notifications can name its id.",
         ["InventorySync.cs:AddAsync"] = "Test seam, never called by the job: a scan outside a run, inserted on every call.",
         ["InventoryRepositories.cs:DeleteNotSeenAsync"] = "Called only inside the operation of InventorySync.CompleteAsync.",
         ["InventoryRepositories.cs:DeleteGroupAsync"] = "Called only inside the operation of InventorySync.RemoveUnconfiguredGroupsAsync.",

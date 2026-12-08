@@ -273,7 +273,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
     {
         var requestId = await SubmittedAsync();
         await DecideAsync(_approverId, requestId, Guid.NewGuid(), approve: true);
-        await ChangeAsync(requestId, r => r.MarkRun(r.Version));
+        await ChangeAsync(requestId, r => r.MarkRun(r.Version, Guid.NewGuid(), _requesterId, approvals: 1, isProduction: false, At));
         await ChangeAsync(requestId, r =>
         {
             if (verified)
@@ -598,6 +598,9 @@ public sealed partial class ChangeRequestServicePersistenceTests
 
         public Task<IReadOnlyList<TResult>> ListAwaitingDecisionAsync<TResult>(int approverUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
             inner.ListAwaitingDecisionAsync(approverUserId, scope, selector, cancellationToken);
+
+        public Task<IReadOnlyList<TResult>> ListApprovedAsync<TResult>(int? requesterUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+            inner.ListApprovedAsync(requesterUserId, scope, selector, cancellationToken);
 
         public Task<bool> AnyInEnvironmentAsync(int environmentId, CancellationToken cancellationToken) => inner.AnyInEnvironmentAsync(environmentId, cancellationToken);
 

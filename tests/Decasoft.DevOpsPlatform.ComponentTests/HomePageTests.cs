@@ -22,6 +22,7 @@ public sealed class HomePageTests : ComponentTest
     private const int OtherPerson = 8;
     private const string DecideItems = $"[data-testid={TestIds.HomeDecideList}] [data-testid={TestIds.RequestListItem}]";
     private const string MineItems = $"[data-testid={TestIds.HomeMineList}] [data-testid={TestIds.RequestListItem}]";
+    private const string RunItems = $"[data-testid={TestIds.HomeRunList}] [data-testid={TestIds.RequestListItem}]";
     private const string ActivityItems = $"[data-testid={TestIds.HomeActivityItem}]";
 
     [TestMethod]
@@ -345,7 +346,7 @@ public sealed class HomePageTests : ComponentTest
     }
 
     [TestMethod]
-    public void HowItWorksWalksFromRequestThroughPreviewAndApprovalToDownload()
+    public void HowItWorksWalksFromRequestThroughPreviewApprovalAndDownloadToMarkingItAsRun()
     {
         AnswerReads();
         using var context = CreateContext();
@@ -353,7 +354,7 @@ public sealed class HomePageTests : ComponentTest
         var home = RenderHome(context, AppRoles.Requester);
 
         var steps = home.FindAll($"[data-testid={TestIds.HomeHowItWorks}] li strong").Select(s => s.TextContent.Trim());
-        Assert.AreEqual("Request|Preview|Approval|Download", string.Join('|', steps));
+        Assert.AreEqual("Request|Preview|Approval|Download|Mark as run", string.Join('|', steps));
     }
 
     [TestMethod]
@@ -592,6 +593,84 @@ public sealed class HomePageTests : ComponentTest
     }
 
     [TestMethod]
+    [DataRow(AppRoles.Requester)]
+    [DataRow(AppRoles.Approver)]
+    public void AnApprovedRequestTheReaderMayMarkAsRunWaitsForThemLinkingToItsRequest(string role)
+    {
+        AnswerReads(mine: Listed(Request(14, ChangeRequestStatus.Approved)), ready: Listed(Request(14, ChangeRequestStatus.Approved)));
+        using var context = CreateContext();
+
+        var home = RenderHome(context, role);
+
+        var item = Assert.ContainsSingle(home.FindAll(RunItems));
+        Assert.AreEqual("/requests/14", item.QuerySelector("a")!.GetAttribute("href"));
+        Assert.Contains("Approved", item.TextContent);
+        Assert.IsEmpty(home.FindAll(MineItems), "Your requests to act on lists only drafts.");
+        Assert.IsEmpty(home.FindAll($"[data-testid={TestIds.HomeWaitingEmpty}]"));
+    }
+
+    [TestMethod]
+    [DataRow(AppRoles.Approver, "/approvals", "See all in Approvals")]
+    [DataRow(AppRoles.Requester, "/requests", "See all in My requests")]
+    public void MoreApprovedRequestsReadyToRunThanShownLinkToTheFullList(string role, string href, string text)
+    {
+        AnswerReads(ready: Listed([.. Enumerable.Range(31, 6).Select(id => Request(id, ChangeRequestStatus.Approved))]));
+        using var context = CreateContext();
+
+        var home = RenderHome(context, role);
+
+        Assert.HasCount(5, home.FindAll(RunItems));
+        var more = home.Find($"[data-testid={TestIds.HomeRunMore}]");
+        Assert.AreEqual($"{href}|{text}", $"{more.GetAttribute("href")}|{more.TextContent.Trim()}");
+    }
+
+    [TestMethod]
+    public void FiveOrFewerApprovedRequestsReadyToRunOfferNoLinkToTheFullList()
+    {
+        AnswerReads(ready: Listed([.. Enumerable.Range(31, 5).Select(id => Request(id, ChangeRequestStatus.Approved))]));
+        using var context = CreateContext();
+
+        var home = RenderHome(context, AppRoles.Approver);
+
+        Assert.HasCount(5, home.FindAll(RunItems));
+        Assert.IsEmpty(home.FindAll($"[data-testid={TestIds.HomeRunMore}]"));
+    }
+
+    [TestMethod]
+    public void AnOpenHomeShowsARequestThatBecomesApprovedByPush()
+    {
+        AnswerReads(mine: Listed(Request(14, ChangeRequestStatus.Submitted, version: 2)));
+        using var context = CreateContext();
+        var home = RenderHome(context, AppRoles.Requester);
+        Assert.HasCount(1, home.FindAll($"[data-testid={TestIds.HomeWaitingEmpty}]"), "Arranged: nothing waits.");
+        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(Listed(Request(14, ChangeRequestStatus.Approved, version: 3)));
+        Runner.Answer<ChangeRequestRuns, ChangeRequestListDto>(Listed(Request(14, ChangeRequestStatus.Approved, version: 3)));
+
+        RequestEvents.PublishRequestChanged(14, 3, Reader);
+
+        home.WaitForAssertion(() => Assert.HasCount(1, home.FindAll(RunItems)));
+        Assert.IsEmpty(home.FindAll($"[data-testid={TestIds.HomeWaitingEmpty}]"));
+    }
+
+    [TestMethod]
+    public void AListedApprovedRequestMarkedAsRunByAnotherPersonLeavesTheListByPush()
+    {
+        AnswerReads(ready: Listed(Request(14, ChangeRequestStatus.Approved, version: 3)));
+        using var context = CreateContext();
+        var home = RenderHome(context, AppRoles.Approver);
+        Assert.HasCount(1, home.FindAll(RunItems), "Arranged: one request to mark as run.");
+        Runner.Answer<ChangeRequestRuns, ChangeRequestListDto>(Listed());
+
+        RequestEvents.PublishRequestChanged(14, 3, OtherPerson);
+        WaitForTheDispatcher(home);
+        var ignored = Runner.CallsTo<ChangeRequestRuns, ChangeRequestListDto>().Count;
+        RequestEvents.PublishRequestChanged(14, 4, OtherPerson);
+
+        home.WaitForAssertion(() => Assert.IsEmpty(home.FindAll(RunItems)));
+        Assert.AreEqual(1, ignored, "The version the list shows reads nothing.");
+    }
+
+    [TestMethod]
     public void AClosedHomeLetsGoOfTheNotifierAndHearsNothingMore()
     {
         AnswerReads();
@@ -619,10 +698,15 @@ public sealed class HomePageTests : ComponentTest
     }
 
     private void AnswerReads(
-        ChangeRequestListDto? deciding = null, ChangeRequestListDto? mine = null, NotificationListDto? activity = null, IReadOnlyList<RequestPreviewStatusDto>? previews = null)
+        ChangeRequestListDto? deciding = null,
+        ChangeRequestListDto? mine = null,
+        NotificationListDto? activity = null,
+        IReadOnlyList<RequestPreviewStatusDto>? previews = null,
+        ChangeRequestListDto? ready = null)
     {
         Runner.Answer<ChangeRequestApprovals, ChangeRequestListDto>(deciding ?? Listed());
         Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(mine ?? Listed());
+        Runner.Answer<ChangeRequestRuns, ChangeRequestListDto>(ready ?? Listed());
         Runner.Answer<RequestPreviews, IReadOnlyList<RequestPreviewStatusDto>>(previews ?? []);
         Runner.Answer<ChangeRequestViews, RequestListNamesDto>(new RequestListNamesDto([new NamedEnvironmentDto(2, 1, "Billing", "dev", IsProduction: false)], [Blueprint()]));
         Runner.Answer<NotificationInbox, NotificationListDto>(activity ?? new NotificationListDto(Reader, [], MoreThanListed: false));

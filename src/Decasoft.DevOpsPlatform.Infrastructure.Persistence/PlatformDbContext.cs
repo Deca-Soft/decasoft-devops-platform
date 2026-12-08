@@ -37,6 +37,7 @@ internal sealed class PlatformDbContext(
         modelBuilder.ApplyConfiguration(new Previews.PreviewRunConfiguration());
         modelBuilder.ApplyConfiguration(new Previews.PreviewRunChangeConfiguration());
         modelBuilder.ApplyConfiguration(new Requests.ChangeRequestDecisionConfiguration());
+        modelBuilder.ApplyConfiguration(new Requests.ChangeRequestRunConfiguration());
         modelBuilder.ApplyConfiguration(new Notifications.NotificationConfiguration());
         modelBuilder.ApplyConfiguration(new Conversations.ConversationConfiguration());
         modelBuilder.ApplyConfiguration(new Conversations.ConversationMessageConfiguration());

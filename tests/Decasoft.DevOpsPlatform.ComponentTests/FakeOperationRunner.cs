@@ -32,6 +32,9 @@ internal sealed class FakeOperationRunner : IOperationRunner
     public void Complete<TService>() =>
         answers[(typeof(TService), typeof(void))] = () => Task.FromResult<object?>(null);
 
+    public void FailCommand<TService>(Exception error) =>
+        answers[(typeof(TService), typeof(void))] = () => Task.FromException<object?>(error);
+
     public async Task<TResult> RunAsync<TService, TResult>(Func<TService, CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken)
         where TService : notnull =>
         (TResult)(await AnswerAsync(typeof(TService), typeof(TResult), operation, cancellationToken))!;

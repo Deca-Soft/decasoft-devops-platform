@@ -49,6 +49,9 @@ internal sealed class FakeRequestStore :
 
     public int Commits { get; private set; }
 
+    /// <summary>What each save found: whether a transaction was open, each request's status, and every audit entry added so far.</summary>
+    public List<SaveSeen> Saves { get; } = [];
+
     /// <summary>Plays another session that took a unique key first: the next transaction fails on its last save and rolls back.</summary>
     public bool DuplicateOnNextCommit { get; set; }
 
@@ -94,6 +97,11 @@ internal sealed class FakeRequestStore :
             .Where(r => r.Status == ChangeRequestStatus.Submitted && r.RequesterUserId != approverUserId && r.FirstApproverUserId != approverUserId)
             .OrderBy(r => r.Id).Take(ChangeRequest.ListMaxCount + 1).AsQueryable().Select(selector)]);
 
+    public Task<IReadOnlyList<TResult>> ListApprovedAsync<TResult>(int? requesterUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>([.. Visible(scope)
+            .Where(r => r.Status == ChangeRequestStatus.Approved && (requesterUserId is null || r.RequesterUserId == requesterUserId))
+            .OrderBy(r => r.Id).Take(ChangeRequest.ListMaxCount + 1).AsQueryable().Select(selector)]);
+
     public Task<bool> AnyInEnvironmentAsync(int environmentId, CancellationToken cancellationToken) => Task.FromResult(Requests.Any(r => r.EnvironmentId == environmentId));
 
     public Task<bool> AnyOpenInEnvironmentAsync(int environmentId, CancellationToken cancellationToken) =>
@@ -130,6 +138,7 @@ internal sealed class FakeRequestStore :
 
     public Task SaveAsync(CancellationToken cancellationToken)
     {
+        Saves.Add(new SaveSeen(_transactions > 0, [.. Requests.Select(r => (r.Id, r.Status))], [.. Audit.Concat(_uncommittedAudit).Concat(_pendingAudit).Select(a => a.Action)]));
         foreach (var request in _pendingRequests)
         {
             if (Requests.Any(r => r.CreationKey == request.CreationKey)
@@ -146,7 +155,8 @@ internal sealed class FakeRequestStore :
         foreach (var request in Requests)
         {
             if (request.Versions.GroupBy(v => v.Number).Any(g => g.Count() > 1)
-                || request.Decisions.GroupBy(d => (d.VersionNumber, d.ApproverUserId)).Any(g => g.Count() > 1))
+                || request.Decisions.GroupBy(d => (d.VersionNumber, d.ApproverUserId)).Any(g => g.Count() > 1)
+                || request.Runs.GroupBy(run => (run.VersionNumber, run.Attempt)).Any(g => g.Count() > 1))
             {
                 throw Duplicate();
             }
@@ -154,6 +164,11 @@ internal sealed class FakeRequestStore :
             foreach (var version in request.Versions.Where(v => v.Id == 0))
             {
                 typeof(ChangeRequestVersion).GetProperty(nameof(ChangeRequestVersion.Id))!.SetValue(version, _nextChildId++);
+            }
+
+            foreach (var run in request.Runs.Where(run => run.Id == 0))
+            {
+                typeof(ChangeRequestRun).GetProperty(nameof(ChangeRequestRun.Id))!.SetValue(run, _nextChildId++);
             }
         }
 
@@ -444,6 +459,8 @@ internal sealed class FakeRequestStore :
         }
     }
 }
+
+internal sealed record SaveSeen(bool InTransaction, IReadOnlyList<(int Id, ChangeRequestStatus Status)> Requests, IReadOnlyList<string> AuditActions);
 
 internal sealed class RequestUser(int userId, params string[] roles) : ICurrentUser
 {

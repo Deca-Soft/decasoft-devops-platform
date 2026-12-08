@@ -115,6 +115,11 @@ internal sealed class InMemoryRequests(InMemoryProjects projects, TimeProvider t
             .Where(r => r.Status == ChangeRequestStatus.Submitted && r.RequesterUserId != approverUserId && r.FirstApproverUserId != approverUserId)
             .OrderBy(r => r.Id).Take(ChangeRequest.ListMaxCount + 1).AsQueryable().Select(selector)]);
 
+    public Task<IReadOnlyList<TResult>> ListApprovedAsync<TResult>(int? requesterUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+        Locked<IReadOnlyList<TResult>>(() => [.. Visible(scope)
+            .Where(r => r.Status == ChangeRequestStatus.Approved && (requesterUserId is null || r.RequesterUserId == requesterUserId))
+            .OrderBy(r => r.Id).Take(ChangeRequest.ListMaxCount + 1).AsQueryable().Select(selector)]);
+
     public Task<bool> AnyInEnvironmentAsync(int environmentId, CancellationToken cancellationToken) => Locked(() => _requests.Any(r => r.EnvironmentId == environmentId));
 
     public Task<bool> AnyOpenInEnvironmentAsync(int environmentId, CancellationToken cancellationToken) =>

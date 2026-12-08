@@ -39,6 +39,12 @@ public interface IChangeRequestRepository
     /// </summary>
     Task<IReadOnlyList<TResult>> ListAwaitingDecisionAsync<TResult>(int approverUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The approved requests <paramref name="scope"/> sees, only those <paramref name="requesterUserId"/> made when it is given.
+    /// Oldest first; at most one more than <see cref="ChangeRequest.ListMaxCount"/>.
+    /// </summary>
+    Task<IReadOnlyList<TResult>> ListApprovedAsync<TResult>(int? requesterUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken);
+
     Task<bool> AnyInEnvironmentAsync(int environmentId, CancellationToken cancellationToken);
 
     Task<bool> AnyOpenInEnvironmentAsync(int environmentId, CancellationToken cancellationToken);
