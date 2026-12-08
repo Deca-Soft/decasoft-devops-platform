@@ -156,7 +156,7 @@ public sealed partial class RequestPreviewTests
         await failed.RunPassAsync(TestContext.CancellationToken);
         await idle.RunPassAsync(TestContext.CancellationToken);
 
-        var expected = new Application.Requests.RequestEvent(Application.Requests.RequestEventKind.PreviewFinished, DeploymentFixture.RequestId, Version: null);
+        var expected = new Application.Requests.RequestEvent(Application.Requests.RequestEventKind.PreviewFinished, DeploymentFixture.RequestId, Version: null, RequesterUserId: null);
         Assert.AreEqual(expected, Assert.ContainsSingle(succeeded.Events.Published));
         Assert.AreEqual(expected, Assert.ContainsSingle(failed.Events.Published));
         Assert.IsEmpty(idle.Events.Published);

@@ -10,7 +10,7 @@ public sealed partial class RequestEventNotifierTests
     private readonly RecordingLogger<RequestEventNotifier> _logger = new();
 
     [TestMethod]
-    public void EachEventReachesEverySubscriberWithItsRequestAndVersionOnly()
+    public void EachEventReachesEverySubscriberWithItsIdsAndVersionOnly()
     {
         var notifier = new RequestEventNotifier(_logger);
         var first = new List<RequestEvent>();
@@ -18,10 +18,10 @@ public sealed partial class RequestEventNotifierTests
         using var one = notifier.Events.Subscribe(first.Add);
         using var two = notifier.Events.Subscribe(second.Add);
 
-        notifier.PublishRequestChanged(changeRequestId: 5, version: 7);
+        notifier.PublishRequestChanged(changeRequestId: 5, version: 7, requesterUserId: 3);
         notifier.PublishPreviewFinished(changeRequestId: 6);
 
-        RequestEvent[] expected = [new(RequestEventKind.RequestChanged, 5, 7), new(RequestEventKind.PreviewFinished, 6, null)];
+        RequestEvent[] expected = [new(RequestEventKind.RequestChanged, 5, 7, 3), new(RequestEventKind.PreviewFinished, 6, null, null)];
         CollectionAssert.AreEqual(expected, first);
         CollectionAssert.AreEqual(expected, second);
     }
@@ -66,7 +66,7 @@ public sealed partial class RequestEventNotifierTests
 
         subscription.Dispose();
         subscription.Dispose();
-        notifier.PublishRequestChanged(changeRequestId: 5, version: 2);
+        notifier.PublishRequestChanged(changeRequestId: 5, version: 2, requesterUserId: 3);
 
         Assert.IsEmpty(gone);
         Assert.AreEqual(5, Assert.ContainsSingle(staying));

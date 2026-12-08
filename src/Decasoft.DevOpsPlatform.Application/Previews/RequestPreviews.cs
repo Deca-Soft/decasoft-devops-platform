@@ -231,11 +231,9 @@ public sealed class RequestPreviews(
             return [];
         }
 
-        var newest = await runs.ListLatestForRequestsAsync([.. latestVersions.Keys], PreviewRunProjections.Latest, cancellationToken).ConfigureAwait(false);
+        var newest = await runs.ListLatestForVersionsAsync(latestVersions, PreviewRunProjections.Latest, cancellationToken).ConfigureAwait(false);
         var now = time.GetUtcNow();
-        return [.. newest
-            .Where(r => latestVersions.TryGetValue(r.ChangeRequestId, out var latest) && latest == r.VersionNumber)
-            .Select(r => new RequestPreviewStatusDto(r.ChangeRequestId, r.VersionNumber, PreviewRun.StatusAt(r.Status, r.ExpiresAtUtc, now)))];
+        return [.. newest.Select(r => new RequestPreviewStatusDto(r.ChangeRequestId, r.VersionNumber, PreviewRun.StatusAt(r.Status, r.ExpiresAtUtc, now)))];
     }
 
     // NotFound alike for a missing request and a hidden one, before any Forbidden: the answer says nothing about the id.

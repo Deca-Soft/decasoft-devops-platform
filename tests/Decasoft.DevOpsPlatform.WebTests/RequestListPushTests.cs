@@ -69,7 +69,7 @@ public sealed class RequestListPushTests
         var before = await page.HtmlAsync();
 
         seeds.Approve(request, dev, approverUserId: requesterId + 1, SeededAt.AddMinutes(5));
-        factory.Services.GetRequiredService<IRequestEventPublisher>().PublishRequestChanged(request.Id, request.Version);
+        factory.Services.GetRequiredService<IRequestEventPublisher>().PublishRequestChanged(request.Id, request.Version, request.RequesterUserId);
         await page.SettleAsync();
         var after = await page.HtmlAsync();
 
@@ -90,7 +90,7 @@ public sealed class RequestListPushTests
         var before = await page.HtmlAsync();
 
         var request = new RequestSeeds(requests, inventory).Submitted(inventory.Projects.Projects.Single(), DevEnvironment(inventory), approverId + 1, "stlistpush02", SeededAt);
-        factory.Services.GetRequiredService<IRequestEventPublisher>().PublishRequestChanged(request.Id, request.Version);
+        factory.Services.GetRequiredService<IRequestEventPublisher>().PublishRequestChanged(request.Id, request.Version, request.RequesterUserId);
         await page.SettleAsync();
         var after = WebUtility.HtmlDecode(await page.HtmlAsync());
 

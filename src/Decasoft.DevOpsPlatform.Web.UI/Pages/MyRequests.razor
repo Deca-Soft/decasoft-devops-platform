@@ -75,6 +75,7 @@ else
     private readonly CoalescedReads reads;
     private IReadOnlyList<RequestListItem> items = [];
     private Dictionary<int, int> listedVersions = [];
+    private int readerUserId;
     private IDisposable? eventSubscription;
     private bool disposed;
     private bool loaded;
@@ -99,12 +100,12 @@ else
     // Called on the publisher's thread: it must neither wait for this circuit nor touch the page's state there.
     private void OnRequestEvent(RequestEvent requestEvent) => _ = InvokeAsync(() => Hear(requestEvent));
 
-    // The list is its reader's newest requests by id, so another person's change never brings one into it, and it shows no
-    // preview. Until a load succeeds the page can't tell what it lists, so any change reads.
+    // The list is its reader's newest requests by id, so only a newer version of a listed one, or a new one the event names the
+    // reader as requester of, changes it; it shows no preview. Until a load succeeds the page can't tell what it lists, so any change reads.
     private void Hear(RequestEvent requestEvent)
     {
         if (disposed || blocked is not null || requestEvent is not { Kind: RequestEventKind.RequestChanged, Version: { } version }
-            || (loaded && !(listedVersions.TryGetValue(requestEvent.ChangeRequestId, out var listed) && version > listed)))
+            || (loaded && (listedVersions.TryGetValue(requestEvent.ChangeRequestId, out var listed) ? version <= listed : requestEvent.RequesterUserId != readerUserId)))
         {
             return;
         }
@@ -136,6 +137,7 @@ else
             var names = new RequestNames(await Runner.RunAsync<ChangeRequestViews, RequestListNamesDto>((s, ct) => s.GetListNamesAsync(environmentIds, ct), CancellationToken.None));
             items = [.. listed.Requests.Select(names.Item)];
             listedVersions = listed.Requests.ToDictionary(r => r.ChangeRequestId, r => r.Version);
+            readerUserId = listed.UserId;
             moreThanListed = listed.MoreThanListed;
             error = null;
             loaded = true;

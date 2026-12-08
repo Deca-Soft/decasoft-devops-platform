@@ -49,7 +49,7 @@
             @foreach (var item in list.Items)
             {
                 <li @key="item.NotificationId">
-                    <a class="item" href="@RequestText.Href(item.ChangeRequestId)" data-state="@StateName(item.State)" @onclick="() => OpenItemAsync(item)" data-testid="@TestIds.NotificationItem">
+                    <a class="item" href="@RequestText.Href(item.ChangeRequestId)" data-state="@StateName(item.State)" @onclick="() => NotificationOpening.MarkReadAsync(Runner, item, Logger)" data-testid="@TestIds.NotificationItem">
                         <span class="item-line">
                             <span class="item-type">@NotificationText.Type(item.Type)</span>
                             <span class="item-state">@NotificationText.State(item.State)</span>
@@ -213,26 +213,6 @@
         {
             NotificationsLog.LoadFailed(Logger, exception.GetType().Name);
             listError = "Your notifications couldn't be loaded. Try again in a moment.";
-        }
-    }
-
-    // Navigation to the request goes on through the link; the mark is the reader's own state and needs no wait.
-    private async Task OpenItemAsync(NotificationItemDto item)
-    {
-        if (item.State != NotificationState.Unread)
-        {
-            return;
-        }
-
-        try
-        {
-            await Runner.RunAsync<NotificationInbox>((s, ct) => s.MarkReadAsync(item.NotificationId, ct), CancellationToken.None);
-        }
-#pragma warning disable CA1031 // An exception escaping a handler would end the user's circuit.
-        catch (Exception exception)
-#pragma warning restore CA1031
-        {
-            NotificationsLog.MarkFailed(Logger, exception.GetType().Name);
         }
     }
 

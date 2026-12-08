@@ -5,6 +5,7 @@ using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Application.Requests;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
+using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Notifications;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
@@ -18,6 +19,7 @@ namespace Decasoft.DevOpsPlatform.ComponentTests;
 public sealed class HomePageTests : ComponentTest
 {
     private const int Reader = 7;
+    private const int OtherPerson = 8;
     private const string DecideItems = $"[data-testid={TestIds.HomeDecideList}] [data-testid={TestIds.RequestListItem}]";
     private const string MineItems = $"[data-testid={TestIds.HomeMineList}] [data-testid={TestIds.RequestListItem}]";
     private const string ActivityItems = $"[data-testid={TestIds.HomeActivityItem}]";
@@ -201,7 +203,7 @@ public sealed class HomePageTests : ComponentTest
     [TestMethod]
     public void AnInboxCutShortSaysThereAreMoreThanItCounted()
     {
-        AnswerReads(deciding: new ChangeRequestListDto([.. Enumerable.Range(1, 3).Select(id => Request(id, ChangeRequestStatus.Submitted))], MoreThanListed: true));
+        AnswerReads(deciding: new ChangeRequestListDto(Reader, [.. Enumerable.Range(1, 3).Select(id => Request(id, ChangeRequestStatus.Submitted))], MoreThanListed: true));
         using var context = CreateContext();
 
         var home = RenderHome(context, AppRoles.Approver);
@@ -214,7 +216,7 @@ public sealed class HomePageTests : ComponentTest
     [TestMethod]
     public void ARequesterWithMoreRequestsThanReadIsToldOnlyTheNewestWereChecked()
     {
-        AnswerReads(mine: new ChangeRequestListDto([Request(12, ChangeRequestStatus.Submitted)], MoreThanListed: true));
+        AnswerReads(mine: new ChangeRequestListDto(Reader, [Request(12, ChangeRequestStatus.Submitted)], MoreThanListed: true));
         using var context = CreateContext();
 
         var home = RenderHome(context, AppRoles.Requester);
@@ -363,7 +365,7 @@ public sealed class HomePageTests : ComponentTest
         Assert.HasCount(1, home.FindAll($"[data-testid={TestIds.HomeWaitingEmpty}]"), "Arranged: nothing waits.");
         Runner.Answer<ChangeRequestApprovals, ChangeRequestListDto>(Listed(Request(5, ChangeRequestStatus.Submitted, version: 3)));
 
-        RequestEvents.PublishRequestChanged(5, 3);
+        RequestEvents.PublishRequestChanged(5, 3, OtherPerson);
 
         home.WaitForAssertion(() => Assert.HasCount(1, home.FindAll(DecideItems)));
         Assert.HasCount(2, Runner.CallsTo<ChangeRequestApprovals, ChangeRequestListDto>());
@@ -378,12 +380,12 @@ public sealed class HomePageTests : ComponentTest
         using var context = CreateContext();
         var home = RenderHome(context, AppRoles.Requester);
 
-        RequestEvents.PublishRequestChanged(99, 1);
+        RequestEvents.PublishRequestChanged(99, 1, OtherPerson);
         RequestEvents.PublishPreviewFinished(99);
-        RequestEvents.PublishRequestChanged(11, 2);
+        RequestEvents.PublishRequestChanged(11, 2, Reader);
         WaitForTheDispatcher(home);
         var ignored = Runner.CallsTo<ChangeRequestDrafts, ChangeRequestListDto>().Count;
-        RequestEvents.PublishRequestChanged(11, 3);
+        RequestEvents.PublishRequestChanged(11, 3, Reader);
         WaitForTheDispatcher(home);
 
         Assert.AreEqual(1, ignored);
@@ -424,6 +426,138 @@ public sealed class HomePageTests : ComponentTest
     }
 
     [TestMethod]
+    public void OpeningAnUnreadRecentActivityItemMarksItReadAndOpeningAReadOneRunsNothing()
+    {
+        AnswerReads(activity: new NotificationListDto(Reader,
+        [
+            new NotificationItemDto(12, NotificationType.Approved, 40, "Storage account stlogs01", Now, NotificationState.Unread, null),
+            new NotificationItemDto(11, NotificationType.PreviewSucceeded, 40, "Storage account stlogs01", Now, NotificationState.Read, null),
+        ], MoreThanListed: false));
+        Runner.Complete<NotificationInbox>();
+        using var context = CreateContext();
+        var home = RenderHome(context, AppRoles.Requester);
+
+        home.FindAll(ActivityItems)[0].Click();
+        home.FindAll(ActivityItems)[1].Click();
+
+        var marked = Assert.ContainsSingle(Runner.CommandsRunOn<NotificationInbox>());
+        Assert.AreEqual(12, marked.Captured.OfType<NotificationItemDto>().Single().NotificationId);
+    }
+
+    [TestMethod]
+    public void ARequestersOwnNewDraftShowsWithoutAReload()
+    {
+        AnswerReads();
+        using var context = CreateContext();
+        var home = RenderHome(context, AppRoles.Requester);
+        Assert.HasCount(1, home.FindAll($"[data-testid={TestIds.HomeWaitingEmpty}]"), "Arranged: nothing waits.");
+        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(Listed(Request(21, ChangeRequestStatus.Draft)));
+
+        RequestEvents.PublishRequestChanged(21, 1, Reader);
+
+        home.WaitForAssertion(() => Assert.AreEqual("/requests/21", Assert.ContainsSingle(home.FindAll(MineItems)).QuerySelector("a")!.GetAttribute("href")));
+        Assert.HasCount(2, Runner.CallsTo<ChangeRequestDrafts, ChangeRequestListDto>());
+    }
+
+    // As Recent activity: a first read that failed never learned whose requests are listed, so no change is matched to the page.
+    [TestMethod]
+    public void AFirstReadThatFailedReadsNothingMoreForAnyonesChange()
+    {
+        AnswerReads();
+        Runner.Fail<ChangeRequestApprovals, ChangeRequestListDto>(new TimeoutException("Server=sql-test"));
+        using var context = CreateContext();
+        var home = RenderHome(context, AppRoles.Approver);
+        Assert.HasCount(1, home.FindAll($"[data-testid={TestIds.HomeWaitingError}]"), "Arranged: the first read failed.");
+
+        RequestEvents.PublishRequestChanged(5, 1, OtherPerson);
+        RequestEvents.PublishRequestChanged(6, 1, Reader);
+        RequestEvents.PublishPreviewFinished(6);
+        WaitForTheDispatcher(home);
+
+        Assert.HasCount(1, Runner.CallsTo<ChangeRequestApprovals, ChangeRequestListDto>());
+    }
+
+    [TestMethod]
+    public void ARefusedReadShowsTheAccessMessageAndHearsNothingMore()
+    {
+        AnswerReads();
+        Runner.Fail<ChangeRequestDrafts, ChangeRequestListDto>(new DomainException(AuthErrorCodes.Forbidden, DomainErrorKind.Forbidden, "The user may not read requests."));
+        using var context = CreateContext();
+        var home = RenderHome(context, AppRoles.Requester);
+
+        RequestEvents.PublishRequestChanged(5, 1, Reader);
+        RequestEvents.PublishPreviewFinished(5);
+        WaitForTheDispatcher(home);
+
+        Assert.AreEqual(DomainErrorTranslator.Forbidden.Text, home.Find($"[data-testid={TestIds.HomeWaiting}] [data-testid={TestIds.AccessMessage}]").TextContent.Trim());
+        Assert.IsEmpty(home.FindAll($"[data-testid={TestIds.HomeWaitingError}], [data-testid={TestIds.HomeWaitingEmpty}]"));
+        Assert.HasCount(1, Runner.CallsTo<ChangeRequestDrafts, ChangeRequestListDto>());
+    }
+
+    [TestMethod]
+    public void AChangeHeardWhileTheFirstReadRunsIsReadOnceItEnds()
+    {
+        AnswerReads();
+        var firstRead = new TaskCompletionSource<ChangeRequestListDto>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Runner.AnswerWith<ChangeRequestApprovals, ChangeRequestListDto>(() => firstRead.Task);
+        using var context = CreateContext();
+        var home = RenderHome(context, AppRoles.Approver);
+
+        RequestEvents.PublishRequestChanged(5, 1, OtherPerson);
+        WaitForTheDispatcher(home);
+        Runner.Answer<ChangeRequestApprovals, ChangeRequestListDto>(Listed(Request(5, ChangeRequestStatus.Submitted)));
+        firstRead.SetResult(Listed());
+
+        home.WaitForAssertion(() => Assert.HasCount(1, home.FindAll(DecideItems)));
+        Assert.HasCount(2, Runner.CallsTo<ChangeRequestApprovals, ChangeRequestListDto>());
+    }
+
+    [TestMethod]
+    [DataRow(Reader, 2)]
+    [DataRow(OtherPerson, 1)]
+    public void ANewRequestHeardWhileARequestersFirstReadRunsIsReadAfterItOnlyWhenItIsTheirs(int requesterUserId, int reads)
+    {
+        AnswerReads();
+        var firstRead = new TaskCompletionSource<ChangeRequestListDto>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Runner.AnswerWith<ChangeRequestDrafts, ChangeRequestListDto>(() => firstRead.Task);
+        using var context = CreateContext();
+        var home = RenderHome(context, AppRoles.Requester);
+
+        RequestEvents.PublishRequestChanged(21, 1, requesterUserId);
+        WaitForTheDispatcher(home);
+        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(Listed());
+        firstRead.SetResult(Listed());
+        home.WaitForAssertion(() => Assert.HasCount(1, home.FindAll($"[data-testid={TestIds.HomeWaitingEmpty}]")));
+        WaitForTheDispatcher(home);
+
+        Assert.HasCount(reads, Runner.CallsTo<ChangeRequestDrafts, ChangeRequestListDto>());
+    }
+
+    // Older drafts than the newest requests read were never checked: the count and the empty state must not claim all of them.
+    [TestMethod]
+    public void DraftsFromACappedListAreCountedAsMoreThanListed()
+    {
+        AnswerReads(mine: new ChangeRequestListDto(Reader, [Request(11, ChangeRequestStatus.Draft), Request(12, ChangeRequestStatus.Draft)], MoreThanListed: true));
+        using var context = CreateContext();
+
+        var home = RenderHome(context, AppRoles.Requester);
+
+        Assert.AreEqual("More than 2 requests", home.Find($"[data-testid={TestIds.HomeWaiting}] .group-count").TextContent.Trim());
+    }
+
+    [TestMethod]
+    public void ACappedListWithNoDraftsNeverSaysNothingWaits()
+    {
+        AnswerReads(mine: new ChangeRequestListDto(Reader, [Request(12, ChangeRequestStatus.Submitted)], MoreThanListed: true));
+        using var context = CreateContext();
+
+        var home = RenderHome(context, AppRoles.Requester);
+
+        Assert.IsEmpty(home.FindAll($"[data-testid={TestIds.HomeWaitingEmpty}]"));
+        Assert.HasCount(1, home.FindAll($"[data-testid={TestIds.HomeMineCapped}]"));
+    }
+
+    [TestMethod]
     public void AClosedHomeLetsGoOfTheNotifierAndHearsNothingMore()
     {
         AnswerReads();
@@ -433,7 +567,7 @@ public sealed class HomePageTests : ComponentTest
         var whileOpen = RequestEvents.SubscriberCount;
 
         context.Dispose();
-        RequestEvents.PublishRequestChanged(5, 1);
+        RequestEvents.PublishRequestChanged(5, 1, OtherPerson);
         RequestEvents.PublishNotificationsChanged([Reader]);
 
         Assert.AreEqual(before + 2, whileOpen, "The open page listens for request changes and for the reader's notifications.");
@@ -460,7 +594,7 @@ public sealed class HomePageTests : ComponentTest
         Runner.Answer<NotificationInbox, NotificationListDto>(activity ?? new NotificationListDto(Reader, [], MoreThanListed: false));
     }
 
-    private static ChangeRequestListDto Listed(params ChangeRequestSummaryDto[] requests) => new(requests, MoreThanListed: false);
+    private static ChangeRequestListDto Listed(params ChangeRequestSummaryDto[] requests) => new(Reader, requests, MoreThanListed: false);
 
     private static RequestPreviewStatusDto Preview(int changeRequestId, PreviewRunStatus status) => new(changeRequestId, VersionNumber: 1, status);
 

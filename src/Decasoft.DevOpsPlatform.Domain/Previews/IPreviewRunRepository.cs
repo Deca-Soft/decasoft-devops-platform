@@ -34,9 +34,10 @@ public interface IPreviewRunRepository
     Task<TResult?> GetLatestForVersionAsync<TResult>(int changeRequestId, int versionNumber, Expression<Func<PreviewRun, TResult>> selector, CancellationToken cancellationToken);
 
     /// <summary>
-    /// The newest run of each of <paramref name="changeRequestIds"/> that has one, whatever version it is for, by request id; at
-    /// most <see cref="Requests.ChangeRequest.ListMaxCount"/>.
+    /// The newest run of each request's version in <paramref name="versionNumberByRequestId"/> that has one, by request id; a
+    /// newer run of another version of the request doesn't hide it.
     /// </summary>
-    Task<IReadOnlyList<TResult>> ListLatestForRequestsAsync<TResult>(
-        IReadOnlyCollection<int> changeRequestIds, Expression<Func<PreviewRun, TResult>> selector, CancellationToken cancellationToken);
+    /// <param name="versionNumberByRequestId">At most <see cref="Requests.ChangeRequest.ListMaxCount"/> requests.</param>
+    Task<IReadOnlyList<TResult>> ListLatestForVersionsAsync<TResult>(
+        IReadOnlyDictionary<int, int> versionNumberByRequestId, Expression<Func<PreviewRun, TResult>> selector, CancellationToken cancellationToken);
 }

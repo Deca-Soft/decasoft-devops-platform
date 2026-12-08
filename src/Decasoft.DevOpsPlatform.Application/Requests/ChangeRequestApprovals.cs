@@ -106,7 +106,7 @@ public sealed class ChangeRequestApprovals(
         }
 
         var listed = await requests.ListAwaitingDecisionAsync(user.UserId, visibility.ResolveRequests(), ChangeRequestProjections.Summary, cancellationToken).ConfigureAwait(false);
-        return new ChangeRequestListDto([.. listed.Take(ChangeRequest.ListMaxCount)], listed.Count > ChangeRequest.ListMaxCount);
+        return new ChangeRequestListDto(user.UserId, [.. listed.Take(ChangeRequest.ListMaxCount)], listed.Count > ChangeRequest.ListMaxCount);
     }
 
     /// <summary>Whether the user's roles decide on requests: a request's page offers Approve and Reject only then.</summary>
@@ -122,7 +122,7 @@ public sealed class ChangeRequestApprovals(
     {
         var actor = user.UserId;
         var attempts = 0;
-        int? changedVersion = null;
+        ChangedRequest? changed = null;
         IReadOnlyList<int> notified = [];
         try
         {
@@ -130,7 +130,7 @@ public sealed class ChangeRequestApprovals(
                 async ct =>
                 {
                     attempts++;
-                    changedVersion = null;
+                    changed = null;
                     notified = [];
                     if (await CommandKeys.EntryOfAsync(audit, command.CreationKey, action, command.ChangeRequestId, actor, ct).ConfigureAwait(false) is { } entryId)
                     {
@@ -139,7 +139,7 @@ public sealed class ChangeRequestApprovals(
                         if (attempts > 1)
                         {
                             var waitEnded = await notifications.WaitEndedAsync(command.ChangeRequestId, actor, ct).ConfigureAwait(false);
-                            (changedVersion, notified) = await CommandKeys.ReadReplayAsync(requests, notifications, command.ChangeRequestId, scope, entryId, waitEnded, ct).ConfigureAwait(false);
+                            (changed, notified) = await CommandKeys.ReadReplayAsync(requests, notifications, command.ChangeRequestId, scope, entryId, waitEnded, ct).ConfigureAwait(false);
                         }
 
                         return;
@@ -160,7 +160,7 @@ public sealed class ChangeRequestApprovals(
                     await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
                     notified = [.. await NotifyAsync(request, entry.Id, ct).ConfigureAwait(false),
                         .. await notifications.WaitEndedAsync(command.ChangeRequestId, actor, ct).ConfigureAwait(false)];
-                    changedVersion = request.Version;
+                    changed = new ChangedRequest(request.Version, request.RequesterUserId);
                 },
                 cancellationToken).ConfigureAwait(false);
         }
@@ -175,9 +175,9 @@ public sealed class ChangeRequestApprovals(
             notified = [];
         }
 
-        if (changedVersion is { } version)
+        if (changed is not null)
         {
-            events.PublishRequestChanged(command.ChangeRequestId, version);
+            events.PublishRequestChanged(command.ChangeRequestId, changed.Version, changed.RequesterUserId);
         }
 
         events.PublishNotificationsChanged(notified);

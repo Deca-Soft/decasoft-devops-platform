@@ -122,10 +122,11 @@ internal sealed class FakePreviewStore : IPreviewRunRepository, IChangeRequestRe
         Task.FromResult(Runs.Where(r => r.ChangeRequestId == changeRequestId && r.VersionNumber == versionNumber)
             .OrderByDescending(r => r.Id).AsQueryable().Select(selector).FirstOrDefault());
 
-    public Task<IReadOnlyList<TResult>> ListLatestForRequestsAsync<TResult>(
-        IReadOnlyCollection<int> changeRequestIds, Expression<Func<PreviewRun, TResult>> selector, CancellationToken cancellationToken) =>
+    public Task<IReadOnlyList<TResult>> ListLatestForVersionsAsync<TResult>(
+        IReadOnlyDictionary<int, int> versionNumberByRequestId, Expression<Func<PreviewRun, TResult>> selector, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<TResult>>([.. Runs
-            .Where(r => changeRequestIds.Contains(r.ChangeRequestId) && !Runs.Any(newer => newer.ChangeRequestId == r.ChangeRequestId && newer.Id > r.Id))
+            .Where(r => versionNumberByRequestId.TryGetValue(r.ChangeRequestId, out var number) && number == r.VersionNumber
+                && !Runs.Any(newer => newer.ChangeRequestId == r.ChangeRequestId && newer.VersionNumber == r.VersionNumber && newer.Id > r.Id))
             .OrderBy(r => r.ChangeRequestId).Take(ChangeRequest.ListMaxCount).AsQueryable().Select(selector)]);
 
     public Task<TResult?> GetAsync<TResult>(int changeRequestId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
@@ -407,10 +408,10 @@ internal sealed class RecordingRequestEvents : Application.Requests.IRequestEven
     public IReadOnlyList<Application.Requests.RequestEvent> Published => [.. _published];
 
     public void PublishPreviewFinished(int changeRequestId) =>
-        _published.Enqueue(new(Application.Requests.RequestEventKind.PreviewFinished, changeRequestId, Version: null));
+        _published.Enqueue(new(Application.Requests.RequestEventKind.PreviewFinished, changeRequestId, Version: null, RequesterUserId: null));
 
-    public void PublishRequestChanged(int changeRequestId, int version) =>
-        _published.Enqueue(new(Application.Requests.RequestEventKind.RequestChanged, changeRequestId, version));
+    public void PublishRequestChanged(int changeRequestId, int version, int requesterUserId) =>
+        _published.Enqueue(new(Application.Requests.RequestEventKind.RequestChanged, changeRequestId, version, requesterUserId));
 
     /// <summary>Whom each publication of notifications named, in order; kept apart from the request events.</summary>
     public System.Collections.Concurrent.ConcurrentQueue<IReadOnlyList<int>> NotifiedRecipients { get; } = new();

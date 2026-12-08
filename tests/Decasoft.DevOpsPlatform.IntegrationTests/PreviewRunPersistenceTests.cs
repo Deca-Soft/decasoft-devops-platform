@@ -497,9 +497,9 @@ public sealed partial class PreviewRunPersistenceTests
         public Task<TResult?> GetLatestForVersionAsync<TResult>(int changeRequestId, int versionNumber, Expression<Func<PreviewRun, TResult>> selector, CancellationToken cancellationToken) =>
             inner.GetLatestForVersionAsync(changeRequestId, versionNumber, selector, cancellationToken);
 
-        public Task<IReadOnlyList<TResult>> ListLatestForRequestsAsync<TResult>(
-            IReadOnlyCollection<int> changeRequestIds, Expression<Func<PreviewRun, TResult>> selector, CancellationToken cancellationToken) =>
-            inner.ListLatestForRequestsAsync(changeRequestIds, selector, cancellationToken);
+        public Task<IReadOnlyList<TResult>> ListLatestForVersionsAsync<TResult>(
+            IReadOnlyDictionary<int, int> versionNumberByRequestId, Expression<Func<PreviewRun, TResult>> selector, CancellationToken cancellationToken) =>
+            inner.ListLatestForVersionsAsync(versionNumberByRequestId, selector, cancellationToken);
     }
 
     private sealed class NoTrigger : IPreviewQueueTrigger

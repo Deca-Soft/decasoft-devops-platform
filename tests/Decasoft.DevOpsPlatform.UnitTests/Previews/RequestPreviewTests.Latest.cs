@@ -2,6 +2,7 @@ using Decasoft.DevOpsPlatform.Application.Azure.Previews;
 using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.UnitTests.Deployments;
@@ -68,6 +69,24 @@ public sealed partial class RequestPreviewTests
         var statuses = await setup.ListLatestOfMineAsync(Requester, AppRoles.Requester, DeploymentFixture.RequestId);
 
         Assert.IsEmpty(statuses);
+    }
+
+    // A stale tab can still preview version 1 after version 2's preview failed: the draft must not read as "Not submitted".
+    [TestMethod]
+    public async Task APreviewOfAnEarlierVersionQueuedAfterTheLatestOneFailedLeavesTheLatestReadAsFailed()
+    {
+        var setup = new Setup();
+        var latestHash = new string('c', 64);
+        setup.Request.AddVersion(setup.Request.Version, Guid.NewGuid(), Requester, latestHash, [new("accountName", ParameterProvenance.Person), new("sku", ParameterProvenance.Person)], At);
+        var latest = PreviewRun.Queue(Guid.NewGuid(), DeploymentFixture.RequestId, 2, latestHash, Requester, PreviewDeployment.Write(DeploymentFixture.Inputs(), StackSettings.Default), At);
+        latest.Start(latest.Version, Guid.NewGuid(), At);
+        latest.Fail(latest.Version, PreviewFailureCodes.AzureError, "InvalidTemplateDeployment", At);
+        setup.Store.AddCommitted(latest);
+
+        await setup.QueueAsync();
+        var statuses = await setup.ListLatestOfMineAsync(Requester, AppRoles.Requester, DeploymentFixture.RequestId);
+
+        Assert.AreEqual($"{DeploymentFixture.RequestId} v2 {PreviewRunStatus.Failed}", Describe(statuses));
     }
 
     // Resource IDs aside, a preview's outcome is the requester's: no id the caller names reads another person's.

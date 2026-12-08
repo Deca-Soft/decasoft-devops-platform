@@ -35,9 +35,11 @@ public sealed partial class RequestEventNotifier : IRequestEventPublisher
         }
     }
 
-    public void PublishPreviewFinished(int changeRequestId) => Publish(new RequestEvent(RequestEventKind.PreviewFinished, changeRequestId, Version: null));
+    public void PublishPreviewFinished(int changeRequestId) =>
+        Publish(new RequestEvent(RequestEventKind.PreviewFinished, changeRequestId, Version: null, RequesterUserId: null));
 
-    public void PublishRequestChanged(int changeRequestId, int version) => Publish(new RequestEvent(RequestEventKind.RequestChanged, changeRequestId, version));
+    public void PublishRequestChanged(int changeRequestId, int version, int requesterUserId) =>
+        Publish(new RequestEvent(RequestEventKind.RequestChanged, changeRequestId, version, requesterUserId));
 
     public void PublishNotificationsChanged(IReadOnlyCollection<int> recipientUserIds)
     {

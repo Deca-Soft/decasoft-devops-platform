@@ -30,7 +30,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
         Assert.AreEqual(
             string.Join(';', new[] { _approverId, _secondApproverId, _adminId }.Select(id => $"{id} {NotificationType.ApprovalNeeded} {requestId} {NotificationSource.AuditEntry} {entry.Id}")),
             await NotificationRowsAsync());
-        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, await VersionOfAsync(requestId)), Assert.ContainsSingle(changes));
+        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, await VersionOfAsync(requestId), _requesterId), Assert.ContainsSingle(changes));
         CollectionAssert.AreEqual(new[] { _approverId, _secondApproverId, _adminId }, Assert.ContainsSingle(heard).ToArray());
     }
 
@@ -50,7 +50,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
             .ConvertAll(n => $"{n.RecipientUserId} {n.ChangeRequestId} {n.SourceKind} {n.SourceId}"));
         Assert.AreEqual(1, _commits.Lost);
         Assert.AreEqual($"{_requesterId} {requestId} {NotificationSource.AuditEntry} {entry.Id}", string.Join(';', approved));
-        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, await VersionOfAsync(requestId)), Assert.ContainsSingle(changes));
+        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, await VersionOfAsync(requestId), _requesterId), Assert.ContainsSingle(changes));
         CollectionAssert.AreEquivalent(new[] { _requesterId, _approverId, _secondApproverId, _adminId }, Assert.ContainsSingle(heard).ToArray());
     }
 
@@ -69,7 +69,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
         Assert.AreEqual(1, _commits.Lost);
         Assert.AreEqual($"2|{ChangeRequestStatus.Draft}|2", $"{number}|{detail.Summary.Status}|{detail.Versions.Count}");
         Assert.AreEqual(1, (await LedgerAsync()).Count(e => e.CreationKey == key));
-        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, detail.Summary.Version), Assert.ContainsSingle(changes));
+        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, detail.Summary.Version, _requesterId), Assert.ContainsSingle(changes));
         CollectionAssert.AreEquivalent(new[] { _approverId, _secondApproverId, _adminId }, Assert.ContainsSingle(heard).ToArray());
     }
 

@@ -38,6 +38,25 @@ public sealed partial class PreviewRunPersistenceTests
             string.Join(';', statuses.Select(s => $"{s.ChangeRequestId} v{s.VersionNumber} {s.Status}")));
     }
 
+    // A stale tab can still preview version 1 after version 2's preview failed: the draft must not read as "Not submitted".
+    [TestMethod]
+    public async Task APreviewOfAnEarlierVersionQueuedAfterTheLatestOneFailedLeavesTheLatestReadAsFailed()
+    {
+        var latestInputs = await AddVersionAsync("Standard_ZRS");
+        await using (var scope = _services!.CreateAsyncScope())
+        {
+            await Service(scope.ServiceProvider).QueueAsync(new QueuePreviewCommand(_requestId, 2, Guid.NewGuid()), latestInputs, StackSettings.Default, TestContext.CancellationToken);
+        }
+
+        var failed = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken));
+        await InScopeAsync<PreviewRuns>(runs => runs.FailAsync(failed!.PreviewRunId, failed.Version, PreviewFailureCodes.AzureError, "InvalidTemplateDeployment", TestContext.CancellationToken));
+        await QueueAsync();
+
+        var statuses = await ListLatestOfMineAsync(_requestId);
+
+        Assert.AreEqual($"{_requestId} v2 {PreviewRunStatus.Failed}", string.Join(';', statuses.Select(s => $"{s.ChangeRequestId} v{s.VersionNumber} {s.Status}")));
+    }
+
     [TestMethod]
     public async Task ARequestWithoutARunReadsNothing()
     {
@@ -50,6 +69,21 @@ public sealed partial class PreviewRunPersistenceTests
     {
         await using var scope = _services!.CreateAsyncScope();
         return await Service(scope.ServiceProvider).ListLatestOfMineAsync(changeRequestIds, TestContext.CancellationToken);
+    }
+
+    // A second version of the request every test starts with, with another SKU.
+    private async Task<DeploymentInputs> AddVersionAsync(string sku)
+    {
+        var inputs = _inputs! with { Values = new Dictionary<string, string?> { ["accountName"] = "stpayments01", ["sku"] = sku } };
+        var bundleHash = new DeploymentScriptGenerator(Scanner()).Generate(PreparedDeployment.Prepare(Gate(), inputs), StackSettings.Default).Bundle.Sha256;
+        await AsAsync(_requesterId, async scope =>
+        {
+            var request = (await scope.GetRequiredService<IChangeRequestRepository>().GetForUpdateWithVersionsAsync(_requestId, TestContext.CancellationToken))!;
+            request.AddVersion(request.Version, Guid.NewGuid(), _requesterId, bundleHash, [new("accountName", ParameterProvenance.Person), new("sku", ParameterProvenance.Person)], At);
+            await scope.GetRequiredService<IUnitOfWork>().SaveAsync(TestContext.CancellationToken);
+        });
+
+        return inputs;
     }
 
     // Another draft of the same requester, beside the one every test starts with.

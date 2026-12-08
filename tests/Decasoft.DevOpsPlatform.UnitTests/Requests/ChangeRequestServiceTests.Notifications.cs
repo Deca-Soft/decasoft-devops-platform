@@ -113,7 +113,7 @@ public sealed partial class ChangeRequestServiceTests
 
         await setup.Drafts(new RequestUser(Requester, AppRoles.Requester)).SubmitAsync(new(Guid.NewGuid(), requestId, setup.Request(requestId).Version), CancellationToken.None);
 
-        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, setup.Request(requestId).Version), Assert.ContainsSingle(changes));
+        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, setup.Request(requestId).Version, Requester), Assert.ContainsSingle(changes));
         CollectionAssert.AreEqual(new[] { Approver, SecondApprover, Admin }, Assert.ContainsSingle(heard).ToArray());
     }
 
@@ -131,7 +131,7 @@ public sealed partial class ChangeRequestServiceTests
 
         await setup.ApproveAsync(requestId, new RequestUser(Approver, AppRoles.Approver));
 
-        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, setup.Request(requestId).Version), Assert.ContainsSingle(changes));
+        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, setup.Request(requestId).Version, Requester), Assert.ContainsSingle(changes));
         CollectionAssert.AreEquivalent(new[] { Requester, Approver, SecondApprover, Admin }, Assert.ContainsSingle(heard).ToArray());
     }
 
@@ -263,7 +263,7 @@ public sealed partial class ChangeRequestServiceTests
 
         await setup.ApproveAsync(requestId, new RequestUser(Approver, AppRoles.Approver));
 
-        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, setup.Request(requestId).Version), Assert.ContainsSingle(changes));
+        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, setup.Request(requestId).Version, Requester), Assert.ContainsSingle(changes));
         CollectionAssert.AreEquivalent(new[] { Requester, Approver, SecondApprover, Admin }, Assert.ContainsSingle(heard).ToArray());
     }
 
@@ -280,7 +280,7 @@ public sealed partial class ChangeRequestServiceTests
 
         await setup.Drafts(new RequestUser(Admin, AppRoles.Admin)).CancelAsync(new(Guid.NewGuid(), requestId, setup.Request(requestId).Version), CancellationToken.None);
 
-        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, setup.Request(requestId).Version), Assert.ContainsSingle(changes));
+        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, setup.Request(requestId).Version, Requester), Assert.ContainsSingle(changes));
         CollectionAssert.AreEquivalent(new[] { Requester, Approver, SecondApprover, Admin }, Assert.ContainsSingle(heard).ToArray());
     }
 
@@ -299,7 +299,7 @@ public sealed partial class ChangeRequestServiceTests
             .AddVersionAsync(new(Guid.NewGuid(), requestId, setup.Request(requestId).Version), Setup.Inputs(requestId), StackSettings.Default, CancellationToken.None);
 
         Assert.AreEqual(2, number);
-        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, setup.Request(requestId).Version), Assert.ContainsSingle(changes));
+        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, setup.Request(requestId).Version, Requester), Assert.ContainsSingle(changes));
         CollectionAssert.AreEquivalent(new[] { Approver, SecondApprover, Admin }, Assert.ContainsSingle(heard).ToArray());
     }
 
@@ -315,7 +315,7 @@ public sealed partial class ChangeRequestServiceTests
 
         await setup.ApproveAsync(requestId, new RequestUser(Approver, AppRoles.Approver));
 
-        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, setup.Request(requestId).Version), Assert.ContainsSingle(changes));
+        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, setup.Request(requestId).Version, Requester), Assert.ContainsSingle(changes));
         CollectionAssert.AreEquivalent(new[] { Requester, Approver, SecondApprover, Admin }, Assert.ContainsSingle(heard).ToArray());
     }
 
@@ -336,7 +336,7 @@ public sealed partial class ChangeRequestServiceTests
 
         Assert.AreEqual(2, number);
         Assert.HasCount(2, setup.Request(requestId).Versions);
-        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, setup.Request(requestId).Version), Assert.ContainsSingle(changes));
+        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, requestId, setup.Request(requestId).Version, Requester), Assert.ContainsSingle(changes));
         CollectionAssert.AreEquivalent(new[] { Approver, SecondApprover, Admin }, Assert.ContainsSingle(heard).ToArray());
     }
 

@@ -57,12 +57,12 @@ public sealed class RequestPagePushTests
         var heard = new List<RequestEvent>();
         using var subscription = events.Subscribe(heard.Add);
 
-        factory.Services.GetRequiredService<IRequestEventPublisher>().PublishRequestChanged(changeRequestId: 4, version: 9);
+        factory.Services.GetRequiredService<IRequestEventPublisher>().PublishRequestChanged(changeRequestId: 4, version: 9, requesterUserId: 3);
 
         Assert.IsNotInstanceOfType<IRequestEventPublisher>(events);
         Assert.IsNotInstanceOfType<RequestEventNotifier>(events);
         Assert.AreSame(factory.Services.GetRequiredService<RequestEventNotifier>(), factory.Services.GetRequiredService<IRequestEventPublisher>());
-        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, 4, 9), Assert.ContainsSingle(heard));
+        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, 4, 9, 3), Assert.ContainsSingle(heard));
     }
 
     // The fake clock, with every timer it hands out remembered, so a test can see which were disposed.

@@ -29,6 +29,9 @@ public sealed class RequestPagesTests : ComponentTest
 {
     private const int RequestId = 5;
     private const int RequestVersion = 3;
+    private const int Requester = 7;
+    private const int OtherRequester = 8;
+    private const int Approver = 9;
     private const string Dialogs = $"[data-testid={TestIds.RequestDialog}]";
     private static readonly string LatestHash = new('b', 64);
     private static readonly Guid Subscription = Guid.Parse("00000000-0000-0000-0000-0000000000a1");
@@ -215,11 +218,11 @@ public sealed class RequestPagesTests : ComponentTest
         int Reads() => Runner.CallsTo<ChangeRequestViews, ChangeRequestPageDto>().Count;
         var afterTheLoad = Reads();
 
-        RequestEvents.PublishRequestChanged(RequestId + 1, RequestVersion + 1);
-        RequestEvents.PublishRequestChanged(RequestId, RequestVersion);
+        RequestEvents.PublishRequestChanged(RequestId + 1, RequestVersion + 1, OtherRequester);
+        RequestEvents.PublishRequestChanged(RequestId, RequestVersion, Requester);
         WaitForTheDispatcher(page);
         var ignored = Reads();
-        RequestEvents.PublishRequestChanged(RequestId, RequestVersion + 1);
+        RequestEvents.PublishRequestChanged(RequestId, RequestVersion + 1, Requester);
         WaitForTheDispatcher(page);
         var afterAChange = Reads();
         RequestEvents.PublishPreviewFinished(RequestId);
@@ -241,7 +244,7 @@ public sealed class RequestPagesTests : ComponentTest
         page.WaitForElement(Dialogs);
         var reads = Runner.CallsTo<ChangeRequestViews, ChangeRequestPageDto>().Count;
 
-        RequestEvents.PublishRequestChanged(RequestId, RequestVersion + 1);
+        RequestEvents.PublishRequestChanged(RequestId, RequestVersion + 1, Requester);
         WaitForTheDispatcher(page);
 
         Assert.HasCount(reads, Runner.CallsTo<ChangeRequestViews, ChangeRequestPageDto>());
@@ -310,7 +313,7 @@ public sealed class RequestPagesTests : ComponentTest
     [TestMethod]
     public void AListItemWhoseEnvironmentCanNotBeReadSaysSoAndClaimsNeitherProductionNorNot()
     {
-        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(new ChangeRequestListDto([Page(production: true).Request.Summary], MoreThanListed: false));
+        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(new ChangeRequestListDto(Requester, [Page(production: true).Request.Summary], MoreThanListed: false));
         Runner.Answer<ChangeRequestViews, RequestListNamesDto>(new RequestListNamesDto([], [Blueprint()]));
         using var context = CreateContext();
 
@@ -366,7 +369,7 @@ public sealed class RequestPagesTests : ComponentTest
     [TestMethod]
     public void WithNoRequestsMyRequestsSaysHowToStartOne()
     {
-        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(new ChangeRequestListDto([], MoreThanListed: false));
+        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(new ChangeRequestListDto(Requester, [], MoreThanListed: false));
         Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
         using var context = CreateContext();
 
@@ -379,7 +382,7 @@ public sealed class RequestPagesTests : ComponentTest
     [TestMethod]
     public void MyRequestsListsEachRequestWithItsProjectEnvironmentAndStatus()
     {
-        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(new ChangeRequestListDto([Page(production: true, awaitingSecond: true).Request.Summary], MoreThanListed: true));
+        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(new ChangeRequestListDto(Requester, [Page(production: true, awaitingSecond: true).Request.Summary], MoreThanListed: true));
         Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names(production: true));
         using var context = CreateContext();
 
@@ -408,7 +411,7 @@ public sealed class RequestPagesTests : ComponentTest
     [TestMethod]
     public void WithNothingToDecideTheInboxSaysSoAndOpensNoRequest()
     {
-        Runner.Answer<ChangeRequestApprovals, ChangeRequestListDto>(new ChangeRequestListDto([], MoreThanListed: false));
+        Runner.Answer<ChangeRequestApprovals, ChangeRequestListDto>(new ChangeRequestListDto(Approver, [], MoreThanListed: false));
         Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
         using var context = CreateContext();
 
@@ -421,14 +424,14 @@ public sealed class RequestPagesTests : ComponentTest
     [TestMethod]
     public void MyRequestsShowsAChangeToOneOfItsRequestsWithoutAReload()
     {
-        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(new ChangeRequestListDto([Page().Request.Summary], MoreThanListed: false));
+        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(new ChangeRequestListDto(Requester, [Page().Request.Summary], MoreThanListed: false));
         Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
         using var context = CreateContext();
         var page = context.Render<MyRequests>();
         Assert.Contains("Awaiting approval", page.Find($"[data-testid={TestIds.RequestListItem}]").TextContent, "Arranged: the request waits for a decision.");
-        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(new ChangeRequestListDto([Page(status: ChangeRequestStatus.Approved).Request.Summary with { Version = RequestVersion + 1 }], MoreThanListed: false));
+        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(new ChangeRequestListDto(Requester, [Page(status: ChangeRequestStatus.Approved).Request.Summary with { Version = RequestVersion + 1 }], MoreThanListed: false));
 
-        RequestEvents.PublishRequestChanged(RequestId, RequestVersion + 1);
+        RequestEvents.PublishRequestChanged(RequestId, RequestVersion + 1, Requester);
 
         page.WaitForAssertion(() => Assert.Contains("Approved", page.Find($"[data-testid={TestIds.RequestListItem}]").TextContent));
         Assert.HasCount(2, Runner.CallsTo<ChangeRequestDrafts, ChangeRequestListDto>());
@@ -438,17 +441,17 @@ public sealed class RequestPagesTests : ComponentTest
     [TestMethod]
     public void MyRequestsReadsNothingForAnotherRequestAVersionItShowsOrAFinishedPreview()
     {
-        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(new ChangeRequestListDto([Page().Request.Summary], MoreThanListed: false));
+        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(new ChangeRequestListDto(Requester, [Page().Request.Summary], MoreThanListed: false));
         Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
         using var context = CreateContext();
         var page = context.Render<MyRequests>();
 
-        RequestEvents.PublishRequestChanged(RequestId + 1, RequestVersion + 1);
-        RequestEvents.PublishRequestChanged(RequestId, RequestVersion);
+        RequestEvents.PublishRequestChanged(RequestId + 1, RequestVersion + 1, OtherRequester);
+        RequestEvents.PublishRequestChanged(RequestId, RequestVersion, Requester);
         RequestEvents.PublishPreviewFinished(RequestId);
         WaitForTheDispatcher(page);
         var ignored = Runner.CallsTo<ChangeRequestDrafts, ChangeRequestListDto>().Count;
-        RequestEvents.PublishRequestChanged(RequestId, RequestVersion + 1);
+        RequestEvents.PublishRequestChanged(RequestId, RequestVersion + 1, Requester);
         WaitForTheDispatcher(page);
 
         Assert.AreEqual(1, ignored);
@@ -456,18 +459,34 @@ public sealed class RequestPagesTests : ComponentTest
     }
 
     [TestMethod]
+    public void MyRequestsShowsTheReadersOwnNewRequestWithoutAReload()
+    {
+        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(Listing(listed: false));
+        Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
+        using var context = CreateContext();
+        var page = context.Render<MyRequests>();
+        Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.MyRequestsEmpty}]"), "Arranged: no requests yet.");
+        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(Listing());
+
+        RequestEvents.PublishRequestChanged(RequestId, RequestVersion, Requester);
+
+        page.WaitForAssertion(() => Assert.AreEqual($"/requests/{RequestId}", page.Find($"[data-testid={TestIds.RequestListItem}] a").GetAttribute("href")));
+        Assert.HasCount(2, Runner.CallsTo<ChangeRequestDrafts, ChangeRequestListDto>());
+    }
+
+    [TestMethod]
     public void TheInboxShowsANewlySubmittedRequestByReadingItsListAgain()
     {
         Decides(true);
-        Runner.Answer<ChangeRequestApprovals, ChangeRequestListDto>(new ChangeRequestListDto([], MoreThanListed: false));
+        Runner.Answer<ChangeRequestApprovals, ChangeRequestListDto>(new ChangeRequestListDto(Approver, [], MoreThanListed: false));
         Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
         Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page());
         using var context = CreateContext();
         var page = context.Render<Approvals>();
         Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.ApprovalsEmpty}]"), "Arranged: nothing waits.");
-        Runner.Answer<ChangeRequestApprovals, ChangeRequestListDto>(new ChangeRequestListDto([Page().Request.Summary], MoreThanListed: false));
+        Runner.Answer<ChangeRequestApprovals, ChangeRequestListDto>(new ChangeRequestListDto(Approver, [Page().Request.Summary], MoreThanListed: false));
 
-        RequestEvents.PublishRequestChanged(RequestId, RequestVersion);
+        RequestEvents.PublishRequestChanged(RequestId, RequestVersion, Requester);
 
         page.WaitForAssertion(() => Assert.AreEqual($"/approvals?request={RequestId}", page.Find($"[data-testid={TestIds.RequestListItem}] a").GetAttribute("href")));
         Assert.HasCount(2, Runner.CallsTo<ChangeRequestApprovals, ChangeRequestListDto>());
@@ -478,16 +497,16 @@ public sealed class RequestPagesTests : ComponentTest
     public void ARequestDecidedElsewhereLeavesTheInboxListButStaysOpenBesideIt()
     {
         Decides(true);
-        Runner.Answer<ChangeRequestApprovals, ChangeRequestListDto>(new ChangeRequestListDto([Page().Request.Summary], MoreThanListed: false));
+        Runner.Answer<ChangeRequestApprovals, ChangeRequestListDto>(new ChangeRequestListDto(Approver, [Page().Request.Summary], MoreThanListed: false));
         Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
         Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page());
         using var context = CreateContext();
         var page = context.Render<Approvals>();
         Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.RequestHeader}]"), "Arranged: the oldest request is open beside the list.");
-        Runner.Answer<ChangeRequestApprovals, ChangeRequestListDto>(new ChangeRequestListDto([], MoreThanListed: false));
+        Runner.Answer<ChangeRequestApprovals, ChangeRequestListDto>(new ChangeRequestListDto(Approver, [], MoreThanListed: false));
         Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(status: ChangeRequestStatus.Approved));
 
-        RequestEvents.PublishRequestChanged(RequestId, RequestVersion + 1);
+        RequestEvents.PublishRequestChanged(RequestId, RequestVersion + 1, Requester);
 
         page.WaitForAssertion(() => Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.ApprovalsEmpty}]")));
         Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.RequestHeader}]"));
@@ -498,17 +517,17 @@ public sealed class RequestPagesTests : ComponentTest
     public void TheInboxReadsNothingForAVersionItShowsOrAFinishedPreview()
     {
         Decides(true);
-        Runner.Answer<ChangeRequestApprovals, ChangeRequestListDto>(new ChangeRequestListDto([Page().Request.Summary], MoreThanListed: false));
+        Runner.Answer<ChangeRequestApprovals, ChangeRequestListDto>(new ChangeRequestListDto(Approver, [Page().Request.Summary], MoreThanListed: false));
         Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
         Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page());
         using var context = CreateContext();
         var page = context.Render<Approvals>();
 
-        RequestEvents.PublishRequestChanged(RequestId, RequestVersion);
+        RequestEvents.PublishRequestChanged(RequestId, RequestVersion, Requester);
         RequestEvents.PublishPreviewFinished(RequestId + 1);
         WaitForTheDispatcher(page);
         var ignored = Runner.CallsTo<ChangeRequestApprovals, ChangeRequestListDto>().Count;
-        RequestEvents.PublishRequestChanged(RequestId + 1, 1);
+        RequestEvents.PublishRequestChanged(RequestId + 1, 1, OtherRequester);
         WaitForTheDispatcher(page);
 
         Assert.AreEqual(1, ignored);
@@ -540,7 +559,7 @@ public sealed class RequestPagesTests : ComponentTest
                 inFlight--;
             }
 
-            return new ChangeRequestListDto([], MoreThanListed: false);
+            return new ChangeRequestListDto(Approver, [], MoreThanListed: false);
         });
         Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
         using var context = CreateContext();
@@ -561,7 +580,7 @@ public sealed class RequestPagesTests : ComponentTest
 
         for (var i = 1; i <= 5; i++)
         {
-            RequestEvents.PublishRequestChanged(RequestId + i, 1);
+            RequestEvents.PublishRequestChanged(RequestId + i, 1, OtherRequester);
         }
 
         page.WaitForAssertion(() => Assert.AreEqual(2, Reads(), "The first load, then one read for the first event while the other four wait."));
@@ -586,7 +605,7 @@ public sealed class RequestPagesTests : ComponentTest
         using var context = CreateContext();
         var page = context.Render<MyRequests>();
 
-        RequestEvents.PublishRequestChanged(RequestId + 1, 1);
+        RequestEvents.PublishRequestChanged(RequestId + 1, 1, OtherRequester);
         held.Answer(0, Listing(listed: false));
         page.WaitForState(() => held.Count == 2);
         held.Answer(1, Listing());
@@ -607,7 +626,7 @@ public sealed class RequestPagesTests : ComponentTest
         using var context = CreateContext();
         var page = context.Render<Approvals>();
 
-        RequestEvents.PublishRequestChanged(RequestId + 1, 1);
+        RequestEvents.PublishRequestChanged(RequestId + 1, 1, OtherRequester);
         held.Answer(0, Listing(listed: false));
         page.WaitForState(() => held.Count == 2);
         held.Answer(1, Listing());
@@ -627,7 +646,7 @@ public sealed class RequestPagesTests : ComponentTest
         Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(Listing());
         Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
 
-        RequestEvents.PublishRequestChanged(RequestId, RequestVersion + 1);
+        RequestEvents.PublishRequestChanged(RequestId, RequestVersion + 1, Requester);
 
         page.WaitForAssertion(() => Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.RequestListItem}]")));
         Assert.IsEmpty(page.FindAll($"[data-testid={TestIds.MyRequestsError}]"));
@@ -640,7 +659,7 @@ public sealed class RequestPagesTests : ComponentTest
         var held = new HeldListReads();
         using var context = CreateContext();
         var page = RenderInboxWithItsRequestOpen(context, held);
-        RequestEvents.PublishRequestChanged(RequestId + 1, 1);
+        RequestEvents.PublishRequestChanged(RequestId + 1, 1, OtherRequester);
         page.WaitForAssertion(() => Assert.AreEqual(2, held.Count, "Arranged: the event's read is held."));
 
         page.Find($"[data-testid={TestIds.RequestApprove}]").Click();
@@ -692,8 +711,8 @@ public sealed class RequestPagesTests : ComponentTest
         held.Answer(0, Listing(listed: false));
         page.WaitForAssertion(() => Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.ApprovalsEmpty}]")));
 
-        RequestEvents.PublishRequestChanged(RequestId, RequestVersion);
-        RequestEvents.PublishRequestChanged(RequestId + 1, 1);
+        RequestEvents.PublishRequestChanged(RequestId, RequestVersion, Requester);
+        RequestEvents.PublishRequestChanged(RequestId + 1, 1, OtherRequester);
         page.WaitForState(() => held.Count == 2);
         held.Answer(1, Listing());
         page.WaitForState(() => held.Count == 3);
@@ -871,7 +890,7 @@ public sealed class RequestPagesTests : ComponentTest
     [TestMethod]
     public void MyRequestsNamesItsItemsWithoutLoadingTheWholeForm()
     {
-        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(new ChangeRequestListDto([Page().Request.Summary], MoreThanListed: false));
+        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(new ChangeRequestListDto(Requester, [Page().Request.Summary], MoreThanListed: false));
         Runner.Answer<ChangeRequestViews, RequestFormDto>(Form());
         Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
         using var context = CreateContext();
@@ -883,7 +902,7 @@ public sealed class RequestPagesTests : ComponentTest
 
     private void Decides(bool decides) => Runner.Answer<ChangeRequestApprovals, bool>(decides);
 
-    private static ChangeRequestListDto Listing(bool listed = true) => new(listed ? [Page().Request.Summary] : [], MoreThanListed: false);
+    private static ChangeRequestListDto Listing(bool listed = true) => new(Requester, listed ? [Page().Request.Summary] : [], MoreThanListed: false);
 
     // The inbox with the request open beside it, its first list read answered and every later one held.
     private IRenderedComponent<ContainerFragment> RenderInboxWithItsRequestOpen(BunitContext context, HeldListReads held)
@@ -960,7 +979,7 @@ public sealed class RequestPagesTests : ComponentTest
     {
         var versionCount = superseded ? 2 : 1;
         var summary = new ChangeRequestSummaryDto(
-            RequestId, RequestVersion, ProjectId: 1, EnvironmentId: 2, "stack-billing.e2.storage-private.stbilling01", status, RequesterUserId: 7, versionCount, Now,
+            RequestId, RequestVersion, ProjectId: 1, EnvironmentId: 2, "stack-billing.e2.storage-private.stbilling01", status, RequesterUserId: Requester, versionCount, Now,
             ChangeRequestOrigin.Form, awaitingSecond);
         IReadOnlyList<ChangeRequestVersionDto> versions = superseded
             ? [new(1, new string('a', 64), 7, Now, SupersededAtUtc: Now, []), new(2, LatestHash, 7, Now, null, [])]

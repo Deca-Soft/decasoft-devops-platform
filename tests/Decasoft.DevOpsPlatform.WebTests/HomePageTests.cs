@@ -44,6 +44,9 @@ public sealed class HomePageTests
         using var entra = new LocalEntra { Roles = [role], Name = "Ana Lopez" };
         await using var factory = CreateFactory(entra, inventory, requests);
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+        var project = inventory.Projects.Projects.Single();
+        var dev = inventory.Projects.AddEnvironment(project, "dev", InMemoryInventory.Subscription, "rg-platform-dev", EnvironmentKind.Dev, isProduction: false);
+        new RequestSeeds(requests, inventory).Previewed(project, dev, await SignedInUserIdAsync(factory), "sthomeroles01", SeededAt);
 
         await using var page = await RenderedPage.RenderAsync<Home>(circuit, "/");
         var html = WebUtility.HtmlDecode(await page.HtmlAsync());
@@ -53,6 +56,7 @@ public sealed class HomePageTests
         Assert.DoesNotContain("permission", html);
         Assert.AreEqual(showsRequestSections, html.Contains("Waiting for you", StringComparison.Ordinal));
         Assert.AreEqual(showsRequestSections, html.Contains("Recent activity", StringComparison.Ordinal));
+        Assert.AreEqual(showsRequestSections, html.Contains("Not submitted", StringComparison.Ordinal), "The person's own draft is labelled through the preview read.");
     }
 
     [TestMethod]
@@ -68,7 +72,7 @@ public sealed class HomePageTests
 
         var dev = inventory.Projects.AddEnvironment(inventory.Projects.Projects.Single(), "dev", InMemoryInventory.Subscription, "rg-platform-dev", EnvironmentKind.Dev, isProduction: false);
         var request = new RequestSeeds(requests, inventory).Submitted(inventory.Projects.Projects.Single(), dev, approverId + 1, "sthomepush01", SeededAt);
-        factory.Services.GetRequiredService<IRequestEventPublisher>().PublishRequestChanged(request.Id, request.Version);
+        factory.Services.GetRequiredService<IRequestEventPublisher>().PublishRequestChanged(request.Id, request.Version, request.RequesterUserId);
         await page.SettleAsync();
         var after = WebUtility.HtmlDecode(await page.HtmlAsync());
 

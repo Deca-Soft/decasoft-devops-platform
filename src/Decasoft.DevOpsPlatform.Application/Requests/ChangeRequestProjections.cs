@@ -19,8 +19,9 @@ public sealed record ChangeRequestSummaryDto(
     ChangeRequestOrigin Origin,
     bool AwaitingSecondApproval);
 
+/// <param name="UserId">The reader: a list of their own requests reads again for a request it doesn't list only when its event names them.</param>
 /// <param name="MoreThanListed">The list reached <see cref="ChangeRequest.ListMaxCount"/>.</param>
-public sealed record ChangeRequestListDto(IReadOnlyList<ChangeRequestSummaryDto> Requests, bool MoreThanListed);
+public sealed record ChangeRequestListDto(int UserId, IReadOnlyList<ChangeRequestSummaryDto> Requests, bool MoreThanListed);
 
 public sealed record ChangeRequestParameterDto(string Name, ParameterProvenance Provenance);
 
@@ -69,14 +70,14 @@ internal static class ChangeRequestProjections
 
     public static readonly Expression<Func<AuditEntry, CommandKeyUse>> KeyUse = a => new CommandKeyUse(a.Id, a.Action, a.ChangeRequestId, a.ActorUserId);
 
-    public static readonly Expression<Func<ChangeRequest, RequestRowVersion>> RowVersion = r => new RequestRowVersion(r.Version);
+    public static readonly Expression<Func<ChangeRequest, ChangedRequest>> Changed = r => new ChangedRequest(r.Version, r.RequesterUserId);
 }
+
+public sealed record ChangedRequest(int Version, int RequesterUserId);
 
 internal sealed record RequestFacts(int RequesterUserId);
 
 internal sealed record CommandKeyUse(int AuditEntryId, string Action, int? ChangeRequestId, int? ActorUserId);
-
-internal sealed record RequestRowVersion(int Version);
 
 /// <param name="Number">Null when no version of the request has the key.</param>
 internal sealed record VersionByKey(int? Number);
