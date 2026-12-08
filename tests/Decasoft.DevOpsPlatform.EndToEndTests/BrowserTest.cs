@@ -54,6 +54,9 @@ public enum Screen
     /// <summary>The Requester's submitted dev request, as the Requester sees it.</summary>
     RequestRequester,
 
+    /// <summary>The Requester's dev request once an approver approved it, with Mark as run offered.</summary>
+    RequestApproved,
+
     /// <summary>The Approver's inbox with both seeded requests, the oldest open.</summary>
     Approvals,
 
@@ -64,8 +67,8 @@ public enum Screen
     HomeApprover,
 
     /// <summary>
-    /// The Requester's Home: two drafts of theirs to act on, one whose preview failed, beside their two submitted requests, and
-    /// no notifications.
+    /// The Requester's Home: their approved dev request ready to run, two drafts of theirs to act on, one whose preview failed,
+    /// beside their submitted production request, and no notifications.
     /// </summary>
     HomeRequester,
 
@@ -503,7 +506,7 @@ public abstract partial class BrowserTest : IAsyncDisposable
                 await WaitForPathAsync(page, "/signed-out");
                 await Assertions.Expect(page.GetByTestId(TestIds.SignedOutTitle)).ToBeVisibleAsync();
                 break;
-            case Screen.MyRequests or Screen.NewRequest or Screen.RequestRequester or Screen.Approvals or Screen.Notifications:
+            case Screen.MyRequests or Screen.NewRequest or Screen.RequestRequester or Screen.RequestApproved or Screen.Approvals or Screen.Notifications:
                 await OpenRequestScreenAsync(page, screen);
                 break;
             case Screen.HomeApprover or Screen.HomeRequester or Screen.HomeViewer:

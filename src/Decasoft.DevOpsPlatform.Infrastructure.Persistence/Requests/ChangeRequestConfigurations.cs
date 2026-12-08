@@ -46,6 +46,9 @@ internal sealed class ChangeRequestConfiguration : IEntityTypeConfiguration<Chan
             .HasFilter($"[Status] IN ({string.Join(", ", ChangeRequest.OpenStatuses.Select(s => $"N'{s}'"))})")
             .HasDatabaseName("UX_ChangeRequests_EnvironmentId_StackKey_Open");
 
+        // The runs of a stack across its requests, whatever their status (DOP-192: what was run on a stack after a given run).
+        builder.HasIndex(r => new { r.EnvironmentId, r.StackKey, r.Id }).HasDatabaseName("IX_ChangeRequests_EnvironmentId_StackKey_Id");
+
         // The target of the decisions' foreign key: a decision's copy of the requester is the request's requester.
         builder.HasAlternateKey(r => new { r.Id, r.RequesterUserId }).HasName("AK_ChangeRequests_Id_RequesterUserId");
 
@@ -56,6 +59,8 @@ internal sealed class ChangeRequestConfiguration : IEntityTypeConfiguration<Chan
             .HasPrincipalKey(r => new { r.Id, r.RequesterUserId })
             .OnDelete(DeleteBehavior.Restrict);
         builder.Navigation(r => r.Decisions).HasField("_decisions");
+        builder.HasMany(r => r.Runs).WithOne().HasForeignKey(run => run.ChangeRequestId).OnDelete(DeleteBehavior.Restrict);
+        builder.Navigation(r => r.Runs).HasField("_runs");
 
         builder.HasOne<Project>().WithMany().HasForeignKey(r => r.ProjectId).OnDelete(DeleteBehavior.Restrict);
         // Through the pair, so a request can't name one project and another project's environment.
@@ -134,6 +139,31 @@ internal sealed class ChangeRequestDecisionConfiguration : IEntityTypeConfigurat
             .HasPrincipalKey(v => new { v.ChangeRequestId, v.Number, v.BundleHash })
             .OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<User>().WithMany().HasForeignKey(d => d.ApproverUserId).OnDelete(DeleteBehavior.Restrict);
+    }
+}
+
+internal sealed class ChangeRequestRunConfiguration : IEntityTypeConfiguration<ChangeRequestRun>
+{
+    public void Configure(EntityTypeBuilder<ChangeRequestRun> builder)
+    {
+        builder.ToTable("ChangeRequestRuns", table =>
+        {
+            table.HasCheckConstraint("CK_ChangeRequestRuns_Attempt", $"[Attempt] BETWEEN 1 AND {ChangeRequestRun.MaxAttemptsPerVersion}");
+            table.HasCheckConstraint("CK_ChangeRequestRuns_BundleHash", BundleHashColumn.IsLowerHex("BundleHash"));
+        });
+        builder.HasKey(r => r.Id);
+
+        builder.Property(r => r.BundleHash).HasMaxLength(ChangeRequestVersion.BundleHashLength).IsFixedLength().IsUnicode(false).IsRequired();
+
+        builder.HasIndex(r => r.CreationKey).IsUnique().HasDatabaseName("UX_ChangeRequestRuns_CreationKey");
+        builder.HasIndex(r => new { r.ChangeRequestId, r.VersionNumber, r.Attempt }).IsUnique().HasDatabaseName("UX_ChangeRequestRuns_ChangeRequestId_VersionNumber_Attempt");
+
+        // A run names a version the request has, with that version's hash, as a decision does.
+        builder.HasOne<ChangeRequestVersion>().WithMany()
+            .HasForeignKey(r => new { r.ChangeRequestId, r.VersionNumber, r.BundleHash })
+            .HasPrincipalKey(v => new { v.ChangeRequestId, v.Number, v.BundleHash })
+            .OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<User>().WithMany().HasForeignKey(r => r.MarkedByUserId).OnDelete(DeleteBehavior.Restrict);
     }
 }
 

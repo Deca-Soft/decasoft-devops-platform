@@ -699,6 +699,9 @@ public sealed partial class ChangeRequestServiceTests
             new(Store, Store, Store, Store, BlueprintFiles.Gate(), new DeploymentScriptGenerator(new SecretScanner(CanarySet.None, new FakeTimeProvider())), Tokens,
                 new RoleAuthorizer(user), new TokenRoleGuard(user), new VisibleScopeResolver(user), user, Time);
 
+        public ChangeRequestRuns Runs(RequestUser user) =>
+            new(Store, new RoleAuthorizer(user), new TokenRoleGuard(user), new VisibleScopeResolver(user), user, new RequestRunRecorder(Store, Store, Store, Store, Events, Time));
+
         public Task<int> CreatedAsync(RequestUser? user = null, string instanceName = DeploymentFixture.AccountName) =>
             Drafts(user ?? new RequestUser(Requester, AppRoles.Requester))
                 .CreateAsync(new(Guid.NewGuid(), DeploymentFixture.EnvironmentId, BlueprintRegistry.StoragePrivate.Key, instanceName), CancellationToken.None);

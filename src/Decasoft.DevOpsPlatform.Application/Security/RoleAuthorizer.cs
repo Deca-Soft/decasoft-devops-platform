@@ -29,6 +29,9 @@ public static class AuthorizationTable
 
         // The requester-capable roles and those that read any request's previews; the service still asks which one applies.
         [AppAction.DownloadRequestScripts] = new[] { AppRoles.Requester, AppRoles.Approver, AppRoles.BackupApprover, AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
+
+        // Whoever may download the request's scripts (DOP-190); the service asks which of the two it is, as for the download.
+        [AppAction.MarkRequestRun] = new[] { AppRoles.Requester, AppRoles.Approver, AppRoles.BackupApprover, AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
     }.ToFrozenDictionary();
 
     /// <summary>Every other action is a write, so a new action left off this list gets the Entra check (fails closed).</summary>

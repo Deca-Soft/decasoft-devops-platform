@@ -103,7 +103,7 @@ public sealed class ServiceRoleCheckTests
 
     // Reach data only through what they take, which this test checks in turn.
     private static readonly HashSet<Type> CountedThroughTheirPorts =
-        [typeof(InventoryGroups), typeof(RequestNotifications), typeof(RequestDraftNotices), typeof(NotificationItems)];
+        [typeof(InventoryGroups), typeof(RequestNotifications), typeof(RequestDraftNotices), typeof(NotificationItems), typeof(RequestRunRecorder)];
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -124,6 +124,7 @@ public sealed class ServiceRoleCheckTests
         Assert.Contains(typeof(ChangeRequestApprovals), services);
         Assert.Contains(typeof(ChangeRequestViews), services);
         Assert.Contains(typeof(ChangeRequestDownloads), services);
+        Assert.Contains(typeof(ChangeRequestRuns), services);
         Assert.Contains(typeof(NotificationInbox), services);
     }
 

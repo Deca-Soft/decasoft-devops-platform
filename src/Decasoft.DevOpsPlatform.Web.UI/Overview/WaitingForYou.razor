@@ -35,7 +35,7 @@ else
         {
             <p class="quiet" data-testid="@TestIds.HomeMineCapped">Only your @ChangeRequest.ListMaxCount newest requests were checked.</p>
         }
-        else if (toDecide.Count == 0 && toActOn.Count == 0)
+        else if (toDecide.Count == 0 && toRun.Count == 0 && toActOn.Count == 0)
         {
             <p class="quiet" role="status" data-testid="@TestIds.HomeWaitingEmpty">Nothing waits for you right now.</p>
         }
@@ -50,6 +50,21 @@ else
                 @if (decideTotal > Shown || decideCutShort)
                 {
                     <a class="more" href="/approvals" data-testid="@TestIds.HomeDecideMore">See all in Approvals</a>
+                }
+            </div>
+        }
+        @if (toRun.Count > 0)
+        {
+            <div class="group">
+                <div class="group-head">
+                    <h3>Approved, ready to run</h3>
+                    <span class="group-count">@(runCutShort ? MoreThan(runTotal) : Count(runTotal))</span>
+                </div>
+                <p class="group-sub">Run the approved scripts, then mark the request as run on its page.</p>
+                <RequestList Items="toRun" Href="RequestText.Href" Label="Approved requests ready to run" TestId="@TestIds.HomeRunList" TimeZoneId="@TimeZoneId" />
+                @if (runTotal > Shown || runCutShort)
+                {
+                    <p class="group-sub" data-testid="@TestIds.HomeRunMore">The @Shown oldest are listed.</p>
                 }
             </div>
         }
@@ -76,12 +91,15 @@ else
 
     private readonly CoalescedReads reads;
     private IReadOnlyList<RequestListItem> toDecide = [];
+    private IReadOnlyList<RequestListItem> toRun = [];
     private IReadOnlyList<RequestListItem> toActOn = [];
     private Dictionary<int, int> listedVersions = [];
     private HashSet<int> shownDraftIds = [];
     private int readerUserId;
     private int decideTotal;
     private bool decideCutShort;
+    private int runTotal;
+    private bool runCutShort;
     private int actOnTotal;
     private bool mineCapped;
     // Heard while the first read runs, judged once it says what the page lists; null once it ended. Touched on the circuit only.
@@ -94,7 +112,8 @@ else
 
     public WaitingForYou() => reads = new CoalescedReads(LoadAndRenderAsync);
 
-    // Every reader of this section drafts requests; this says whether they also decide on them.
+    // Every reader of this section drafts requests and marks their own as run; this says whether they also decide on requests, and
+    // so may mark any request they see as run.
     [Parameter]
     public bool Decides { get; set; }
 
@@ -135,9 +154,9 @@ else
         }
     }
 
-    // Any change may make a request one an approver decides. Otherwise the list is the reader's own newest requests: only a newer
-    // version of a listed one, or a new one the event names the reader as requester of, changes it. A finished preview changes
-    // only the label of a draft on screen.
+    // Any change may make a request one an approver decides or may mark as run. Otherwise the lists hold only the reader's own
+    // requests: only a newer version of a listed one (approved, or marked as run by someone else), or a new one the event names the
+    // reader as requester of, changes them. A finished preview changes only the label of a draft on screen.
     private bool Concerns(RequestEvent requestEvent) => requestEvent switch
     {
         { Kind: RequestEventKind.PreviewFinished } => shownDraftIds.Contains(requestEvent.ChangeRequestId),
@@ -172,24 +191,30 @@ else
             IReadOnlyList<ChangeRequestSummaryDto> deciding = inbox?.Requests ?? [];
 
             var mine = await Runner.RunAsync<ChangeRequestDrafts, ChangeRequestListDto>((s, ct) => s.ListMineAsync(ct), CancellationToken.None);
-            // Only a draft is the requester's to act on: a rejection is final, and Recent activity already shows it.
+            var ready = await Runner.RunAsync<ChangeRequestRuns, ChangeRequestListDto>((s, ct) => s.ListReadyToMarkAsync(ct), CancellationToken.None);
+            var shownReady = ready.Requests.Take(Shown).ToList();
+            // Of the reader's own requests only a draft is listed as theirs to act on: an approved one is in the run list, a rejection is
+            // final and Recent activity already shows it.
             var drafts = mine.Requests.Where(r => r.Status == ChangeRequestStatus.Draft).ToList();
             var shownDrafts = drafts.Take(Shown).ToList();
             var failedPreviews = await ReadFailedPreviewsAsync([.. shownDrafts.Select(r => r.ChangeRequestId)]);
-            var shown = deciding.Take(Shown).Concat(shownDrafts).ToList();
+            var shown = deciding.Take(Shown).Concat(shownReady).Concat(shownDrafts).ToList();
             IReadOnlyCollection<int> environmentIds = [.. shown.Select(r => r.EnvironmentId).Distinct()];
             var names = environmentIds.Count == 0
                 ? null
                 : new RequestNames(await Runner.RunAsync<ChangeRequestViews, RequestListNamesDto>((s, ct) => s.GetListNamesAsync(environmentIds, ct), CancellationToken.None));
 
             toDecide = names is null ? [] : [.. deciding.Take(Shown).Select(names.Item)];
+            toRun = names is null ? [] : [.. shownReady.Select(names.Item)];
             toActOn = names is null ? [] : [.. shownDrafts.Select(r => names.Item(r) with { Status = RequestText.Draft(failedPreviews.Contains(r.ChangeRequestId)) })];
             decideTotal = deciding.Count;
             decideCutShort = inbox?.MoreThanListed == true;
+            runTotal = ready.Requests.Count;
+            runCutShort = ready.MoreThanListed;
             actOnTotal = drafts.Count;
             mineCapped = mine.MoreThanListed;
             readerUserId = mine.UserId;
-            listedVersions = deciding.Concat(mine.Requests).GroupBy(r => r.ChangeRequestId).ToDictionary(g => g.Key, g => g.Max(r => r.Version));
+            listedVersions = deciding.Concat(mine.Requests).Concat(ready.Requests).GroupBy(r => r.ChangeRequestId).ToDictionary(g => g.Key, g => g.Max(r => r.Version));
             shownDraftIds = [.. shownDrafts.Select(r => r.ChangeRequestId)];
             error = null;
             loaded = true;

@@ -167,6 +167,7 @@ public sealed partial class RoleMatrixTests : FunctionalTest
                 // Finished by the New request journey.
                 AppAction.DraftRequest or AppAction.RequestPreview => null,
                 AppAction.DownloadRequestScripts => await Attempt(() => DownloadOwnAsync(run)),
+                AppAction.MarkRequestRun => await Attempt(() => MarkOwnRunAsync(run)),
                 _ => $"the matrix has no way to finish {action}",
             };
             if (problem is not null)
@@ -294,6 +295,21 @@ public sealed partial class RoleMatrixTests : FunctionalTest
                 ("@id", run.OwnRequest.Value),
                 ("@user", run.UserId)),
             "No download row by the role in the audit ledger.");
+    }
+
+    private async Task MarkOwnRunAsync(MatrixRun run)
+    {
+        var own = run.OwnRequest!.Value;
+        await MarkRunAsync(run.Person, own);
+        Assert.AreEqual(
+            "Run|1|1",
+            await Database.ScalarAsync<string>(
+                "SELECT CONCAT(r.Status, '|', (SELECT COUNT(*) FROM dbo.ChangeRequestRuns WHERE ChangeRequestId = r.Id AND MarkedByUserId = @user), '|', "
+                + "(SELECT COUNT(*) FROM dbo.AuditEntries WHERE Action = @action AND ChangeRequestId = r.Id AND ActorUserId = @user)) FROM dbo.ChangeRequests r WHERE r.Id = @id",
+                ("@action", AuditEntry.ChangeRequestMarkedRun),
+                ("@id", own),
+                ("@user", run.UserId)),
+            "Not the status Run, one run and one marked-run entry by the role.");
     }
 
     private static int? RequestFor(MatrixRun run, EntryOn on) => on switch

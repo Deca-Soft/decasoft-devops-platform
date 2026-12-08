@@ -45,7 +45,7 @@ public sealed class ChangeRequestAuditTests
         request.AddVersion(request.Version, Guid.NewGuid(), Requester, Hash, [], At);
         request.Submit(request.Version);
         request.Approve(request.Version, Guid.NewGuid(), Approver, Hash, isProduction: false, At);
-        request.MarkRun(request.Version);
+        request.MarkRun(request.Version, Guid.NewGuid(), Requester, approvals: 1, isProduction: false, At);
 
         var entry = AuditEntry.RequestMarkedRun(Guid.NewGuid(), Requester, request, At);
 
@@ -62,7 +62,7 @@ public sealed class ChangeRequestAuditTests
             request.AddVersion(request.Version, Guid.NewGuid(), Requester, Hash, [], At);
             request.Submit(request.Version);
             request.Approve(request.Version, Guid.NewGuid(), Approver, Hash, isProduction: false, At);
-            request.MarkRun(request.Version);
+            request.MarkRun(request.Version, Guid.NewGuid(), Requester, approvals: 1, isProduction: false, At);
         }
 
         verified.MarkVerified(verified.Version);

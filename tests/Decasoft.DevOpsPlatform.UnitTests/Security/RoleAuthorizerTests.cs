@@ -178,6 +178,20 @@ public sealed class RoleAuthorizerTests
         Assert.IsTrue(allowed.Count == 0 || AuthorizationTable.Rows[AppAction.ReadRequests].Contains(role), $"{role} drafts requests it can't read.");
     }
 
+    // DOP-190: whoever may download a request's scripts may mark it as run; the service still asks which of them applies.
+    [TestMethod]
+    [DataRow(AppRoles.Requester, true)]
+    [DataRow(AppRoles.Approver, true)]
+    [DataRow(AppRoles.BackupApprover, true)]
+    [DataRow(AppRoles.Admin, true)]
+    [DataRow(AppRoles.Viewer, false)]
+    public void MarkingARequestAsRunIsAWriteForTheRolesThatDownloadItsScripts(string role, bool allowed)
+    {
+        Assert.AreEqual(allowed, new RoleAuthorizer(new FakeCurrentUser(role)).IsAllowed(AppAction.MarkRequestRun));
+        Assert.IsTrue(AuthorizationTable.Rows[AppAction.MarkRequestRun].SetEquals(AuthorizationTable.Rows[AppAction.DownloadRequestScripts]));
+        Assert.IsTrue(AuthorizationTable.IsWrite(AppAction.MarkRequestRun));
+    }
+
     [TestMethod]
     public void DraftingAndDecidingAreWritesAndReadingRequestsIsARead()
     {

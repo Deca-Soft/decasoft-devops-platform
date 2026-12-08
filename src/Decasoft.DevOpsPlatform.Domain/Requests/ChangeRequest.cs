@@ -33,6 +33,8 @@ public static class ChangeRequestErrorCodes
     public const string ScriptUnavailable = "change_requests.script_unavailable";
     public const string ScriptsNotApproved = "change_requests.scripts_not_approved";
     public const string DownloadTokenInvalid = "change_requests.download_token_invalid";
+    public const string ApprovalsMissing = "change_requests.approvals_missing";
+    public const string TooManyRuns = "change_requests.too_many_runs";
 }
 
 /// <summary>Where a change request is (docs/18 #12). Verified and Failed come with the run step; nothing reaches them yet.</summary>
@@ -73,6 +75,7 @@ public sealed class ChangeRequest : AuditableEntity
 
     private readonly List<ChangeRequestVersion> _versions = [];
     private readonly List<ChangeRequestDecision> _decisions = [];
+    private readonly List<ChangeRequestRun> _runs = [];
 
     private ChangeRequest()
     {
@@ -109,7 +112,12 @@ public sealed class ChangeRequest : AuditableEntity
 
     public IReadOnlyCollection<ChangeRequestVersion> Versions => _versions;
 
+    /// <summary>How many times the latest version was marked as run: the next run is the attempt after it.</summary>
+    public int LatestVersionRuns { get; private set; }
+
     public IReadOnlyCollection<ChangeRequestDecision> Decisions => _decisions;
+
+    public IReadOnlyCollection<ChangeRequestRun> Runs => _runs;
 
     public static string StackKeyOf(StackName stackName)
     {
@@ -175,6 +183,7 @@ public sealed class ChangeRequest : AuditableEntity
         _versions.Add(version);
         VersionCount = version.Number;
         LatestBundleHash = version.BundleHash;
+        LatestVersionRuns = 0;
         Status = ChangeRequestStatus.Draft;
         FirstApproverUserId = null;
         Touch();
@@ -208,12 +217,39 @@ public sealed class ChangeRequest : AuditableEntity
         Decide(expectedVersion, creationKey, ChangeRequestOutcome.Rejected, approverUserId, bundleHash, isProduction, decidedAtUtc);
 
     /// <summary>Stage 1: a person records that the approved version was run by hand. A run request frees its stack.</summary>
-    public void MarkRun(int expectedVersion)
+    /// <param name="creationKey">The command's key: a retried command finds the run its first attempt recorded.</param>
+    /// <param name="approvals">How many approvers approved the latest version.</param>
+    /// <param name="isProduction">
+    /// Whether the environment is production now, at the run: then the version needs two approvals, otherwise one (docs/18 #12).
+    /// </param>
+    public ChangeRequestRun MarkRun(int expectedVersion, Guid creationKey, int markedByUserId, int approvals, bool isProduction, DateTimeOffset markedAtUtc)
     {
         RequireVersion(expectedVersion);
         RequireStatus(ChangeRequestStatus.Approved);
+        RequireKey(creationKey);
+        if (markedByUserId < 1)
+        {
+            throw new DomainException(ChangeRequestErrorCodes.ReferenceInvalid, DomainErrorKind.Validation, "A run needs the person who marked it.");
+        }
+
+        if (approvals < (isProduction ? 2 : 1))
+        {
+            throw new DomainException(
+                ChangeRequestErrorCodes.ApprovalsMissing, DomainErrorKind.Rule, "The approved version has fewer approvals than its environment needs now.");
+        }
+
+        if (LatestVersionRuns >= ChangeRequestRun.MaxAttemptsPerVersion)
+        {
+            throw new DomainException(
+                ChangeRequestErrorCodes.TooManyRuns, DomainErrorKind.Rule, $"A version is run at most {ChangeRequestRun.MaxAttemptsPerVersion} times; make a new version.");
+        }
+
+        var run = ChangeRequestRun.Create(this, creationKey, LatestVersionRuns + 1, markedByUserId, markedAtUtc);
+        _runs.Add(run);
+        LatestVersionRuns = run.Attempt;
         Status = ChangeRequestStatus.Run;
         Touch();
+        return run;
     }
 
     /// <summary>The run was checked and did what was approved. Closed, like every status after Run.</summary>

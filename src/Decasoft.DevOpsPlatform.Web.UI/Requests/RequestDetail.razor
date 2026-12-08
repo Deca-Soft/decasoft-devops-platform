@@ -191,6 +191,8 @@ else
         }
     </section>
 
+    <RequestRunPanel Page="page" Changed="ReloadAsync" />
+
     <section class="panel" aria-label="History" data-testid="@TestIds.RequestHistory">
         <h2 class="panel-title">History</h2>
         @if (page.History.Count == 0)

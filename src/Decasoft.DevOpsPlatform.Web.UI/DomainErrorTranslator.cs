@@ -54,6 +54,8 @@ public static class DomainErrorTranslator
         [ChangeRequestErrorCodes.ScriptUnavailable] = "The scripts are ready once the latest version has a preview.",
         [ChangeRequestErrorCodes.ScriptsNotApproved] = "Scripts are downloaded once the request is approved. Until then, read them on this page.",
         [ChangeRequestErrorCodes.DownloadTokenInvalid] = "That download link has expired or was already used. Download the scripts again from the request page.",
+        [ChangeRequestErrorCodes.ApprovalsMissing] = "The approved version has fewer approvals than its environment needs now: production needs two approvers. Save a new version and have it approved again.",
+        [ChangeRequestErrorCodes.TooManyRuns] = "This version has reached its limit of runs. Save a new version and have it approved.",
         [RequestScope.MemberRequiredCode] = "Your account has no Microsoft Entra object ID, so the requests you may see can't be worked out. Sign in again; if this keeps happening, tell an Admin.",
         [PreviewErrorCodes.CreationKeyRequired] = "The preview couldn't be queued. Reload the page and try again.",
         [PreviewErrorCodes.ReferenceInvalid] = "The preview couldn't be queued. Reload the page and try again.",

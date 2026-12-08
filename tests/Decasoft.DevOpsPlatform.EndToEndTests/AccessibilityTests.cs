@@ -38,6 +38,8 @@ public sealed class AccessibilityTests : BrowserTest
     [DataRow(Screen.NewRequest, PhoneWidth)]
     [DataRow(Screen.RequestRequester, DesktopWidth)]
     [DataRow(Screen.RequestRequester, PhoneWidth)]
+    [DataRow(Screen.RequestApproved, DesktopWidth)]
+    [DataRow(Screen.RequestApproved, PhoneWidth)]
     [DataRow(Screen.Approvals, DesktopWidth)]
     [DataRow(Screen.Approvals, PhoneWidth)]
     [DataRow(Screen.Notifications, DesktopWidth)]

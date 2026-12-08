@@ -95,5 +95,22 @@ internal sealed class ChangeRequestRepository(PlatformDbContext db) : IChangeReq
             .ConfigureAwait(false);
     }
 
+    public async Task<IReadOnlyList<TResult>> ListApprovedAsync<TResult>(int? requesterUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        var approved = Visible(scope).Where(r => r.Status == ChangeRequestStatus.Approved);
+        if (requesterUserId is { } requester)
+        {
+            approved = approved.Where(r => r.RequesterUserId == requester);
+        }
+
+        return await approved
+            .OrderBy(r => r.Id)
+            .Take(ChangeRequest.ListMaxCount + 1)
+            .Select(selector)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
     private IQueryable<ChangeRequest> Visible(RequestScope scope) => RequestVisibility.Of(db, scope);
 }

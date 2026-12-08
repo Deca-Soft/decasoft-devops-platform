@@ -38,7 +38,7 @@ public sealed class ChangeRequestDomainTests
         cancelled.Cancel(cancelled.Version);
         seen.Add($"Cancel {cancelled.Version}");
         var run = Approved();
-        run.MarkRun(run.Version);
+        run.MarkRun(run.Version, Guid.NewGuid(), Requester, approvals: 1, isProduction: false, At);
         seen.Add($"MarkRun {run.Version}");
 
         Assert.AreEqual("Create 0;AddVersion 1;Submit 2;Approve 3;AddVersion 4;Submit 5;Reject 6;Cancel 1;MarkRun 4", string.Join(';', seen));
@@ -59,7 +59,7 @@ public sealed class ChangeRequestDomainTests
             Code(() => draft.Cancel(0)),
             Code(() => submitted.Approve(1, Guid.NewGuid(), Approver, HashA, isProduction: false, At)),
             Code(() => submitted.Reject(1, Guid.NewGuid(), Approver, HashA, isProduction: false, At)),
-            Code(() => approved.MarkRun(2)),
+            Code(() => approved.MarkRun(2, Guid.NewGuid(), Requester, approvals: 1, isProduction: false, At)),
         };
 
         Assert.IsTrue(codes.All(code => code == ChangeRequestErrorCodes.VersionConflict), string.Join(", ", codes));
@@ -186,7 +186,7 @@ public sealed class ChangeRequestDomainTests
             Code(() => request.Approve(version, Guid.NewGuid(), Approver, HashA, isProduction: false, At)),
             Code(() => request.Reject(version, Guid.NewGuid(), Approver, HashA, isProduction: false, At)),
             Code(() => request.Cancel(version)),
-            Code(() => request.MarkRun(version)),
+            Code(() => request.MarkRun(version, Guid.NewGuid(), Requester, approvals: 1, isProduction: false, At)),
         };
 
         // A run request is closed to the request's own changes; only its check, verified or failed, follows (DOP-100).
@@ -215,7 +215,7 @@ public sealed class ChangeRequestDomainTests
     {
         var request = Approved();
 
-        request.MarkRun(request.Version);
+        request.MarkRun(request.Version, Guid.NewGuid(), Requester, approvals: 1, isProduction: false, At);
 
         Assert.AreEqual($"Run|4|1|{HashA}|1", $"{request.Status}|{request.Version}|{request.VersionCount}|{request.LatestBundleHash}|{request.Decisions.Count}");
         Assert.DoesNotContain(ChangeRequestStatus.Run, ChangeRequest.OpenStatuses, "A run request frees its stack: a rollback is a new request (docs/06).");
@@ -231,8 +231,49 @@ public sealed class ChangeRequestDomainTests
         var request = InStatus(status);
         var version = request.Version;
 
-        Assert.AreEqual(ChangeRequestErrorCodes.NotAllowedInStatus, Code(() => request.MarkRun(version)));
+        Assert.AreEqual(ChangeRequestErrorCodes.NotAllowedInStatus, Code(() => request.MarkRun(version, Guid.NewGuid(), Requester, approvals: 1, isProduction: false, At)));
         Assert.AreEqual($"{status}|{version}", $"{request.Status}|{request.Version}");
+    }
+
+    [TestMethod]
+    public void MarkingRunRecordsTheApprovedVersionsFirstAttemptWithWhoAndWhenInUtc()
+    {
+        var request = Approved();
+        var key = Guid.NewGuid();
+
+        var run = request.MarkRun(request.Version, key, Approver, approvals: 1, isProduction: false, At.ToOffset(TimeSpan.FromHours(-3)));
+
+        Assert.AreEqual($"{key}|1|{HashA}|1|{Approver}|{At}|{TimeSpan.Zero}", $"{run.CreationKey}|{run.VersionNumber}|{run.BundleHash}|{run.Attempt}|{run.MarkedByUserId}|{run.MarkedAtUtc}|{run.MarkedAtUtc.Offset}");
+        Assert.AreEqual(1, request.LatestVersionRuns);
+        Assert.AreSame(run, Assert.ContainsSingle(request.Runs));
+    }
+
+    [TestMethod]
+    [DataRow(true, 1)]
+    [DataRow(true, 0)]
+    [DataRow(false, 0)]
+    public void AVersionWithFewerApprovalsThanItsEnvironmentNeedsNowIsNotMarkedAsRun(bool isProduction, int approvals)
+    {
+        var request = Approved();
+        var version = request.Version;
+
+        var error = Assert.ThrowsExactly<DomainException>(() => request.MarkRun(version, Guid.NewGuid(), Requester, approvals, isProduction, At));
+
+        Assert.AreEqual($"{ChangeRequestErrorCodes.ApprovalsMissing}|{DomainErrorKind.Rule}", $"{error.Code}|{error.Kind}");
+        Assert.AreEqual($"Approved|{version}|0|0", $"{request.Status}|{request.Version}|{request.Runs.Count}|{request.LatestVersionRuns}");
+    }
+
+    [TestMethod]
+    public void MarkingRunNeedsTheCommandsKeyAndThePerson()
+    {
+        var request = Approved();
+        var version = request.Version;
+
+        var codes = $"{Code(() => request.MarkRun(version, Guid.Empty, Requester, approvals: 1, isProduction: false, At))}|"
+            + Code(() => request.MarkRun(version, Guid.NewGuid(), 0, approvals: 1, isProduction: false, At));
+
+        Assert.AreEqual($"{ChangeRequestErrorCodes.CreationKeyRequired}|{ChangeRequestErrorCodes.ReferenceInvalid}", codes);
+        Assert.AreEqual($"Approved|{version}", $"{request.Status}|{request.Version}");
     }
 
     [TestMethod]
@@ -398,7 +439,7 @@ public sealed class ChangeRequestDomainTests
                 return cancelled;
             case ChangeRequestStatus.Run:
                 var run = Approved();
-                run.MarkRun(run.Version);
+                run.MarkRun(run.Version, Guid.NewGuid(), Requester, approvals: 1, isProduction: false, At);
                 return run;
             case ChangeRequestStatus.Verified:
                 var verified = InStatus(ChangeRequestStatus.Run);

@@ -61,6 +61,7 @@ public sealed record RequestHistoryEntryDto(string Action, RequestActor Actor, D
 /// <param name="ApprovedLatest">The reader already approved the latest version: a production change takes its second approval from someone else.</param>
 /// <param name="LatestPreview">The latest version's latest preview.</param>
 /// <param name="PreviewRefusalCode">Why the reader can't queue a preview of the latest version; null when they can.</param>
+/// <param name="MayMarkRun">Whether the reader may mark the request as run once it is approved, as <see cref="ChangeRequestRuns.MayMark"/> answers.</param>
 public sealed record ChangeRequestPageDto(
     ChangeRequestDetailDto Request,
     RequestTargetDto? Target,
@@ -73,7 +74,8 @@ public sealed record ChangeRequestPageDto(
     RequestDeploymentDto? Deployment,
     IReadOnlyList<RequestHistoryEntryDto> History,
     bool MoreHistoryThanListed,
-    string? PreviewRefusalCode);
+    string? PreviewRefusalCode,
+    bool MayMarkRun);
 
 public sealed record NamedEnvironmentDto(int EnvironmentId, int ProjectId, string ProjectName, string Name, bool IsProduction);
 
@@ -185,7 +187,8 @@ public sealed class ChangeRequestViews(
             deployment,
             [.. history.Take(AuditEntry.RequestHistoryMaxCount).Reverse().Select(entry => ToDto(entry, summary.RequesterUserId))],
             MoreHistoryThanListed: history.Count > AuditEntry.RequestHistoryMaxCount,
-            RequestPreviews.QueueRefusal(authorizer, isMine, summary.Status));
+            RequestPreviews.QueueRefusal(authorizer, isMine, summary.Status),
+            ChangeRequestRuns.MayMark(authorizer, isMine));
     }
 
     private static IReadOnlyList<BlueprintDto> Blueprints() => [.. BlueprintRegistry.All.Select(ToDto)];

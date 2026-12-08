@@ -1,0 +1,164 @@
+@using Decasoft.DevOpsPlatform.Application.Operations
+@using Decasoft.DevOpsPlatform.Application.Requests
+@using Decasoft.DevOpsPlatform.Application.Security
+@using Decasoft.DevOpsPlatform.Domain.Common
+@using Decasoft.DevOpsPlatform.Domain.Requests
+@using Microsoft.Extensions.Logging
+@inject IOperationRunner Runner
+@inject IDialogService Dialogs
+@inject ILogger<RequestRunPanel> Logger
+
+@if (Markable || Request.Status == ChangeRequestStatus.Run)
+{
+    <section class="panel" aria-label="Run" data-testid="@TestIds.RequestRun">
+        <div class="panel-head">
+            <h2 class="panel-title">Run</h2>
+            @if (Markable)
+            {
+                <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size16.CheckmarkCircle())"
+                              Disabled="busy" OnClick="MarkRunAsync" data-testid="@TestIds.RequestMarkRun">Mark as run</FluentButton>
+            }
+        </div>
+        @if (Markable)
+        {
+            <p class="note">Run the approved scripts of version @Request.VersionCount yourself, then mark the request as run. The platform can't confirm what ran.</p>
+        }
+        else
+        {
+            <p class="note">Version @Request.VersionCount was marked as run. Nothing has checked the run yet.</p>
+        }
+        @if (error is not null)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" role="alert" data-testid="@TestIds.RequestRunError">
+                @error
+                @if (stale)
+                {
+                    <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Subtle" OnClick="ReloadAsync">Reload</FluentButton>
+                }
+            </FluentMessageBar>
+        }
+    </section>
+}
+
+@code {
+    private bool busy;
+    private bool dialogShown;
+    private bool stale;
+    private string? error;
+    private int shownVersion;
+
+    [Parameter, EditorRequired]
+    public required ChangeRequestPageDto Page { get; set; }
+
+    /// <summary>The request changed, or may have: the page reads it again.</summary>
+    [Parameter]
+    public EventCallback Changed { get; set; }
+
+    private ChangeRequestSummaryDto Request => Page.Request.Summary;
+
+    private bool Markable => Page.MayMarkRun && Request.Status == ChangeRequestStatus.Approved;
+
+    // A bar about an older read of the request says nothing about the one now shown.
+    protected override void OnParametersSet()
+    {
+        if (Request.Version != shownVersion)
+        {
+            shownVersion = Request.Version;
+            error = null;
+            stale = false;
+        }
+    }
+
+    // As the request page's own dialogs: Fluent shows the dialog a render and a JS call later, so a second click must not open another.
+    private async Task MarkRunAsync()
+    {
+        if (dialogShown || busy || !Markable)
+        {
+            return;
+        }
+
+        var changeRequestId = Request.ChangeRequestId;
+        var expectedVersion = Request.Version;
+        var versionNumber = Request.VersionCount;
+        error = null;
+        stale = false;
+        dialogShown = true;
+        try
+        {
+            await Dialogs.ShowDialogAsync<RequestDialog>(options =>
+            {
+                options.Modal = true;
+                options.Parameters.Add(nameof(RequestDialog.Form), new RequestDialogForm
+                {
+                    Title = $"Mark {RequestText.Code(changeRequestId)} {RequestText.Version(versionNumber)} as run",
+                    Message = $"Mark it only once you have run the approved scripts of version {versionNumber}. The platform can't confirm that the approved scripts "
+                        + "are what ran: the request's history names you as the person who marked it.",
+                    SaveAsync = _ => SendAsync(new ChangeRequestStepCommand(Guid.NewGuid(), changeRequestId, expectedVersion)),
+                });
+                options.Footer.PrimaryAction.Label = "Mark as run";
+                options.Footer.SecondaryAction.Label = "Cancel";
+                // A confirmation starts with focus on the dialog: the Enter that opened it, pressed again, must not confirm it.
+                options.Footer.PrimaryAction.ShortCut = null;
+            });
+        }
+        finally
+        {
+            dialogShown = false;
+        }
+    }
+
+    // A refusal the dialog can explain stays in it. A stale page closes it for the panel's bar; an ended session closes it and
+    // the page's own read then shows why.
+    private async Task<string?> SendAsync(ChangeRequestStepCommand command)
+    {
+        busy = true;
+        string? refusal = null;
+        var readAgain = true;
+        try
+        {
+            await Runner.RunAsync<ChangeRequestRuns>((s, ct) => s.MarkRunAsync(command, ct), CancellationToken.None);
+        }
+        catch (DomainException exception) when (exception.Code is AuthErrorCodes.SessionEnded or AuthErrorCodes.AccountRevoked)
+        {
+            RequestsLog.Refused(Logger, exception.Code);
+        }
+        catch (DomainException exception) when (DomainErrorTranslator.IsStale(exception.Code))
+        {
+            RequestsLog.Refused(Logger, exception.Code);
+            stale = true;
+            error = DomainErrorTranslator.ChangedElsewhere;
+            readAgain = false;
+        }
+        catch (DomainException exception)
+        {
+            RequestsLog.Refused(Logger, exception.Code);
+            refusal = DomainErrorTranslator.Describe(exception.Code) ?? DomainErrorTranslator.Translate(exception)?.Text ?? "The change couldn't be saved. Try again in a moment.";
+        }
+#pragma warning disable CA1031 // An exception escaping an event handler would end the user's circuit.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            RequestsLog.ChangeFailed(Logger, exception.GetType().Name);
+            refusal = "The change couldn't be saved. Try again in a moment.";
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        if (refusal is null && readAgain)
+        {
+            await Changed.InvokeAsync();
+        }
+
+        StateHasChanged();
+        return refusal;
+    }
+
+    private async Task ReloadAsync()
+    {
+        error = null;
+        stale = false;
+        await Changed.InvokeAsync();
+    }
+}

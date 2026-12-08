@@ -1082,6 +1082,9 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .HasColumnType("char(64)")
                         .IsFixedLength();
 
+                    b.Property<int>("LatestVersionRuns")
+                        .HasColumnType("int");
+
                     b.Property<DateTimeOffset?>("ModifiedAtUtc")
                         .HasColumnType("datetimeoffset");
 
@@ -1163,6 +1166,9 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("Status", "Id")
                         .HasDatabaseName("IX_ChangeRequests_Status_Id");
+
+                    b.HasIndex("EnvironmentId", "StackKey", "Id")
+                        .HasDatabaseName("IX_ChangeRequests_EnvironmentId_StackKey_Id");
 
                     b.ToTable("ChangeRequests", null, t =>
                         {
@@ -1289,6 +1295,61 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.ToTable("ChangeRequestParameters", null, t =>
                         {
                             t.HasCheckConstraint("CK_ChangeRequestParameters_Provenance", "[Provenance] COLLATE Latin1_General_100_BIN2 IN (N'Person')");
+                        });
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Requests.ChangeRequestRun", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("Attempt")
+                        .HasColumnType("int");
+
+                    b.Property<string>("BundleHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("char(64)")
+                        .IsFixedLength();
+
+                    b.Property<int>("ChangeRequestId")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("CreationKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("MarkedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("MarkedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("VersionNumber")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreationKey")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ChangeRequestRuns_CreationKey");
+
+                    b.HasIndex("MarkedByUserId");
+
+                    b.HasIndex("ChangeRequestId", "VersionNumber", "Attempt")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ChangeRequestRuns_ChangeRequestId_VersionNumber_Attempt");
+
+                    b.HasIndex("ChangeRequestId", "VersionNumber", "BundleHash");
+
+                    b.ToTable("ChangeRequestRuns", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ChangeRequestRuns_Attempt", "[Attempt] BETWEEN 1 AND 20");
+
+                            t.HasCheckConstraint("CK_ChangeRequestRuns_BundleHash", "[BundleHash] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
                         });
                 });
 
@@ -1571,6 +1632,28 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Requests.ChangeRequestRun", b =>
+                {
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Requests.ChangeRequest", null)
+                        .WithMany("Runs")
+                        .HasForeignKey("ChangeRequestId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Users.User", null)
+                        .WithMany()
+                        .HasForeignKey("MarkedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Requests.ChangeRequestVersion", null)
+                        .WithMany()
+                        .HasForeignKey("ChangeRequestId", "VersionNumber", "BundleHash")
+                        .HasPrincipalKey("ChangeRequestId", "Number", "BundleHash")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Requests.ChangeRequestVersion", b =>
                 {
                     b.HasOne("Decasoft.DevOpsPlatform.Domain.Users.User", null)
@@ -1594,6 +1677,8 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Requests.ChangeRequest", b =>
                 {
                     b.Navigation("Decisions");
+
+                    b.Navigation("Runs");
 
                     b.Navigation("Versions");
                 });

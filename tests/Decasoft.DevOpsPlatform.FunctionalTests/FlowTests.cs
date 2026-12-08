@@ -122,11 +122,12 @@ public sealed class FlowTests : FunctionalTest
     }
 
     [TestMethod]
-    public async Task FlowFTheRequesterDownloadsTheApprovedRequestsScripts()
+    public async Task FlowFTheRequesterDownloadsTheApprovedRequestsScriptsMarksItAsRunAndTheStackTakesANewRequest()
     {
         var project = await SetUpProjectAsync(await SignInAsync("admin"), "flowf", Members);
         var requester = await SignInAsync("requester");
-        var changeRequestId = await CreateAndSubmitAsync(requester, project, TestProject.Dev, $"stf{Suffix}");
+        var account = $"stf{Suffix}";
+        var changeRequestId = await CreateAndSubmitAsync(requester, project, TestProject.Dev, account);
         await ApproveAsync(await SignInAsync("approver"), changeRequestId);
 
         var (name, path) = await DownloadAsync(requester, changeRequestId);
@@ -145,6 +146,25 @@ public sealed class FlowTests : FunctionalTest
             new[] { await Database.UserIdAsync(LocalOidcUsers.Get("requester").ObjectId) },
             downloads.Select(row => (int?)(int)row[0]).ToArray(),
             "Exactly one download audited, by the requester.");
+
+        await MarkRunAsync(requester, changeRequestId);
+        var requesterId = await Database.UserIdAsync(LocalOidcUsers.Get("requester").ObjectId);
+        Assert.AreEqual(
+            $"Run|1|{requesterId}|1",
+            await Database.ScalarAsync<string>(
+                "SELECT CONCAT(r.Status, '|', (SELECT COUNT(*) FROM dbo.ChangeRequestRuns WHERE ChangeRequestId = r.Id), '|', "
+                + "(SELECT MIN(MarkedByUserId) FROM dbo.ChangeRequestRuns WHERE ChangeRequestId = r.Id), '|', "
+                + "(SELECT COUNT(*) FROM dbo.AuditEntries WHERE Action = @action AND ChangeRequestId = r.Id AND ActorUserId = @user)) FROM dbo.ChangeRequests r WHERE r.Id = @id",
+                ("@action", AuditEntry.ChangeRequestMarkedRun),
+                ("@id", changeRequestId),
+                ("@user", requesterId!.Value)),
+            "Status Run, one run marked by the requester and one marked-run entry by the requester.");
+
+        var next = await CreateRequestAsync(requester, project, TestProject.Dev, account);
+        Assert.AreEqual(
+            "Draft",
+            await Database.ScalarAsync<string>("SELECT Status FROM dbo.ChangeRequests WHERE Id = @id", ("@id", next)),
+            "Once the request is run, its stack takes a new request.");
     }
 
     [TestMethod]

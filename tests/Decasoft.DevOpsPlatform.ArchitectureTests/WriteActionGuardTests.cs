@@ -23,6 +23,8 @@ public sealed class WriteActionGuardTests
         ("ChangeRequestApprovals.cs", "ListAwaitingDecisionAsync"),
         ("ChangeRequestApprovals.cs", "GetDecisionAccessAsync"),
         ("RequestPreviews.cs", "QueueRefusal"),
+        ("ChangeRequestRuns.cs", "ListReadyToMarkAsync"),
+        ("ChangeRequestRuns.cs", "MayMark"),
     ];
 
     private static readonly HashSet<string> WriteActions = [.. Enum.GetValues<AppAction>().Where(AuthorizationTable.IsWrite).Select(action => action.ToString())];
@@ -39,6 +41,16 @@ public sealed class WriteActionGuardTests
 
         Assert.IsEmpty(offenders, $"Write actions: {string.Join("; ", offenders)}.");
         Assert.IsEmpty(WriteActions.Where(action => !demanded.Contains(action)).ToArray(), "A write action no service demands through the guard.");
+    }
+
+    [TestMethod]
+    public void MarkingARequestAsRunIsAWriteTheRunsServiceDemandsThroughTheGuardFirst()
+    {
+        var runs = ApplicationSources()["ChangeRequestRuns.cs"];
+
+        Assert.Contains(nameof(AppAction.MarkRequestRun), WriteActions);
+        Assert.IsTrue(Calls(runs, "DemandAsync").Any(call => call.Action == nameof(AppAction.MarkRequestRun) && IsFirstStatement(call.Invocation)));
+        Assert.IsEmpty(Offenders("ChangeRequestRuns.cs", runs).ToArray());
     }
 
     [TestMethod]
