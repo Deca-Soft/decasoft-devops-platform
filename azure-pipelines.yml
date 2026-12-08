@@ -1,18 +1,10 @@
 # CI for Decasoft Agentic DevOps Platform: build with warnings as errors and run tests.
 # Local-only tests (TestCategory=LocalOnly) don't run here, except the blueprint recompile (docs/18).
 # Free tier: 1,800 Microsoft-hosted minutes a month, one job at a time, 60 minutes per job.
-# To save minutes: only main triggers, pushes that arrive during a run are batched into the next run,
-# and pushes that change only documentation don't trigger at all.
-# https://learn.microsoft.com/azure/devops/pipelines/repos/azure-repos-git?view=azure-devops#ci-triggers
-trigger:
-  batch: true
-  branches:
-    include:
-      - main
-  paths:
-    exclude:
-      - docs
-      - '**/*.md'
+# To save minutes nothing starts it on its own: no push trigger, and the build-validation policy on main is
+# optional and manual. It is queued by hand, once per batch, before the batch closes (CLAUDE.md "Build and test").
+# https://learn.microsoft.com/azure/devops/pipelines/repos/azure-repos-git?view=azure-devops#opting-out-of-ci
+trigger: none
 
 pool:
   vmImage: ubuntu-latest
