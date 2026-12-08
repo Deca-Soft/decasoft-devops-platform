@@ -52,6 +52,26 @@ public sealed class BlueprintPreviewLiveTests
             "/sites/devopsapp-dop203-probe/basicPublishingCredentialsPolicies/scm");
     }
 
+    [TestMethod]
+    public async Task TheSqlBlueprintPredictsACreateOfTheServerTheDatabaseAndItsRuleOnly()
+    {
+        LiveAzure.RequireEnabled();
+
+        await PredictsOnlyCreatesAsync(
+            BlueprintRegistry.SqlDatabasePrivate,
+            new Dictionary<string, string?>
+            {
+                ["serverName"] = "devopsapp-dop204-probe",
+                ["databaseName"] = "DevopsAppDb",
+                ["adminGroupObjectId"] = Guid.NewGuid().ToString(),
+                ["adminGroupName"] = "DevopsApp SQL admins",
+                ["allowedAddresses"] = ProbeAddress,
+            },
+            "/servers/devopsapp-dop204-probe",
+            "/servers/devopsapp-dop204-probe/databases/DevopsAppDb",
+            "/servers/devopsapp-dop204-probe/firewallRules/allow-20-42-1-7");
+    }
+
     // Resources the group already holds come back as Ignore; anything else must be one of this template's Creates.
     private async Task PredictsOnlyCreatesAsync(Blueprint blueprint, Dictionary<string, string?> values, params string[] expectedSuffixes)
     {

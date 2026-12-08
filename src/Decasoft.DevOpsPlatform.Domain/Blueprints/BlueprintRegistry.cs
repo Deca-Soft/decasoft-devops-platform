@@ -71,7 +71,36 @@ public static class BlueprintRegistry
         TemplateSha256 = "ed58b1d317c6a9699ab03f84b75b50bd1c73734951c8cbd8f811e1432021f6c7",
     };
 
-    public static IReadOnlyList<Blueprint> All { get; } = [StoragePrivate, AppServicePrivate];
+    /// <summary>
+    /// A new logical server, Entra ID only, and one database on the free offer that pauses at its monthly limit. The server's
+    /// system-assigned identity is what reads Entra ID when a service principal runs CREATE USER ... FROM EXTERNAL PROVIDER.
+    /// </summary>
+    public static Blueprint SqlDatabasePrivate { get; } = new()
+    {
+        Key = "sql-database-private",
+        Version = 1,
+        Title = "Private Azure SQL database (free offer, Entra ID only)",
+        EnvironmentKinds = [EnvironmentKind.Dev, EnvironmentKind.Test, EnvironmentKind.Prod, EnvironmentKind.Other],
+        Fields =
+        [
+            new TextField("serverName", minLength: 1, maxLength: 63, LowerCaseLettersDigitsAndHyphens, isSecuritySensitive: false, NoEdgeHyphenPattern, NoEdgeHyphenHint),
+            new TextField("databaseName", minLength: 1, maxLength: 128, LettersDigitsHyphensAndUnderscores, isSecuritySensitive: false),
+            GuidField("adminGroupObjectId"),
+            new TextField("adminGroupName", minLength: 1, maxLength: 128, LettersDigitsHyphensAndUnderscores + " .", isSecuritySensitive: true),
+            new AddressListField("allowedAddresses", MaxAllowedAddresses),
+        ],
+        InstanceField = "serverName",
+        AllowList = new(
+            [
+                new("Microsoft.Sql/servers", "2025-01-01"),
+                new("Microsoft.Sql/servers/databases", "2025-01-01"),
+                new("Microsoft.Sql/servers/firewallRules", "2025-01-01"),
+            ],
+            []),
+        TemplateSha256 = "9738574b96f9e50d9e1fc6b05162c89e6fd5d36aef26b5abc86eac3fac9b3f83",
+    };
+
+    public static IReadOnlyList<Blueprint> All { get; } = [StoragePrivate, AppServicePrivate, SqlDatabasePrivate];
 
     public static Blueprint? Find(string key, int version) =>
         All.FirstOrDefault(blueprint => string.Equals(blueprint.Key, key, StringComparison.Ordinal) && blueprint.Version == version);
