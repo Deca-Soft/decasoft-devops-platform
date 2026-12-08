@@ -87,6 +87,7 @@ public static class TestIds
     public const string NewRequestBlueprint = "new-request-blueprint";
     public const string NewRequestCreate = "new-request-create";
     public const string NewRequestProposal = "new-request-proposal";
+    public const string NewRequestParameters = "new-request-parameters";
     public const string NewRequestNoProjects = "new-request-no-projects";
     public const string NewRequestError = "new-request-error";
     public const string NewRequestCapped = "new-request-capped";
@@ -148,4 +149,7 @@ public static class TestIds
     public const string AccessDeniedTitle = "access-denied-title";
     public const string SignedOutTitle = "signed-out-title";
     public const string SignInFailedTitle = "sign-in-failed-title";
+
+    /// <summary>A request value's input, or its locked text, by its blueprint field's name: a blueprint has several.</summary>
+    public static string RequestField(string fieldName) => "request-field-" + fieldName;
 }
