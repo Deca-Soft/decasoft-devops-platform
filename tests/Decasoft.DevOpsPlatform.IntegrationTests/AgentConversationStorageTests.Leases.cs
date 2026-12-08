@@ -9,7 +9,7 @@ namespace Decasoft.DevOpsPlatform.IntegrationTests;
 // DOP-198's migration: the turn keeps who sent it, and a model call's cost may be not yet priced.
 public sealed partial class AgentConversationStorageTests
 {
-    private const string BeforeLeasesMigration = "20261208173836_MarkAsRun";
+    private const string BeforeLeasesMigration = "20261208182034_PreviewNotFinished";
     private const string LeasesMigration = "AgentTurnLeases";
 
     [TestMethod]

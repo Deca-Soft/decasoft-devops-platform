@@ -12,7 +12,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 {
     [DbContext(typeof(PlatformDbContext))]
-    [Migration("20261208191629_AgentTurnLeases")]
+    [Migration("20261208195538_AgentTurnLeases")]
     partial class AgentTurnLeases
     {
         /// <inheritdoc />
@@ -1088,7 +1088,7 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         {
                             t.HasCheckConstraint("CK_Notifications_SourceKind", "[SourceKind] COLLATE Latin1_General_100_BIN2 IN (N'AuditEntry', N'PreviewRun')");
 
-                            t.HasCheckConstraint("CK_Notifications_Type", "[Type] COLLATE Latin1_General_100_BIN2 IN (N'ApprovalNeeded', N'Approved', N'Rejected', N'SecondApprovalNeeded', N'PreviewSucceeded', N'PreviewFailed', N'CancelledByAdmin')");
+                            t.HasCheckConstraint("CK_Notifications_Type", "[Type] COLLATE Latin1_General_100_BIN2 IN (N'ApprovalNeeded', N'Approved', N'Rejected', N'SecondApprovalNeeded', N'PreviewSucceeded', N'PreviewFailed', N'CancelledByAdmin', N'PreviewNotFinished')");
                         });
                 });
 
@@ -1227,7 +1227,7 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                             t.HasCheckConstraint("CK_PreviewRuns_HasDelete", "([HasDelete] = 1 AND [DeleteCount] > 0) OR ([HasDelete] = 0 AND [DeleteCount] = 0)");
 
-                            t.HasCheckConstraint("CK_PreviewRuns_Status", "[Status] COLLATE Latin1_General_100_BIN2 IN (N'Queued', N'Running', N'Succeeded', N'Failed')");
+                            t.HasCheckConstraint("CK_PreviewRuns_Status", "[Status] COLLATE Latin1_General_100_BIN2 IN (N'Queued', N'Running', N'Succeeded', N'Failed', N'NotFinished')");
                         });
                 });
 
