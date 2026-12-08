@@ -44,7 +44,7 @@ else
             <div class="group">
                 <div class="group-head">
                     <h3>Awaiting your decision</h3>
-                    <span class="group-count">@Count(decideTotal, decideCutShort)</span>
+                    <span class="group-count">@(decideCutShort ? MoreThan(decideTotal) : Count(decideTotal))</span>
                 </div>
                 <RequestList Items="toDecide" Href="RequestText.Href" Label="Requests awaiting your decision" TestId="@TestIds.HomeDecideList" TimeZoneId="@TimeZoneId" />
                 @if (decideTotal > Shown || decideCutShort)
@@ -58,7 +58,7 @@ else
             <div class="group">
                 <div class="group-head">
                     <h3>Your requests to act on</h3>
-                    <span class="group-count">@Count(actOnTotal, mineCapped)</span>
+                    <span class="group-count">@(mineCapped ? AtLeast(actOnTotal) : Count(actOnTotal))</span>
                 </div>
                 <p class="group-sub">Drafts you haven't submitted yet.</p>
                 <RequestList Items="toActOn" Href="RequestText.Href" Label="Your requests to act on" TestId="@TestIds.HomeMineList" TimeZoneId="@TimeZoneId" />
@@ -166,13 +166,10 @@ else
 
         try
         {
-            IReadOnlyList<ChangeRequestSummaryDto> deciding = [];
-            if (Decides)
-            {
-                var inbox = await Runner.RunAsync<ChangeRequestApprovals, ChangeRequestListDto>((s, ct) => s.ListAwaitingDecisionAsync(ct), CancellationToken.None);
-                deciding = inbox.Requests;
-                decideCutShort = inbox.MoreThanListed;
-            }
+            var inbox = Decides
+                ? await Runner.RunAsync<ChangeRequestApprovals, ChangeRequestListDto>((s, ct) => s.ListAwaitingDecisionAsync(ct), CancellationToken.None)
+                : null;
+            IReadOnlyList<ChangeRequestSummaryDto> deciding = inbox?.Requests ?? [];
 
             var mine = await Runner.RunAsync<ChangeRequestDrafts, ChangeRequestListDto>((s, ct) => s.ListMineAsync(ct), CancellationToken.None);
             // Only a draft is the requester's to act on: a rejection is final, and Recent activity already shows it.
@@ -188,6 +185,7 @@ else
             toDecide = names is null ? [] : [.. deciding.Take(Shown).Select(names.Item)];
             toActOn = names is null ? [] : [.. shownDrafts.Select(r => names.Item(r) with { Status = RequestText.Draft(failedPreviews.Contains(r.ChangeRequestId)) })];
             decideTotal = deciding.Count;
+            decideCutShort = inbox?.MoreThanListed == true;
             actOnTotal = drafts.Count;
             mineCapped = mine.MoreThanListed;
             readerUserId = mine.UserId;
@@ -228,10 +226,10 @@ else
         return [.. latest.Where(p => p.Status == PreviewRunStatus.Failed).Select(p => p.ChangeRequestId)];
     }
 
-    private static string Count(int total, bool cutShort) => (total, cutShort) switch
-    {
-        (_, true) => string.Create(CultureInfo.InvariantCulture, $"More than {total} requests"),
-        (1, _) => "1 request",
-        _ => string.Create(CultureInfo.InvariantCulture, $"{total} requests"),
-    };
+    private static string Count(int total) => total == 1 ? "1 request" : string.Create(CultureInfo.InvariantCulture, $"{total} requests");
+
+    private static string MoreThan(int total) => string.Create(CultureInfo.InvariantCulture, $"More than {total} requests");
+
+    // A capped list of the reader's own requests may hold no older draft at all: the drafts read are only a floor.
+    private static string AtLeast(int total) => $"At least {Count(total)}";
 }

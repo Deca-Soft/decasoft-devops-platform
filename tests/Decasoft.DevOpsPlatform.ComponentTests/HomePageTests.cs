@@ -533,16 +533,50 @@ public sealed class HomePageTests : ComponentTest
         Assert.HasCount(reads, Runner.CallsTo<ChangeRequestDrafts, ChangeRequestListDto>());
     }
 
-    // Older drafts than the newest requests read were never checked: the count and the empty state must not claim all of them.
+    // Older requests than the newest read were never checked and may hold no draft at all: the drafts read are a floor, not a
+    // count to exceed. The decisions list beside it was not cut, so its count stays exact.
     [TestMethod]
-    public void DraftsFromACappedListAreCountedAsMoreThanListed()
+    public void DraftsFromACappedListAreCountedAsAtLeastTheDraftsRead()
     {
-        AnswerReads(mine: new ChangeRequestListDto(Reader, [Request(11, ChangeRequestStatus.Draft), Request(12, ChangeRequestStatus.Draft)], MoreThanListed: true));
+        AnswerReads(
+            deciding: Listed(Request(5, ChangeRequestStatus.Submitted)),
+            mine: new ChangeRequestListDto(Reader, [Request(11, ChangeRequestStatus.Draft), Request(12, ChangeRequestStatus.Draft)], MoreThanListed: true));
+        using var context = CreateContext();
+
+        var home = RenderHome(context, AppRoles.Approver);
+
+        Assert.AreEqual("1 request|At least 2 requests", string.Join('|', home.FindAll($"[data-testid={TestIds.HomeWaiting}] .group-count").Select(count => count.TextContent.Trim())));
+    }
+
+    [TestMethod]
+    public void OneDraftFromACappedListIsCountedAsAtLeastOneRequest()
+    {
+        AnswerReads(mine: new ChangeRequestListDto(Reader, [Request(11, ChangeRequestStatus.Draft)], MoreThanListed: true));
         using var context = CreateContext();
 
         var home = RenderHome(context, AppRoles.Requester);
 
-        Assert.AreEqual("More than 2 requests", home.Find($"[data-testid={TestIds.HomeWaiting}] .group-count").TextContent.Trim());
+        Assert.AreEqual("At least 1 request", home.Find($"[data-testid={TestIds.HomeWaiting}] .group-count").TextContent.Trim());
+    }
+
+    // The count and "See all" must describe the list on screen: a re-read that failed part way changed neither.
+    [TestMethod]
+    public void AReReadThatFailsAfterTheInboxAnsweredKeepsTheLastReadsCountAndLink()
+    {
+        AnswerReads(deciding: Listed(Request(5, ChangeRequestStatus.Submitted)));
+        using var context = CreateContext();
+        var home = RenderHome(context, AppRoles.Approver);
+        Assert.AreEqual("1 request", home.Find($"[data-testid={TestIds.HomeWaiting}] .group-count").TextContent.Trim(), "Arranged: one request, not cut short.");
+        Runner.Answer<ChangeRequestApprovals, ChangeRequestListDto>(new ChangeRequestListDto(
+            Reader, [Request(5, ChangeRequestStatus.Submitted, version: 2), Request(6, ChangeRequestStatus.Submitted)], MoreThanListed: true));
+        Runner.Fail<ChangeRequestDrafts, ChangeRequestListDto>(new TimeoutException("Server=sql-test"));
+
+        RequestEvents.PublishRequestChanged(5, 2, OtherPerson);
+
+        home.WaitForAssertion(() => Assert.HasCount(1, home.FindAll($"[data-testid={TestIds.HomeWaitingError}]")));
+        Assert.AreEqual("/requests/5", Assert.ContainsSingle(home.FindAll(DecideItems)).QuerySelector("a")!.GetAttribute("href"));
+        Assert.AreEqual("1 request", home.Find($"[data-testid={TestIds.HomeWaiting}] .group-count").TextContent.Trim());
+        Assert.IsEmpty(home.FindAll($"[data-testid={TestIds.HomeDecideMore}]"));
     }
 
     [TestMethod]
