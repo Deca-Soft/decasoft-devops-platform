@@ -43,9 +43,10 @@ jobs:
           DEVOPSAPP_SQL_TESTS: 1
           DEVOPSAPP_SQL_CONTAINER: 1
 
-      # Wall-clock bounds on the secret scanner, which a busy PR agent would fail; this agent stands in for the smallest hosting
-      # until it is measured (DOP-182). The containers and the busiest processes, before and after, show whether anything from
-      # the SQL step was still running; the scan times of each quarter-megabyte text are printed from the results.
+      # Wall-clock bounds on the secret scanner, which a busy PR agent would fail. This agent stands in for the smallest hosting
+      # until App Service F1 is measured (DOP-182, DOP-149), so the scaled clock runs at the real speed here: every text within
+      # the real 250 ms budget. The containers and the busiest processes, before and after, show whether anything from the SQL
+      # step was still running; the scan times of each quarter-megabyte text are printed from the results.
       - script: |
           set -uo pipefail
           neighbours() { docker ps --all --format '{{.Image}} {{.Status}}'; cat /proc/loadavg; ps -eo pcpu,etime,comm --sort=-pcpu | head -n 6; }
@@ -59,6 +60,7 @@ jobs:
         condition: and(succeededOrFailed(), eq(variables.built, 'true'))
         env:
           DEVOPSAPP_TIMING_TESTS: 1
+          DEVOPSAPP_TIMING_CLOCK_FACTOR: 1
 
       # The E2E lock file pins the Playwright version, and with it the Chromium build it needs.
       - task: Cache@2
