@@ -3,7 +3,6 @@ using Decasoft.DevOpsPlatform.Application.Users;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
-using Decasoft.DevOpsPlatform.Domain.Users;
 
 namespace Decasoft.DevOpsPlatform.Application.Conversations;
 
@@ -15,8 +14,16 @@ public sealed record MessageSent(Guid ConversationPublicId, int TurnId);
 
 /// <summary>Send and Stop (docs/23 §6.2 steps 1 and 4), run by the circuit runner for the conversation's owner only.</summary>
 public sealed class AgentChat(
-    IConversationRepository conversations, IUnitOfWork unitOfWork, IActionGuard guard, ICurrentUser user, AgentNewTurnCheck newTurn, AgentMessageGate gate, TimeProvider time)
+    IConversationRepository conversations, IAuthorizer authorizer, IActionGuard guard, ICurrentUser user, AgentNewTurnCheck newTurn, AgentMessageGate gate, AgentSendStore store)
 {
+    /// <summary>Whether the page offers the message box, by the token's roles; Send and Stop check again.</summary>
+    /// <exception cref="DomainException"><see cref="AuthErrorCodes.Forbidden"/> for a reader who may not open their own conversations.</exception>
+    public bool MayChat()
+    {
+        authorizer.Demand(AppAction.ReadOwnConversations);
+        return authorizer.IsAllowed(AppAction.Chat);
+    }
+
     /// <summary>Stores the person's message and queues the turn that answers it, in one transaction.</summary>
     /// <exception cref="DomainException">
     /// <see cref="AuthErrorCodes.Forbidden"/>; <see cref="ConversationErrorCodes.NotFound"/> for a conversation the person doesn't
@@ -47,7 +54,7 @@ public sealed class AgentChat(
         var turnKey = AgentMessageGate.DerivedKey(command.CreationKey, "turn");
         try
         {
-            var sent = await StoreAsync(command, turnKey, contentJson, SignInRoles.From(roles), cancellationToken).ConfigureAwait(false);
+            var sent = await store.StoreAsync(command, turnKey, contentJson, SignInRoles.From(roles), cancellationToken).ConfigureAwait(false);
             newTurn.Queued();
             return sent;
         }
@@ -60,7 +67,7 @@ public sealed class AgentChat(
         {
             if (await conversations.FindSendAsync(command.CreationKey, turnKey, cancellationToken).ConfigureAwait(false) is { } used)
             {
-                return SameSend(used, ownerUserId);
+                return AgentSendStore.SameSend(used, ownerUserId);
             }
 
             // Another tab's Send won the race for the conversation.
@@ -83,53 +90,4 @@ public sealed class AgentChat(
             ?? throw Conversation.NotFoundError();
         return await conversations.RequestStopAsync(turnId, conversation.ConversationId, cancellationToken).ConfigureAwait(false) == 1;
     }
-
-    private async Task<MessageSent> StoreAsync(SendMessage command, Guid turnKey, string contentJson, UserRoles senderRoles, CancellationToken cancellationToken)
-    {
-        var limits = gate.Limits;
-        var ownerUserId = user.UserId;
-        MessageSent? sent = null;
-        await unitOfWork.ExecuteInTransactionAsync(
-            async ct =>
-            {
-                sent = null;
-                if (await conversations.FindSendAsync(command.CreationKey, turnKey, ct).ConfigureAwait(false) is { } used)
-                {
-                    sent = SameSend(used, ownerUserId);
-                    return;
-                }
-
-                var now = time.GetUtcNow();
-                Conversation conversation;
-                var lastSequence = 0;
-                if (command.ConversationPublicId is { } publicId)
-                {
-                    var target = await conversations.GetOwnedForSendAsync(publicId, ownerUserId, ct).ConfigureAwait(false) ?? throw Conversation.NotFoundError();
-                    await newTurn.DemandAsync(target.Conversation.PromptVersion, ct).ConfigureAwait(false);
-                    target.Conversation.AcceptUserMessage(target.UserMessages, limits.MaxUserMessages, target.AnswerActive, now);
-                    conversation = target.Conversation;
-                    lastSequence = target.LastSequence;
-                }
-                else
-                {
-                    conversation = Conversation.Start(AgentMessageGate.DerivedKey(command.CreationKey, "conversation"), ownerUserId, now);
-                    conversations.Add(conversation);
-                    // The message and the turn need the conversation's id; the transaction keeps all three or none.
-                    await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
-                }
-
-                conversations.AddMessage(ConversationMessage.Record(command.CreationKey, conversation.Id, lastSequence + 1, MessageRole.User, MessageOrigin.UserTyped, contentJson, inContext: true, now));
-                var turn = AgentTurn.QueueChat(turnKey, conversation.Id, now + limits.MessageDeadline, now, senderRoles, user.SessionIssuedAtUtc);
-                conversations.AddTurn(turn);
-                await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
-                sent = new MessageSent(conversation.PublicId, turn.Id);
-            },
-            cancellationToken).ConfigureAwait(false);
-        return sent ?? throw new InvalidOperationException("The unit of work returned without running the operation.");
-    }
-
-    private static MessageSent SameSend(SendKeyUse used, int ownerUserId) =>
-        used is { Origin: MessageOrigin.UserTyped, TurnId: { } turnId } && used.OwnerUserId == ownerUserId
-            ? new MessageSent(used.ConversationPublicId, turnId)
-            : throw AgentErrors.CreationKeyInUseError();
 }

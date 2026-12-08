@@ -133,6 +133,19 @@ public sealed class AgentTurnLifecycleTests
     }
 
     [TestMethod]
+    public async Task ATimedOutFinishStoresTheTimedOutCodeAndARepeatAnswersTheSame()
+    {
+        var setup = new Setup();
+        var command = new FinishTurn(AgentTurnStatus.TimedOut, null, null);
+
+        var first = await setup.Finish.FinishAsync(setup.Ticket(), command, TestContext.CancellationToken);
+        var again = await setup.Finish.FinishAsync(setup.Ticket(), command, TestContext.CancellationToken);
+
+        Assert.AreEqual($"{AgentTurnStatus.TimedOut}|{AgentErrors.TurnTimedOut}", $"{setup.Turn.Status}|{setup.Turn.ErrorCode}");
+        Assert.AreEqual(first, again);
+    }
+
+    [TestMethod]
     public async Task AFinishWithAnotherOutcomeAfterTheFirstIsRefused()
     {
         var setup = new Setup();
@@ -239,8 +252,8 @@ internal sealed class FakeAgentTurns : IAgentTurnRepository
     public Task<bool> TryTakeAsync(Guid claimKey, string promptVersion, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
-    public Task<IReadOnlyList<TResult>> ListContextAsync<TResult>(
-        int conversationId, int afterSequence, int maxCount, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken) =>
+    public Task<IReadOnlyList<TResult>> ListNewestContextAsync<TResult>(
+        int conversationId, int maxCount, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 }
 

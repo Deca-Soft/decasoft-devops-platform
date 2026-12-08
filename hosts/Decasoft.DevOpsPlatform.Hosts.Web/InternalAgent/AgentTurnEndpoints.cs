@@ -11,7 +11,7 @@ internal sealed record ContextMessage(int Sequence, string Role, string Origin, 
 
 internal sealed record ClaimAnswer(
     int TurnId, int ConversationId, Guid LeaseOwner, DateTimeOffset LeaseExpiresAtUtc, DateTimeOffset DeadlineUtc, int Attempt, string Ticket,
-    IReadOnlyList<ContextMessage> Messages, bool MoreMessages);
+    IReadOnlyList<ContextMessage> Messages, bool OlderMessages);
 
 internal sealed record FinishBody(string? Outcome, string? ErrorCode, string? RefusalCategory);
 
@@ -57,7 +57,7 @@ internal static class AgentTurnEndpoints
                 turn.Attempt,
                 tickets.Protect(claimed.Ticket),
                 [.. claimed.Messages.Select(m => new ContextMessage(m.Sequence, m.Role.ToString(), m.Origin.ToString(), m.ContentJson))],
-                claimed.MoreMessages));
+                claimed.OlderMessages));
         }
         catch (DomainException error)
         {

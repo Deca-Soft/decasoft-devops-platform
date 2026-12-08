@@ -17,6 +17,7 @@ public static class AgentErrors
     public const string CreationKeyInUse = "agent.creation_key_in_use";
     public const string TurnInterrupted = "agent.turn_interrupted";
     public const string TurnAbandoned = "agent.turn_abandoned";
+    public const string TurnTimedOut = "agent.turn_timed_out";
     public const string ModelRefused = "agent.model_refused";
     public const string TicketRejected = "agent.ticket_rejected";
     public const string LeaseLost = "agent.lease_lost";

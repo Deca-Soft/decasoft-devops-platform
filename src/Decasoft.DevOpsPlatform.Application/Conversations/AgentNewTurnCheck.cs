@@ -8,7 +8,7 @@ namespace Decasoft.DevOpsPlatform.Application.Conversations;
 /// </summary>
 public sealed class AgentNewTurnCheck(AgentLimits limits, IConversationRepository conversations, AgentTurnSignal signal, TimeProvider time)
 {
-    /// <summary>Longer than a deploy: a version idle this long while a newer one claims is retired.</summary>
+    /// <summary>Longer than a deploy: a version idle this long while another version of its role claims is retired.</summary>
     public static readonly TimeSpan RetiredAfter = TimeSpan.FromMinutes(10);
 
     /// <param name="promptVersion">The conversation's, stamped at its first claim; null before it, or when no conversation is asked about.</param>

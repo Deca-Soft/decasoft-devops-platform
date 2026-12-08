@@ -74,6 +74,7 @@ public static class DependencyInjection
         services.AddScoped<Conversations.TranscriptRetention>();
         services.AddScoped<Conversations.AgentNewTurnCheck>();
         services.AddScoped<Conversations.AgentMessageGate>();
+        services.AddScoped<Conversations.AgentSendStore>();
         services.AddScoped<Conversations.AgentChat>();
         services.AddScoped<Conversations.AgentTurnClaims>();
         services.AddScoped<Conversations.AgentTurnLeases>();

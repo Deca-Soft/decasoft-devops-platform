@@ -45,6 +45,38 @@ public sealed partial class AgentChatPersistenceTests
     }
 
     [TestMethod]
+    public async Task AClaimsTicketOutlivesTheTurnsDeadlineByALeaseSoATimedOutFinishCanArrive()
+    {
+        await SendAsync(null, Guid.NewGuid(), "Hello.");
+
+        var claimed = await ClaimAsync(Guid.NewGuid());
+
+        Assert.AreEqual(claimed!.Turn.DeadlineUtc + _limits.LeaseDuration, claimed.Ticket.ExpiresAtUtc);
+    }
+
+    [TestMethod]
+    public async Task AClaimReturnsTheNewestInContextMessagesUpToTheCapAndSaysOlderOnesExist()
+    {
+        var sent = await SendAsync(null, Guid.NewGuid(), "Hello.");
+        await SqlAsync(
+            """
+            DECLARE @conversation int = (SELECT [Id] FROM [Conversations]);
+            WITH [n] AS (SELECT TOP (202) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS [i] FROM sys.all_objects)
+            INSERT INTO [ConversationMessages] ([CreationKey], [ConversationId], [Sequence], [Role], [Origin], [ContentJson], [ContentSha256], [InContext], [CreatedAtUtc])
+            SELECT NEWID(), @conversation, 1 + [i], N'User', N'Notice', N'[]', HASHBYTES('SHA2_256', '[]'), IIF([i] = 202, 0, 1), '2026-12-08T12:00:00+00:00'
+            FROM [n];
+            """);
+
+        var claimed = await ClaimAsync(Guid.NewGuid());
+
+        Assert.AreEqual(sent.TurnId, claimed!.Turn.TurnId);
+        Assert.AreEqual(
+            $"{ConversationMessage.ReadMaxCount}|3|202|True",
+            $"{claimed.Messages.Count}|{claimed.Messages[0].Sequence}|{claimed.Messages[^1].Sequence}|{claimed.OlderMessages}",
+            "Sequences 1 to 202 are in context and 203 is not, so the newest 200 run from 3 to 202.");
+    }
+
+    [TestMethod]
     public async Task AQueuedTurnPastItsDeadlineBecomesInterruptedAtClaimNotTimedOut()
     {
         var sent = await SendAsync(null, Guid.NewGuid(), "Hello.");
@@ -143,7 +175,7 @@ public sealed partial class AgentChatPersistenceTests
     }
 
     [TestMethod]
-    public async Task AVersionIdleTenMinutesWhileANewerOneClaimsMakesItsConversationsReadOnlyAndFailsTheirQueuedTurn()
+    public async Task AVersionIdleTenMinutesWhileAnotherVersionOfItsRoleClaimsMakesItsConversationsReadOnlyAndFailsTheirQueuedTurn()
     {
         var first = await SendAsync(null, Guid.NewGuid(), "Hello.");
         await ClaimAsync(Guid.NewGuid());
@@ -162,7 +194,7 @@ public sealed partial class AgentChatPersistenceTests
     }
 
     [TestMethod]
-    public async Task AVersionIdleTenMinutesIsNotRetiredWhileNoNewerOneClaims()
+    public async Task AVersionIdleTenMinutesIsNotRetiredWhileNoOtherVersionClaims()
     {
         var first = await SendAsync(null, Guid.NewGuid(), "Hello.");
         await ClaimAsync(Guid.NewGuid());
@@ -266,9 +298,9 @@ public sealed partial class AgentChatPersistenceTests
         public Task<bool> TryTakeAsync(Guid claimKey, string promptVersion, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, CancellationToken cancellationToken) =>
             inner.TryTakeAsync(claimKey, promptVersion, nowUtc, leaseExpiresAtUtc, cancellationToken);
 
-        public Task<IReadOnlyList<TResult>> ListContextAsync<TResult>(
-            int conversationId, int afterSequence, int maxCount, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken) =>
-            inner.ListContextAsync(conversationId, afterSequence, maxCount, selector, cancellationToken);
+        public Task<IReadOnlyList<TResult>> ListNewestContextAsync<TResult>(
+            int conversationId, int maxCount, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken) =>
+            inner.ListNewestContextAsync(conversationId, maxCount, selector, cancellationToken);
 
         public Task<bool> RenewLeaseAsync(int turnId, Guid leaseOwner, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, CancellationToken cancellationToken) =>
             inner.RenewLeaseAsync(turnId, leaseOwner, nowUtc, leaseExpiresAtUtc, cancellationToken);

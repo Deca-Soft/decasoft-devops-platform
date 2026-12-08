@@ -23,8 +23,6 @@ public sealed partial class AgentMessageGate(
 
     private static readonly SecretScanRefusal ScanRefusal = new(AgentErrors.SecretBlocked, AgentErrors.MessageScanTooLong, AgentErrors.MessageScanOutOfTime);
 
-    public AgentLimits Limits => limits;
-
     /// <returns>The message's <c>content</c> array as the Messages API takes it.</returns>
     /// <exception cref="Domain.Common.DomainException">
     /// <see cref="AgentErrors.MessageEmpty"/>; <see cref="AgentErrors.LimitRefused"/> over the character limit;

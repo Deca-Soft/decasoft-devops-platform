@@ -119,8 +119,8 @@ public sealed class Conversation
     }
 
     /// <summary>
-    /// Records the model's refusal of a turn (docs/23 §12). Only a counted one moves toward closing the conversation: a turn
-    /// whose tool results carried untrusted Azure text is not counted, so text planted there can't close it.
+    /// Records the model's refusal of a turn (docs/23 §12). Only a counted one moves toward closing the conversation; the caller
+    /// decides, and leaves a refusal uncounted when a tool result of that same turn held an <c>untrusted</c> property.
     /// </summary>
     public void RecordRefusal(bool counted, DateTimeOffset nowUtc)
     {

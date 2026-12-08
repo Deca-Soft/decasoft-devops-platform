@@ -110,7 +110,8 @@ public sealed partial class AgentChatPersistenceTests
             {
                 AfterSendLoad = async () => other = await SendAsync(first.ConversationPublicId, Guid.NewGuid(), "From the other tab."),
             };
-            await ActivatorUtilities.CreateInstance<AgentChat>(services, (IConversationRepository)racing)
+            var store = ActivatorUtilities.CreateInstance<AgentSendStore>(services, (IConversationRepository)racing);
+            await ActivatorUtilities.CreateInstance<AgentChat>(services, (IConversationRepository)racing, store)
                 .SendAsync(new SendMessage(first.ConversationPublicId, Guid.NewGuid(), "From this tab."), TestContext.CancellationToken);
         }));
 

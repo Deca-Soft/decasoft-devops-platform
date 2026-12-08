@@ -58,9 +58,9 @@ public interface IAgentTurnRepository
     /// <returns>Whether a turn was taken; <see cref="FindLeasedAsync"/> reads it.</returns>
     Task<bool> TryTakeAsync(Guid claimKey, string promptVersion, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, CancellationToken cancellationToken);
 
-    /// <summary>The conversation's in-context messages after <paramref name="afterSequence"/>, in order, at most <paramref name="maxCount"/>.</summary>
-    Task<IReadOnlyList<TResult>> ListContextAsync<TResult>(
-        int conversationId, int afterSequence, int maxCount, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken);
+    /// <summary>The conversation's newest <paramref name="maxCount"/> in-context messages, at most, in sequence order.</summary>
+    Task<IReadOnlyList<TResult>> ListNewestContextAsync<TResult>(
+        int conversationId, int maxCount, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken);
 
     /// <summary>Heartbeat: extends a Running turn's lease that <paramref name="leaseOwner"/> holds and is still valid.</summary>
     /// <returns>Whether the lease was renewed.</returns>
@@ -70,6 +70,9 @@ public interface IAgentTurnRepository
 
     Task<AgentTurn?> GetForUpdateAsync(int turnId, CancellationToken cancellationToken);
 
-    /// <summary>Whether a tool result of the turn put Azure text under an <c>untrusted</c> object (docs/23 §4.3).</summary>
+    /// <summary>
+    /// Whether a tool result of this turn holds a property named <c>untrusted</c> (docs/23 §4.3), found by text in its JSON.
+    /// Results of the conversation's earlier turns are not looked at.
+    /// </summary>
     Task<bool> HasUntrustedToolResultAsync(int turnId, CancellationToken cancellationToken);
 }

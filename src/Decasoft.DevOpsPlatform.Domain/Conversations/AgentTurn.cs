@@ -110,7 +110,10 @@ public sealed class AgentTurn
     /// Ends the turn its worker ran (docs/23 §6.2). Saved with the <see cref="Version"/> it was loaded with, which every claim,
     /// renewal and Stop raises, so a finish prepared before any of them is a conflict and is read again.
     /// </summary>
-    /// <param name="errorCode">A stable code, required for Failed; for Refused the turn records <see cref="AgentErrors.ModelRefused"/>.</param>
+    /// <param name="errorCode">
+    /// A stable code, required for Failed; for Refused the turn records <see cref="AgentErrors.ModelRefused"/>, for TimedOut
+    /// <see cref="AgentErrors.TurnTimedOut"/>.
+    /// </param>
     public void Finish(Guid leaseOwner, AgentTurnStatus outcome, string? errorCode)
     {
         if (Status != AgentTurnStatus.Running || LeaseOwner != leaseOwner)
@@ -127,14 +130,21 @@ public sealed class AgentTurn
         }
 
         Status = outcome;
-        ErrorCode = outcome == AgentTurnStatus.Refused ? AgentErrors.ModelRefused : errorCode;
+        ErrorCode = StoredCode(outcome, errorCode);
         Version++;
     }
 
     /// <summary>Whether <see cref="Finish"/> with these values already happened: a repeat changes nothing more.</summary>
     public bool HasFinishedAs(Guid leaseOwner, AgentTurnStatus outcome, string? errorCode) =>
         LeaseOwner == leaseOwner && Status == outcome && IsFinishOutcome(outcome)
-        && string.Equals(ErrorCode, outcome == AgentTurnStatus.Refused ? AgentErrors.ModelRefused : errorCode, StringComparison.Ordinal);
+        && string.Equals(ErrorCode, StoredCode(outcome, errorCode), StringComparison.Ordinal);
+
+    private static string? StoredCode(AgentTurnStatus outcome, string? errorCode) => outcome switch
+    {
+        AgentTurnStatus.Refused => AgentErrors.ModelRefused,
+        AgentTurnStatus.TimedOut => AgentErrors.TurnTimedOut,
+        _ => errorCode,
+    };
 
     private static bool IsFinishOutcome(AgentTurnStatus outcome) =>
         outcome is AgentTurnStatus.Completed or AgentTurnStatus.Cancelled or AgentTurnStatus.Refused or AgentTurnStatus.Failed or AgentTurnStatus.TimedOut;

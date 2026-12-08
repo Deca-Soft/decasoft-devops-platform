@@ -141,6 +141,28 @@ public sealed class AgentTurnApiTests : IDisposable
     }
 
     [TestMethod]
+    public async Task AWorkerWhoseDeadlineFiredFinishesItsTurnAsTimedOutWithTheTimedOutCode()
+    {
+        await using var factory = Host();
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+        using var agents = AgentsClient(factory);
+        var sent = await SendAsync(circuit, "Hello.");
+        var ticket = (await JsonAsync(await ClaimAsync(agents, Guid.NewGuid()))).GetProperty("ticket").GetString()!;
+        _time.Advance(TimeSpan.FromSeconds(200));
+        using var renewed = await PostAsync(agents, $"/internal/v1/agent/turns/{sent.TurnId}/heartbeat", ticket);
+        _time.Advance(TimeSpan.FromSeconds(101));
+
+        using var finish = await PostAsync(agents, $"/internal/v1/agent/turns/{sent.TurnId}/finish", ticket, new { outcome = "TimedOut" });
+
+        var finished = await JsonAsync(finish);
+        Assert.AreEqual("True", $"{(await JsonAsync(renewed)).GetProperty("renewed")}");
+        Assert.AreEqual(
+            $"{HttpStatusCode.OK}|{AgentTurnStatus.TimedOut}|{AgentErrors.TurnTimedOut}",
+            $"{finish.StatusCode}|{finished.GetProperty("status")}|{finished.GetProperty("errorCode")}",
+            "The deadline (300 s) passed while the renewed lease still held the turn.");
+    }
+
+    [TestMethod]
     public async Task AHeartbeatAfterTheLeaseExpiredChangesNothingAndSaysSo()
     {
         await using var factory = Host();

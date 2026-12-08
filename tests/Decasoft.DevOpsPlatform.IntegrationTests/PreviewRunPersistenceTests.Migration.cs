@@ -1,9 +1,7 @@
-using System.Text.RegularExpressions;
 using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Domain.Notifications;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
@@ -75,23 +73,8 @@ public sealed partial class PreviewRunPersistenceTests
         InScopeAsync<PlatformDbContext>(db => db.Database.MigrateAsync(migration, TestContext.CancellationToken));
 
     private Task ApplyScriptAsync(string from, string to) =>
-        InScopeAsync<PlatformDbContext>(async db =>
-        {
-            var script = db.GetService<IMigrator>().GenerateScript(from, to);
-            await using var connection = new SqlConnection(db.Database.GetConnectionString());
-            await connection.OpenAsync(TestContext.CancellationToken);
-            // As sqlcmd runs a script without -I; the UPDATEs on PreviewRuns fail with it off because of its filtered indexes.
-            await using (var sqlcmdDefault = new SqlCommand("SET QUOTED_IDENTIFIER OFF;", connection))
-            {
-                await sqlcmdDefault.ExecuteNonQueryAsync(TestContext.CancellationToken);
-            }
-
-            foreach (var batch in Regex.Split(script, @"^\s*GO\s*$", RegexOptions.Multiline).Where(b => !string.IsNullOrWhiteSpace(b)))
-            {
-                await using var command = new SqlCommand(batch, connection);
-                await command.ExecuteNonQueryAsync(TestContext.CancellationToken);
-            }
-        });
+        InScopeAsync<PlatformDbContext>(db =>
+            MigrationScript.RunAsSqlcmdAsync(db.Database.GetConnectionString()!, db.GetService<IMigrator>().GenerateScript(from, to), TestContext.CancellationToken));
 
     // A run the job finished as failed before this migration, with its requester's notification, as the old code wrote both.
     private async Task<int> InsertFailedRunAsync(string failureCode, bool started)

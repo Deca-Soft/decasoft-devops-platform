@@ -5,7 +5,10 @@ using Decasoft.DevOpsPlatform.Domain.Users;
 
 namespace Decasoft.DevOpsPlatform.Application.Conversations;
 
-/// <summary>The user ticket's payload (docs/23 §3): for whom and for which turn the Agents host calls, until the turn's deadline.</summary>
+/// <summary>
+/// The user ticket's payload (docs/23 §3): for whom and for which turn the Agents host calls. It outlives the turn's deadline by a
+/// lease, so a worker whose deadline fired can still finish the turn as TimedOut; the turn's state and lease decide the rest.
+/// </summary>
 /// <param name="SessionIssuedAtUtc">The session the person sent from; the ticket is refused once their sessions end after it.</param>
 public sealed record AgentTicket(
     int UserId, Guid ObjectId, UserRoles Roles, int ConversationId, int TurnId, Guid LeaseOwner, DateTimeOffset? SessionIssuedAtUtc, DateTimeOffset ExpiresAtUtc)
@@ -14,10 +17,10 @@ public sealed record AgentTicket(
 
     public int Version { get; init; } = CurrentVersion;
 
-    public static AgentTicket For(LeasedTurn turn)
+    public static AgentTicket For(LeasedTurn turn, TimeSpan leaseDuration)
     {
         ArgumentNullException.ThrowIfNull(turn);
-        return new(turn.OwnerUserId, turn.OwnerObjectId, turn.SenderRoles, turn.ConversationId, turn.TurnId, turn.LeaseOwner, turn.SenderSessionIssuedAtUtc, turn.DeadlineUtc);
+        return new(turn.OwnerUserId, turn.OwnerObjectId, turn.SenderRoles, turn.ConversationId, turn.TurnId, turn.LeaseOwner, turn.SenderSessionIssuedAtUtc, turn.DeadlineUtc + leaseDuration);
     }
 }
 
@@ -25,8 +28,9 @@ public sealed record AgentTicket(
 /// <param name="PromptVersion">The SHA-256 the Agents host computes over its prompt, tools and model settings (docs/23 §6.1).</param>
 public sealed record ClaimRequest(Guid ClaimKey, string PromptVersion, int PromptBytes, string? FallbackModels);
 
-/// <param name="Messages">The conversation's in-context messages from the first, at most <see cref="ConversationMessage.ReadMaxCount"/>.</param>
-public sealed record ClaimedTurn(LeasedTurn Turn, AgentTicket Ticket, IReadOnlyList<ConversationMessageDto> Messages, bool MoreMessages);
+/// <param name="Messages">The conversation's newest in-context messages, the ones the turn answers, in order: at most <see cref="ConversationMessage.ReadMaxCount"/>.</param>
+/// <param name="OlderMessages">Whether in-context messages older than the first returned exist.</param>
+public sealed record ClaimedTurn(LeasedTurn Turn, AgentTicket Ticket, IReadOnlyList<ConversationMessageDto> Messages, bool OlderMessages);
 
 /// <summary>
 /// The Agents host's claim (docs/23 §6.2 step 2): one transaction ends what no worker runs any more, registers the caller's
@@ -100,9 +104,10 @@ public sealed class AgentTurnClaims(IAgentTurnRepository turns, IUnitOfWork unit
             return null;
         }
 
-        var messages = await turns.ListContextAsync(leased.ConversationId, afterSequence: 0, ConversationMessage.ReadMaxCount + 1, ConversationProjections.Message, cancellationToken)
+        var messages = await turns.ListNewestContextAsync(leased.ConversationId, ConversationMessage.ReadMaxCount + 1, ConversationProjections.Message, cancellationToken)
             .ConfigureAwait(false);
-        return new ClaimedTurn(leased, AgentTicket.For(leased), [.. messages.Take(ConversationMessage.ReadMaxCount)], messages.Count > ConversationMessage.ReadMaxCount);
+        var older = messages.Count > ConversationMessage.ReadMaxCount;
+        return new ClaimedTurn(leased, AgentTicket.For(leased, limits.LeaseDuration), [.. older ? messages.Skip(1) : messages], older);
     }
 
     // Each step re-runs whole after a lost commit, and the first finds the turn the lost attempt took.

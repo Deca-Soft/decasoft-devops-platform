@@ -10,7 +10,8 @@ internal sealed class AgentTurnRepository(PlatformDbContext db) : IAgentTurnRepo
 {
     private const int TakeCandidates = 5;
 
-    // The property name as a serializer writes it: a quote inside a string value is escaped, so text there never matches.
+    // Found by text: a property named untrusted at any depth, as a compact serializer writes it. A string value escapes its
+    // quotes, so it can't produce the match; a property name, such as a tag key, can.
     private const string UntrustedProperty = "\"untrusted\":";
 
     public Task<LeasedTurn?> FindLeasedAsync(Guid claimKey, DateTimeOffset nowUtc, CancellationToken cancellationToken)
@@ -146,18 +147,20 @@ internal sealed class AgentTurnRepository(PlatformDbContext db) : IAgentTurnRepo
         return false;
     }
 
-    public async Task<IReadOnlyList<TResult>> ListContextAsync<TResult>(
-        int conversationId, int afterSequence, int maxCount, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<TResult>> ListNewestContextAsync<TResult>(
+        int conversationId, int maxCount, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken)
     {
         ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
-        return await db.Set<ConversationMessage>()
+        var newestFirst = await db.Set<ConversationMessage>()
             .AsNoTracking()
-            .Where(m => m.ConversationId == conversationId && m.InContext && m.Sequence > afterSequence)
-            .OrderBy(m => m.Sequence).ThenBy(m => m.Id)
+            .Where(m => m.ConversationId == conversationId && m.InContext)
+            .OrderByDescending(m => m.Sequence).ThenByDescending(m => m.Id)
             .Take(Math.Clamp(maxCount, 1, ConversationMessage.ReadMaxCount + 1))
             .Select(selector)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
+        newestFirst.Reverse();
+        return newestFirst;
     }
 
     public async Task<bool> RenewLeaseAsync(int turnId, Guid leaseOwner, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, CancellationToken cancellationToken)

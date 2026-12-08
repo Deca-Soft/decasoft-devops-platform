@@ -166,6 +166,24 @@ public sealed class AgentSendTests
     }
 
     [TestMethod]
+    [DataRow(AppRoles.Requester)]
+    [DataRow(AppRoles.Approver)]
+    [DataRow(AppRoles.BackupApprover)]
+    [DataRow(AppRoles.Admin)]
+    public void ThePageOffersTheMessageBoxToEveryChatRole(string role)
+    {
+        Assert.IsTrue(Chat(new FakeConversationStore(), role: role).MayChat());
+    }
+
+    [TestMethod]
+    public void AViewerMayNotOpenTheChatSoAskingWhetherTheMessageBoxIsOfferedIsForbidden()
+    {
+        var error = Assert.ThrowsExactly<DomainException>(() => Chat(new FakeConversationStore(), role: AppRoles.Viewer).MayChat());
+
+        Assert.AreEqual(AuthErrorCodes.Forbidden, error.Code);
+    }
+
+    [TestMethod]
     public async Task SendToAnotherPersonsConversationAnswersAsNotFound()
     {
         var store = new FakeConversationStore();
@@ -279,7 +297,8 @@ public sealed class AgentSendTests
         limits ??= new AgentLimits();
         var clock = time ?? new FakeTimeProvider(Now);
         var gate = new AgentMessageGate(scanner ?? ScanAnswers.Scanner(ScanAnswers.Finishing), store, store, user, limits, clock, logger ?? new RecordingLogger<AgentMessageGate>());
-        return new AgentChat(store, store, new TokenRoleGuard(user), user, new AgentNewTurnCheck(limits, store, signal ?? new AgentTurnSignal(), clock), gate, clock);
+        var newTurn = new AgentNewTurnCheck(limits, store, signal ?? new AgentTurnSignal(), clock);
+        return new AgentChat(store, new RoleAuthorizer(user), new TokenRoleGuard(user), user, newTurn, gate, new AgentSendStore(store, store, user, newTurn, limits, clock));
     }
 }
 

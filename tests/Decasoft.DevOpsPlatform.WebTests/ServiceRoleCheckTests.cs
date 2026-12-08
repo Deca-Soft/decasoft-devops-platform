@@ -3,6 +3,7 @@ using System.Reflection;
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Blueprints;
+using Decasoft.DevOpsPlatform.Application.Conversations;
 using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Notifications;
@@ -65,6 +66,7 @@ public sealed class ServiceRoleCheckTests
         [typeof(AddRequestVersionCommand)] = new AddRequestVersionCommand(Guid.Parse("00000000-0000-0000-0000-0000000000cb"), 1, 0),
         [typeof(ChangeRequestStepCommand)] = new ChangeRequestStepCommand(Guid.Parse("00000000-0000-0000-0000-0000000000cc"), 1, 0),
         [typeof(DecideRequestCommand)] = new DecideRequestCommand(Guid.Parse("00000000-0000-0000-0000-0000000000cd"), 1, 0, new string('a', 64)),
+        [typeof(SendMessage)] = new SendMessage(null, Guid.Parse("00000000-0000-0000-0000-0000000000ce"), "Hello."),
     };
 
     // "Touches nothing" holds only for ports this test replaces with a counting fake.
@@ -96,16 +98,19 @@ public sealed class ServiceRoleCheckTests
 
     // Hold no data a role check protects: the signed-in user the authorizer itself reads, the scope the role table gives
     // that same user, the clock, the groups the host's configuration lists, and the template gate, the secret scanner and the
-    // script generator, which only read or build the text they are handed; the notifications' logger only writes.
+    // script generator, which only read or build the text they are handed; the notifications' and the chat gate's loggers only
+    // write; the chat's limits are configuration, and its turn signal only wakes this process's waiting claims.
     private static readonly HashSet<Type> AmbientConstructorParameters =
     [
         typeof(ICurrentUser), typeof(IVisibleScopeResolver), typeof(TimeProvider), typeof(InventoryConfiguredGroups), typeof(TemplateGate),
         typeof(Application.Secrets.ISecretScanner), typeof(DeploymentScriptGenerator), typeof(Microsoft.Extensions.Logging.ILogger<RequestNotifications>),
+        typeof(Microsoft.Extensions.Logging.ILogger<AgentMessageGate>), typeof(AgentLimits), typeof(AgentTurnSignal),
     ];
 
     // Reach data only through what they take, which this test checks in turn.
     private static readonly HashSet<Type> CountedThroughTheirPorts =
-        [typeof(InventoryGroups), typeof(RequestNotifications), typeof(RequestDraftNotices), typeof(NotificationItems), typeof(RequestRunRecorder)];
+        [typeof(InventoryGroups), typeof(RequestNotifications), typeof(RequestDraftNotices), typeof(NotificationItems), typeof(RequestRunRecorder),
+        typeof(AgentNewTurnCheck), typeof(AgentMessageGate), typeof(AgentSendStore)];
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -128,6 +133,7 @@ public sealed class ServiceRoleCheckTests
         Assert.Contains(typeof(ChangeRequestDownloads), services);
         Assert.Contains(typeof(ChangeRequestRuns), services);
         Assert.Contains(typeof(NotificationInbox), services);
+        Assert.Contains(typeof(AgentChat), services);
     }
 
     [TestMethod]
@@ -270,6 +276,11 @@ public sealed class ServiceRoleCheckTests
         if (typeof(Task).IsAssignableFrom(returnType))
         {
             awaiter = result => (Task)result!;
+        }
+        else if (returnType == typeof(void) || returnType.IsPrimitive)
+        {
+            // A synchronous method's refusal is thrown by the call itself, before there is a result to await.
+            awaiter = _ => Task.CompletedTask;
         }
         else if (returnType == typeof(ValueTask))
         {
