@@ -60,6 +60,7 @@ public sealed record RequestHistoryEntryDto(string Action, RequestActor Actor, D
 /// <param name="InstanceName">The stack's instance, which a new version keeps.</param>
 /// <param name="ApprovedLatest">The reader already approved the latest version: a production change takes its second approval from someone else.</param>
 /// <param name="LatestPreview">The latest version's latest preview.</param>
+/// <param name="PreviewRefusalCode">Why the reader can't queue a preview of the latest version; null when they can.</param>
 public sealed record ChangeRequestPageDto(
     ChangeRequestDetailDto Request,
     RequestTargetDto? Target,
@@ -71,7 +72,8 @@ public sealed record ChangeRequestPageDto(
     PreviewRunDto? LatestPreview,
     RequestDeploymentDto? Deployment,
     IReadOnlyList<RequestHistoryEntryDto> History,
-    bool MoreHistoryThanListed);
+    bool MoreHistoryThanListed,
+    string? PreviewRefusalCode);
 
 public sealed record NamedEnvironmentDto(int EnvironmentId, int ProjectId, string ProjectName, string Name, bool IsProduction);
 
@@ -182,7 +184,8 @@ public sealed class ChangeRequestViews(
             latestPreview,
             deployment,
             [.. history.Take(AuditEntry.RequestHistoryMaxCount).Reverse().Select(entry => ToDto(entry, summary.RequesterUserId))],
-            MoreHistoryThanListed: history.Count > AuditEntry.RequestHistoryMaxCount);
+            MoreHistoryThanListed: history.Count > AuditEntry.RequestHistoryMaxCount,
+            RequestPreviews.QueueRefusal(authorizer, isMine, summary.Status));
     }
 
     private static IReadOnlyList<BlueprintDto> Blueprints() => [.. BlueprintRegistry.All.Select(ToDto)];

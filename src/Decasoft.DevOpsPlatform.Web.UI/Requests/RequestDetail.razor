@@ -261,7 +261,7 @@ else
     {
         null when !page.ShowsDeployment => @<p class="note">Only the requester and the approvers see this request's preview.</p>,
         null when page.Request.Summary.VersionCount == 0 => @<p class="note">No version yet. Edit the parameters to save the first one.</p>,
-        null => @<p class="note">No preview of @RequestText.Version(page.Request.Summary.VersionCount) yet.</p>,
+        null => @<p class="note" data-testid="@TestIds.RequestNoPreview">No preview of @RequestText.Version(page.Request.Summary.VersionCount) yet.@(page.PreviewRefusalCode is { } refusal ? $" {DomainErrorTranslator.Describe(refusal)}" : null)</p>,
         { Status: PreviewRunStatus.Queued or PreviewRunStatus.Running } => @<p class="note pending" role="status" data-testid="@TestIds.RequestPreviewPending">Previewing @RequestText.Version(page.Request.Summary.VersionCount)… the page updates when it finishes.</p>,
         { Status: PreviewRunStatus.Failed } failed => @<FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" data-testid="@TestIds.RequestPreviewFailed">@RequestText.PreviewFailure(failed.FailureCode, failed.AzureErrorCode)</FluentMessageBar>,
         { } succeeded => Changes(succeeded),

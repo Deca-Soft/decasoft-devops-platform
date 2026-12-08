@@ -209,6 +209,13 @@ public sealed class RequestPreviews(
         return row?.ToDto(time.GetUtcNow());
     }
 
+    // Only words the request page, from the token's roles: QueueAsync still asks Entra ID. The requester wrote every version.
+    internal static string? QueueRefusal(IAuthorizer authorizer, bool isRequester, ChangeRequestStatus status) =>
+        !isRequester ? PreviewErrorCodes.NotAuthor
+        : !ChangeRequest.OpenStatuses.Contains(status) ? PreviewErrorCodes.NotAllowedInStatus
+        : !authorizer.IsAllowed(AppAction.RequestPreview) ? PreviewErrorCodes.RoleNotAllowed
+        : null;
+
     // NotFound alike for a missing request and a hidden one, before any Forbidden: the answer says nothing about the id.
     private async Task<PreviewTarget> GetVisibleTargetAsync(int changeRequestId, int versionNumber, RequestScope scope, CancellationToken cancellationToken) =>
         await requests.GetVisibleAsync(changeRequestId, scope, PreviewRunProjections.Target(versionNumber), cancellationToken).ConfigureAwait(false) ?? throw RequestNotFound();
