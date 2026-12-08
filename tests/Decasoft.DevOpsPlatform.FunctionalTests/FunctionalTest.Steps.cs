@@ -27,9 +27,6 @@ public abstract partial class FunctionalTest
 {
     private static readonly string AccountNameField = BlueprintRegistry.StoragePrivate.InstanceField;
 
-    private const int FillAttempts = 3;
-    private const float FieldCheckMilliseconds = 1_000;
-
     // A pass that crashed, or met a held lease, retries within Previews:LeaseRenewAfter, a minute by default (PreviewJob.RetryAt);
     // twice that is the bound. One that lost its lease without a confirmed renewal retries only after Previews:LeaseDuration, 10 minutes.
     private static readonly TimeSpan PreviewClockBound = TimeSpan.FromMinutes(2);
@@ -287,23 +284,12 @@ public abstract partial class FunctionalTest
         await input.BlurAsync();
     }
 
-    // Fluent focuses Name from script some renders after the dialog opens; landing inside the fill of Key, it puts Key's text in Name.
     private static async Task FillNameAndKeyAsync(ILocator dialog, TestProject project)
     {
-        for (var attempt = 1; ; attempt++)
-        {
-            await FillAsync(dialog, ProjectField.Name, project.Name);
-            await FillAsync(dialog, ProjectField.Key, project.Key);
-            try
-            {
-                await Expect(FieldInput(dialog, ProjectField.Name)).ToHaveValueAsync(project.Name, new() { Timeout = FieldCheckMilliseconds });
-                await Expect(FieldInput(dialog, ProjectField.Key)).ToHaveValueAsync(project.Key, new() { Timeout = FieldCheckMilliseconds });
-                return;
-            }
-            catch (PlaywrightAssertionException) when (attempt < FillAttempts)
-            {
-            }
-        }
+        await FillAsync(dialog, ProjectField.Name, project.Name);
+        await FillAsync(dialog, ProjectField.Key, project.Key);
+        await Expect(FieldInput(dialog, ProjectField.Name)).ToHaveValueAsync(project.Name);
+        await Expect(FieldInput(dialog, ProjectField.Key)).ToHaveValueAsync(project.Key);
     }
 
     /// <param name="kind">The Kind to pick; null keeps the dialog's Production.</param>

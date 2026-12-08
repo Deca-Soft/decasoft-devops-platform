@@ -111,6 +111,36 @@
             }
         }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['aria-activedescendant'] });
     </script>
+    @* A page draws a data-keeps-focus box anew rather than write a value into it (DOP-181), and the browser drops the focus of
+       a removed box to <body>. The observer runs as the render lands, before the next key, so no key is lost; it moves focus to
+       the box drawn with the same id only if focus was in the old one when it went, so focus moved elsewhere stays there. *@
+    <script>
+        (() => {
+            let focused = null;
+            document.addEventListener('focusin', event => {
+                focused = event.target;
+            });
+            document.addEventListener('focusout', event => {
+                const left = event.target;
+                queueMicrotask(() => {
+                    if (focused === left && left.isConnected && document.activeElement !== left) {
+                        focused = null;
+                    }
+                });
+            });
+            new MutationObserver(() => {
+                if (focused === null || focused.isConnected || !focused.id || !focused.hasAttribute('data-keeps-focus')
+                    || (document.activeElement !== null && document.activeElement !== document.body)) {
+                    return;
+                }
+                const drawn = document.getElementById(focused.id);
+                if (drawn?.hasAttribute('data-keeps-focus')) {
+                    focused = null;
+                    drawn.focus();
+                }
+            }).observe(document.body, { subtree: true, childList: true });
+        })();
+    </script>
     @* FluentLayoutHamburger keeps the drawer's open state in aria-expanded on its wrapper, which nobody focuses; the
        button inside is what a screen reader announces, so it gets the state and the drawer it controls. *@
     <script>

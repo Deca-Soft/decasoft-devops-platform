@@ -187,9 +187,10 @@ public sealed class ProjectsDialogFormTests
         Assert.AreEqual(caption, new ProjectViewModel(1, 0, key, name, [], []).KeyCaption);
 
     [TestMethod]
-    public void TheKeyFollowsTheNameAsItIsTyped()
+    public void AKeyLeftEmptyIsTheKeyTheNameMakesAndNothingIsWrittenInItsBox()
     {
         var form = NewProject();
+        var key = form.Field(ProjectField.Key);
 
         form.Change(form.Field(ProjectField.Name), "Ñandú Pagos");
         var first = form.Value(ProjectField.Key);
@@ -197,6 +198,33 @@ public sealed class ProjectsDialogFormTests
 
         Assert.AreEqual("nandu-pagos", first);
         Assert.AreEqual("nandu-pagos-europa", form.Value(ProjectField.Key));
+        Assert.IsNull(key.Value, "The box holds only what the person typed.");
+    }
+
+    [TestMethod]
+    public void TypingTheNameNeverDrawsTheKeysBoxAnew()
+    {
+        var form = NewProject();
+        var name = form.Field(ProjectField.Name);
+        var key = form.Field(ProjectField.Key);
+
+        form.Change(name, "Pagos");
+        form.Change(name, "Pagos Europa");
+
+        Assert.AreEqual(0, key.Drawn);
+    }
+
+    [TestMethod]
+    public void TheKeysPlaceholderIsTheKeyTheNameMakesOrTheNamesExampleMadeIntoOne()
+    {
+        var form = NewProject();
+        var key = form.Field(ProjectField.Key);
+        var blank = form.PlaceholderOf(key);
+
+        form.Change(form.Field(ProjectField.Name), "Ñandú Pagos");
+
+        Assert.AreEqual("payments", blank);
+        Assert.AreEqual("nandu-pagos", form.PlaceholderOf(key));
     }
 
     [TestMethod]
@@ -212,7 +240,22 @@ public sealed class ProjectsDialogFormTests
     }
 
     [TestMethod]
-    public void ANameWithNoLatinLettersEmptiesTheKeyItHadFilledIn()
+    [DataRow("")]
+    [DataRow("  ")]
+    [DataRow(null)]
+    public void AKeyClearedIsTheKeyTheNameMakesAgain(string? cleared)
+    {
+        var form = NewProject();
+        form.Change(form.Field(ProjectField.Name), "Pagos");
+        form.Change(form.Field(ProjectField.Key), "core");
+
+        form.Change(form.Field(ProjectField.Key), cleared);
+
+        Assert.AreEqual("pagos", form.Value(ProjectField.Key));
+    }
+
+    [TestMethod]
+    public void ANameWithNoLatinLettersMakesNoKeyAndNoPlaceholder()
     {
         var form = NewProject();
         form.Change(form.Field(ProjectField.Name), "Payments");
@@ -220,6 +263,45 @@ public sealed class ProjectsDialogFormTests
         form.Change(form.Field(ProjectField.Name), "Платежи");
 
         Assert.AreEqual(string.Empty, form.Value(ProjectField.Key));
+        Assert.IsNull(form.PlaceholderOf(form.Field(ProjectField.Key)), "A placeholder would show a key that is not the one saved.");
+    }
+
+    [TestMethod]
+    public void AnEmptyKeyWithANameThatMakesOneIsValid()
+    {
+        var form = NewProject();
+        form.Change(form.Field(ProjectField.Name), "Pagos");
+
+        Assert.IsTrue(form.Validate());
+        Assert.IsNull(form.Field(ProjectField.Key).Value);
+    }
+
+    [TestMethod]
+    [DataRow("Платежи")]
+    [DataRow("Ø Æ ß Ł")]
+    public void AnEmptyKeyWithANameThatMakesNoKeyIsAnErrorOnTheKeyThatSaysWhy(string name)
+    {
+        var form = NewProject();
+        form.Change(form.Field(ProjectField.Name), name);
+
+        var valid = form.Validate();
+
+        Assert.IsFalse(valid);
+        Assert.AreEqual(
+            "The name has too few letters a to z or digits to make a key from (é counts as e). Type a key yourself: 2 to 32 characters of lower-case a to z, 0 to 9 or hyphens, with a letter or digit at each end.",
+            form.Field(ProjectField.Key).Error);
+        Assert.IsNull(form.Field(ProjectField.Name).Error, "The name itself is a valid one.");
+    }
+
+    [TestMethod]
+    public void WithBothBoxesEmptyOnlyTheNameIsMarkedBecauseTheKeyComesFromIt()
+    {
+        var form = NewProject();
+
+        var valid = form.Validate();
+
+        Assert.IsFalse(valid);
+        Assert.AreEqual($"{ProjectsViewModelMapper.NameInvalid}|", $"{form.Field(ProjectField.Name).Error}|{form.Field(ProjectField.Key).Error}");
     }
 
     [TestMethod]
@@ -235,8 +317,8 @@ public sealed class ProjectsDialogFormTests
         form.Change(key, "payments");
         form.Validate();
 
-        Assert.AreEqual("A short id used in URLs and scripts. It can't be changed later.", hint);
-        Assert.AreEqual(ProjectsViewModelMapper.KeyInvalid, error);
+        Assert.AreEqual("A short id used in URLs and scripts. Leave it empty to use the one made from the name. It can't be changed later.", hint);
+        Assert.AreEqual(ProjectsViewModelMapper.KeyNotFromName, error);
         Assert.AreEqual(hint, key.Message);
     }
 
@@ -308,6 +390,52 @@ public sealed class ProjectsDialogFormTests
         Assert.AreEqual("rg-app-prod", form.Value(ProjectField.ResourceGroup));
         Assert.AreEqual(Production.ToString("D"), form.Value(ProjectField.Subscription));
         Assert.IsFalse(group.Choices.IsOpen);
+    }
+
+    [TestMethod]
+    public void PickingAGroupDrawsItsBoxAndTheSubscriptionItFillsAnewAndTypingInTheNewBoxDrawsNothing()
+    {
+        var form = ScopedEnvironment();
+        var subscription = form.Field(ProjectField.Subscription);
+        var group = form.Field(ProjectField.ResourceGroup);
+
+        form.OpenChoices(group);
+        form.Pick(group, group.Choices!.Shown.Single(o => o.Name == "rg-app-prod"));
+        var picked = $"{subscription.Drawn}|{group.Drawn}";
+        form.Type(group, group.Drawn, "rg-app-prod-2");
+
+        Assert.AreEqual("1|1", picked);
+        Assert.AreEqual("1|1", $"{subscription.Drawn}|{group.Drawn}");
+        Assert.AreEqual("rg-app-prod-2", form.Value(ProjectField.ResourceGroup));
+    }
+
+    [TestMethod]
+    public void PickingAGroupUnderTheSubscriptionAlreadyTypedLeavesThatBoxAsItIs()
+    {
+        var form = ScopedEnvironment();
+        var subscription = form.Field(ProjectField.Subscription);
+        var group = form.Field(ProjectField.ResourceGroup);
+        form.Type(subscription, subscription.Drawn, Production.ToString("D"));
+
+        form.OpenChoices(group);
+        form.Pick(group, group.Choices!.Shown.Single(o => o.Name == "rg-app-prod"));
+
+        Assert.AreEqual("0|1", $"{subscription.Drawn}|{group.Drawn}");
+    }
+
+    [TestMethod]
+    public void TextTypedInABoxAlreadyDrawnAnewIsKeptAndDrawnInAnotherBox()
+    {
+        var form = ScopedEnvironment();
+        var group = form.Field(ProjectField.ResourceGroup);
+        form.Type(group, group.Drawn, "rg-app");
+        var typedIn = group.Drawn;
+        form.OpenChoices(group);
+        form.Pick(group, group.Choices!.Shown.Single(o => o.Name == "rg-app-prod"));
+
+        form.Type(group, typedIn, "rg-ap");
+
+        Assert.AreEqual("rg-ap|2", $"{form.Value(ProjectField.ResourceGroup)}|{group.Drawn}");
     }
 
     [TestMethod]
@@ -444,7 +572,7 @@ public sealed class ProjectsDialogFormTests
     }
 
     [TestMethod]
-    public void WhenTheNameRewritesTheKeyTheOldKeysErrorGoes()
+    public void WhenTheNameMakesAnotherKeyTheOldKeysErrorGoes()
     {
         var form = NewProject();
         var key = form.Field(ProjectField.Key);
@@ -459,7 +587,20 @@ public sealed class ProjectsDialogFormTests
     }
 
     [TestMethod]
-    public void ANameEditThatLeavesTheSuggestedKeyAsItWasKeepsTheKeysError()
+    public void ANameEditKeepsTheErrorOfAKeyTheAdminTyped()
+    {
+        var form = NewProject();
+        form.Change(form.Field(ProjectField.Name), "Payments");
+        form.Change(form.Field(ProjectField.Key), "payments");
+        form.Apply(DialogOutcome.Refused(ProjectField.Key, "A project with this key already exists."));
+
+        form.Change(form.Field(ProjectField.Name), "Payments Europe");
+
+        Assert.AreEqual("A project with this key already exists.", form.Field(ProjectField.Key).Error, "The key saved is still the one refused.");
+    }
+
+    [TestMethod]
+    public void ANameEditThatMakesTheSameKeyKeepsTheKeysError()
     {
         var form = NewProject();
         form.Change(form.Field(ProjectField.Name), "Payments");

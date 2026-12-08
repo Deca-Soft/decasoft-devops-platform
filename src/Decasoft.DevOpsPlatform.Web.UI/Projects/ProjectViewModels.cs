@@ -134,10 +134,16 @@ public sealed class DialogField(string name, string label, int maxLength, string
 
     public string? Message => Error ?? Hint;
 
-    /// <summary>The field this one's value follows, through <see cref="Suggest"/>, until the user edits this one.</summary>
-    public string? Follows { get; init; }
+    /// <summary>
+    /// The field this one's value is made from, through <see cref="Derive"/>, while this one is left empty. The value made is
+    /// shown as the placeholder, never written into the box: a value the server writes could land on keys typed meanwhile (DOP-181).
+    /// </summary>
+    public string? DerivedFrom { get; init; }
 
-    public Func<string?, string>? Suggest { get; init; }
+    public Func<string?, string>? Derive { get; init; }
+
+    /// <summary>The error when this field is left empty and the field it is made from, filled in, makes nothing.</summary>
+    public string? NothingDerived { get; init; }
 
     public bool Edited { get; internal set; }
 
@@ -146,6 +152,14 @@ public sealed class DialogField(string name, string label, int maxLength, string
 
     /// <summary>Said of the value the dialog opened with, until it changes.</summary>
     public string? Note { get; internal set; }
+
+    /// <summary>
+    /// Counts the times the dialog drew this field's box anew: whenever it sets the value itself (a pick) and when
+    /// text comes from a box already replaced, so a value on its way to the browser never lands in a box the person is typing in.
+    /// </summary>
+    public int Drawn { get; private set; }
+
+    internal void Redraw() => Drawn++;
 }
 
 /// <param name="Close">The dialog closes: saved, or the page now shows why not.</param>
@@ -202,27 +216,49 @@ public sealed class DialogForm
         }
     }
 
-    public string Value(string name) => Field(name).Value?.Trim() ?? string.Empty;
+    /// <summary>The trimmed value; for a field left empty that is made from another, the value made from that one.</summary>
+    public string Value(string name)
+    {
+        var field = Field(name);
+        var value = field.Value?.Trim() ?? string.Empty;
+        return value.Length == 0 && field is { DerivedFrom: { } source, Derive: { } derive } ? derive(Value(source)) : value;
+    }
 
     public DialogField Field(string name) => Fields.Single(field => field.Name == name);
 
-    /// <summary>Whether another field follows this one, so it must report each keystroke rather than wait for blur.</summary>
-    public bool IsFollowed(DialogField field) => Fields.Any(other => other.Follows == field?.Name);
+    /// <summary>Whether another field is made from this one, so it must report each keystroke for that field's placeholder.</summary>
+    public bool IsDerivedFrom(DialogField field) => Fields.Any(other => other.DerivedFrom == field?.Name);
 
-    /// <summary>A value the user typed: it counts as edited, and the fields that follow it and weren't edited follow it.</summary>
+    /// <summary>
+    /// For a field made from another, the value it would take, made from that field's value or, while that one is blank, from
+    /// its placeholder; null when nothing is made.
+    /// </summary>
+    public string? PlaceholderOf(DialogField field)
+    {
+        ArgumentNullException.ThrowIfNull(field);
+        if (field is not { DerivedFrom: { } source, Derive: { } derive })
+        {
+            return field.Placeholder;
+        }
+
+        var from = Field(source);
+        var made = derive(string.IsNullOrWhiteSpace(from.Value) ? from.Placeholder : from.Value);
+        return made.Length == 0 ? null : made;
+    }
+
+    /// <summary>A value the user typed: it counts as edited. An empty field made from this one loses its error once the value made changes.</summary>
     public void Change(DialogField field, string? value)
     {
         ArgumentNullException.ThrowIfNull(field);
+        var derived = Fields.Where(other => other.DerivedFrom == field.Name).Select(other => (Field: other, Before: Value(other.Name))).ToList();
         field.Value = value;
         field.Edited = true;
         field.Note = null;
-        foreach (var follower in Fields.Where(f => f.Follows == field.Name && !f.Edited && f.Suggest is not null))
+        foreach (var (other, before) in derived)
         {
-            var suggested = follower.Suggest!(value);
-            if (!string.Equals(follower.Value, suggested, StringComparison.Ordinal))
+            if (!string.Equals(before, Value(other.Name), StringComparison.Ordinal))
             {
-                follower.Value = suggested;
-                follower.Error = null;
+                other.Error = null;
             }
         }
     }
@@ -231,6 +267,16 @@ public sealed class DialogForm
     {
         Change(field, text);
         field.Choices?.Open(text, NarrowingValue(field));
+    }
+
+    /// <param name="drawn">The <see cref="DialogField.Drawn"/> of the box typed in: text from a box already replaced is kept, in a new box.</param>
+    public void Type(DialogField field, int drawn, string? text)
+    {
+        Type(field, text);
+        if (drawn != field.Drawn)
+        {
+            field.Redraw();
+        }
     }
 
     public void OpenChoices(DialogField field)
@@ -246,10 +292,12 @@ public sealed class DialogForm
         ArgumentNullException.ThrowIfNull(option);
         Change(field, option.Value);
         field.Choices?.Close();
+        field.Redraw();
         if (option.Parent is { } parent && field.Choices?.NarrowedBy is { } narrowing
             && !string.Equals(Value(narrowing), parent, StringComparison.OrdinalIgnoreCase))
         {
             Change(Field(narrowing), parent);
+            Field(narrowing).Redraw();
         }
     }
 
@@ -265,17 +313,35 @@ public sealed class DialogForm
     private string? NarrowingValue(DialogField field) =>
         field.Choices?.NarrowedBy is { } narrowing ? Value(narrowing) : null;
 
-    /// <summary>Marks every blank or malformed field at once; the service checks the rest.</summary>
+    /// <summary>
+    /// Marks every blank or malformed field at once; the service checks the rest. A field left empty that is made from another
+    /// is an error only when that one is filled in and makes nothing: a blank source has its own error.
+    /// </summary>
     public bool Validate()
     {
         Error = null;
         foreach (var field in Fields)
         {
-            var value = field.Value?.Trim();
-            field.Error = string.IsNullOrEmpty(value) || (field.IsGuid && !Guid.TryParse(value, out _)) ? field.Invalid : null;
+            field.Error = ErrorOf(field);
         }
 
         return Fields.All(field => field.Error is null);
+    }
+
+    private string? ErrorOf(DialogField field)
+    {
+        var value = field.Value?.Trim();
+        if (!string.IsNullOrEmpty(value))
+        {
+            return field.IsGuid && !Guid.TryParse(value, out _) ? field.Invalid : null;
+        }
+
+        if (field.DerivedFrom is not { } source)
+        {
+            return field.Invalid;
+        }
+
+        return Value(source).Length == 0 || Value(field.Name).Length > 0 ? null : field.NothingDerived ?? field.Invalid;
     }
 
     /// <returns>Whether the dialog closes.</returns>
@@ -304,6 +370,7 @@ public sealed class DialogForm
 public static class ProjectsViewModelMapper
 {
     public const string KeyInvalid = "Enter a key of 2 to 32 lower-case letters, digits or hyphens, starting and ending with a letter or digit.";
+    public const string KeyNotFromName = "The name has too few letters a to z or digits to make a key from (é counts as e). Type a key yourself: 2 to 32 characters of lower-case a to z, 0 to 9 or hyphens, with a letter or digit at each end.";
     public const string NameInvalid = "Enter a project name of 1 to 100 characters, with no control or formatting characters and letters of one script (not Latin mixed with Cyrillic, for example).";
     public const string EnvironmentNameInvalid = "Enter an environment name of 1 to 64 characters, with no control or formatting characters and letters of one script (not Latin mixed with Cyrillic, for example).";
     public const string EnvironmentKindInvalid = "Choose the environment's kind. A production environment is always treated as production.";
@@ -411,10 +478,10 @@ public static class ProjectsViewModelMapper
         new(ProjectField.Name, "Name", Project.NameMaxLength, NameInvalid) { Placeholder = "Payments" },
         new(ProjectField.Key, "Key", Project.KeyMaxLength, KeyInvalid)
         {
-            Placeholder = "payments",
             Hint = ProjectKeys.Hint,
-            Follows = ProjectField.Name,
-            Suggest = ProjectKeys.FromName,
+            DerivedFrom = ProjectField.Name,
+            Derive = ProjectKeys.FromName,
+            NothingDerived = KeyNotFromName,
         },
     ];
 

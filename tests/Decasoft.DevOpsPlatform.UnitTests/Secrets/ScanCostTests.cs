@@ -1,10 +1,12 @@
+using System.Globalization;
 using Decasoft.DevOpsPlatform.Application.Secrets;
 using Decasoft.DevOpsPlatform.IntegrationTests;
+using Microsoft.Extensions.Time.Testing;
 using static Decasoft.DevOpsPlatform.UnitTests.Secrets.FakeSecrets;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Secrets;
 
-// Timed by the wall clock, so a busy machine fails them: they run in the nightly pipeline and on demand, not in PR CI. Other
+// Timed by the wall clock, so a busy machine fails them: they run in the nightly pipeline and on demand, not in CI. Other
 // tests in this process running beside these would measure the machine, not the scan.
 [TestClass]
 [TestCategory("LocalOnly")]
@@ -13,6 +15,35 @@ namespace Decasoft.DevOpsPlatform.UnitTests.Secrets;
 public sealed class ScanCostTests
 {
     public const string EnabledVariable = "DEVOPSAPP_TIMING_TESTS";
+    public const string ClockFactorVariable = "DEVOPSAPP_TIMING_CLOCK_FACTOR";
+    private const long DefaultClockFactor = 2;
+    private const long MaximumClockFactor = 16;
+
+    // Twice the real clock on a developer's machine, as margin for slower hosting. The nightly sets 1: its agent stands in for
+    // the smallest hosting, so there the scaled clock is the real budget (DOP-182).
+    private static long s_clockFactor = DefaultClockFactor;
+
+    public TestContext TestContext { get; set; } = null!;
+
+    [ClassInitialize]
+    public static void ReadClockFactor(TestContext context) =>
+        s_clockFactor = ClockFactorOf(Environment.GetEnvironmentVariable(ClockFactorVariable));
+
+    internal static long ClockFactorOf(string? value)
+    {
+        if (value is null)
+        {
+            return DefaultClockFactor;
+        }
+
+        if (long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var factor) && factor is >= 1 and <= MaximumClockFactor)
+        {
+            return factor;
+        }
+
+        throw new InvalidOperationException(
+            $"{ClockFactorVariable} must be a whole number from 1 to {MaximumClockFactor}, or unset for {DefaultClockFactor}; it is '{value}'.");
+    }
 
     // mysql's line was quadratic in round 2, so it keeps the 50 ms the round set; the others must stay well under the budget.
     public static IEnumerable<object[]> Repetitions =>
@@ -63,91 +94,111 @@ public sealed class ScanCostTests
         ["name and value tables past a PATH row and a line of dots, six-word names holding an invisible character", NamesFillingTheirColumn(5_150), false],
     ];
 
-    // A quarter megabyte of an IIS log, read with a clock that runs twice as fast as the real one.
+    public static IEnumerable<object[]> TimedTexts => [.. QuarterMegabyteTexts, ["prose", ScanBudgetTests.ProseOf(250 * 1024), false]];
+
+    // Named by the label alone: a quarter megabyte in each test's name would fill the logs and the results file.
+    public static string LabelOf(System.Reflection.MethodInfo method, object[] row) => $"{method.Name} ({row[0]})";
+
     [TestMethod]
-    public void AQuarterMegabyteWebLogFinishesWithinTheBudgetOfAClockRunningTwiceAsFast()
+    public void AQuarterMegabyteWebLogFinishesWithinTheBudgetOfTheScaledClock()
     {
-        var scan = new SecretScanner(CanarySet.FromValues([Canary("weblog")]), new ScaledTimeProvider(2)).Scan(WebLog());
+        var scan = ScanOnTheScaledClock(CanarySet.FromValues([Canary("weblog")]), WebLog());
 
         Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
     }
 
     [TestMethod]
-    public void AQuarterMegabyteOfTerraformStateFinishesWithinTheBudgetOfAClockRunningTwiceAsFast()
+    public void AQuarterMegabyteOfTerraformStateFinishesWithinTheBudgetOfTheScaledClock()
     {
-        var scan = new SecretScanner(CanarySet.None, new ScaledTimeProvider(2)).Scan(TerraformState());
+        var scan = ScanOnTheScaledClock(CanarySet.None, TerraformState());
 
         Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
     }
 
     [TestMethod]
-    public void AQuarterMegabyteOfFlagSoupFinishesWithinTheBudgetOfAClockRunningTwiceAsFast()
+    public void AQuarterMegabyteOfFlagSoupFinishesWithinTheBudgetOfTheScaledClock()
     {
-        var scan = new SecretScanner(CanarySet.None, new ScaledTimeProvider(2)).Scan(FlagSoup());
+        var scan = ScanOnTheScaledClock(CanarySet.None, FlagSoup());
 
         Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
     }
 
     // "contra" is judged by the lines around it: one quarter-megabyte line full of it must not cost the square of its length.
     [TestMethod]
-    public void AQuarterMegabyteLineOfContraFinishesWithinTheBudgetOfAClockRunningTwiceAsFast()
+    public void AQuarterMegabyteLineOfContraFinishesWithinTheBudgetOfTheScaledClock()
     {
-        var scan = new SecretScanner(CanarySet.None, new ScaledTimeProvider(2)).Scan(ContraLine());
+        var scan = ScanOnTheScaledClock(CanarySet.None, ContraLine());
 
         Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
     }
 
     // Terraform's "<sensitive>" is read as an HTML tag: a quarter-megabyte line of them is one tagged run laid out as text.
     [TestMethod]
-    [DataRow("<sensitive>")]
-    [DataRow("x = <sensitive> ")]
-    public void AQuarterMegabyteLineOfSensitivePlaceholdersFinishesWithinTheBudgetOfAClockRunningTwiceAsFast(string piece)
+    [DataRow("bare", "<sensitive>")]
+    [DataRow("assigned", "x = <sensitive> ")]
+    public void AQuarterMegabyteLineOfSensitivePlaceholdersFinishesWithinTheBudgetOfTheScaledClock(string label, string piece)
     {
-        var scan = new SecretScanner(CanarySet.None, new ScaledTimeProvider(2)).Scan(LineOf(piece));
+        var scan = ScanOnTheScaledClock(CanarySet.None, LineOf(piece), label);
 
         Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
     }
 
     [TestMethod]
-    public void AQuarterMegabyteLineOfContraBeforeValuesFinishesWithinTheBudgetOfAClockRunningTwiceAsFast()
+    public void AQuarterMegabyteLineOfContraBeforeValuesFinishesWithinTheBudgetOfTheScaledClock()
     {
-        var scan = new SecretScanner(CanarySet.None, new ScaledTimeProvider(2)).Scan(ContraBeforeValues());
+        var scan = ScanOnTheScaledClock(CanarySet.None, ContraBeforeValues());
 
         Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
     }
 
     // Building the copies counts against the budget too: a quarter megabyte of code fences must not stall them.
     [TestMethod]
-    public void AQuarterMegabyteOfCodeFencesFinishesWithinTheBudgetOfAClockRunningTwiceAsFast()
+    public void AQuarterMegabyteOfCodeFencesFinishesWithinTheBudgetOfTheScaledClock()
     {
         var fences = CodeFences();
         var started = TimeProvider.System.GetTimestamp();
 
-        var scan = new SecretScanner(CanarySet.FromValues([Canary("fences")]), new ScaledTimeProvider(2)).Scan(fences);
+        var scan = ScanOnTheScaledClock(CanarySet.FromValues([Canary("fences")]), fences);
 
         Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
         Assert.IsLessThan(SecretScanner.TimeBudget * 2, TimeProvider.System.GetElapsedTime(started));
     }
 
-    // A fresh scanner's first scan: one attempt and the scanner's own retry, nothing repeated by the test.
+    // A fresh scanner's first scan is not refused: one attempt and the scanner's own retry, nothing repeated by the test.
     [TestMethod]
-    public void AFreshScannersFirstScanOfAQuarterMegabyteFinishesWithinTheBudgetOfAClockRunningTwiceAsFast()
+    public void AFreshScannersFirstScanOfAQuarterMegabyteFinishesWithinTheBudgetOfTheScaledClock()
     {
-        var scan = new SecretScanner(CanarySet.FromValues([Canary("cold")]), new ScaledTimeProvider(2)).Scan(MixedLines());
+        var scan = ScanOnTheScaledClock(CanarySet.FromValues([Canary("cold")]), MixedLines());
 
         Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
     }
 
     // One tag in a quarter megabyte of mixed lines must not make every line pay for an HTML copy.
     [TestMethod]
-    public void AQuarterMegabyteOfMixedLinesWithOneTagFinishesWithinTheBudgetOfAClockRunningTwiceAsFast()
+    public void AQuarterMegabyteOfMixedLinesWithOneTagFinishesWithinTheBudgetOfTheScaledClock()
     {
-        var scanner = new SecretScanner(CanarySet.FromValues([Canary("mixed")]), new ScaledTimeProvider(2));
+        var scanner = new SecretScanner(CanarySet.FromValues([Canary("mixed")]), new ScaledTimeProvider(s_clockFactor));
         var text = MixedLines();
 
         var (scan, _) = Fastest(() => scanner.Scan(text));
 
         Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
+    }
+
+    // A clock that never moves lets every scan run to its end, so the wall clock reads its whole cost, past the budget too.
+    // Processor time is the whole process's, in steps of 15.6 ms on Windows.
+    [TestMethod]
+    [DynamicData(nameof(TimedTexts), DynamicDataDisplayName = nameof(LabelOf))]
+    public void EachQuarterMegabyteTextScansWithinTheBudgetByTheWallClock(string label, string text, bool withCanary)
+    {
+        var scanner = new SecretScanner(withCanary ? CanarySet.FromValues([Canary("timed")]) : CanarySet.None, new FakeTimeProvider());
+
+        var timings = Enumerable.Range(0, 6).Select(_ => Timed(() => scanner.Scan(text))).ToList();
+
+        var fastest = timings.Skip(1).Min(timing => timing.Wall);
+        TestContext.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"Scan time: {label} | wall ms {Milliseconds(timings.Select(timing => timing.Wall))} | processor ms {Milliseconds(timings.Select(timing => timing.Processor))}"));
+        Assert.IsLessThan(SecretScanner.TimeBudget, fastest, $"{label}: fastest warm scan {fastest.TotalMilliseconds} ms");
     }
 
     [TestMethod]
@@ -280,6 +331,34 @@ public sealed class ScanCostTests
 
         return builder.ToString();
     }
+
+    private SecretScan ScanOnTheScaledClock(CanarySet canaries, string text, string? label = null)
+    {
+        var scanner = new SecretScanner(canaries, new ScaledTimeProvider(s_clockFactor));
+        var started = TimeProvider.System.GetTimestamp();
+        var scan = scanner.Scan(text);
+        var wall = TimeProvider.System.GetElapsedTime(started);
+        // Past one budget on its own clock a complete scan ran out of time once and was retried: not refused, but not within
+        // one attempt either.
+        var outcome = scan.Incomplete?.ToString() ?? (wall * s_clockFactor > SecretScanner.TimeBudget ? "retried" : "complete");
+        var name = label is null ? TestContext.TestName : $"{TestContext.TestName} ({label})";
+        TestContext.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"Scan time: {name} | clock factor {s_clockFactor} | wall ms {wall.TotalMilliseconds:F1} | {outcome}"));
+        return scan;
+    }
+
+    private static (TimeSpan Wall, TimeSpan Processor) Timed(Func<SecretScan> scan)
+    {
+        var processor = Environment.CpuUsage.TotalTime;
+        var started = TimeProvider.System.GetTimestamp();
+        var result = scan();
+        var wall = TimeProvider.System.GetElapsedTime(started);
+        Assert.IsNull(result.Incomplete, "a scan whose clock never moves stopped short");
+        return (wall, Environment.CpuUsage.TotalTime - processor);
+    }
+
+    private static string Milliseconds(IEnumerable<TimeSpan> times) =>
+        string.Join(" ", times.Select(time => time.TotalMilliseconds.ToString("F1", CultureInfo.InvariantCulture)));
 
     // The fastest of five runs: test processes running beside this one slow single runs, never all of them.
     private static (SecretScan Scan, TimeSpan Elapsed) Fastest(Func<SecretScan> scan)

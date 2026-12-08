@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Decasoft.DevOpsPlatform.Application.Security;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
@@ -38,6 +39,39 @@ public sealed partial class LocalOidcSignInTests
 
         Assert.AreEqual(HttpStatusCode.OK, inventory.StatusCode);
         Assert.IsTrue(session.IsInRole(role), $"The session of '{user}' does not hold the role {role}.");
+    }
+
+    [TestMethod]
+    public async Task TheAllRolesTestUserSignsInWithEveryAppRoleAndReachesEachRolesPage()
+    {
+        await using var provider = new LocalOidcFactory();
+        await using var factory = new WebHostFactory("Development", signInAuthority: provider);
+        using var client = factory.CreateHttpsClient();
+        await SignInAsync(client, provider, "sebs");
+
+        var session = await EntraSignIn.ReadSessionUserAsync(client, TestContext.CancellationToken);
+        Assert.AreEqual("Local All Roles", session.Identity!.Name);
+        foreach (var role in AppRoles.All)
+        {
+            Assert.IsTrue(session.IsInRole(role), $"The session of 'sebs' does not hold the role {role}.");
+        }
+
+        foreach (var path in new[] { "/inventory", "/requests", "/approvals", "/projects" })
+        {
+            using var page = await client.GetAsync(new Uri(path, UriKind.Relative), TestContext.CancellationToken);
+            Assert.AreEqual(HttpStatusCode.OK, page.StatusCode, $"'sebs' did not reach {path}.");
+        }
+    }
+
+    [TestMethod]
+    public async Task ThePickerListsTheAllRolesTestUserWithEveryAppRole()
+    {
+        await using var provider = new LocalOidcFactory();
+        using var client = provider.CreateProviderClient();
+
+        var page = await client.GetStringAsync(AuthorizeUri(RedirectUri, challenge: null), TestContext.CancellationToken);
+
+        Assert.Contains($"Local All Roles ({string.Join(", ", AppRoles.All)})", page);
     }
 
     [TestMethod]

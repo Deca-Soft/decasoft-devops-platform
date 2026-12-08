@@ -227,7 +227,8 @@ public sealed partial class RoleMatrixTests : FunctionalTest
         await Expect(FieldInput(dialog, ProjectField.Name)).ToBeFocusedAsync();
         await FieldInput(dialog, ProjectField.Name).FillAsync(key);
         await FieldInput(dialog, ProjectField.Name).BlurAsync();
-        await Expect(FieldInput(dialog, ProjectField.Key)).ToHaveValueAsync(key);
+        await Expect(FieldInput(dialog, ProjectField.Key)).ToHaveAttributeAsync("placeholder", key);
+        await Expect(FieldInput(dialog, ProjectField.Key)).ToHaveValueAsync(string.Empty);
         await FooterButton(dialog, "Create project").ClickAsync();
         await Expect(dialog).ToHaveCountAsync(0);
         await StepAsync(run.Person, "ManageProjects-finished");
