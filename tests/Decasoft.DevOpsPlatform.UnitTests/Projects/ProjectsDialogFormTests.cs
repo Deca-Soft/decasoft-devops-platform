@@ -311,6 +311,52 @@ public sealed class ProjectsDialogFormTests
     }
 
     [TestMethod]
+    public void PickingAGroupDrawsItsBoxAndTheSubscriptionItFillsAnewAndTypingInTheNewBoxDrawsNothing()
+    {
+        var form = ScopedEnvironment();
+        var subscription = form.Field(ProjectField.Subscription);
+        var group = form.Field(ProjectField.ResourceGroup);
+
+        form.OpenChoices(group);
+        form.Pick(group, group.Choices!.Shown.Single(o => o.Name == "rg-app-prod"));
+        var picked = $"{subscription.Drawn}|{group.Drawn}";
+        form.Type(group, group.Drawn, "rg-app-prod-2");
+
+        Assert.AreEqual("1|1", picked);
+        Assert.AreEqual("1|1", $"{subscription.Drawn}|{group.Drawn}");
+        Assert.AreEqual("rg-app-prod-2", form.Value(ProjectField.ResourceGroup));
+    }
+
+    [TestMethod]
+    public void PickingAGroupUnderTheSubscriptionAlreadyTypedLeavesThatBoxAsItIs()
+    {
+        var form = ScopedEnvironment();
+        var subscription = form.Field(ProjectField.Subscription);
+        var group = form.Field(ProjectField.ResourceGroup);
+        form.Type(subscription, subscription.Drawn, Production.ToString("D"));
+
+        form.OpenChoices(group);
+        form.Pick(group, group.Choices!.Shown.Single(o => o.Name == "rg-app-prod"));
+
+        Assert.AreEqual("0|1", $"{subscription.Drawn}|{group.Drawn}");
+    }
+
+    [TestMethod]
+    public void TextTypedInABoxAlreadyDrawnAnewIsKeptAndDrawnInAnotherBox()
+    {
+        var form = ScopedEnvironment();
+        var group = form.Field(ProjectField.ResourceGroup);
+        form.Type(group, group.Drawn, "rg-app");
+        var typedIn = group.Drawn;
+        form.OpenChoices(group);
+        form.Pick(group, group.Choices!.Shown.Single(o => o.Name == "rg-app-prod"));
+
+        form.Type(group, typedIn, "rg-ap");
+
+        Assert.AreEqual("rg-ap|2", $"{form.Value(ProjectField.ResourceGroup)}|{group.Drawn}");
+    }
+
+    [TestMethod]
     public void TypingNarrowsTheListAndAValueNotListedIsKeptAsTyped()
     {
         var form = ScopedEnvironment();

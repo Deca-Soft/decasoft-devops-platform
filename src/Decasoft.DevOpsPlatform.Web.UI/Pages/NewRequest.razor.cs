@@ -26,9 +26,13 @@ public partial class NewRequest
     private FormEnvironmentDto? environment;
     private BlueprintDto? blueprint;
     private RequestFieldValues? values;
-    private int? projectId;
-    private int? environmentId;
-    private int? blueprintIndex;
+    // A select is drawn anew whenever the page changes its value or its list itself, so nothing on its way to the browser lands
+    // in a select the person has just changed; a pick from one already replaced is matched by id (DOP-181).
+    private readonly Dictionary<string, ElementReference> selects = new(StringComparer.Ordinal);
+    private int projectDrawn;
+    private int environmentDrawn;
+    private int blueprintDrawn;
+    private string? refocus;
     private int? created;
     private int? addedVersion;
     private Guid createKey = Guid.NewGuid();
@@ -81,24 +85,65 @@ public partial class NewRequest
         }
     }
 
-    private Task SetProjectAsync(int? chosen)
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        projectId = chosen;
-        project = form?.Projects.FirstOrDefault(p => p.ProjectId == chosen);
+        if (refocus is { } select && selects.TryGetValue(select, out var element))
+        {
+            refocus = null;
+            await RedrawnFocus.FocusAsync(element);
+        }
+    }
+
+    private Task PickProjectAsync(int drawn, string? chosen)
+    {
+        var next = form?.Projects.FirstOrDefault(p => Id(p.ProjectId) == chosen);
+        return Accepts(chosen, next is not null, drawn, ref projectDrawn, TestIds.NewRequestProject) ? SetProjectAsync(next) : Task.CompletedTask;
+    }
+
+    private Task PickEnvironmentAsync(int drawn, string? chosen)
+    {
+        var next = Environments.FirstOrDefault(e => Id(e.EnvironmentId) == chosen);
+        return Accepts(chosen, next is not null, drawn, ref environmentDrawn, TestIds.NewRequestEnvironment) ? SetEnvironmentAsync(next) : Task.CompletedTask;
+    }
+
+    private Task PickBlueprintAsync(int drawn, string? chosen)
+    {
+        var next = Blueprints.FirstOrDefault(b => b.Key == chosen);
+        return Accepts(chosen, next is not null, drawn, ref blueprintDrawn, TestIds.NewRequestBlueprint) ? SetBlueprintAsync(next) : Task.CompletedTask;
+    }
+
+    // An empty pick is the prompt. An item no longer listed is refused; either that or a pick from a select already replaced
+    // draws the select again, so it shows what the page holds.
+    private bool Accepts(string? chosen, bool listed, int drawn, ref int current, string select)
+    {
+        var accepted = string.IsNullOrEmpty(chosen) || listed;
+        if (!accepted || drawn != current)
+        {
+            current++;
+            refocus = select;
+        }
+
+        return accepted;
+    }
+
+    private Task SetProjectAsync(FormProjectDto? next)
+    {
+        project = next;
+        environmentDrawn++;
         return SetEnvironmentAsync(null);
     }
 
-    private Task SetEnvironmentAsync(int? chosen)
+    private Task SetEnvironmentAsync(FormEnvironmentDto? next)
     {
-        environmentId = chosen;
-        environment = Environments.FirstOrDefault(e => e.EnvironmentId == chosen);
-        return SetBlueprintAsync(Blueprints.Count == 1 ? 0 : null);
+        environment = next;
+        blueprintDrawn++;
+        return SetBlueprintAsync(Blueprints.Count == 1 ? Blueprints[0] : null);
     }
 
-    private Task SetBlueprintAsync(int? chosen)
+    private static string Id(int? value) => value?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+
+    private Task SetBlueprintAsync(BlueprintDto? next)
     {
-        blueprintIndex = chosen;
-        var next = chosen is { } index && index < Blueprints.Count ? Blueprints[index] : null;
         if (next != blueprint)
         {
             blueprint = next;

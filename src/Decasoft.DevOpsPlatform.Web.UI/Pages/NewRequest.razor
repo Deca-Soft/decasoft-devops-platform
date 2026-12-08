@@ -68,9 +68,9 @@ else
     <div class="builder">
         <section class="panel form-column" aria-labelledby="form-title" data-testid="@TestIds.NewRequestForm">
             <h2 id="form-title">Request</h2>
-            @Select("Project", TestIds.NewRequestProject, projectId, form.Projects.Select(p => (p.ProjectId, p.Name)), "Choose a project", SetProjectAsync, TargetLocked)
-            @Select("Environment", TestIds.NewRequestEnvironment, environmentId, Environments.Select(e => (e.EnvironmentId, $"{e.Name} · {RequestText.Kind(e.Kind)}")), "Choose an environment", SetEnvironmentAsync, TargetLocked || project is null)
-            @Select("Blueprint", TestIds.NewRequestBlueprint, blueprintIndex, Blueprints.Select((b, index) => (index, b.Title)), "Choose a blueprint", SetBlueprintAsync, TargetLocked || environment is null)
+            @Select("Project", TestIds.NewRequestProject, projectDrawn, Id(project?.ProjectId), form.Projects.Select(p => (Id(p.ProjectId), p.Name)), "Choose a project", PickProjectAsync, TargetLocked)
+            @Select("Environment", TestIds.NewRequestEnvironment, environmentDrawn, Id(environment?.EnvironmentId), Environments.Select(e => (Id(e.EnvironmentId), $"{e.Name} · {RequestText.Kind(e.Kind)}")), "Choose an environment", PickEnvironmentAsync, TargetLocked || project is null)
+            @Select("Blueprint", TestIds.NewRequestBlueprint, blueprintDrawn, blueprint?.Key ?? string.Empty, Blueprints.Select(b => (b.Key, b.Title)), "Choose a blueprint", PickBlueprintAsync, TargetLocked || environment is null)
             @if (environment is not null && Blueprints.Count == 0)
             {
                 <p class="note">No blueprint deploys to a @RequestText.Kind(environment.Kind).ToLowerInvariant() environment yet.</p>
@@ -78,7 +78,7 @@ else
             @if (values is not null)
             {
                 <h3>Values</h3>
-                <RequestFields Values="values" InstanceLocked="TargetLocked" Locked="ValuesLocked" Changed="StateHasChanged" />
+                <RequestFields @key="values" Values="values" InstanceLocked="TargetLocked" Locked="ValuesLocked" Changed="StateHasChanged" />
             }
             <div class="row-buttons">
                 <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Primary" Disabled="@(busy || values is null)" OnClick="CreateAsync" data-testid="@TestIds.NewRequestCreate">@CreateLabel</FluentButton>
@@ -134,24 +134,19 @@ else
 @code {
     // A native select, as the Projects dialog's Kind: FluentSelect's combobox pairs aria-haspopup with aria-controls, which axe
     // can never decide.
-    private RenderFragment Select(string label, string testId, int? selected, IEnumerable<(int Value, string Text)> options, string prompt, Func<int?, Task> changed, bool disabled) =>
+    private RenderFragment Select(string label, string testId, int drawn, string selected, IEnumerable<(string Value, string Text)> options, string prompt, Func<int, string?, Task> picked, bool disabled) =>
         @<div class="field">
             <label for="@($"new-request-{testId}")">@label</label>
             <span class="select-wrap">
-                <select id="@($"new-request-{testId}")" class="select" disabled="@disabled" data-testid="@testId"
-                        @bind:get="ChoiceText(selected)" @bind:set="text => changed(ChoiceValue(text))">
+                <select @key="drawn" @ref="selects[testId]" id="@($"new-request-{testId}")" class="select" disabled="@disabled" data-testid="@testId"
+                        @bind:get="selected" @bind:set="text => picked(drawn, text)">
                     <option value="">@prompt</option>
                     @foreach (var (value, text) in options)
                     {
-                        <option value="@ChoiceText(value)">@text</option>
+                        <option value="@value">@text</option>
                     }
                 </select>
                 <FluentIcon Value="@(new Icons.Regular.Size16.ChevronDown())" aria-hidden="true" />
             </span>
         </div>;
-
-    private static string ChoiceText(int? value) => value?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
-
-    private static int? ChoiceValue(string? text) =>
-        int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var value) ? value : null;
 }

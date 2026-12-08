@@ -146,6 +146,14 @@ public sealed class DialogField(string name, string label, int maxLength, string
 
     /// <summary>Said of the value the dialog opened with, until it changes.</summary>
     public string? Note { get; internal set; }
+
+    /// <summary>
+    /// Counts the times the dialog drew this field's box anew. It does so whenever it sets the value itself, so a value on its
+    /// way to the browser never lands in a box the person is typing in, and the box shows what the field holds.
+    /// </summary>
+    public int Drawn { get; private set; }
+
+    internal void Redraw() => Drawn++;
 }
 
 /// <param name="Close">The dialog closes: saved, or the page now shows why not.</param>
@@ -233,6 +241,16 @@ public sealed class DialogForm
         field.Choices?.Open(text, NarrowingValue(field));
     }
 
+    /// <param name="drawn">The <see cref="DialogField.Drawn"/> of the box typed in: text from a box already replaced is kept, in a new box.</param>
+    public void Type(DialogField field, int drawn, string? text)
+    {
+        Type(field, text);
+        if (drawn != field.Drawn)
+        {
+            field.Redraw();
+        }
+    }
+
     public void OpenChoices(DialogField field)
     {
         ArgumentNullException.ThrowIfNull(field);
@@ -246,10 +264,12 @@ public sealed class DialogForm
         ArgumentNullException.ThrowIfNull(option);
         Change(field, option.Value);
         field.Choices?.Close();
+        field.Redraw();
         if (option.Parent is { } parent && field.Choices?.NarrowedBy is { } narrowing
             && !string.Equals(Value(narrowing), parent, StringComparison.OrdinalIgnoreCase))
         {
             Change(Field(narrowing), parent);
+            Field(narrowing).Redraw();
         }
     }
 
