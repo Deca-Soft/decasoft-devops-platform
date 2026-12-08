@@ -8,6 +8,7 @@ using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Requests;
+using Decasoft.DevOpsPlatform.Web.UI.Time;
 using Microsoft.AspNetCore.Components;
 using Microsoft.FluentUI.AspNetCore.Components;
 
@@ -162,13 +163,7 @@ public partial class RequestDetail
             return;
         }
 
-        var read = await TimeZone.ReadAsync();
-        if (read.FailedWith is { } errorType)
-        {
-            RequestsLog.TimeZoneReadFailed(Logger, errorType);
-        }
-
-        if (read.BecameKnown && !disposed)
+        if (await TimeZone.ReadAfterFirstRenderAsync(errorType => RequestsLog.TimeZoneReadFailed(Logger, errorType)) && !disposed)
         {
             StateHasChanged();
         }

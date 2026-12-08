@@ -4,6 +4,21 @@ namespace Decasoft.DevOpsPlatform.Web.UI;
 public static class TestIds
 {
     public const string HomeTitle = "home-title";
+    public const string HomeWaiting = "home-waiting";
+    public const string HomeWaitingEmpty = "home-waiting-empty";
+    public const string HomeWaitingError = "home-waiting-error";
+    public const string HomeDecideList = "home-decide-list";
+    public const string HomeDecideMore = "home-decide-more";
+    public const string HomeMineList = "home-mine-list";
+    public const string HomeMineMore = "home-mine-more";
+    public const string HomeMineCapped = "home-mine-capped";
+    public const string HomeActivity = "home-activity";
+    public const string HomeActivityItem = "home-activity-item";
+    public const string HomeActivityEmpty = "home-activity-empty";
+    public const string HomeActivityError = "home-activity-error";
+    public const string HomeActivityMore = "home-activity-more";
+    public const string HomeQuickActions = "home-quick-actions";
+    public const string HomeHowItWorks = "home-how-it-works";
     public const string InventoryTitle = "inventory-title";
     public const string InventoryScanLine = "inventory-scan-line";
     public const string InventoryFailedScanLine = "inventory-failed-scan-line";

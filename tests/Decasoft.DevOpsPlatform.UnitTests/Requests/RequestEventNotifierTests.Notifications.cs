@@ -15,9 +15,9 @@ public sealed partial class RequestEventNotifierTests
         using var bellSubscription = notifier.Events.SubscribeToNotifications(bell.Add);
 
         notifier.PublishNotificationsChanged([4, 9, 4]);
-        notifier.PublishRequestChanged(changeRequestId: 5, version: 7);
+        notifier.PublishRequestChanged(changeRequestId: 5, version: 7, requesterUserId: 3);
 
-        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, 5, 7), Assert.ContainsSingle(page));
+        Assert.AreEqual(new RequestEvent(RequestEventKind.RequestChanged, 5, 7, 3), Assert.ContainsSingle(page));
         Assert.AreEqual("4,9", string.Join(',', Assert.ContainsSingle(bell)), "Each person once.");
     }
 

@@ -130,6 +130,32 @@ public sealed class UserTimeZoneTests
     }
 
     [TestMethod]
+    public async Task ThePagesReadAfterItsFirstRenderSaysToRenderAgainOnceAndLogsNothingWhenItWorked()
+    {
+        var timeZone = new UserTimeZone(new FakeBrowser(() => BuenosAires));
+        var logged = new List<string>();
+
+        var first = await timeZone.ReadAfterFirstRenderAsync(logged.Add);
+        var second = await timeZone.ReadAfterFirstRenderAsync(logged.Add);
+
+        Assert.IsTrue(first);
+        Assert.IsFalse(second);
+        Assert.IsEmpty(logged);
+    }
+
+    [TestMethod]
+    public async Task ThePagesReadAfterItsFirstRenderHandsAFailureToThePagesOwnLogLine()
+    {
+        var timeZone = new UserTimeZone(new FakeBrowser(() => throw new JSException($"No zone in {BuenosAires}.")));
+        var logged = new List<string>();
+
+        var first = await timeZone.ReadAfterFirstRenderAsync(logged.Add);
+
+        Assert.IsFalse(first);
+        Assert.AreEqual(nameof(JSException), Assert.ContainsSingle(logged));
+    }
+
+    [TestMethod]
     public void BeforeAnyReadTheZoneIsUnknown()
     {
         var timeZone = new UserTimeZone(new FakeBrowser(() => BuenosAires));

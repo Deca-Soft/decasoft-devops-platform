@@ -294,14 +294,10 @@ else
             return;
         }
 
-        var read = await TimeZone.ReadAsync();
-        if (read.FailedWith is { } errorType)
-        {
-            InventoryLog.TimeZoneReadFailed(Logger, errorType);
-        }
+        var becameKnown = await TimeZone.ReadAfterFirstRenderAsync(errorType => InventoryLog.TimeZoneReadFailed(Logger, errorType));
 
         // A refusal or a closed page while the browser answered: the grid it would read again is gone.
-        if (!read.BecameKnown || disposed || blocked is not null)
+        if (!becameKnown || disposed || blocked is not null)
         {
             return;
         }

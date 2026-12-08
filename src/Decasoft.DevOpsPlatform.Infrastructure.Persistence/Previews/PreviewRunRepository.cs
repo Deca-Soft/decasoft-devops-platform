@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using Decasoft.DevOpsPlatform.Domain.Previews;
+using Decasoft.DevOpsPlatform.Domain.Requests;
 using Microsoft.EntityFrameworkCore;
 
 namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Previews;
@@ -54,5 +55,45 @@ internal sealed class PreviewRunRepository(PlatformDbContext db) : IPreviewRunRe
             .OrderByDescending(r => r.Id)
             .Select(selector)
             .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<TResult>> ListLatestForVersionsAsync<TResult>(
+        IReadOnlyDictionary<int, int> versionNumberByRequestId, Expression<Func<PreviewRun, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(versionNumberByRequestId);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(versionNumberByRequestId.Count, ChangeRequest.ListMaxCount);
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        if (versionNumberByRequestId.Count == 0)
+        {
+            return [];
+        }
+
+        var runs = db.Set<PreviewRun>();
+        return await runs
+            .AsNoTracking()
+            .Where(OfAnyVersion(versionNumberByRequestId))
+            .Where(r => !runs.Any(newer => newer.ChangeRequestId == r.ChangeRequestId && newer.VersionNumber == r.VersionNumber && newer.Id > r.Id))
+            .OrderBy(r => r.ChangeRequestId)
+            .ThenBy(r => r.Id)
+            .Take(ChangeRequest.ListMaxCount)
+            .Select(selector)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    // EF translates no Contains over pairs. Each value is read from a closure, so SQL gets parameters, not literals, and one
+    // seek per pair on IX_PreviewRuns_ChangeRequestId_VersionNumber_Id.
+    private static Expression<Func<PreviewRun, bool>> OfAnyVersion(IReadOnlyDictionary<int, int> versionNumberByRequestId)
+    {
+        var run = Expression.Parameter(typeof(PreviewRun), "r");
+        var pairs = versionNumberByRequestId.Select(pair =>
+        {
+            Expression<Func<int>> changeRequestId = () => pair.Key;
+            Expression<Func<int>> versionNumber = () => pair.Value;
+            return Expression.AndAlso(
+                Expression.Equal(Expression.Property(run, nameof(PreviewRun.ChangeRequestId)), changeRequestId.Body),
+                Expression.Equal(Expression.Property(run, nameof(PreviewRun.VersionNumber)), versionNumber.Body));
+        });
+        return Expression.Lambda<Func<PreviewRun, bool>>(pairs.Aggregate((any, next) => Expression.OrElse(any, next)), run);
     }
 }

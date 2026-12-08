@@ -1,0 +1,235 @@
+@implements IDisposable
+@using System.Globalization
+@using Decasoft.DevOpsPlatform.Application.Operations
+@using Decasoft.DevOpsPlatform.Application.Previews
+@using Decasoft.DevOpsPlatform.Application.Requests
+@using Decasoft.DevOpsPlatform.Domain.Common
+@using Decasoft.DevOpsPlatform.Domain.Previews
+@using Decasoft.DevOpsPlatform.Domain.Requests
+@using Decasoft.DevOpsPlatform.Web.UI.Requests
+@using Microsoft.Extensions.Logging
+@inject IOperationRunner Runner
+@inject IRequestEvents RequestEvents
+@inject ILogger<WaitingForYou> Logger
+
+@if (blocked is not null)
+{
+    <AccessMessage Message="blocked" />
+}
+else
+{
+    @if (error is not null)
+    {
+        <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" role="alert" data-testid="@TestIds.HomeWaitingError">@error</FluentMessageBar>
+    }
+    @if (!loaded)
+    {
+        @if (error is null)
+        {
+            <p class="quiet" role="status">Loading what waits for you…</p>
+        }
+    }
+    else
+    {
+        @if (mineCapped)
+        {
+            <p class="quiet" data-testid="@TestIds.HomeMineCapped">Only your @ChangeRequest.ListMaxCount newest requests were checked.</p>
+        }
+        else if (toDecide.Count == 0 && toActOn.Count == 0)
+        {
+            <p class="quiet" role="status" data-testid="@TestIds.HomeWaitingEmpty">Nothing waits for you right now.</p>
+        }
+        @if (toDecide.Count > 0)
+        {
+            <div class="group">
+                <div class="group-head">
+                    <h3>Awaiting your decision</h3>
+                    <span class="group-count">@(decideCutShort ? MoreThan(decideTotal) : Count(decideTotal))</span>
+                </div>
+                <RequestList Items="toDecide" Href="RequestText.Href" Label="Requests awaiting your decision" TestId="@TestIds.HomeDecideList" TimeZoneId="@TimeZoneId" />
+                @if (decideTotal > Shown || decideCutShort)
+                {
+                    <a class="more" href="/approvals" data-testid="@TestIds.HomeDecideMore">See all in Approvals</a>
+                }
+            </div>
+        }
+        @if (toActOn.Count > 0)
+        {
+            <div class="group">
+                <div class="group-head">
+                    <h3>Your requests to act on</h3>
+                    <span class="group-count">@(mineCapped ? AtLeast(actOnTotal) : Count(actOnTotal))</span>
+                </div>
+                <p class="group-sub">Drafts you haven't submitted yet.</p>
+                <RequestList Items="toActOn" Href="RequestText.Href" Label="Your requests to act on" TestId="@TestIds.HomeMineList" TimeZoneId="@TimeZoneId" />
+                @if (actOnTotal > Shown)
+                {
+                    <a class="more" href="/requests" data-testid="@TestIds.HomeMineMore">See all in My requests</a>
+                }
+            </div>
+        }
+    }
+}
+
+@code {
+    private const int Shown = 5;
+
+    private readonly CoalescedReads reads;
+    private IReadOnlyList<RequestListItem> toDecide = [];
+    private IReadOnlyList<RequestListItem> toActOn = [];
+    private Dictionary<int, int> listedVersions = [];
+    private HashSet<int> shownDraftIds = [];
+    private int readerUserId;
+    private int decideTotal;
+    private bool decideCutShort;
+    private int actOnTotal;
+    private bool mineCapped;
+    // Heard while the first read runs, judged once it says what the page lists; null once it ended. Touched on the circuit only.
+    private List<RequestEvent>? heardBeforeLoaded = [];
+    private IDisposable? eventSubscription;
+    private bool disposed;
+    private bool loaded;
+    private string? error;
+    private UserMessage? blocked;
+
+    public WaitingForYou() => reads = new CoalescedReads(LoadAndRenderAsync);
+
+    // Every reader of this section drafts requests; this says whether they also decide on them.
+    [Parameter]
+    public bool Decides { get; set; }
+
+    [Parameter]
+    public string? TimeZoneId { get; set; }
+
+    // Before the first load: a change committed while it reads is read again.
+    protected override void OnInitialized() => eventSubscription = RequestEvents.Subscribe(OnRequestEvent);
+
+    protected override Task OnInitializedAsync() => reads.ReadAsync();
+
+    public void Dispose()
+    {
+        disposed = true;
+        eventSubscription?.Dispose();
+        GC.SuppressFinalize(this);
+    }
+
+    // Called on the publisher's thread: it must neither wait for this circuit nor touch the component's state there.
+    private void OnRequestEvent(RequestEvent requestEvent) => _ = InvokeAsync(() => Hear(requestEvent));
+
+    // A first read that failed never said what the page lists, so no change is matched to it: as Recent activity, nothing is read
+    // again until the page opens again, rather than once for anyone's change.
+    private void Hear(RequestEvent requestEvent)
+    {
+        if (disposed || blocked is not null)
+        {
+            return;
+        }
+
+        if (!loaded)
+        {
+            heardBeforeLoaded?.Add(requestEvent);
+        }
+        else if (Concerns(requestEvent))
+        {
+            reads.Queue();
+        }
+    }
+
+    // Any change may make a request one an approver decides. Otherwise the list is the reader's own newest requests: only a newer
+    // version of a listed one, or a new one the event names the reader as requester of, changes it. A finished preview changes
+    // only the label of a draft on screen.
+    private bool Concerns(RequestEvent requestEvent) => requestEvent switch
+    {
+        { Kind: RequestEventKind.PreviewFinished } => shownDraftIds.Contains(requestEvent.ChangeRequestId),
+        { Kind: RequestEventKind.RequestChanged, Version: { } version } => listedVersions.TryGetValue(requestEvent.ChangeRequestId, out var listed)
+            ? version > listed
+            : Decides || requestEvent.RequesterUserId == readerUserId,
+        _ => false,
+    };
+
+    // Shown after each read: a steady stream of events must not hold back what was already read.
+    private async Task LoadAndRenderAsync()
+    {
+        await LoadAsync();
+        if (!disposed)
+        {
+            StateHasChanged();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        if (disposed || blocked is not null)
+        {
+            return;
+        }
+
+        try
+        {
+            var inbox = Decides
+                ? await Runner.RunAsync<ChangeRequestApprovals, ChangeRequestListDto>((s, ct) => s.ListAwaitingDecisionAsync(ct), CancellationToken.None)
+                : null;
+            IReadOnlyList<ChangeRequestSummaryDto> deciding = inbox?.Requests ?? [];
+
+            var mine = await Runner.RunAsync<ChangeRequestDrafts, ChangeRequestListDto>((s, ct) => s.ListMineAsync(ct), CancellationToken.None);
+            // Only a draft is the requester's to act on: a rejection is final, and Recent activity already shows it.
+            var drafts = mine.Requests.Where(r => r.Status == ChangeRequestStatus.Draft).ToList();
+            var shownDrafts = drafts.Take(Shown).ToList();
+            var failedPreviews = await ReadFailedPreviewsAsync([.. shownDrafts.Select(r => r.ChangeRequestId)]);
+            var shown = deciding.Take(Shown).Concat(shownDrafts).ToList();
+            IReadOnlyCollection<int> environmentIds = [.. shown.Select(r => r.EnvironmentId).Distinct()];
+            var names = environmentIds.Count == 0
+                ? null
+                : new RequestNames(await Runner.RunAsync<ChangeRequestViews, RequestListNamesDto>((s, ct) => s.GetListNamesAsync(environmentIds, ct), CancellationToken.None));
+
+            toDecide = names is null ? [] : [.. deciding.Take(Shown).Select(names.Item)];
+            toActOn = names is null ? [] : [.. shownDrafts.Select(r => names.Item(r) with { Status = RequestText.Draft(failedPreviews.Contains(r.ChangeRequestId)) })];
+            decideTotal = deciding.Count;
+            decideCutShort = inbox?.MoreThanListed == true;
+            actOnTotal = drafts.Count;
+            mineCapped = mine.MoreThanListed;
+            readerUserId = mine.UserId;
+            listedVersions = deciding.Concat(mine.Requests).GroupBy(r => r.ChangeRequestId).ToDictionary(g => g.Key, g => g.Max(r => r.Version));
+            shownDraftIds = [.. shownDrafts.Select(r => r.ChangeRequestId)];
+            error = null;
+            loaded = true;
+        }
+        catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
+        {
+            OverviewLog.Refused(Logger, OverviewLog.Waiting, exception.Code);
+            blocked = message;
+        }
+#pragma warning disable CA1031 // An exception escaping a lifecycle method or handler would end the user's circuit.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            OverviewLog.LoadFailed(Logger, OverviewLog.Waiting, exception.GetType().Name);
+            error = "What waits for you couldn't be loaded. Try again in a moment.";
+        }
+
+        var heard = heardBeforeLoaded;
+        heardBeforeLoaded = null;
+        if (loaded && blocked is null && heard?.Exists(Concerns) == true)
+        {
+            reads.Queue();
+        }
+    }
+
+    private async Task<HashSet<int>> ReadFailedPreviewsAsync(IReadOnlyCollection<int> draftIds)
+    {
+        if (draftIds.Count == 0)
+        {
+            return [];
+        }
+
+        var latest = await Runner.RunAsync<RequestPreviews, IReadOnlyList<RequestPreviewStatusDto>>((s, ct) => s.ListLatestOfMineAsync(draftIds, ct), CancellationToken.None);
+        return [.. latest.Where(p => p.Status == PreviewRunStatus.Failed).Select(p => p.ChangeRequestId)];
+    }
+
+    private static string Count(int total) => total == 1 ? "1 request" : string.Create(CultureInfo.InvariantCulture, $"{total} requests");
+
+    private static string MoreThan(int total) => string.Create(CultureInfo.InvariantCulture, $"More than {total} requests");
+
+    // A capped list of the reader's own requests may hold no older draft at all: the drafts read are only a floor.
+    private static string AtLeast(int total) => $"At least {Count(total)}";
+}

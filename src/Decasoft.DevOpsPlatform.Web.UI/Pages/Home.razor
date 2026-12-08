@@ -1,7 +1,128 @@
 @page "/"
+@attribute [Authorize(Policy = AuthorizationPolicies.AnyAppRole)]
+@implements IDisposable
+@using System.Security.Claims
+@using Decasoft.DevOpsPlatform.Application.Security
+@using Decasoft.DevOpsPlatform.Web.UI.Overview
+@using Decasoft.DevOpsPlatform.Web.UI.Requests
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.Extensions.Logging
+@inject IUserTimeZone TimeZone
+@inject ILogger<Home> Logger
 
-<PageTitle>Decasoft Agentic DevOps Platform</PageTitle>
+<PageTitle>Home · Decasoft Agentic DevOps Platform</PageTitle>
 
-<h1 data-testid="@TestIds.HomeTitle">Decasoft Agentic DevOps Platform</h1>
+<header class="page-head">
+    <h1 data-testid="@TestIds.HomeTitle">@greeting</h1>
+</header>
 
-<p>Skeleton running. Pages live in Web.UI and see the Application layer only.</p>
+<div class="@(drafts ? "overview" : "overview solo")">
+    @if (drafts)
+    {
+        <div class="overview-main">
+            <section class="card" aria-labelledby="waiting-title" data-testid="@TestIds.HomeWaiting">
+                <h2 id="waiting-title">Waiting for you</h2>
+                <WaitingForYou Decides="decides" TimeZoneId="@TimeZone.TimeZoneId" />
+            </section>
+            <section class="card" aria-labelledby="activity-title" data-testid="@TestIds.HomeActivity">
+                <h2 id="activity-title">Recent activity</h2>
+                <RecentActivity TimeZoneId="@TimeZone.TimeZoneId" />
+            </section>
+        </div>
+    }
+
+    <div class="overview-side">
+        <section class="card" aria-labelledby="actions-title">
+            <h2 id="actions-title">Quick actions</h2>
+            <div class="actions" data-testid="@TestIds.HomeQuickActions">
+                @if (drafts)
+                {
+                    <a class="action primary" href="/requests/new">
+                        <FluentIcon Value="@(new Icons.Regular.Size20.Add())" aria-hidden="true" />
+                        New request
+                    </a>
+                }
+                <a class="action" href="/inventory">
+                    <FluentIcon Value="@(new Icons.Regular.Size20.Box())" aria-hidden="true" />
+                    Inventory
+                </a>
+                @if (decides)
+                {
+                    <a class="action" href="/approvals">
+                        <FluentIcon Value="@(new Icons.Regular.Size20.TaskListSquareLtr())" aria-hidden="true" />
+                        Approvals
+                    </a>
+                }
+                @if (administers)
+                {
+                    <a class="action" href="/projects">
+                        <FluentIcon Value="@(new Icons.Regular.Size20.Folder())" aria-hidden="true" />
+                        Projects
+                    </a>
+                }
+            </div>
+        </section>
+
+        <section class="card" aria-labelledby="how-title" data-testid="@TestIds.HomeHowItWorks">
+            <h2 id="how-title">How it works</h2>
+            <ol class="steps">
+                <li><strong>Request</strong> You pick a project's environment and a blueprint, and fill in its values.</li>
+                <li><strong>Preview</strong> The platform previews the change in Azure with a what-if. Nothing changes yet.</li>
+                <li><strong>Approval</strong> An approver who isn't the requester decides on the exact version previewed. Production needs two approvers.</li>
+                <li><strong>Download</strong> Once it's approved, the requester or an approver downloads its scripts to run them.</li>
+            </ol>
+        </section>
+    </div>
+</div>
+
+@code {
+    private string greeting = "Hello";
+    private bool drafts;
+    private bool decides;
+    private bool administers;
+    private bool disposed;
+
+    [CascadingParameter]
+    private Task<AuthenticationState>? AuthenticationState { get; set; }
+
+    // The nav's rules: its AuthorizeView checks with the same role lists. The services still refuse whatever these let through.
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthenticationState is null)
+        {
+            return;
+        }
+
+        var user = (await AuthenticationState).User;
+        greeting = Greeting(user.Identity?.Name);
+        drafts = InAny(user, RequestRoles.Drafting);
+        decides = InAny(user, RequestRoles.Deciding);
+        administers = user.IsInRole(AppRoles.Admin);
+    }
+
+    // Everything rendered so far was in UTC.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        if (await TimeZone.ReadAfterFirstRenderAsync(errorType => OverviewLog.TimeZoneReadFailed(Logger, errorType)) && !disposed)
+        {
+            StateHasChanged();
+        }
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        GC.SuppressFinalize(this);
+    }
+
+    private static bool InAny(ClaimsPrincipal user, string roles) => roles.Split(',').Any(user.IsInRole);
+
+    private static string Greeting(string? name) =>
+        name?.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) is [var first, ..] ? $"Hello, {first}" : "Hello";
+}

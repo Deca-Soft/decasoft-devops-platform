@@ -209,6 +209,33 @@ public sealed class RequestPreviews(
         return row?.ToDto(time.GetUtcNow());
     }
 
+    /// <param name="changeRequestIds">At most <see cref="ChangeRequest.ListMaxCount"/>.</param>
+    /// <returns>
+    /// By request id, for each of the caller's own requests among <paramref name="changeRequestIds"/> whose latest version has a
+    /// preview; nothing for another person's request, one outside the caller's request scope, or a missing one.
+    /// </returns>
+    public async Task<IReadOnlyList<RequestPreviewStatusDto>> ListLatestOfMineAsync(IReadOnlyCollection<int> changeRequestIds, CancellationToken cancellationToken)
+    {
+        authorizer.Demand(AppAction.ReadPreviews);
+        ArgumentNullException.ThrowIfNull(changeRequestIds);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(changeRequestIds.Count, ChangeRequest.ListMaxCount);
+        if (changeRequestIds.Count == 0)
+        {
+            return [];
+        }
+
+        var visible = await requests.ListVisibleAmongAsync(changeRequestIds, visibility.ResolveRequests(), PreviewRunProjections.Owner, cancellationToken).ConfigureAwait(false);
+        var latestVersions = visible.Where(r => r.RequesterUserId == user.UserId).ToDictionary(r => r.ChangeRequestId, r => r.VersionCount);
+        if (latestVersions.Count == 0)
+        {
+            return [];
+        }
+
+        var newest = await runs.ListLatestForVersionsAsync(latestVersions, PreviewRunProjections.Latest, cancellationToken).ConfigureAwait(false);
+        var now = time.GetUtcNow();
+        return [.. newest.Select(r => new RequestPreviewStatusDto(r.ChangeRequestId, r.VersionNumber, PreviewRun.StatusAt(r.Status, r.ExpiresAtUtc, now)))];
+    }
+
     // Only words the request page, from the token's roles: QueueAsync still asks Entra ID. The requester wrote every version.
     internal static string? QueueRefusal(IAuthorizer authorizer, bool isRequester, ChangeRequestStatus status) =>
         !isRequester ? PreviewErrorCodes.NotAuthor

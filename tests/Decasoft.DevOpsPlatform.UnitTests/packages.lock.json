@@ -400,6 +400,7 @@
         "type": "Project",
         "dependencies": {
           "Decasoft.DevOpsPlatform.Application": "[1.0.0, )",
+          "Microsoft.AspNetCore.Components.Authorization": "[10.0.15, )",
           "Microsoft.AspNetCore.Components.QuickGrid": "[10.0.15, )",
           "Microsoft.AspNetCore.Components.Web": "[10.0.15, )",
           "Microsoft.FluentUI.AspNetCore.Components": "[5.1.0, )",
@@ -443,6 +444,16 @@
         "dependencies": {
           "Azure.Core": "1.60.0",
           "Azure.Storage.Common": "12.29.1"
+        }
+      },
+      "Microsoft.AspNetCore.Components.Authorization": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.15, )",
+        "resolved": "10.0.15",
+        "contentHash": "dAaM1HXVcnVkZGdATMRNTlEPPemqKaIvTUrPVBy9yLrXDpealF7cdaccv6cQkU/JP8GYOcK6dbG0QepmLrihCw==",
+        "dependencies": {
+          "Microsoft.AspNetCore.Authorization": "10.0.15",
+          "Microsoft.AspNetCore.Components": "10.0.15"
         }
       },
       "Microsoft.AspNetCore.Components.QuickGrid": {

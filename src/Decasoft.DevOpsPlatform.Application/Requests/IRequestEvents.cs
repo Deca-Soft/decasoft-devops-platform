@@ -25,7 +25,8 @@ public interface IRequestEventPublisher
     void PublishPreviewFinished(int changeRequestId);
 
     /// <param name="version">The request's <see cref="Domain.Common.AuditableEntity.Version"/> once the change committed.</param>
-    void PublishRequestChanged(int changeRequestId, int version);
+    /// <param name="requesterUserId">Who made the request, which no change alters.</param>
+    void PublishRequestChanged(int changeRequestId, int version, int requesterUserId);
 
     /// <summary>Publishes nothing for an empty list.</summary>
     /// <param name="recipientUserIds">Whose notifications were added or marked read, once that committed.</param>
@@ -42,4 +43,8 @@ public enum RequestEventKind
 }
 
 /// <param name="Version">The request's version after the change; null for <see cref="RequestEventKind.PreviewFinished"/>.</param>
-public readonly record struct RequestEvent(RequestEventKind Kind, int ChangeRequestId, int? Version);
+/// <param name="RequesterUserId">
+/// Who made the request, so a list of a person's own requests tells their new request from another person's; null for
+/// <see cref="RequestEventKind.PreviewFinished"/>.
+/// </param>
+public readonly record struct RequestEvent(RequestEventKind Kind, int ChangeRequestId, int? Version, int? RequesterUserId);

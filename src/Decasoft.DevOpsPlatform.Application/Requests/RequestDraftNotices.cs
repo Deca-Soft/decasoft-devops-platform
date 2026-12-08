@@ -29,26 +29,26 @@ public sealed class RequestDraftNotices(IChangeRequestRepository requests, Reque
     public async Task<IReadOnlyList<int>> WaitEndedAsync(bool endsWait, int changeRequestId, int actorUserId, CancellationToken cancellationToken) =>
         endsWait ? await notifications.WaitEndedAsync(changeRequestId, actorUserId, cancellationToken).ConfigureAwait(false) : [];
 
-    /// <summary>For an add-version re-run that found its version committed: the request's version now and whom a new version tells.</summary>
-    public async Task<(int? Version, IReadOnlyList<int> Told)> ReadAddedVersionReplayAsync(int changeRequestId, RequestScope scope, CancellationToken cancellationToken)
+    /// <summary>For an add-version re-run that found its version committed: the request as it is now and whom a new version tells.</summary>
+    public async Task<(ChangedRequest? Changed, IReadOnlyList<int> Told)> ReadAddedVersionReplayAsync(int changeRequestId, RequestScope scope, CancellationToken cancellationToken)
     {
-        var current = await requests.GetVisibleAsync(changeRequestId, scope, ChangeRequestProjections.RowVersion, cancellationToken).ConfigureAwait(false);
-        return (current?.Version, await notifications.AskedToDecideAsync(changeRequestId, cancellationToken).ConfigureAwait(false));
+        var current = await requests.GetVisibleAsync(changeRequestId, scope, ChangeRequestProjections.Changed, cancellationToken).ConfigureAwait(false);
+        return (current, await notifications.AskedToDecideAsync(changeRequestId, cancellationToken).ConfigureAwait(false));
     }
 
     /// <summary>For a step's re-run that found its audit entry committed; see <see cref="CommandKeys.ReadReplayAsync"/>.</summary>
-    public async Task<(int? Version, IReadOnlyList<int> Told)> ReadStepReplayAsync(
+    public async Task<(ChangedRequest? Changed, IReadOnlyList<int> Told)> ReadStepReplayAsync(
         int changeRequestId, RequestScope scope, int auditEntryId, bool endsWait, int actorUserId, CancellationToken cancellationToken) =>
         await CommandKeys.ReadReplayAsync(
             requests, notifications, changeRequestId, scope, auditEntryId, await WaitEndedAsync(endsWait, changeRequestId, actorUserId, cancellationToken).ConfigureAwait(false), cancellationToken)
             .ConfigureAwait(false);
 
     // Only once the change committed, and never what changed: an open page of the request reads it again for its own user.
-    public void Publish(int changeRequestId, int? changedVersion, IReadOnlyCollection<int> told)
+    public void Publish(int changeRequestId, ChangedRequest? changed, IReadOnlyCollection<int> told)
     {
-        if (changedVersion is { } version)
+        if (changed is not null)
         {
-            events.PublishRequestChanged(changeRequestId, version);
+            events.PublishRequestChanged(changeRequestId, changed.Version, changed.RequesterUserId);
         }
 
         events.PublishNotificationsChanged(told);

@@ -1,0 +1,63 @@
+.quiet {
+    margin: 0;
+    color: var(--colorNeutralForeground2);
+}
+
+.group {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacingVerticalS);
+    min-width: 0;
+}
+
+.group + .group {
+    margin-top: var(--spacingVerticalS);
+}
+
+.group-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--spacingHorizontalS);
+}
+
+.group-head h3 {
+    margin: 0;
+    font-size: var(--fontSizeBase300);
+    line-height: var(--lineHeightBase300);
+    font-weight: var(--fontWeightSemibold);
+    color: var(--colorNeutralForeground1);
+}
+
+.group-count,
+.group-sub {
+    margin: 0;
+    font-size: var(--fontSizeBase200);
+    line-height: var(--lineHeightBase200);
+    color: var(--colorNeutralForeground3);
+}
+
+/* The list sits inside the page's card: a second shadow would draw a card within a card. */
+.group ::deep .requests {
+    box-shadow: none;
+    border-radius: var(--borderRadiusMedium);
+}
+
+.more {
+    align-self: flex-start;
+    color: var(--colorBrandForeground1);
+    font-weight: var(--fontWeightSemibold);
+    text-decoration: none;
+}
+
+.more:hover {
+    color: var(--colorBrandForeground2);
+    text-decoration: underline;
+}
+
+.more:focus-visible {
+    outline: var(--strokeWidthThick) solid var(--colorStrokeFocus2);
+    outline-offset: var(--strokeWidthThin);
+    border-radius: var(--borderRadiusMedium);
+}

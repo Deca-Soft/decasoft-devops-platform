@@ -28,23 +28,36 @@ internal sealed class RequestSeeds(InMemoryRequests requests, InMemoryInventory 
     public ChangeRequest Previewing(Project project, ProjectEnvironment environment, int requesterUserId, string accountName, DateTimeOffset at) =>
         Created(project, environment, requesterUserId, accountName, at, previewFinished: false);
 
+    /// <summary>A draft whose one version's preview Azure refused.</summary>
+    public ChangeRequest PreviewFailed(Project project, ProjectEnvironment environment, int requesterUserId, string accountName, DateTimeOffset at) =>
+        Created(project, environment, requesterUserId, accountName, at, previewFinished: true, previewFailed: true);
+
     /// <summary>A further version of the request with other values, previewed: an approved request goes back to Draft.</summary>
     public void PreviewedVersion(ChangeRequest request, Project project, ProjectEnvironment environment, int requesterUserId, string accountName, string sku, DateTimeOffset at) =>
         AddVersion(request, project, environment, requesterUserId, accountName, sku, at, previewFinished: true);
 
-    private ChangeRequest Created(Project project, ProjectEnvironment environment, int requesterUserId, string accountName, DateTimeOffset at, bool previewFinished)
+    private ChangeRequest Created(
+        Project project, ProjectEnvironment environment, int requesterUserId, string accountName, DateTimeOffset at, bool previewFinished, bool previewFailed = false)
     {
         ArgumentNullException.ThrowIfNull(project);
         ArgumentNullException.ThrowIfNull(environment);
         var request = ChangeRequest.Create(Guid.NewGuid(), project, environment.Id, BlueprintRegistry.StoragePrivate.Key, accountName, requesterUserId);
         requests.Insert(request, at);
         audit.Add(AuditEntry.RequestCreated(Guid.NewGuid(), requesterUserId, request, at));
-        AddVersion(request, project, environment, requesterUserId, accountName, "Standard_LRS", at, previewFinished);
+        AddVersion(request, project, environment, requesterUserId, accountName, "Standard_LRS", at, previewFinished, previewFailed);
         return request;
     }
 
     private void AddVersion(
-        ChangeRequest request, Project project, ProjectEnvironment environment, int requesterUserId, string accountName, string sku, DateTimeOffset at, bool previewFinished)
+        ChangeRequest request,
+        Project project,
+        ProjectEnvironment environment,
+        int requesterUserId,
+        string accountName,
+        string sku,
+        DateTimeOffset at,
+        bool previewFinished,
+        bool previewFailed = false)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(project);
@@ -68,6 +81,12 @@ internal sealed class RequestSeeds(InMemoryRequests requests, InMemoryInventory 
         run.Start(run.Version, Guid.NewGuid(), at);
         if (!previewFinished)
         {
+            return;
+        }
+
+        if (previewFailed)
+        {
+            run.Fail(run.Version, PreviewFailureCodes.AzureError, "InvalidTemplateDeployment", at);
             return;
         }
 

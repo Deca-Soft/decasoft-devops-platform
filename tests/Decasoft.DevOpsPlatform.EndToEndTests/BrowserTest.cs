@@ -59,6 +59,18 @@ public enum Screen
 
     /// <summary>The Approver's notification panel open over the inbox: an unread approval item and a read one (<see cref="BrowserTest.SeedNotificationsAsync"/>).</summary>
     Notifications,
+
+    /// <summary>The Approver's Home: both seeded requests awaiting their decision and the two notifications about them.</summary>
+    HomeApprover,
+
+    /// <summary>
+    /// The Requester's Home: two drafts of theirs to act on, one whose preview failed, beside their two submitted requests, and
+    /// no notifications.
+    /// </summary>
+    HomeRequester,
+
+    /// <summary>The Viewer's Home: no request sections.</summary>
+    HomeViewer,
 }
 
 /// <summary>
@@ -493,6 +505,9 @@ public abstract partial class BrowserTest : IAsyncDisposable
                 break;
             case Screen.MyRequests or Screen.NewRequest or Screen.RequestRequester or Screen.Approvals or Screen.Notifications:
                 await OpenRequestScreenAsync(page, screen);
+                break;
+            case Screen.HomeApprover or Screen.HomeRequester or Screen.HomeViewer:
+                await OpenHomeScreenAsync(page, screen);
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(screen), screen, null);

@@ -33,6 +33,9 @@ public sealed record PreviewRunDto(
     string? FailureCode,
     string? AzureErrorCode);
 
+/// <param name="Status">Of the newest preview of the request's latest version, as <see cref="PreviewRunDto.Status"/> reads.</param>
+public sealed record RequestPreviewStatusDto(int ChangeRequestId, int VersionNumber, PreviewRunStatus Status);
+
 /// <summary>A run as stored; <see cref="ToDto"/> applies the timeout, which needs the time of the read.</summary>
 internal sealed record PreviewRunRow(
     int PreviewRunId,
@@ -87,6 +90,10 @@ internal sealed record PreviewTargetVersion(string BundleHash, int AuthorUserId)
 
 internal sealed record PreviewRunState(int PreviewRunId, PreviewRunStatus Status, DateTimeOffset ExpiresAtUtc);
 
+internal sealed record PreviewRunLatest(int ChangeRequestId, int VersionNumber, PreviewRunStatus Status, DateTimeOffset ExpiresAtUtc);
+
+internal sealed record PreviewRequestOwner(int ChangeRequestId, int RequesterUserId, int VersionCount);
+
 // Property access and constructors only: the repository translates these to SQL.
 internal static class PreviewRunProjections
 {
@@ -114,6 +121,10 @@ internal static class PreviewRunProjections
             r.AzureErrorCode);
 
     public static readonly Expression<Func<PreviewRun, PreviewRunState>> State = r => new PreviewRunState(r.Id, r.Status, r.ExpiresAtUtc);
+
+    public static readonly Expression<Func<PreviewRun, PreviewRunLatest>> Latest = r => new PreviewRunLatest(r.ChangeRequestId, r.VersionNumber, r.Status, r.ExpiresAtUtc);
+
+    public static readonly Expression<Func<ChangeRequest, PreviewRequestOwner>> Owner = r => new PreviewRequestOwner(r.Id, r.RequesterUserId, r.VersionCount);
 
     public static Expression<Func<ChangeRequest, PreviewTarget>> Target(int versionNumber) => r =>
         new PreviewTarget(

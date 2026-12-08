@@ -124,6 +124,11 @@ public static class RequestText
         _ => new(status.ToString(), BadgeColor.Informative, NeedsAttention: false),
     };
 
+    /// <summary>A draft as the Home page lists it to its requester, who is the one it waits for.</summary>
+    public static RequestBadge Draft(bool latestPreviewFailed) => latestPreviewFailed
+        ? new("Preview failed", BadgeColor.Danger, NeedsAttention: false)
+        : new("Not submitted", BadgeColor.Informative, NeedsAttention: false);
+
     public static string Kind(EnvironmentKind kind) => kind switch
     {
         EnvironmentKind.Dev => "Development",
