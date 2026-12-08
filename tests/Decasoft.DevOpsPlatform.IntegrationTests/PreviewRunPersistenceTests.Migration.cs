@@ -60,7 +60,7 @@ public sealed partial class PreviewRunPersistenceTests
         }
         else
         {
-            await MigrateToAsync(null);
+            await MigrateToAsync(NotFinishedMigration);
         }
 
         Assert.AreEqual(

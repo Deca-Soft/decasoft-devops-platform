@@ -9,6 +9,7 @@ using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
+using Decasoft.DevOpsPlatform.Domain.Verifications;
 using Microsoft.Extensions.Time.Testing;
 
 namespace Decasoft.DevOpsPlatform.WebTests;
@@ -111,5 +112,23 @@ internal sealed class RequestSeeds(InMemoryRequests requests, InMemoryInventory 
         var key = Guid.NewGuid();
         var decision = request.Approve(request.Version, key, approverUserId, request.LatestBundleHash!, environment.IsProduction, at);
         audit.Add(AuditEntry.RequestApproved(key, decision, at));
+    }
+
+    /// <summary>An approved request marked as run whose verification recorded <paramref name="changes"/>, as the preview job does.</summary>
+    public void RunAndVerify(ChangeRequest request, int markedByUserId, DateTimeOffset at, params ComparedChange[] changes)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var key = Guid.NewGuid();
+        request.MarkRun(request.Version, key, markedByUserId, approvals: 1, isProduction: false, at);
+        audit.Add(AuditEntry.RequestMarkedRun(key, markedByUserId, request, at));
+        var verification = RunVerification.Queue(key, request.Id, request.VersionCount, request.LatestVersionRuns, request.LatestBundleHash!, markedByUserId, at);
+        requests.Verifications.Add(verification);
+        verification.Start(verification.Version, Guid.NewGuid(), at.AddSeconds(5));
+        verification.Record(verification.Version, changes, new StackReading("Succeeded", [.. changes.Select(c => new StackResource(c.ResourceId, StackResourceState.Applied, ErrorCode: null))]), at.AddSeconds(20));
+        if (verification.Status == VerificationStatus.Verified)
+        {
+            request.MarkVerified(request.Version);
+            audit.Add(AuditEntry.RequestVerified(Guid.NewGuid(), markedByUserId, request, at.AddSeconds(20)));
+        }
     }
 }

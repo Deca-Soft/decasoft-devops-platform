@@ -3,12 +3,13 @@ using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Changes;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Azure.Previews;
+using Decasoft.DevOpsPlatform.Application.Azure.Verifications;
 using Decasoft.DevOpsPlatform.Application.Deployments;
 
 namespace Decasoft.DevOpsPlatform.EndToEndTests;
 
 /// <summary>Stands in for every Azure port: a call is recorded and fails, so a screen that starts reaching Azure fails its test.</summary>
-internal sealed class RefusedAzure : IInventoryReader, IChangeFeed, IPreviewService
+internal sealed class RefusedAzure : IInventoryReader, IChangeFeed, IPreviewService, IRunVerificationReader
 {
     public ConcurrentQueue<string> Calls { get; } = new();
 
@@ -26,6 +27,12 @@ internal sealed class RefusedAzure : IInventoryReader, IChangeFeed, IPreviewServ
 
     public Task<PreviewResult> PreviewAsync(PreparedDeployment deployment, CancellationToken cancellationToken) =>
         throw Refuse(nameof(IPreviewService));
+
+    public Task<Domain.Verifications.StackReading?> ReadStackAsync(ResourceGroupScope scope, Domain.Deployments.StackName stackName, CancellationToken cancellationToken) =>
+        throw Refuse(nameof(IRunVerificationReader));
+
+    public Task<IReadOnlyList<Domain.Verifications.ComparedChange>> CompareAsync(PreparedDeployment deployment, CancellationToken cancellationToken) =>
+        throw Refuse(nameof(IRunVerificationReader));
 
     private InvalidOperationException Refuse(string port)
     {
