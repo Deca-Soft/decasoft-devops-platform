@@ -72,6 +72,21 @@ public sealed class BlueprintPreviewLiveTests
             "/servers/devopsapp-dop204-probe/firewallRules/allow-20-42-1-7");
     }
 
+    [TestMethod]
+    public async Task TheKeyVaultBlueprintPredictsACreateOfTheVaultOnly()
+    {
+        LiveAzure.RequireEnabled();
+
+        await PredictsOnlyCreatesAsync(
+            BlueprintRegistry.KeyVaultPrivate,
+            new Dictionary<string, string?>
+            {
+                ["vaultName"] = "kv-devopsapp-dop205",
+                ["allowedAddresses"] = ProbeAddress,
+            },
+            "/vaults/kv-devopsapp-dop205");
+    }
+
     // Resources the group already holds come back as Ignore; anything else must be one of this template's Creates.
     private async Task PredictsOnlyCreatesAsync(Blueprint blueprint, Dictionary<string, string?> values, params string[] expectedSuffixes)
     {

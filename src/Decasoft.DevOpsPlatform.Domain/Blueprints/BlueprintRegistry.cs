@@ -100,7 +100,31 @@ public static class BlueprintRegistry
         TemplateSha256 = "9738574b96f9e50d9e1fc6b05162c89e6fd5d36aef26b5abc86eac3fac9b3f83",
     };
 
-    public static IReadOnlyList<Blueprint> All { get; } = [StoragePrivate, AppServicePrivate, SqlDatabasePrivate];
+    /// <summary>A standard vault with Azure RBAC, soft delete for 7 days and purge protection; for the Agents host, not the Web host.</summary>
+    public static Blueprint KeyVaultPrivate { get; } = new()
+    {
+        Key = "keyvault-private",
+        Version = 1,
+        Title = "Private Key Vault (Azure RBAC)",
+        EnvironmentKinds = [EnvironmentKind.Dev, EnvironmentKind.Test, EnvironmentKind.Prod, EnvironmentKind.Other],
+        Fields =
+        [
+            new TextField(
+                "vaultName",
+                minLength: 3,
+                maxLength: 24,
+                LowerCaseLettersDigitsAndHyphens,
+                isSecuritySensitive: false,
+                @"\A[a-z](?!.*--)[a-z0-9-]*[a-z0-9]\z",
+                "Start with a letter, end with a letter or digit, and never put two hyphens together."),
+            new AddressListField("allowedAddresses", MaxAllowedAddresses),
+        ],
+        InstanceField = "vaultName",
+        AllowList = new([new("Microsoft.KeyVault/vaults", "2026-02-01")], []),
+        TemplateSha256 = "9712c2e9f4633edb55a76cae5d9f2c715ebce44590db9f4083e691c37a05e15a",
+    };
+
+    public static IReadOnlyList<Blueprint> All { get; } = [StoragePrivate, AppServicePrivate, SqlDatabasePrivate, KeyVaultPrivate];
 
     public static Blueprint? Find(string key, int version) =>
         All.FirstOrDefault(blueprint => string.Equals(blueprint.Key, key, StringComparison.Ordinal) && blueprint.Version == version);
