@@ -4,7 +4,7 @@ Playwright for .NET drives headless Chromium through the platform's real sign-in
 `CLAUDE.md` ("Build and test"). They run locally and in the nightly pipeline (`azure-pipelines-nightly.yml`), never on
 a PR: every class carries `[TestCategory("LocalOnly")]` and `[CIOptInCondition(EndToEnd.EnabledVariable)]` (skipped on
 a CI agent unless the run sets `DEVOPSAPP_E2E_TESTS=1`, as only the nightly does), and each test is inconclusive
-unless `DEVOPSAPP_E2E_TESTS=1`. One test is not local-only and runs on every PR: `CIOptInConditionGuardTests` fails if
+unless `DEVOPSAPP_E2E_TESTS=1`. One test is not local-only and runs in CI: `CIOptInConditionGuardTests` fails if
 a local-only class lacks that attribute or also keeps `[CICondition]`.
 
 ## What runs

@@ -11,7 +11,8 @@ frees the lock, so nobody stays blocked.
 | --- | --- |
 | The CI filter over the whole solution | A build of the worktree you are editing |
 | The SQL integration project (`DEVOPSAPP_SQL_TESTS=1`) | Tests of one project, class or method with `--filter` |
-| The end-to-end project (`DEVOPSAPP_E2E_TESTS=1`) | One E2E or SQL test class you are fixing, with `--filter` |
+| The end-to-end project (`DEVOPSAPP_E2E_TESTS=1`) | One E2E, SQL or functional test class you are fixing, with `--filter` |
+| The functional project (`DEVOPSAPP_FUNCTIONAL_TESTS=1`) | |
 | A clean-archive gate (restore, build and tests on a `git archive` copy) | `git`, `node tools/ado/ado.mjs`, reading files |
 | Approving E2E baselines | |
 | Any loop that repeats a suite (for example "3 CI runs in a row") | |

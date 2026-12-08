@@ -1,15 +1,20 @@
-# Runs what PR CI skips (SQL tests on a container, the secret scanner's timing tests, end-to-end browser tests) only on
-# schedule or by hand, because it shares CI's 1,800 free hosted minutes a month. Live Azure and Claude tests never run here.
+# Runs what CI skips (SQL tests on a container, the secret scanner's timing tests, end-to-end browser tests, functional
+# browser tests on SQL) only on schedule or by hand, because it shares CI's 1,800 free hosted minutes a month. Live Azure and
+# Claude tests never run here.
 trigger: none
 pr: none
 
 schedules:
-  - cron: '0 6 * * *'
-    displayName: Nightly at 06:00 UTC
+  # Three nights a week, because the free minutes do not cover it and CI every day; daily again once a
+  # self-hosted agent exists.
+  - cron: '0 6 * * 1,3,5'
+    displayName: Monday, Wednesday and Friday at 06:00 UTC
     branches:
       include:
         - main
-    always: true
+    # Skips only when main is unchanged since the last fully successful scheduled run; failed or partially
+    # succeeded runs do not count, so it still runs on each of those days until one is green.
+    always: false
 
 # A pinned image, not ubuntu-latest: the approved Linux screenshots depend on the image's fonts.
 pool:
@@ -22,7 +27,7 @@ variables:
 
 jobs:
   - job: nightly
-    displayName: SQL integration, secret scanner timing and end-to-end tests
+    displayName: SQL integration, secret scanner timing, end-to-end and functional tests
     timeoutInMinutes: 40
     steps:
       - task: UseDotNet@2
@@ -43,13 +48,11 @@ jobs:
           DEVOPSAPP_SQL_TESTS: 1
           DEVOPSAPP_SQL_CONTAINER: 1
 
-      # Wall-clock bounds on the secret scanner, which a busy PR agent would fail. This agent stands in for the smallest hosting
-      # until App Service F1 is measured (DOP-182, DOP-149), so the scaled clock runs at the real speed here: every text within
-      # the real 250 ms budget. The containers and the busiest processes, before and after, show whether anything from the SQL
-      # step was still running; the scan times of each quarter-megabyte text are printed from the results.
+      # Wall-clock bounds a busy CI agent would fail; the real clock (factor 1) because this agent stands in for F1 (DOP-182, DOP-149).
+      # pcpu is a lifetime average: each process's CPU time before and after shows whether the SQL step left anything running.
       - script: |
           set -uo pipefail
-          neighbours() { docker ps --all --format '{{.Image}} {{.Status}}'; cat /proc/loadavg; ps -eo pcpu,etime,comm --sort=-pcpu | head -n 6; }
+          neighbours() { docker ps --all --format '{{.Image}} {{.Status}}'; cat /proc/loadavg; ps -eo pcpu,cputime,etime,comm --sort=-pcpu | head -n 6; }
           nproc; grep -m1 'model name' /proc/cpuinfo; neighbours
           dotnet test --project tests/Decasoft.DevOpsPlatform.UnitTests -c $(configuration) --no-build --filter "TestCategory=LocalOnly" --report-trx --results-directory $(testResults)/timing
           status=$?
@@ -102,6 +105,17 @@ jobs:
         env:
           DEVOPSAPP_E2E_TESTS: 1
 
+      # The request flow and the role matrix in the browser, a database per class on a SQL Server container of its own.
+      - script: |
+          export SSL_CERT_DIR="$HOME/.aspnet/dev-certs/trust:/usr/lib/ssl/certs"
+          dotnet test --project tests/Decasoft.DevOpsPlatform.FunctionalTests -c $(configuration) --no-build --filter "TestCategory=LocalOnly" --report-trx --results-directory $(testResults)/functional
+        displayName: Functional tests on real SQL (SQL Server container)
+        condition: and(succeededOrFailed(), eq(variables.browserReady, 'true'))
+        timeoutInMinutes: 15
+        env:
+          DEVOPSAPP_FUNCTIONAL_TESTS: 1
+          DEVOPSAPP_SQL_CONTAINER: 1
+
       - task: PublishTestResults@2
         displayName: Publish test results
         condition: and(succeededOrFailed(), eq(variables.built, 'true'))
@@ -117,3 +131,10 @@ jobs:
         inputs:
           targetPath: tests/Decasoft.DevOpsPlatform.EndToEndTests/bin/$(configuration)/net10.0/e2e-results
           artifact: e2e-results-attempt-$(System.JobAttempt)
+
+      - task: PublishPipelineArtifact@1
+        displayName: Publish the functional tests' screenshots and failure traces
+        condition: and(succeededOrFailed(), eq(variables.browserReady, 'true'))
+        inputs:
+          targetPath: tests/Decasoft.DevOpsPlatform.FunctionalTests/bin/$(configuration)/net10.0/functional-results
+          artifact: functional-results-attempt-$(System.JobAttempt)

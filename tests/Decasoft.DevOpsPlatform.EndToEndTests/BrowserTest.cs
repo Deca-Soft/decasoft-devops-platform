@@ -290,19 +290,7 @@ public abstract partial class BrowserTest : IAsyncDisposable
         return page;
     }
 
-    internal async Task SignInAsync(IPage page, string user)
-    {
-        var redemptionsBefore = Host.ProviderCalls.Count(uri => uri.GetLeftPart(UriPartial.Path) == Provider.TokenEndpoint);
-        await page.GotoAsync(new Uri(Host.Root, "inventory").AbsoluteUri);
-        await page.WaitForURLAsync(url => url.StartsWith(Provider.AuthorizeEndpoint + "?", StringComparison.Ordinal));
-        // The provider's picker is not a platform page, so it has no test IDs; its buttons are named by the user key.
-        await page.Locator($"button[name='user'][value='{user}']").ClickAsync();
-        await page.WaitForURLAsync(url => url.StartsWith(Host.Root.AbsoluteUri, StringComparison.Ordinal) && !url.Contains("/signin-oidc", StringComparison.Ordinal));
-        Assert.AreEqual(
-            redemptionsBefore + 1,
-            Host.ProviderCalls.Count(uri => uri.GetLeftPart(UriPartial.Path) == Provider.TokenEndpoint),
-            "One code redemption per sign-in through the provider-only handler; none means MSAL bypassed it and the leak check saw none of MSAL's calls.");
-    }
+    internal Task SignInAsync(IPage page, string user) => Provider.SignInAsync(page, Host.Root, Host.Boundary, user);
 
     /// <summary>Any query string allowed: the cookie handler adds a ReturnUrl to the access-denied redirect.</summary>
     internal Task WaitForPathAsync(IPage page, string path) =>
