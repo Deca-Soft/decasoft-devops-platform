@@ -12,7 +12,7 @@ internal enum EntryOn
     /// <summary>The page of another person's request, submitted and not yet decided.</summary>
     OthersRequest,
 
-    /// <summary>The page of the person's own submitted request.</summary>
+    /// <summary>The page of the person's own request, checked once it is approved, with the <see cref="OwnApprovedRequest"/> entries.</summary>
     OwnRequest,
 
     /// <summary>The page of the person's own approved request.</summary>
@@ -22,8 +22,9 @@ internal enum EntryOn
 /// <param name="TestId">What the person is offered: a link, a button or the content the action reads.</param>
 /// <param name="Path">The page, for <see cref="EntryOn.Page"/>; a request's entry is on that request's page.</param>
 /// <param name="DirectPath">
-/// The action's own address, which a refused person opens directly; <c>{request}</c> is the request's ID. Null when the entry
-/// is a button or a part of a page the person may still open.
+/// The action's own address, which a refused person opens directly; <c>{request}</c> is the request's ID. Null when the action
+/// has no address of its own: its entry is a button or a part of a page that another action opens, or, for Download, an
+/// address that refuses every role alike (see <see cref="RoleMatrix.EntryPoints"/>).
 /// </param>
 /// <param name="EntryOnly">Checked for the entry point and the direct address only: finishing it needs the inventory reader, which these tests refuse.</param>
 internal sealed record EntryPoint(EntryOn On, string TestId, string? Path = null, string? DirectPath = null, bool EntryOnly = false);
@@ -40,16 +41,18 @@ internal static class RoleMatrix
         [AppAction.ReadInventory] = new(EntryOn.Page, TestIds.InventoryTitle, "/inventory", DirectPath: "/inventory", EntryOnly: true),
         [AppAction.RequestInventoryScan] = new(EntryOn.Page, TestIds.InventoryScanNow, "/inventory", EntryOnly: true),
         [AppAction.ReadProjects] = new(EntryOn.Page, TestIds.ProjectsTitle, "/projects", DirectPath: "/projects"),
-        [AppAction.ManageProjects] = new(EntryOn.Page, TestIds.ProjectsNew, "/projects", DirectPath: "/projects"),
-        [AppAction.SearchPeople] = new(EntryOn.Page, TestIds.ProjectAddMember, "/projects", DirectPath: "/projects"),
-        [AppAction.ListAzureScopes] = new(EntryOn.Page, TestIds.ProjectAddEnvironment, "/projects", DirectPath: "/projects"),
+        [AppAction.ManageProjects] = new(EntryOn.Page, TestIds.ProjectsNew, "/projects"),
+        [AppAction.SearchPeople] = new(EntryOn.Page, TestIds.ProjectAddMember, "/projects"),
+        [AppAction.ListAzureScopes] = new(EntryOn.Page, TestIds.ProjectAddEnvironment, "/projects"),
         [AppAction.DraftRequest] = new(EntryOn.Page, TestIds.MyRequestsNew, "/requests", DirectPath: "/requests/new"),
-        [AppAction.RequestPreview] = new(EntryOn.Page, TestIds.NewRequestCreate, "/requests/new", DirectPath: "/requests/new"),
+        [AppAction.RequestPreview] = new(EntryOn.Page, TestIds.NewRequestCreate, "/requests/new"),
         [AppAction.ReadRequests] = new(EntryOn.OthersRequest, TestIds.RequestHeader, DirectPath: "/requests/{request}"),
         [AppAction.ReadAnyRequestPreview] = new(EntryOn.OthersRequest, TestIds.RequestChanges),
         [AppAction.ApproveRequest] = new(EntryOn.OthersRequest, TestIds.RequestApprove, DirectPath: "/approvals"),
         [AppAction.ReadPreviews] = new(EntryOn.OwnRequest, TestIds.RequestChanges),
-        [AppAction.DownloadRequestScripts] = new(EntryOn.OwnApprovedRequest, TestIds.RequestDownload, DirectPath: "/requests/{request}/download?token=matrix"),
+        // No direct address: the download needs a one-time token the page hands only to a person it offers Download, so a
+        // made-up token is refused for every role and tells none apart. RequestScriptsEndpointTests covers the endpoint's refusals.
+        [AppAction.DownloadRequestScripts] = new(EntryOn.OwnApprovedRequest, TestIds.RequestDownload),
     };
 
     /// <summary>Actions nothing in the UI offers, each with the reason.</summary>

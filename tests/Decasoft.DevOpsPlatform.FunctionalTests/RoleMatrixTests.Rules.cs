@@ -31,7 +31,7 @@ public sealed partial class RoleMatrixTests
             await StepAsync(person, "no-preview-for-a-non-author");
         }
 
-        CollectionAssert.AreEqual(before.ToList(), (await Database.RowCountsAsync()).ToList());
+        CollectionAssert.AreEqual(before.ToList(), (await Database.RowCountsAsync()).ToList(), "Only viewing the request, no preview was attempted, yet rows were written.");
     }
 
     [TestMethod]
@@ -94,7 +94,7 @@ public sealed partial class RoleMatrixTests
             await StepAsync(person, "not-found");
         }
 
-        CollectionAssert.AreEqual(before.ToList(), (await Database.RowCountsAsync()).ToList());
+        CollectionAssert.AreEqual(before.ToList(), (await Database.RowCountsAsync()).ToList(), "Only opening the request, yet rows were written.");
     }
 
     /// <summary>The provider's users whose roles the table allows <paramref name="action"/>.</summary>

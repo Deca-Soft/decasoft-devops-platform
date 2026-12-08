@@ -35,6 +35,9 @@
     <Compile Include="..\Decasoft.DevOpsPlatform.EndToEndTests\ScriptedPreviews.cs" Link="Shared\ScriptedPreviews.cs" />
     <Compile Include="..\Decasoft.DevOpsPlatform.IntegrationTests\CIOptInConditionAttribute.cs" Link="Shared\CIOptInConditionAttribute.cs" />
     <Compile Include="..\Decasoft.DevOpsPlatform.IntegrationTests\SqlServerForTests.cs" Link="Shared\SqlServerForTests.cs" />
+    <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\NoConfigFileWatch.cs" Link="Shared\NoConfigFileWatch.cs" />
+    <!-- Only for the check that a host on an in-memory stand-in refuses to start. -->
+    <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\InMemoryUserRepository.cs" Link="Shared\InMemoryUserRepository.cs" />
   </ItemGroup>
 
 </Project>

@@ -27,10 +27,18 @@ internal sealed class LeakCheck
 
     /// <summary>Empty when the host stayed on this machine: no call outside the provider and none to an Azure port.</summary>
     /// <param name="since">A <see cref="Mark"/>: only the calls after it count.</param>
-    public string Leaks((int Refused, int Azure) since = default) =>
-        string.Join(
+    public string Leaks((int Refused, int Azure) since = default) => LeaksAfter(since).Leaks;
+
+    /// <summary>As <see cref="Leaks"/>, with the mark to pass next time: a call is counted once, by the next look after it.</summary>
+    public (string Leaks, (int Refused, int Azure) Mark) LeaksAfter((int Refused, int Azure) since)
+    {
+        var refused = RefusedCalls.ToArray();
+        var azure = Azure.Calls.ToArray();
+        var leaks = string.Join(
             Environment.NewLine,
-            RefusedCalls.Skip(since.Refused).Select(uri => "HTTP call refused: " + uri).Concat(Azure.Calls.Skip(since.Azure).Select(port => "Azure port called: " + port)));
+            refused.Skip(since.Refused).Select(uri => "HTTP call refused: " + uri).Concat(azure.Skip(since.Azure).Select(port => "Azure port called: " + port)));
+        return (leaks, (refused.Length, azure.Length));
+    }
 
     /// <summary>Settings that would let the host reach Azure or a telemetry collector, whatever the machine's environment says.</summary>
     public static string UnsafeSettings(IConfiguration configuration)

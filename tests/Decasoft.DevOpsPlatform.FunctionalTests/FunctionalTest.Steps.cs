@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Decasoft.DevOpsPlatform.Domain.Blueprints;
 using Decasoft.DevOpsPlatform.Web.UI;
 using Decasoft.DevOpsPlatform.Web.UI.Projects;
 using Microsoft.Playwright;
@@ -22,6 +23,13 @@ internal sealed record TestProject(string Name, string Key)
 // through the browser and the real services, never by writing rows.
 public abstract partial class FunctionalTest
 {
+    private static readonly string AccountNameField = BlueprintRegistry.StoragePrivate.InstanceField;
+
+    // A retry waits at most Previews:LeaseRenewAfter, a minute by default (PreviewJob.RetryAt); twice that is the bound.
+    private static readonly TimeSpan PreviewRetryBound = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan PreviewRetryStep = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan PreviewPoll = TimeSpan.FromSeconds(2);
+
     /// <summary>
     /// Flow a: the Admin creates a project named after the test, adds a non-production and a production environment, and adds
     /// <paramref name="members"/> (provider user keys) as members.
@@ -64,27 +72,64 @@ public abstract partial class FunctionalTest
         await WaitForPathAsync(person, "/requests/new");
         await page.GetByTestId(TestIds.NewRequestProject).SelectOptionAsync(new SelectOptionValue { Label = project.Name });
         await page.GetByTestId(TestIds.NewRequestEnvironment).SelectOptionAsync(new SelectOptionValue { Label = environment });
-        var accountName = page.Locator("[data-field='accountName'] input");
+        // Inside the Fluent text input's open shadow root.
+        var accountName = page.GetByTestId(TestIds.RequestField(AccountNameField)).Locator("input");
         await accountName.FillAsync(account);
         await accountName.BlurAsync();
-        await Expect(page.GetByTestId(TestIds.NewRequestProposal).Locator("dl.parameters")).ToContainTextAsync(account);
+        await Expect(page.GetByTestId(TestIds.NewRequestParameters)).ToContainTextAsync(account);
         await StepAsync(person, "request-form");
         await page.GetByTestId(TestIds.NewRequestCreate).ClickAsync();
         await page.WaitForURLAsync(url => RequestIdIn(url) is not null);
         var changeRequestId = RequestIdIn(page.Url)!.Value;
 
-        // The host's clock stands still, so the page's own 30-second check never runs: only the preview job's event brings the result in.
         if (previewSucceeds)
         {
-            await Expect(page.GetByTestId(TestIds.RequestChanges)).ToContainTextAsync($"storageAccounts/{account}");
+            await WaitForPreviewAsync(changeRequestId, page.GetByTestId(TestIds.RequestChanges).Filter(new() { HasText = $"storageAccounts/{account}" }));
         }
         else
         {
-            await Expect(page.GetByTestId(TestIds.RequestPreviewFailed)).ToBeVisibleAsync();
+            await WaitForPreviewAsync(changeRequestId, page.GetByTestId(TestIds.RequestPreviewFailed));
         }
 
         await StepAsync(person, "previewed");
         return changeRequestId;
+    }
+
+    /// <summary>
+    /// The host's clock stands still, so the page's own 30-second check never runs: only the preview job's event brings the
+    /// outcome in. A pass that crashed or met a held lease retries on a timer of that clock, so while SQL shows the preview
+    /// unfinished the clock moves on, a step at a time up to a bound; once SQL shows it finished, only the event may show it.
+    /// </summary>
+    private async Task WaitForPreviewAsync(int changeRequestId, ILocator outcome)
+    {
+        var moved = TimeSpan.Zero;
+        while (true)
+        {
+            try
+            {
+                await outcome.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = (float)PreviewPoll.TotalMilliseconds });
+                return;
+            }
+            catch (TimeoutException)
+            {
+            }
+
+            var finished = await Database.ScalarAsync<int>(
+                "SELECT COUNT(*) FROM dbo.PreviewRuns WHERE ChangeRequestId = @id AND Status IN ('Succeeded', 'Failed')", ("@id", changeRequestId));
+            if (finished > 0)
+            {
+                await Expect(outcome).ToBeVisibleAsync();
+                return;
+            }
+
+            if (moved >= PreviewRetryBound)
+            {
+                Assert.Fail($"CR-{changeRequestId}'s preview is still unfinished in SQL after the host's clock moved {moved.TotalSeconds} s: no pass retried it.");
+            }
+
+            Fixture.Clock.Advance(PreviewRetryStep);
+            moved += PreviewRetryStep;
+        }
     }
 
     internal async Task SubmitAsync(Person person, int changeRequestId)

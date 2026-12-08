@@ -9,6 +9,7 @@
 | `Decasoft.DevOpsPlatform.IntegrationTests` | Repositories, projections, migrations, unique indexes and concurrency against real SQL Server | `LocalOnly`: local `.\LOCALHOST`, and a SQL Server container (Testcontainers) in the nightly pipeline; never in PR CI |
 | `Decasoft.DevOpsPlatform.AzureTests` | Adapters against the Azure test environment; one non-live check that the live-test container builds | Live tests `LocalOnly`; the container check runs in CI |
 | `Decasoft.DevOpsPlatform.EndToEndTests` | Playwright in headless Chromium: sign-in through `tools/LocalOidc`, roles, sign-out across tabs, and per screen at 1280 and 390 px the layout, axe (WCAG 2.1 AA) and approved-image checks; in-memory data, no SQL, Azure or Claude | `LocalOnly`, gated by `DEVOPSAPP_E2E_TESTS=1`; runs locally and in the nightly pipeline (DOP-50); one guard test (every class opts in) runs in CI |
+| `Decasoft.DevOpsPlatform.FunctionalTests` | Playwright in headless Chromium on real SQL: the request flow walked by each role through `tools/LocalOidc`, and the role matrix (what each role is offered against `AuthorizationTable`, and whether it can finish it), with the host's Persistence registrations, a database per test class and fakes only at the Azure edges; a screenshot per step, not compared to images | `LocalOnly`, gated by `DEVOPSAPP_FUNCTIONAL_TESTS=1`; `.\LOCALHOST` locally, a SQL Server container in the nightly pipeline (DOP-156); one guard test (every class opts in) runs in CI |
 
 Claude in Chrome charters are described in `docs/18-architecture-gaps.md` "Testing strategy"; they are
 not .NET tests.
@@ -38,8 +39,8 @@ Put each claim in the cheapest suite that can break the way production breaks:
   gets an architecture test when the code it polices first exists.
 - A test that needs a person, a real browser session or real credentials is **local-only**: it carries
   `[TestCategory("LocalOnly")]` and, on the class itself (condition attributes are not inherited),
-  `[CICondition(ConditionMode.Exclude)]` (live Azure and Claude) or `[CIOptInCondition(<variable>)]` (SQL and
-  E2E and the scanner's timing tests, which the nightly runs, and the Bicep recompile, which PR CI runs). In CI the condition skips it unless its variable is set; locally, a test that needs
+  `[CICondition(ConditionMode.Exclude)]` (live Azure and Claude) or `[CIOptInCondition(<variable>)]` (SQL,
+  E2E and functional, and the scanner's timing tests, which the nightly runs, and the Bicep recompile, which PR CI runs). In CI the condition skips it unless its variable is set; locally, a test that needs
   something the machine may lack reports itself inconclusive (`Assert.Inconclusive`, as in
   `AzureTests/LiveAzure.cs`), while the scanner's timing tests simply run.
 - Seeds and fixtures use fake data only, dates relative to a fixed `FakeTimeProvider` instant, and a

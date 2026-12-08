@@ -27,10 +27,52 @@ internal sealed class FunctionalDatabase
         var name = NamePrefix + Guid.NewGuid().ToString("N");
         var database = new FunctionalDatabase(new SqlConnectionStringBuilder(server) { InitialCatalog = name }.ConnectionString, name);
         // A test database only: the host never migrates, and production migrations run from a script or bundle (docs/18).
-        await using var services = Persistence(database.ConnectionString);
-        await using var scope = services.CreateAsyncScope();
-        await scope.ServiceProvider.GetRequiredService<PlatformDbContext>().Database.MigrateAsync(cancellationToken);
-        return database;
+        try
+        {
+            await using var services = Persistence(database.ConnectionString);
+            await using var scope = services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<PlatformDbContext>().Database.MigrateAsync(cancellationToken);
+            return database;
+        }
+        catch (Exception failure)
+        {
+            // MigrateAsync makes the database before the first migration, so a failure or a cancellation after it leaves one behind.
+            try
+            {
+                await DropAsync(database.ConnectionString);
+            }
+            catch (SqlException dropFailure)
+            {
+                throw new AggregateException(failure, dropFailure);
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>Drops this suite's databases made over an hour ago: a run that was stopped never reached its class cleanup.</summary>
+    /// <param name="server">A server connection string with no database.</param>
+    public static async Task DropStaleAsync(string server, CancellationToken cancellationToken)
+    {
+        var names = new List<string>();
+        await using (var connection = new SqlConnection(server))
+        {
+            await connection.OpenAsync(cancellationToken);
+            await using var command = Command(
+                connection,
+                "SELECT name FROM sys.databases WHERE name LIKE @pattern AND create_date < DATEADD(HOUR, -1, GETDATE())",
+                [("@pattern", NamePrefix.Replace("_", "[_]", StringComparison.Ordinal) + "%")]);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                names.Add(reader.GetString(0));
+            }
+        }
+
+        foreach (var name in names.Where(name => name.StartsWith(NamePrefix, StringComparison.Ordinal)))
+        {
+            await DropAsync(new SqlConnectionStringBuilder(server) { InitialCatalog = name }.ConnectionString);
+        }
     }
 
     /// <exception cref="InvalidOperationException">The connection string names no database, or one this suite did not make.</exception>

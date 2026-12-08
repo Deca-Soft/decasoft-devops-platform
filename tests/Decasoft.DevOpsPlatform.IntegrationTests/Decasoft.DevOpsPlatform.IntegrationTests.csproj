@@ -27,6 +27,7 @@
   <!-- The web host over real SQL runs with the SQL tests, so it shares the WebTests host helpers. -->
   <ItemGroup>
     <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\WebHostFactory.cs" Link="WebHost\WebHostFactory.cs" />
+    <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\NoConfigFileWatch.cs" Link="WebHost\NoConfigFileWatch.cs" />
     <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\LocalEntra.cs" Link="WebHost\LocalEntra.cs" />
     <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\EntraSignIn.cs" Link="WebHost\EntraSignIn.cs" />
     <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\TestCircuit.cs" Link="WebHost\TestCircuit.cs" />

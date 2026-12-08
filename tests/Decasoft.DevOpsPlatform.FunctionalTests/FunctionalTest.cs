@@ -20,7 +20,6 @@ public abstract partial class FunctionalTest
 
     private readonly List<Person> _people = [];
     private int _steps;
-    private (int Refused, int Azure) _leakMark;
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -68,11 +67,7 @@ public abstract partial class FunctionalTest
     }
 
     [TestInitialize]
-    public void RequireEnabled()
-    {
-        Functional.RequireEnabled();
-        _leakMark = Host.Boundary.Mark;
-    }
+    public void RequireEnabled() => Functional.RequireEnabled();
 
     [TestCleanup]
     public async Task KeepEvidenceAndMoveTheClockAsync()
@@ -82,8 +77,8 @@ public abstract partial class FunctionalTest
             return;
         }
 
-        // Checked after every test, not only after sign-in: a screen can reach out at any point.
-        var leaks = Host.Boundary.Leaks(since: _leakMark);
+        // Checked after every test, not only after sign-in: a screen can reach out at any point. A call since the last test's check counts too.
+        var leaks = Fixture.TakeLeaks();
         var failed = leaks.Length > 0 || TestContext.CurrentTestOutcome is not (UnitTestOutcome.Passed or UnitTestOutcome.Inconclusive);
         foreach (var person in _people)
         {
@@ -122,7 +117,7 @@ public abstract partial class FunctionalTest
             ReducedMotion = ReducedMotion.Reduce,
             AcceptDownloads = true,
         });
-        context.SetDefaultTimeout(15_000);
+        context.SetDefaultTimeout(FunctionalRun.TimeoutMilliseconds);
         await context.Tracing.StartAsync(new() { Screenshots = true, Snapshots = true, Sources = false });
         var person = new Person(user, context, await context.NewPageAsync());
         _people.Add(person);

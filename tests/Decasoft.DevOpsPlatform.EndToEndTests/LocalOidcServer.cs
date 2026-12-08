@@ -1,7 +1,7 @@
 using System.Net;
+using Decasoft.DevOpsPlatform.WebTests;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Playwright;
@@ -72,11 +72,7 @@ internal sealed class LocalOidcServer : WebApplicationFactory<Tools.LocalOidc.Pr
         builder.UseSetting("LocalOidc:ClientId", ClientId);
     }
 
-    protected override IHost CreateHost(IHostBuilder builder)
-    {
-        builder.ConfigureHostConfiguration(configuration => configuration.AddInMemoryCollection([new("hostBuilder:reloadConfigOnChange", "false")]));
-        return base.CreateHost(builder);
-    }
+    protected override IHost CreateHost(IHostBuilder builder) => base.CreateHost(NoConfigFileWatch.On(builder));
 
     private int Redemptions(LeakCheck boundary) => boundary.ProviderCalls.Count(uri => uri.GetLeftPart(UriPartial.Path) == TokenEndpoint);
 }

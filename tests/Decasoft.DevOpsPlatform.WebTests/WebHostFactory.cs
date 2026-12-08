@@ -142,9 +142,7 @@ internal sealed class WebHostFactory(
 
     protected override IHost CreateHost(IHostBuilder builder)
     {
-        // Host configuration reaches WebApplication.CreateBuilder as arguments, before it adds appsettings with a file watcher:
-        // https://learn.microsoft.com/aspnet/core/test/integration-tests#customize-the-webapplicationfactory-with-test-configurations
-        builder.ConfigureHostConfiguration(configuration => configuration.AddInMemoryCollection([new("hostBuilder:reloadConfigOnChange", "false")]));
+        NoConfigFileWatch.On(builder);
         if (serviceProviderFactory is not null)
         {
             builder.UseServiceProviderFactory(serviceProviderFactory);

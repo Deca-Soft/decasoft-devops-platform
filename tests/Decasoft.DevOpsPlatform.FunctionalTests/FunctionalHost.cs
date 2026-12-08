@@ -3,6 +3,7 @@ using Decasoft.DevOpsPlatform.Application.Azure.Changes;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Azure.Previews;
 using Decasoft.DevOpsPlatform.Application.Security;
+using Decasoft.DevOpsPlatform.WebTests;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -23,15 +24,15 @@ internal sealed class FunctionalHost : WebApplicationFactory<Program>
     private readonly LocalOidcServer _provider;
     private readonly FunctionalDatabase _database;
     private readonly TimeProvider _time;
-    private readonly Action<IServiceCollection>? _configureServices;
+    private readonly Action<IWebHostBuilder>? _configureHost;
 
-    /// <param name="configureServices">Runs last; only the local checks that a wrong host fails at start use it.</param>
-    public FunctionalHost(LocalOidcServer provider, FunctionalDatabase database, TimeProvider time, Action<IServiceCollection>? configureServices = null)
+    /// <param name="configureHost">Runs last; only <see cref="StartupRefusalTests"/> use it, to show a wrong host fails at start.</param>
+    public FunctionalHost(LocalOidcServer provider, FunctionalDatabase database, TimeProvider time, Action<IWebHostBuilder>? configureHost = null)
     {
         _provider = provider;
         _database = database;
         _time = time;
-        _configureServices = configureServices;
+        _configureHost = configureHost;
         Port = LoopbackPorts.Free();
         UseKestrel(kestrel => kestrel.ListenLocalhost(Port, listen => listen.UseHttps()));
     }
@@ -74,17 +75,13 @@ internal sealed class FunctionalHost : WebApplicationFactory<Program>
             services.RemoveAll<IAzureScopeDirectory>();
             services.AddSingleton<IAzureScopeDirectory, FixedScopes>();
             Boundary.KeepBackchannelOnProvider(services, _provider.Root);
-            _configureServices?.Invoke(services);
             services.Insert(0, ServiceDescriptor.Singleton<IHostedService>(sp => new StartupChecks.Guard(sp, services, _database.Name)));
         });
+
+        _configureHost?.Invoke(builder);
     }
 
-    // As in WebTests.WebHostFactory: no file watcher on appsettings, which Linux caps per user.
-    protected override IHost CreateHost(IHostBuilder builder)
-    {
-        builder.ConfigureHostConfiguration(configuration => configuration.AddInMemoryCollection([new("hostBuilder:reloadConfigOnChange", "false")]));
-        return base.CreateHost(builder);
-    }
+    protected override IHost CreateHost(IHostBuilder builder) => base.CreateHost(NoConfigFileWatch.On(builder));
 
     private static void RemoveInventorySyncJob(IServiceCollection services)
     {

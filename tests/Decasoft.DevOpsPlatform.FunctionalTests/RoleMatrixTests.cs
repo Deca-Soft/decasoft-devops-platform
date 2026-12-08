@@ -121,7 +121,7 @@ public sealed partial class RoleMatrixTests : FunctionalTest
         var after = await Database.RowCountsAsync();
         foreach (var (table, count) in after.Where(pair => before![pair.Key] != pair.Value))
         {
-            run.Failures.Add($"{action}: refused, yet {table} went from {before![table]} to {count} rows.");
+            run.Failures.Add($"{action}: refused, and the person only viewed pages, yet {table} went from {before![table]} to {count} rows.");
         }
     }
 
@@ -207,9 +207,9 @@ public sealed partial class RoleMatrixTests : FunctionalTest
             run.Failures.Add($"{AppAction.DraftRequest}: no submitted ChangeRequests row by the role for CR-{own}.");
         }
 
-        if (await Database.ScalarAsync<int>("SELECT COUNT(*) FROM dbo.PreviewRuns WHERE ChangeRequestId = @id AND RequestedByUserId = @user AND Status = 'Succeeded'", ("@id", own.Value), ("@user", run.UserId)) == 0)
+        if (await Database.ScalarAsync<int>("SELECT COUNT(*) FROM dbo.PreviewRuns WHERE ChangeRequestId = @id AND RequestedByUserId = @user AND Status = 'Succeeded'", ("@id", own.Value), ("@user", run.UserId)) != 1)
         {
-            run.Failures.Add($"{AppAction.RequestPreview}: no succeeded PreviewRuns row by the role for CR-{own}.");
+            run.Failures.Add($"{AppAction.RequestPreview}: not exactly one succeeded PreviewRuns row by the role for CR-{own}.");
         }
 
         var decider = await AsAsync(run.User.Key == "approver" ? "backup" : "approver");

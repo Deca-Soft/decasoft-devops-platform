@@ -48,9 +48,8 @@ public sealed class FlowTests : FunctionalTest
         await SubmitAsync(requester, changeRequestId);
 
         Assert.AreEqual("Submitted", await StatusInSqlAsync(changeRequestId));
-        Assert.AreEqual(
-            "Succeeded",
-            await Database.ScalarAsync<string>("SELECT Status FROM dbo.PreviewRuns WHERE ChangeRequestId = @id AND VersionNumber = 1", ("@id", changeRequestId)));
+        var previews = await Database.RowsAsync("SELECT Status FROM dbo.PreviewRuns WHERE ChangeRequestId = @id AND VersionNumber = 1", ("@id", changeRequestId));
+        Assert.AreEqual("Succeeded", string.Join(", ", previews.Select(row => (string)row[0])), "Exactly one preview run of v1, succeeded.");
     }
 
     [TestMethod]
@@ -138,12 +137,14 @@ public sealed class FlowTests : FunctionalTest
             CollectionAssert.AreEquivalent(ScriptFiles, zip.Entries.Select(entry => entry.FullName).ToArray());
         }
 
-        Assert.AreEqual(
-            await Database.UserIdAsync(LocalOidcUsers.Get("requester").ObjectId),
-            await Database.ScalarAsync<int>(
-                "SELECT ActorUserId FROM dbo.AuditEntries WHERE Action = @action AND ChangeRequestId = @id",
-                ("@action", AuditEntry.ChangeRequestScriptDownloaded),
-                ("@id", changeRequestId)));
+        var downloads = await Database.RowsAsync(
+            "SELECT ActorUserId FROM dbo.AuditEntries WHERE Action = @action AND ChangeRequestId = @id",
+            ("@action", AuditEntry.ChangeRequestScriptDownloaded),
+            ("@id", changeRequestId));
+        CollectionAssert.AreEqual(
+            new[] { await Database.UserIdAsync(LocalOidcUsers.Get("requester").ObjectId) },
+            downloads.Select(row => (int?)(int)row[0]).ToArray(),
+            "Exactly one download audited, by the requester.");
     }
 
     [TestMethod]
