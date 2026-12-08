@@ -10,7 +10,7 @@
             <span class="locked mono">@Values[field.Name]</span>
             @if (field.IsInstance && !Locked)
             {
-                <span class="note">A new version keeps the instance: it names the deployment stack.</span>
+                <span class="note">The name can't change in a request; it names the deployment.</span>
             }
         </div>
     }

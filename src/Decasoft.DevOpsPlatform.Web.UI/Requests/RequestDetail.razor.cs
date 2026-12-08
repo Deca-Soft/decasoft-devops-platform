@@ -78,6 +78,25 @@ public partial class RequestDetail
         }
     }
 
+    // Where Submit would be, the requester's draft says why it isn't there yet; nobody else submits.
+    private string? SubmitHint => page is { IsMine: true, Request.Summary.Status: ChangeRequestStatus.Draft } && !PreviewSucceeded
+        ? page.LatestPreview?.Status switch
+        {
+            PreviewRunStatus.Failed when page.LatestPreview.AzureErrorCode == AzureErrorCodes.NameTaken =>
+                "Submit for approval becomes available once a preview succeeds. The name can't change in a request: cancel it and start a new request with a different name.",
+            PreviewRunStatus.Failed => "Submit for approval becomes available once a preview succeeds. Fix the cause in the preview below with Edit parameters, which saves a new version and previews it.",
+            PreviewRunStatus.Queued or PreviewRunStatus.Running => "Submit for approval becomes available when the preview finishes.",
+            PreviewRunStatus.NotFinished => "The preview didn't finish. Use Preview again.",
+            _ => null,
+        }
+        : null;
+
+    // A refusal a new version can fix; a missing permission, a taken name (the request keeps it) or an unreachable Azure is not.
+    private bool FixInParameters => page is { IsMine: true, Request.Summary.Status: ChangeRequestStatus.Draft, LatestPreview: { Status: PreviewRunStatus.Failed } failed }
+        && failed.FailureCode is PreviewFailureCodes.AzureError or PreviewFailureCodes.BundleChanged
+        && failed.AzureErrorCode != AzureErrorCodes.NameTaken
+        && !AzureRefusalText.IsMissingPermission(failed.AzureErrorCode);
+
     private List<RenderFragment> Actions
     {
         get
@@ -103,7 +122,7 @@ public partial class RequestDetail
 
             if (page.IsMine && open && page.Blueprint is not null && page.Target is not null && !editing)
             {
-                actions.Add(Button("Edit parameters", ButtonAppearance.Default, StartEditing, TestIds.RequestEditParameters));
+                actions.Add(Button("Edit parameters", FixInParameters ? ButtonAppearance.Primary : ButtonAppearance.Default, StartEditing, TestIds.RequestEditParameters));
             }
 
             if (page.IsMine && open && !PreviewPending && !PreviewSucceeded && unpreviewed is null && page.Deployment is { Values.Count: > 0, BlueprintKey.Length: > 0 })

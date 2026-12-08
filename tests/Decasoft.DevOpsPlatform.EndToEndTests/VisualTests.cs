@@ -46,6 +46,8 @@ public sealed class VisualTests : BrowserTest
     [DataRow(Screen.RequestVerified, PhoneWidth)]
     [DataRow(Screen.RequestFailed, DesktopWidth)]
     [DataRow(Screen.RequestFailed, PhoneWidth)]
+    [DataRow(Screen.RequestPreviewFailed, DesktopWidth)]
+    [DataRow(Screen.RequestPreviewFailed, PhoneWidth)]
     [DataRow(Screen.Approvals, DesktopWidth)]
     [DataRow(Screen.Approvals, PhoneWidth)]
     [DataRow(Screen.ApprovalsReadyToRun, DesktopWidth)]

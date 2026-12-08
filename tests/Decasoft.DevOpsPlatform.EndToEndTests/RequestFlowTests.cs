@@ -131,6 +131,25 @@ public sealed partial class RequestFlowTests : BrowserTest
         await Expect(requester.GetByTestId(TestIds.RequestPreviewAgain)).ToBeVisibleAsync();
     }
 
+    // DOP-213: the error and its next step show together, with no scrolling past the scripts.
+    [TestMethod]
+    public async Task ADraftWhosePreviewFailedShowsItsActionsAndWhySubmitIsMissingWithoutScrolling()
+    {
+        var requester = await OpenAsync(DesktopWidth, previews: new ScriptedPreviews());
+        AddDevEnvironment();
+        await SignInAsync(requester, "requester");
+
+        await CreateRequestAsync(requester, ScriptedPreviews.FailingAccount);
+        await WaitForPreviewAsync(requester);
+
+        await Expect(requester.GetByTestId(TestIds.RequestActions)).ToBeInViewportAsync();
+        await Expect(requester.GetByTestId(TestIds.RequestSubmitHint)).ToBeInViewportAsync();
+        await Expect(requester.GetByTestId(TestIds.RequestSubmitHint)).ToContainTextAsync("Fix the cause in the preview below with Edit parameters");
+        await Expect(requester.GetByTestId(TestIds.RequestEditParameters)).ToHaveAttributeAsync("appearance", "primary");
+        var problems = await ScreenChecks.AccessibilityProblemsAsync(requester);
+        Assert.IsEmpty(problems, string.Join(Environment.NewLine, problems));
+    }
+
     [TestMethod]
     public async Task APreviewThatFinishesWhileItsPageIsOpenShowsWithoutAReloadOrAClockTick()
     {

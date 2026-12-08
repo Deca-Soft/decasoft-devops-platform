@@ -81,6 +81,20 @@ else
         }
     </section>
 
+    @if (Actions.Count > 0)
+    {
+        <div class="action-bar" role="group" aria-label="Request actions" data-testid="@TestIds.RequestActions">
+            @foreach (var action in Actions)
+            {
+                @action
+            }
+        </div>
+    }
+    @if (SubmitHint is { } hint)
+    {
+        <p class="note" data-testid="@TestIds.RequestSubmitHint">@hint</p>
+    }
+
     <div class="messages">
         @if (stale)
         {
@@ -236,15 +250,6 @@ else
         </section>
     }
 
-    @if (Actions.Count > 0)
-    {
-        <div class="action-bar" role="group" aria-label="Request actions" data-testid="@TestIds.RequestActions">
-            @foreach (var action in Actions)
-            {
-                @action
-            }
-        </div>
-    }
 }
 
 @code {

@@ -115,6 +115,7 @@ public static class TestIds
     public const string RequestSuperseded = "request-superseded";
     public const string RequestRejection = "request-rejection";
     public const string RequestActions = "request-actions";
+    public const string RequestSubmitHint = "request-submit-hint";
     public const string RequestApprove = "request-approve";
     public const string RequestReject = "request-reject";
     public const string RequestSubmit = "request-submit";

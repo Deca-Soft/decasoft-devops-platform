@@ -161,6 +161,13 @@ public abstract partial class BrowserTest
                 await Expect(page.GetByTestId(TestIds.RequestRetry)).ToBeVisibleAsync();
                 await page.GetByTestId(TestIds.RequestRun).EvaluateAsync("e => e.scrollIntoView({ block: 'center' })");
                 break;
+            case Screen.RequestPreviewFailed:
+                var failedDraft = Seeds.PreviewFailed(
+                    Platform, Inventory.Projects.Environments.Single(e => e.ResourceGroup == DevResourceGroup), await UserIdOfAsync(RequesterObjectId), "stplatformdraft04", RequestsSeededAt.AddMinutes(50));
+                await SignInAsync(page, "requester");
+                await GoToAsync(page, $"/requests/{failedDraft.Id}");
+                await Expect(page.GetByTestId(TestIds.RequestSubmitHint)).ToBeVisibleAsync();
+                break;
             case Screen.Approvals:
                 await SignInAsync(page, "approver");
                 await GoToAsync(page, "/approvals");

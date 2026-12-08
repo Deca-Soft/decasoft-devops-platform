@@ -61,6 +61,9 @@ public enum Screen
     /// <summary>The Requester's dev request whose check after the run found a difference, with Retry and Fix as new version offered.</summary>
     RequestFailed,
 
+    /// <summary>The Requester's draft whose preview Azure refused: the actions and the reason Submit is missing under the header.</summary>
+    RequestPreviewFailed,
+
     /// <summary>The Approver's inbox with both seeded requests, the oldest open.</summary>
     Approvals,
 
@@ -513,7 +516,7 @@ public abstract partial class BrowserTest : IAsyncDisposable
                 await WaitForPathAsync(page, "/signed-out");
                 await Assertions.Expect(page.GetByTestId(TestIds.SignedOutTitle)).ToBeVisibleAsync();
                 break;
-            case Screen.MyRequests or Screen.NewRequest or Screen.RequestRequester or Screen.RequestApproved or Screen.RequestVerified or Screen.RequestFailed or Screen.Approvals or Screen.ApprovalsReadyToRun
+            case Screen.MyRequests or Screen.NewRequest or Screen.RequestRequester or Screen.RequestApproved or Screen.RequestVerified or Screen.RequestFailed or Screen.RequestPreviewFailed or Screen.Approvals or Screen.ApprovalsReadyToRun
                 or Screen.Notifications:
                 await OpenRequestScreenAsync(page, screen);
                 break;

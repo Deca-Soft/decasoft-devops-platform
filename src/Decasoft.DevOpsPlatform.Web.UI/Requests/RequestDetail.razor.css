@@ -133,10 +133,10 @@
     overflow-wrap: anywhere;
 }
 
-/* The decision sits after what it decides on (approval-inbox mockup) and stays in reach while the reader scrolls. */
+/* Under the header, so an error at the top and its next step show together (DOP-213), and in reach while the reader scrolls. */
 .action-bar {
     position: sticky;
-    bottom: 0;
+    top: 0;
     z-index: 1;
     display: flex;
     flex-wrap: wrap;
