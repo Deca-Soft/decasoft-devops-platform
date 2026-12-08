@@ -14,6 +14,13 @@ public static class AgentAuditEntries
 
     public const string AppendRefusedAction = "agent.append_refused";
 
+    public const string ToolCallStartedAction = "agent.tool_call.started";
+    public const string ToolCallDeniedAction = "agent.tool_call.denied";
+    public const string ToolCallCompletedAction = "agent.tool_call.completed";
+    public const string ToolCallFailedAction = "agent.tool_call.failed";
+
+    private static readonly HashSet<string> ToolCallActions = new(StringComparer.Ordinal) { ToolCallStartedAction, ToolCallDeniedAction, ToolCallCompletedAction, ToolCallFailedAction };
+
     /// <summary>The category a refusal records when the API's is missing or not a stable code.</summary>
     public const string OtherCategory = "other";
 
@@ -37,6 +44,29 @@ public static class AgentAuditEntries
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(conversationId);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(agentTurnId);
         return Entry(creationKey, AppendRefusedAction, actorUserId, conversationId, reason, changeJson: null, occurredAtUtc, agentTurnId);
+    }
+
+    /// <summary>A tool call's entry (docs/23 §4.1 steps 2, 7 and 10): started, denied, completed or failed.</summary>
+    /// <param name="outcomeCode">A stable code: why it was denied or failed, or <c>ok</c>.</param>
+    public static AuditEntry ToolCall(
+        Guid creationKey, string action, int actorUserId, int conversationId, int agentTurnId, AgentToolCallKey toolCall, string outcomeCode, DateTimeOffset occurredAtUtc)
+    {
+        ArgumentNullException.ThrowIfNull(toolCall);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(conversationId);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(agentTurnId);
+        if (!ToolCallActions.Contains(action) || toolCall.TurnAttempt < 1 || !Conversations.ToolIdentifiers.IsToolUseId(toolCall.ToolUseId)
+            || (toolCall.ToolName is not null && !Conversations.ToolIdentifiers.IsToolName(toolCall.ToolName))
+            || toolCall.ArgumentsSha256 is { Length: not AuditEntry.Sha256Length } || toolCall.ResultSha256 is { Length: not AuditEntry.Sha256Length })
+        {
+            throw new DomainException("audit.agent_entry_invalid", DomainErrorKind.Validation, "A tool call's entry needs its key, the API's ids and SHA-256 hashes of 32 bytes.");
+        }
+
+        if (creationKey == Guid.Empty || actorUserId < 1 || !IsCode(outcomeCode))
+        {
+            throw new DomainException("audit.agent_entry_invalid", DomainErrorKind.Validation, "An agent audit entry needs its key, its actor and a stable code.");
+        }
+
+        return AuditEntry.Agent(creationKey, action, actorUserId, conversationId, agentTurnId, outcomeCode, changeJson: null, occurredAtUtc, toolCall);
     }
 
     /// <param name="category">The API's <c>stop_details.category</c> when it is a stable code; <see cref="OtherCategory"/> otherwise.</param>
@@ -64,3 +94,6 @@ public static class AgentAuditEntries
     private static bool IsCode(string? value) =>
         !string.IsNullOrEmpty(value) && value.Length <= AuditEntry.OutcomeCodeMaxLength && value.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c is '.' or '_');
 }
+
+/// <summary>The tool call a ledger entry names (docs/23 §7): its natural key, the conversation's <c>tool_use.id</c> per turn attempt.</summary>
+public sealed record AgentToolCallKey(byte TurnAttempt, string ToolUseId, string? ToolName, byte[]? ArgumentsSha256, byte[]? ResultSha256);

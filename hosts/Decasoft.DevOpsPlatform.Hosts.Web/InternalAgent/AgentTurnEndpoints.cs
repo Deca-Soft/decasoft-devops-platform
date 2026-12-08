@@ -1,4 +1,5 @@
 using Decasoft.DevOpsPlatform.Application.Conversations;
+using Decasoft.DevOpsPlatform.Application.Conversations.Tools;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
 using System.Text.Json;
@@ -28,6 +29,8 @@ internal sealed record CompleteBody(string? Role, JsonElement Content, JsonEleme
 
 internal sealed record CompleteAnswer(int Sequence, bool Withheld, string? Code);
 
+internal sealed record ToolCallResponse(string Content, bool IsError);
+
 /// <summary>
 /// The turn lifecycle of the Internal Agent API (docs/23 §6.2): claim, then heartbeat and finish, each of these with the
 /// ticket the claim gave, in the <see cref="TicketHeader"/> header.
@@ -46,7 +49,23 @@ internal static class AgentTurnEndpoints
         agent.MapPost("/turns/{turnId:int}/finish", FinishAsync);
         agent.MapPost("/turns/{turnId:int}/model-calls/{sequence:int}/{attempt:int}/reserve", ReserveAsync);
         agent.MapPost("/turns/{turnId:int}/model-calls/{sequence:int}/{attempt:int}/complete", CompleteAsync);
+        agent.MapPost("/turns/{turnId:int}/tool-calls/{toolUseId}", ToolCallAsync);
     }
+
+    private static Task<IResult> ToolCallAsync(
+        int turnId,
+        string toolUseId,
+        [FromHeader(Name = TicketHeader)] string? ticket,
+        AgentTickets tickets,
+        AgentTurnLeases leases,
+        AgentToolCalls toolCalls,
+        OperationUser user,
+        CancellationToken cancellationToken) =>
+        WithTicketAsync(turnId, ticket, tickets, leases.VerifyAsync, user, async verified =>
+        {
+            var answer = await toolCalls.CallAsync(verified, toolUseId, cancellationToken);
+            return Results.Ok(new ToolCallResponse(answer.Content, answer.IsError));
+        }, cancellationToken);
 
     private static Task<IResult> ReserveAsync(
         int turnId,

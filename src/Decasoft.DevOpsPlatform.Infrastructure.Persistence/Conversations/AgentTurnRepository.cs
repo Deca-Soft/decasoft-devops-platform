@@ -73,10 +73,10 @@ internal sealed class AgentTurnRepository(PlatformDbContext db) : IAgentTurnRepo
     public Task<int> FailQueuedOfRetiredAsync(int maxCount, CancellationToken cancellationToken)
     {
         var readOnly = db.Set<Conversation>().Where(c => c.Status == ConversationStatus.ReadOnly).Select(c => c.Id);
-        return EndAsync(t => t.Status == AgentTurnStatus.Queued && readOnly.Contains(t.ConversationId), AgentTurnStatus.Failed, AgentErrors.PromptVersionRetired, maxCount, cancellationToken);
+        return CountAsync(EndAsync(t => t.Status == AgentTurnStatus.Queued && readOnly.Contains(t.ConversationId), AgentTurnStatus.Failed, AgentErrors.PromptVersionRetired, maxCount, cancellationToken));
     }
 
-    public Task<int> InterruptExpiredAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<EndedTurn>> InterruptExpiredAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken)
     {
         var now = nowUtc.ToUniversalTime();
         return EndAsync(
@@ -87,7 +87,7 @@ internal sealed class AgentTurnRepository(PlatformDbContext db) : IAgentTurnRepo
             cancellationToken);
     }
 
-    public Task<int> AbandonExpiredAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<EndedTurn>> AbandonExpiredAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken)
     {
         var now = nowUtc.ToUniversalTime();
         return EndAsync(
@@ -243,10 +243,17 @@ internal sealed class AgentTurnRepository(PlatformDbContext db) : IAgentTurnRepo
                 cancellationToken);
     }
 
-    private async Task<int> EndAsync(Expression<Func<AgentTurn, bool>> condition, AgentTurnStatus status, string errorCode, int maxCount, CancellationToken cancellationToken)
+    private static async Task<int> CountAsync(Task<IReadOnlyList<EndedTurn>> ended) => (await ended.ConfigureAwait(false)).Count;
+
+    private async Task<IReadOnlyList<EndedTurn>> EndAsync(Expression<Func<AgentTurn, bool>> condition, AgentTurnStatus status, string errorCode, int maxCount, CancellationToken cancellationToken)
     {
         var ids = await db.Set<AgentTurn>().Where(condition).OrderBy(t => t.Id).Take(maxCount).Select(t => t.Id).ToListAsync(cancellationToken).ConfigureAwait(false);
-        return ids.Count == 0 ? 0 : await db.Set<AgentTurn>()
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+
+        await db.Set<AgentTurn>()
             .Where(condition)
             .Where(t => ids.Contains(t.Id))
             .ExecuteUpdateAsync(
@@ -255,6 +262,12 @@ internal sealed class AgentTurnRepository(PlatformDbContext db) : IAgentTurnRepo
                     .SetProperty(t => t.ErrorCode, errorCode)
                     .SetProperty(t => t.Version, t => t.Version + 1),
                 cancellationToken)
+            .ConfigureAwait(false);
+        return await db.Set<AgentTurn>()
+            .Where(t => ids.Contains(t.Id) && t.Status == status && t.ErrorCode == errorCode)
+            .OrderBy(t => t.Id)
+            .Select(t => new EndedTurn(t.Id, t.ConversationId))
+            .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
     }
 }

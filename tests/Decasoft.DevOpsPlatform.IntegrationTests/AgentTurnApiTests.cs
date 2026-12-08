@@ -6,6 +6,7 @@ using Decasoft.DevOpsPlatform.Application;
 using Decasoft.DevOpsPlatform.Application.Conversations;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
+using Decasoft.DevOpsPlatform.Domain.Users;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
 using Decasoft.DevOpsPlatform.WebTests;
 using Microsoft.EntityFrameworkCore;
@@ -265,7 +266,7 @@ public sealed partial class AgentTurnApiTests : IDisposable
     private Task<MessageSent> SendAsync(TestCircuit circuit, string text) =>
         circuit.Runner.RunAsync<AgentChat, MessageSent>((chat, ct) => chat.SendAsync(new SendMessage(null, Guid.NewGuid(), text), ct), TestContext.CancellationToken);
 
-    private async Task<int> QueueWithoutSendAsync(WebHostFactory factory, int ownerUserId)
+    private async Task<int> QueueWithoutSendAsync(WebHostFactory factory, int ownerUserId, UserRoles senderRoles = UserRoles.None)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var conversations = scope.ServiceProvider.GetRequiredService<IConversationRepository>();
@@ -273,7 +274,7 @@ public sealed partial class AgentTurnApiTests : IDisposable
         var conversation = Conversation.Start(Guid.NewGuid(), ownerUserId, _time.GetUtcNow());
         conversations.Add(conversation);
         await unitOfWork.SaveAsync(TestContext.CancellationToken);
-        var turn = AgentTurn.QueueChat(Guid.NewGuid(), conversation.Id, _time.GetUtcNow().AddMinutes(5), _time.GetUtcNow());
+        var turn = AgentTurn.QueueChat(Guid.NewGuid(), conversation.Id, _time.GetUtcNow().AddMinutes(5), _time.GetUtcNow(), senderRoles, _time.GetUtcNow().AddMinutes(-1));
         conversations.AddTurn(turn);
         await unitOfWork.SaveAsync(TestContext.CancellationToken);
         return turn.Id;

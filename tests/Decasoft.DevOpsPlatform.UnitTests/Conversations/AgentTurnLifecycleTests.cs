@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using Decasoft.DevOpsPlatform.Application.Conversations;
+using Decasoft.DevOpsPlatform.Application.Conversations.Tools;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Application.Users;
 using Decasoft.DevOpsPlatform.Domain.Audit;
@@ -227,7 +228,7 @@ public sealed class AgentTurnLifecycleTests
             Turns.Rows.Add(Turn);
             Users.Register(Owner);
             var time = new FakeTimeProvider(Now);
-            Finish = new AgentTurnFinish(Turns, Store, Store, Store, time, new RecordingLogger<AgentTurnFinish>());
+            Finish = new AgentTurnFinish(Turns, Store, Store, Store, new AgentToolResults(new FakeToolCalls(), Turns, Store, Store, Store, time), time, new RecordingLogger<AgentTurnFinish>());
             Leases = new AgentTurnLeases(Turns, new UserSessions(Users, Store, new SessionEndNotifier(new RecordingLogger<SessionEndNotifier>()), time), Finish, new AgentLimits(), time);
         }
 
@@ -287,9 +288,9 @@ internal sealed class FakeAgentTurns : IAgentTurnRepository
 
     public Task<int> FailQueuedOfRetiredAsync(int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
 
-    public Task<int> InterruptExpiredAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public Task<IReadOnlyList<EndedTurn>> InterruptExpiredAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
 
-    public Task<int> AbandonExpiredAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public Task<IReadOnlyList<EndedTurn>> AbandonExpiredAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
 
     public Task<bool> TryTakeAsync(Guid claimKey, string promptVersion, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
@@ -324,7 +325,7 @@ internal sealed class FakeAgentTurns : IAgentTurnRepository
         int conversationId, int afterSequence, int maxCount, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<TResult>>([]);
 
-    public Task<int> LastSequenceAsync(int conversationId, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public Task<int> LastSequenceAsync(int conversationId, CancellationToken cancellationToken) => Task.FromResult(2);
 
     public Task<TResult?> FindMessageAsync<TResult>(Guid creationKey, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken) =>
         throw new NotSupportedException();

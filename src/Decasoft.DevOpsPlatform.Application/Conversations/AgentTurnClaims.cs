@@ -39,7 +39,8 @@ public sealed record ClaimedTurn(LeasedTurn Turn, AgentTicket Ticket, IReadOnlyL
 /// The Agents host's claim (docs/23 §6.2 step 2): one transaction ends what no worker runs any more, registers the caller's
 /// prompt version, retires conversations of a version no longer claiming, and takes one turn. Job-only: no page runs it.
 /// </summary>
-public sealed class AgentTurnClaims(IAgentTurnRepository turns, IUnitOfWork unitOfWork, AgentNewTurnCheck newTurn, AgentTurnSignal signal, AgentLimits limits, TimeProvider time)
+public sealed class AgentTurnClaims(
+    IAgentTurnRepository turns, IUnitOfWork unitOfWork, AgentNewTurnCheck newTurn, AgentTurnSignal signal, Tools.AgentToolResults toolResults, AgentLimits limits, TimeProvider time)
 {
     /// <summary>Turns, and conversations, one claim ends at most for each reason; the next claim goes on.</summary>
     public const int MaxEndedPerClaim = 20;
@@ -136,8 +137,16 @@ public sealed class AgentTurnClaims(IAgentTurnRepository turns, IUnitOfWork unit
         await turns.MarkPromptVersionClaimedAsync(request.PromptVersion, now, cancellationToken).ConfigureAwait(false);
         await turns.RetireConversationsAsync(ChatRole, now - AgentNewTurnCheck.RetiredAfter, MaxEndedPerClaim, cancellationToken).ConfigureAwait(false);
         await turns.FailQueuedOfRetiredAsync(MaxEndedPerClaim, cancellationToken).ConfigureAwait(false);
-        await turns.InterruptExpiredAsync(now, MaxEndedPerClaim, cancellationToken).ConfigureAwait(false);
-        await turns.AbandonExpiredAsync(now, MaxEndedPerClaim, cancellationToken).ConfigureAwait(false);
+        List<EndedTurn> ended =
+        [
+            .. await turns.InterruptExpiredAsync(now, MaxEndedPerClaim, cancellationToken).ConfigureAwait(false),
+            .. await turns.AbandonExpiredAsync(now, MaxEndedPerClaim, cancellationToken).ConfigureAwait(false),
+        ];
+        foreach (var turn in ended)
+        {
+            await toolResults.ClosePendingAsync(turn.ConversationId, turn.TurnId, cancellationToken).ConfigureAwait(false);
+        }
+
         return await turns.TryTakeAsync(request.ClaimKey, request.PromptVersion, now, now + limits.LeaseDuration, cancellationToken).ConfigureAwait(false)
             ? await turns.FindLeasedAsync(request.ClaimKey, now, cancellationToken).ConfigureAwait(false)
             : null;

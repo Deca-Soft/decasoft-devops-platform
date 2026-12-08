@@ -20,6 +20,8 @@ public sealed record LeasedTurn(
 /// The turn as a job row (docs/23 §6): every write but a lifecycle save is one conditional UPDATE that also raises
 /// <see cref="AgentTurn.Version"/>. The claim's statements run only inside the claim's transaction.
 /// </summary>
+public sealed record EndedTurn(int TurnId, int ConversationId);
+
 public interface IAgentTurnRepository
 {
     /// <returns>The Running turn whose lease <paramref name="claimKey"/> holds and is still valid at <paramref name="nowUtc"/>.</returns>
@@ -45,10 +47,12 @@ public interface IAgentTurnRepository
     /// Ends as Interrupted, never TimedOut, at most <paramref name="maxCount"/> turns past their deadline that no worker runs:
     /// Queued, or Running with an expired lease (CLAUDE.md invariant 17).
     /// </summary>
-    Task<int> InterruptExpiredAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken);
+    /// <returns>The turns it ended.</returns>
+    Task<IReadOnlyList<EndedTurn>> InterruptExpiredAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken);
 
     /// <summary>Fails with <see cref="AgentErrors.TurnAbandoned"/> at most <paramref name="maxCount"/> Running turns whose lease expired before their deadline after <see cref="AgentTurn.MaxAttempts"/> claims.</summary>
-    Task<int> AbandonExpiredAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken);
+    /// <returns>The turns it ended.</returns>
+    Task<IReadOnlyList<EndedTurn>> AbandonExpiredAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken);
 
     /// <summary>
     /// Takes the lowest Queued Chat turn, or Running one whose lease expired, before its deadline and under its attempt cap, of

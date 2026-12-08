@@ -3,6 +3,7 @@ using System.Text.Json;
 using Decasoft.DevOpsPlatform.Application.Secrets;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
+using Decasoft.DevOpsPlatform.Domain.Users;
 using Decasoft.DevOpsPlatform.WebTests;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -214,12 +215,14 @@ public sealed partial class AgentTurnApiTests
         Assert.Contains(AgentErrors.OutputWithheld, written, StringComparison.Ordinal);
     }
 
-    private async Task<TurnRun> StartTurnAsync(Action<IServiceCollection>? services = null, bool reserve = true)
+    private async Task<TurnRun> StartTurnAsync(Action<IServiceCollection>? services = null, bool reserve = true, UserRoles? queuedAs = null)
     {
         var factory = Host(services);
         var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
         var agents = AgentsClient(factory);
-        var sent = await SendAsync(circuit, "List my projects.");
+        var sent = queuedAs is { } roles
+            ? new Application.Conversations.MessageSent(Guid.Empty, await QueueWithoutSendAsync(factory, (await circuit.RunReadingTheCurrentUserAsync(TestContext.CancellationToken)).UserId, roles))
+            : await SendAsync(circuit, "List my projects.");
         var ticket = (await JsonAsync(await ClaimAsync(agents, Guid.NewGuid()))).GetProperty("ticket").GetString()!;
         var run = new TurnRun(this, factory, circuit, agents, sent.TurnId, ticket);
         if (reserve)
@@ -286,6 +289,9 @@ public sealed partial class AgentTurnApiTests
 
         public Task<HttpResponseMessage> CompleteAsync(int sequence, AssistantBody body, int attempt = 1) =>
             test.PostAsync(agents, $"/internal/v1/agent/turns/{turnId}/model-calls/{sequence}/{attempt}/complete", ticket, body);
+
+        public Task<HttpResponseMessage> ToolCallAsync(string toolUseId) =>
+            test.PostAsync(agents, $"/internal/v1/agent/turns/{turnId}/tool-calls/{toolUseId}", ticket);
 
         public Task<HttpResponseMessage> PostAsync(string action, object? body = null) =>
             test.PostAsync(agents, $"/internal/v1/agent/turns/{turnId}/{action}", ticket, body);

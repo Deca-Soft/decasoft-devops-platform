@@ -240,7 +240,8 @@ public sealed class AuditEntry
 
     /// <summary>An agent chat entry; <see cref="AgentAuditEntries"/> checks its values first.</summary>
     internal static AuditEntry Agent(
-        Guid creationKey, string action, int actorUserId, int? conversationId, int? agentTurnId, string? outcomeCode, string? changeJson, DateTimeOffset occurredAtUtc) =>
+        Guid creationKey, string action, int actorUserId, int? conversationId, int? agentTurnId, string? outcomeCode, string? changeJson, DateTimeOffset occurredAtUtc,
+        AgentToolCallKey? toolCall = null) =>
         new()
         {
             CreationKey = creationKey,
@@ -251,6 +252,11 @@ public sealed class AuditEntry
             AgentTurnId = agentTurnId,
             OutcomeCode = outcomeCode,
             ChangeJson = changeJson,
+            AgentTurnAttempt = toolCall?.TurnAttempt,
+            ToolUseId = toolCall?.ToolUseId,
+            ToolName = toolCall?.ToolName,
+            ArgumentsSha256 = toolCall?.ArgumentsSha256,
+            ResultSha256 = toolCall?.ResultSha256,
         };
 
     private static Guid ApprovalUseKey(Guid approvalKey, int inventoryRunId)

@@ -1,0 +1,175 @@
+using Decasoft.DevOpsPlatform.Application.Security;
+using Decasoft.DevOpsPlatform.Domain.Abstractions;
+using Decasoft.DevOpsPlatform.Domain.Audit;
+using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Conversations;
+
+namespace Decasoft.DevOpsPlatform.Application.Conversations.Tools;
+
+internal sealed record ToolCallTurn(byte Attempt, Guid CreationKey, AgentTurnStatus Status, Guid? LeaseOwner, DateTimeOffset? LeaseExpiresAtUtc);
+
+/// <summary>
+/// The tool-call endpoint's pipeline (docs/23 §4.1 steps 2 to 11), for the turn's ticket. Job-only: the caller is the Agents
+/// host, and the scope comes from the person the ticket names, never from the tool's input.
+/// </summary>
+public sealed class AgentToolCalls(
+    IAgentToolCallRepository calls, IAgentTurnRepository turns, IUnitOfWork unitOfWork, AgentToolCatalog catalog, IEnumerable<IAgentTool> tools, AgentToolRunner runner, AgentToolResults results)
+{
+    /// <exception cref="DomainException">
+    /// <see cref="AgentErrors.LeaseExpired"/> or <see cref="AgentErrors.LeaseLost"/>, changing nothing;
+    /// <see cref="AgentErrors.UnknownToolUse"/> for an id the latest assistant message doesn't hold unanswered.
+    /// </exception>
+    public async Task<ToolCallAnswer> CallAsync(AgentTicket ticket, string toolUseId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(ticket);
+        var turn = await RenewAsync(ticket, cancellationToken).ConfigureAwait(false);
+        var latest = await calls.LatestAssistantMessageAsync(ticket.ConversationId, m => new { m.Sequence, m.ContentJson }, cancellationToken).ConfigureAwait(false);
+        var uses = latest is null ? [] : AgentToolResults.Parse(latest.ContentJson);
+        var use = uses.FirstOrDefault(u => string.Equals(u.Id, toolUseId, StringComparison.Ordinal));
+        if (use is null || await calls.ToolResultsStoredAsync(ticket.ConversationId, latest!.Sequence, cancellationToken).ConfigureAwait(false))
+        {
+            await runner.RecordUnknownToolUseAsync(ticket, turn.Attempt, turn.CreationKey, toolUseId, cancellationToken).ConfigureAwait(false);
+            throw AgentErrors.UnknownToolUseError();
+        }
+
+        var call = new ToolCallContext(ticket, turn.Attempt, turn.CreationKey, latest.Sequence, uses);
+        if (await calls.FindResultAsync(ticket.ConversationId, use.Id, r => new ToolCallAnswer(r.ResultJson, r.IsError, r.Code), cancellationToken).ConfigureAwait(false) is { } first)
+        {
+            return first;
+        }
+
+        if (catalog.Find(use.Name) is not { } registered || tools.FirstOrDefault(t => t.Name == registered.Name && t.Action == registered.Action) is not { } tool)
+        {
+            return await results.DenyAsync(call, use, AgentErrors.UnknownTool, "No tool has that name.", "unknown_tool", cancellationToken).ConfigureAwait(false);
+        }
+
+        if (AgentToolCatalog.Parse(registered, use.InputJson) is not { } input)
+        {
+            return await results.DenyAsync(call, use, AgentErrors.ToolInputInvalid, "The input does not match the tool's schema.", "schema", cancellationToken).ConfigureAwait(false);
+        }
+
+        if (!runner.IsAllowed(tool.Action))
+        {
+            return await results.DenyAsync(call, use, AuthErrorCodes.Forbidden, "The person may not use this tool.", "forbidden", cancellationToken).ConfigureAwait(false);
+        }
+
+        if (await tool.CheckAsync(input, cancellationToken).ConfigureAwait(false) is { } denial)
+        {
+            return await results.DenyAsync(call, use, denial.ResultCode, "Nothing visible to the person matches that reference.", denial.LedgerOutcome, cancellationToken).ConfigureAwait(false);
+        }
+
+        return await runner.RunAsync(call, use, tool, input, cancellationToken).ConfigureAwait(false);
+    }
+
+    // Before anything else, so the call starts with a whole lease ahead of it; an expired lease is refused (docs/23 §6.2 step 3).
+    private async Task<ToolCallTurn> RenewAsync(AgentTicket ticket, CancellationToken cancellationToken)
+    {
+        ToolCallTurn? turn = null;
+        await unitOfWork.ExecuteInTransactionAsync(
+            async ct =>
+            {
+                var now = runner.Now;
+                turn = await turns.GetAsync(ticket.TurnId, t => new ToolCallTurn(t.Attempt, t.CreationKey, t.Status, t.LeaseOwner, t.LeaseExpiresAtUtc), ct).ConfigureAwait(false);
+                if (turn is null || turn.Status != AgentTurnStatus.Running || turn.LeaseOwner != ticket.LeaseOwner)
+                {
+                    throw AgentErrors.LeaseLostError();
+                }
+
+                if (turn.LeaseExpiresAtUtc <= now || !await turns.RenewLeaseAsync(ticket.TurnId, ticket.LeaseOwner, now, now + runner.LeaseDuration, ct).ConfigureAwait(false))
+                {
+                    throw AgentErrors.LeaseExpiredError();
+                }
+            },
+            cancellationToken).ConfigureAwait(false);
+        return turn ?? throw new InvalidOperationException("The unit of work returned without running the operation.");
+    }
+}
+
+/// <summary>Steps 7 to 11 of a call that passed every check: started, run within <see cref="AgentLimits.ToolTimeout"/>, curated, stored.</summary>
+public sealed class AgentToolRunner(
+    AgentToolResults results, ToolResultCurator curator, IAuditEntryRepository audit, IUnitOfWork unitOfWork, ICurrentUser user, AgentLimits limits, TimeProvider time)
+{
+    /// <summary>
+    /// The authorizer's own table, deny by default, for the roles the ticket carries. Not <see cref="IAuthorizer"/>: a denial
+    /// here is a tool result the model reads, never an exception, and no page runs this.
+    /// </summary>
+    internal bool IsAllowed(AppAction action) =>
+        AuthorizationTable.Rows.TryGetValue(action, out var roles) && user.Roles.Any(roles.Contains);
+
+    internal DateTimeOffset Now => time.GetUtcNow();
+
+    internal TimeSpan LeaseDuration => limits.LeaseDuration;
+
+    public async Task<ToolCallAnswer> RunAsync(ToolCallContext call, StoredToolUse use, IAgentTool tool, object input, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(call);
+        ArgumentNullException.ThrowIfNull(tool);
+        try
+        {
+            if (await results.StartAsync(call, use, limits.MaxToolCallsPerMessage, cancellationToken).ConfigureAwait(false) is { } answered)
+            {
+                return answered;
+            }
+        }
+        catch (DomainException error) when (error.Code == AgentErrors.LimitRefused)
+        {
+            return await results.DenyAsync(call, use, AgentErrors.LimitRefused, "The message is over its tool calls.", "limit", cancellationToken).ConfigureAwait(false);
+        }
+
+        string content;
+        string? code = null;
+        using (var timeout = new CancellationTokenSource(limits.ToolTimeout, time))
+        using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token))
+        {
+            try
+            {
+                content = curator.Curate(await tool.RunAsync(input, linked.Token).ConfigureAwait(false));
+            }
+            catch (OperationCanceledException) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                code = AgentErrors.ToolTimedOut;
+                content = AgentToolResults.ErrorContent(code, "The tool did not finish in time.");
+            }
+            catch (DomainException error)
+            {
+                // A stable code and a fixed message: never the exception's text, which may hold Azure's (CLAUDE.md invariant 10).
+                code = error.Code;
+                content = AgentToolResults.ErrorContent(code, "The tool could not finish.");
+            }
+        }
+
+        return await results.CompleteAsync(call, use, content, isError: code is not null, code, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Step 2's refusal writes only its ledger row: there is no stored call to give a result to (DOP-160 decision 3).</summary>
+    internal async Task RecordUnknownToolUseAsync(AgentTicket ticket, byte turnAttempt, Guid turnKey, string toolUseId, CancellationToken cancellationToken)
+    {
+        if (!ToolIdentifiers.IsToolUseId(toolUseId))
+        {
+            return;
+        }
+
+        try
+        {
+            await unitOfWork.ExecuteInTransactionAsync(
+                ct =>
+                {
+                    audit.Add(AgentAuditEntries.ToolCall(
+                        AgentMessageGate.DerivedKey(turnKey, $"{AgentAuditEntries.ToolCallDeniedAction}/{toolUseId}/{turnAttempt}"),
+                        AgentAuditEntries.ToolCallDeniedAction,
+                        ticket.UserId,
+                        ticket.ConversationId,
+                        ticket.TurnId,
+                        new AgentToolCallKey(turnAttempt, toolUseId, ToolName: null, ArgumentsSha256: null, ResultSha256: null),
+                        "unknown_tool_use",
+                        time.GetUtcNow()));
+                    return Task.CompletedTask;
+                },
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (DomainException error) when (error.Code == PersistenceErrorCodes.DuplicateKey)
+        {
+            // Already audited for this turn attempt (docs/23 §7).
+        }
+    }
+}

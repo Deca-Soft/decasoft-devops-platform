@@ -235,6 +235,9 @@ var app = builder.Build();
 _ = app.Services.GetRequiredService<IOptions<EntraSignInOptions>>().Value;
 _ = app.Services.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>().Get(OpenIdConnectDefaults.AuthenticationScheme);
 InternalAgentAuthentication.ThrowIfInvalid(app.Services);
+
+// The catalog checks every tool when built: a tool without an authorizer row stops the host here (docs/23 §4.2).
+_ = app.Services.GetRequiredService<Decasoft.DevOpsPlatform.Application.Conversations.Tools.AgentToolCatalog>();
 await TestAuthenticationGuard.ThrowIfTestSchemeOutsideTestingAsync(app.Services, builder.Services, app.Environment);
 EntraCheckStartup.LogIfOff(app.Services);
 
