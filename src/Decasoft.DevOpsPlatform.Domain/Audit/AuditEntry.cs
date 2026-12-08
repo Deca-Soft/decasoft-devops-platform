@@ -12,6 +12,14 @@ public sealed class AuditEntry
 {
     public const int ActionMaxLength = 64;
 
+    public const int ToolUseIdMaxLength = 64;
+
+    public const int ToolNameMaxLength = 96;
+
+    public const int OutcomeCodeMaxLength = 64;
+
+    public const int Sha256Length = 32;
+
     public const string InventoryRemovalApproved = "inventory.removal_approved";
 
     public const string InventoryRemovalApprovalUsed = "inventory.removal_approval_used";
@@ -113,6 +121,23 @@ public sealed class AuditEntry
     public string? BundleHash { get; private set; }
 
     public int? PreviewRunId { get; private set; }
+
+    public int? ConversationId { get; private set; }
+
+    public int? AgentTurnId { get; private set; }
+
+    public byte? AgentTurnAttempt { get; private set; }
+
+    /// <summary>The API's <c>tool_use.id</c>: with the conversation, the action and the turn attempt, the natural key of a tool-call entry.</summary>
+    public string? ToolUseId { get; private set; }
+
+    public string? ToolName { get; private set; }
+
+    public byte[]? ArgumentsSha256 { get; private set; }
+
+    public byte[]? ResultSha256 { get; private set; }
+
+    public string? OutcomeCode { get; private set; }
 
     public static AuditEntry RequestCreated(Guid creationKey, int actorUserId, ChangeRequest request, DateTimeOffset occurredAtUtc) =>
         Request(creationKey, ChangeRequestCreated, actorUserId, request, occurredAtUtc);
