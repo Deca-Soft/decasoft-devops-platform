@@ -10,16 +10,88 @@ public sealed class PreviewRunDomainTests
     private static readonly DateTimeOffset At = new(2026, 12, 7, 9, 0, 0, TimeSpan.Zero);
 
     [TestMethod]
-    public void AQueuedOrRunningRunReadsAsFailedFromItsExpiryOn()
+    public void AQueuedOrRunningRunReadsAsNotFinishedFromItsExpiryOn()
     {
         var run = Queued();
         var expires = run.ExpiresAtUtc;
 
         Assert.AreEqual(At + PreviewRun.Timeout, expires);
         Assert.AreEqual(PreviewRunStatus.Queued, PreviewRun.StatusAt(PreviewRunStatus.Queued, expires, expires.AddTicks(-1)));
-        Assert.AreEqual(PreviewRunStatus.Failed, PreviewRun.StatusAt(PreviewRunStatus.Queued, expires, expires));
-        Assert.AreEqual(PreviewRunStatus.Failed, PreviewRun.StatusAt(PreviewRunStatus.Running, expires, expires.AddDays(1)));
+        Assert.AreEqual(PreviewRunStatus.NotFinished, PreviewRun.StatusAt(PreviewRunStatus.Queued, expires, expires));
+        Assert.AreEqual(PreviewRunStatus.NotFinished, PreviewRun.StatusAt(PreviewRunStatus.Running, expires, expires.AddDays(1)));
         Assert.AreEqual(PreviewRunStatus.Succeeded, PreviewRun.StatusAt(PreviewRunStatus.Succeeded, expires, expires.AddDays(1)), "A finished run keeps its status.");
+        Assert.AreEqual(PreviewRunStatus.Failed, PreviewRun.StatusAt(PreviewRunStatus.Failed, expires, expires.AddDays(1)), "A failure the worker recorded stays a failure.");
+    }
+
+    [TestMethod]
+    public void AnExpiredRunThatNoPassStartedIsStoredAsNotFinishedNotStarted()
+    {
+        var run = Queued();
+
+        run.Expire(run.Version, run.ExpiresAtUtc);
+
+        Assert.AreEqual(
+            $"{PreviewRunStatus.NotFinished}|{PreviewNotFinishedReasons.NotStarted}|{run.ExpiresAtUtc}|1",
+            $"{run.Status}|{run.FailureCode}|{run.FinishedAtUtc}|{run.Version}");
+    }
+
+    [TestMethod]
+    public void AnExpiredRunThatAPassStartedIsStoredAsNotFinishedInterruptedNeverAsTimedOut()
+    {
+        var run = Running();
+
+        run.Expire(run.Version, run.ExpiresAtUtc.AddMinutes(3));
+
+        Assert.AreEqual($"{PreviewRunStatus.NotFinished}|{PreviewNotFinishedReasons.Interrupted}|", $"{run.Status}|{run.FailureCode}|{run.AzureErrorCode}");
+    }
+
+    [TestMethod]
+    public void ARunIsNotExpiredBeforeItsExpiryNorOnceFinishedNorFromAStaleRead()
+    {
+        var early = Queued();
+        var finished = Running();
+        finished.Succeed(finished.Version, [], At.AddMinutes(1));
+        var stale = Queued();
+
+        var codes = new[]
+        {
+            Code(() => early.Expire(early.Version, early.ExpiresAtUtc.AddTicks(-1))),
+            Code(() => finished.Expire(finished.Version, finished.ExpiresAtUtc)),
+            Code(() => stale.Expire(stale.Version + 1, stale.ExpiresAtUtc)),
+        };
+
+        CollectionAssert.AreEqual(new[] { PreviewErrorCodes.NotAllowedInStatus, PreviewErrorCodes.NotAllowedInStatus, PreviewErrorCodes.VersionConflict }, codes);
+        Assert.AreEqual($"{PreviewRunStatus.Queued}|{PreviewRunStatus.Succeeded}|{PreviewRunStatus.Queued}", $"{early.Status}|{finished.Status}|{stale.Status}");
+    }
+
+    // A running row a claim finds is an orphan: the lease is exclusive, so the pass that started it has stopped.
+    [TestMethod]
+    public void ARunningRunTakenAgainGetsANewClaimKeyStartTimeAndVersionAndKeepsItsExpiry()
+    {
+        var run = Running();
+        var stoppedPassVersion = run.Version;
+        var retakeKey = Guid.NewGuid();
+
+        run.Start(run.Version, retakeKey, At.AddMinutes(4));
+        var lateResult = Assert.ThrowsExactly<DomainException>(() => run.Succeed(stoppedPassVersion, [], At.AddMinutes(5)));
+
+        Assert.AreEqual(
+            $"{PreviewRunStatus.Running}|{retakeKey}|{At.AddMinutes(4)}|{stoppedPassVersion + 1}|{At + PreviewRun.Timeout}",
+            $"{run.Status}|{run.ClaimKey}|{run.StartedAtUtc}|{run.Version}|{run.ExpiresAtUtc}");
+        Assert.AreEqual(PreviewErrorCodes.VersionConflict, lateResult.Code);
+        Assert.AreEqual(PreviewRunStatus.Running, run.Status, "The stopped pass's late result changed nothing.");
+    }
+
+    // Only the worker that ran the call writes a failure; a run no pass started never failed (R3).
+    [TestMethod]
+    public void ARunNoPassStartedCanNotFail()
+    {
+        var run = Queued();
+
+        var error = Assert.ThrowsExactly<DomainException>(() => run.Fail(run.Version, PreviewFailureCodes.TimedOut, azureErrorCode: null, run.ExpiresAtUtc));
+
+        Assert.AreEqual(PreviewErrorCodes.NotAllowedInStatus, error.Code);
+        Assert.AreEqual(PreviewRunStatus.Queued, run.Status);
     }
 
     [TestMethod]
@@ -41,6 +113,20 @@ public sealed class PreviewRunDomainTests
 
         Assert.AreEqual(PreviewErrorCodes.NotAllowedInStatus, error.Code);
         Assert.AreEqual(PreviewRunStatus.Queued, run.Status);
+    }
+
+    [TestMethod]
+    public void ARunWithLessThanAMinuteLeftIsNotStartedNorTakenAgain()
+    {
+        var queued = Queued();
+        var running = Running();
+        var late = queued.ExpiresAtUtc - TimeSpan.FromSeconds(59);
+
+        var notStarted = Assert.ThrowsExactly<DomainException>(() => queued.Start(queued.Version, Guid.NewGuid(), late));
+        var notRetaken = Assert.ThrowsExactly<DomainException>(() => running.Start(running.Version, Guid.NewGuid(), late));
+
+        Assert.AreEqual($"{PreviewErrorCodes.NotAllowedInStatus}|{PreviewErrorCodes.NotAllowedInStatus}", $"{notStarted.Code}|{notRetaken.Code}");
+        Assert.AreEqual($"{PreviewRunStatus.Queued}|{PreviewRunStatus.Running}", $"{queued.Status}|{running.Status}");
     }
 
     [TestMethod]

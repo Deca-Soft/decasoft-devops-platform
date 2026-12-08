@@ -28,14 +28,13 @@ internal sealed class JobRunLease(IBackgroundOperationRunner runner, TimeProvide
     /// Throws <see cref="JobLease.LostCode"/> when the lease can't be confirmed. Until a renewal is due no database
     /// call is needed: the last confirmation still leaves more than half the lease.
     /// </summary>
-    public async Task EnsureHeldAsync(CancellationToken cancellationToken)
+    public Task EnsureHeldAsync(CancellationToken cancellationToken) =>
+        time.GetUtcNow() - _confirmedAt < timing.RenewAfter ? Task.CompletedTask : RenewAsync(cancellationToken);
+
+    /// <summary>Renews now, due or not, so the whole lease lies ahead; throws <see cref="JobLease.LostCode"/> when it can't.</summary>
+    public async Task RenewAsync(CancellationToken cancellationToken)
     {
         var askedAt = time.GetUtcNow();
-        if (askedAt - _confirmedAt < timing.RenewAfter)
-        {
-            return;
-        }
-
         bool renewed;
         try
         {

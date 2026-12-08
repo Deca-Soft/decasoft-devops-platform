@@ -36,7 +36,10 @@ public static class PreviewFailureCodes
     /// <summary>The preview identity could not sign in, or is not configured.</summary>
     public const string IdentityUnavailable = "previews.identity_unavailable";
 
-    /// <summary>No result before <see cref="PreviewRun.ExpiresAtUtc"/>, including a run whose process stopped.</summary>
+    /// <summary>
+    /// Written only by the worker running the call: its own call deadline fired, or the result arrived at or after
+    /// <see cref="PreviewRun.ExpiresAtUtc"/>. A run no pass finished by its expiry is <see cref="PreviewRunStatus.NotFinished"/>.
+    /// </summary>
     public const string TimedOut = "previews.timed_out";
 
     /// <summary>The deployment rebuilt for the call no longer hashes to the version's bundle hash.</summary>
@@ -45,12 +48,26 @@ public static class PreviewFailureCodes
     public const string Error = "previews.error";
 }
 
+/// <summary>
+/// Why a run is <see cref="PreviewRunStatus.NotFinished"/>, stored in <see cref="PreviewRun.FailureCode"/>: it expired before any
+/// pass finished it, so nothing was checked and nothing failed (CLAUDE.md invariant 17).
+/// </summary>
+public static class PreviewNotFinishedReasons
+{
+    /// <summary>No pass took the run before its expiry.</summary>
+    public const string NotStarted = "previews.not_started";
+
+    /// <summary>A pass took the run and stopped (shutdown, crash, lost lease, a result not saved), and none finished it before its expiry.</summary>
+    public const string Interrupted = "previews.interrupted";
+}
+
 public enum PreviewRunStatus
 {
     Queued = 1,
     Running = 2,
     Succeeded = 3,
     Failed = 4,
+    NotFinished = 5,
 }
 
 /// <summary>The what-if change types the platform stores (https://learn.microsoft.com/azure/azure-resource-manager/templates/deploy-what-if#change-types).</summary>
@@ -76,8 +93,12 @@ public sealed record PreviewChange(string ResourceId, PreviewChangeKind Kind);
 /// </summary>
 public sealed partial class PreviewRun
 {
-    /// <summary>From queueing: a run with no result by then reads as failed, so a run whose process stopped doesn't wait forever.</summary>
+    /// <summary>From queueing, and never extended by a pass taking the run again: a run still open by then is not finished, so one no pass can finish doesn't wait forever.</summary>
     public static readonly TimeSpan Timeout = TimeSpan.FromMinutes(15);
+
+    // A call given less would mostly be cut off and stored as "took too long", though the wait or a restart used the time up.
+    // A minute is a fifth of the default half-lease a call gets, and leaves 14 of the 15 minutes to take the run.
+    public static readonly TimeSpan MinimumTimeToStart = TimeSpan.FromMinutes(1);
 
     public const int MaxStoredChanges = 500;
 
@@ -119,7 +140,7 @@ public sealed partial class PreviewRun
 
     public DateTimeOffset? FinishedAtUtc { get; private set; }
 
-    /// <summary>Set by the job when it takes the run, so a retried claim finds the run it already took.</summary>
+    /// <summary>Set anew each time a pass takes the run, so a retried claim finds the run it already took.</summary>
     public Guid? ClaimKey { get; private set; }
 
     /// <summary>The deployment inputs and stack settings the job rebuilds the bundle from; values passed the secret scanner.</summary>
@@ -149,6 +170,7 @@ public sealed partial class PreviewRun
     /// </summary>
     public int ChangesOmitted { get; private set; }
 
+    /// <summary>Why the run failed; for <see cref="PreviewRunStatus.NotFinished"/>, why it didn't finish (<see cref="PreviewNotFinishedReasons"/>).</summary>
     public string? FailureCode { get; private set; }
 
     /// <summary>Only a code Azure gave; never Azure's message text, which is untrusted and can echo template values.</summary>
@@ -190,26 +212,34 @@ public sealed partial class PreviewRun
         };
     }
 
-    /// <summary>What a reader sees: a run still queued or running at its expiry has failed, whatever its row says.</summary>
+    /// <summary>What a reader sees: a run still queued or running at its expiry has not finished, whatever its row says.</summary>
     public static PreviewRunStatus StatusAt(PreviewRunStatus stored, DateTimeOffset expiresAtUtc, DateTimeOffset nowUtc) =>
-        stored is PreviewRunStatus.Queued or PreviewRunStatus.Running && nowUtc >= expiresAtUtc ? PreviewRunStatus.Failed : stored;
+        stored is PreviewRunStatus.Queued or PreviewRunStatus.Running && nowUtc >= expiresAtUtc ? PreviewRunStatus.NotFinished : stored;
+
+    public static string NotFinishedReason(DateTimeOffset? startedAtUtc) =>
+        startedAtUtc is null ? PreviewNotFinishedReasons.NotStarted : PreviewNotFinishedReasons.Interrupted;
 
     /// <returns><paramref name="code"/> when it reads as an Azure error code; null for anything else, such as message text.</returns>
     public static string? AzureErrorCodeOrNull(string? code) =>
         code is { Length: > 0 and <= AzureErrorCodeMaxLength } && AzureErrorCodePattern().IsMatch(code) ? code : null;
 
+    /// <summary>
+    /// Takes a queued run, or again a running one whose pass stopped, while at least <see cref="MinimumTimeToStart"/> is left: the
+    /// job's lease is exclusive, so no other pass still runs it, and the new claim key and version make a late write of the
+    /// stopped pass fail its version check.
+    /// </summary>
     public void Start(int expectedVersion, Guid claimKey, DateTimeOffset nowUtc)
     {
         RequireVersion(expectedVersion);
-        RequireStatus(PreviewRunStatus.Queued);
+        RequireStatus(PreviewRunStatus.Queued, PreviewRunStatus.Running);
         if (claimKey == Guid.Empty)
         {
             throw new DomainException(PreviewErrorCodes.CreationKeyRequired, DomainErrorKind.Validation, "Taking a preview needs a claim key.");
         }
 
-        if (nowUtc >= ExpiresAtUtc)
+        if (ExpiresAtUtc - nowUtc < MinimumTimeToStart)
         {
-            throw new DomainException(PreviewErrorCodes.NotAllowedInStatus, DomainErrorKind.Rule, "The preview expired before it started.");
+            throw new DomainException(PreviewErrorCodes.NotAllowedInStatus, DomainErrorKind.Rule, "The preview has too little time left before it expires to start.");
         }
 
         Status = PreviewRunStatus.Running;
@@ -222,7 +252,7 @@ public sealed partial class PreviewRun
     /// Records the counts of every change and stores up to <see cref="MaxStoredChanges"/> resource IDs, deletes first. An
     /// <see cref="PreviewChangeKind.Ignore"/> is counted only: incremental what-if names every other resource of the group so,
     /// and its ID would show a requester what the group holds beyond the request. A result that arrives at or after
-    /// <see cref="ExpiresAtUtc"/> is recorded as timed out, so a run that read as failed never turns into a success.
+    /// <see cref="ExpiresAtUtc"/> is recorded as timed out, so a run that reads as not finished never turns into a success.
     /// </summary>
     public void Succeed(int expectedVersion, IReadOnlyList<PreviewChange> changes, DateTimeOffset nowUtc)
     {
@@ -262,12 +292,25 @@ public sealed partial class PreviewRun
         Finish(PreviewRunStatus.Succeeded, failureCode: null, azureErrorCode: null, nowUtc);
     }
 
+    public void Expire(int expectedVersion, DateTimeOffset nowUtc)
+    {
+        RequireVersion(expectedVersion);
+        RequireStatus(PreviewRunStatus.Queued, PreviewRunStatus.Running);
+        if (nowUtc < ExpiresAtUtc)
+        {
+            throw new DomainException(PreviewErrorCodes.NotAllowedInStatus, DomainErrorKind.Rule, "The preview hasn't expired.");
+        }
+
+        Finish(PreviewRunStatus.NotFinished, NotFinishedReason(StartedAtUtc), azureErrorCode: null, nowUtc);
+    }
+
+    /// <summary>Only the worker that ran the call fails a run, so a run no pass started never fails.</summary>
     /// <param name="failureCode">A platform code; anything else is stored as <see cref="PreviewFailureCodes.Error"/>.</param>
     /// <param name="azureErrorCode">Kept only when it reads as an Azure error code (<see cref="AzureErrorCodeOrNull"/>).</param>
     public void Fail(int expectedVersion, string failureCode, string? azureErrorCode, DateTimeOffset nowUtc)
     {
         RequireVersion(expectedVersion);
-        RequireStatus(PreviewRunStatus.Queued, PreviewRunStatus.Running);
+        RequireStatus(PreviewRunStatus.Running);
         var code = failureCode is { Length: > 0 and <= FailureCodeMaxLength } && FailureCodePattern().IsMatch(failureCode) ? failureCode : PreviewFailureCodes.Error;
         Finish(PreviewRunStatus.Failed, code, AzureErrorCodeOrNull(azureErrorCode), nowUtc);
     }

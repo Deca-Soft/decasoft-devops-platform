@@ -9,7 +9,10 @@ public sealed record PreviewChangeDto(PreviewChangeKind Kind, string ResourceId)
 
 public sealed record PreviewCountsDto(int Create, int Delete, int Deploy, int Ignore, int Modify, int NoChange, int Unsupported, int Unknown);
 
-/// <param name="Status">As a reader should take it: queued or running past <paramref name="ExpiresAtUtc"/> reads as failed, timed out.</param>
+/// <param name="Status">
+/// As a reader should take it: queued or running past <paramref name="ExpiresAtUtc"/> reads as not finished, with its reason in
+/// <paramref name="FailureCode"/>.
+/// </param>
 /// <param name="Counts">Null unless the preview succeeded; like <paramref name="HasDelete"/>.</param>
 /// <param name="Changes">
 /// Up to <see cref="PreviewRun.MaxStoredChanges"/>, deletes first; <paramref name="ChangesOmitted"/> more were counted but not stored.
@@ -72,7 +75,7 @@ internal sealed record PreviewRunRow(
             succeeded ? HasDelete : null,
             ChangesOmitted,
             Changes,
-            status == Status ? FailureCode : PreviewFailureCodes.TimedOut,
+            status == Status ? FailureCode : PreviewRun.NotFinishedReason(StartedAtUtc),
             AzureErrorCode);
     }
 }

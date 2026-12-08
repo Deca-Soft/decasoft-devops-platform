@@ -151,9 +151,9 @@ public sealed partial class PreviewRunPersistenceTests
         var previewRunId = await QueueAsync();
 
         var claimKey = Guid.NewGuid();
-        var claimed = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(claimKey, TestContext.CancellationToken));
-        var retried = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(claimKey, TestContext.CancellationToken));
-        var none = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken));
+        var claimed = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(claimKey, [], TestContext.CancellationToken));
+        var retried = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(claimKey, [], TestContext.CancellationToken));
+        var none = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), [previewRunId], TestContext.CancellationToken));
         await InScopeAsync<PreviewRuns>(runs => runs.SucceedAsync(claimed!.PreviewRunId, claimed.Version, new PreviewResult(
         [
             new PredictedChange("/subscriptions/x/resourceGroups/rg-payments/providers/Microsoft.Storage/storageAccounts/stpayments01", PredictedChangeKind.Create, null),
@@ -163,7 +163,7 @@ public sealed partial class PreviewRunPersistenceTests
 
         Assert.AreEqual(previewRunId, claimed!.PreviewRunId);
         Assert.AreEqual(claimed.PreviewRunId, retried!.PreviewRunId, "A retried claim returns the run it took.");
-        Assert.IsNull(none);
+        Assert.IsNull(none, "The pass that took the run never takes it again.");
         Assert.AreEqual($"{PreviewRunStatus.Succeeded}|True|1|1", $"{read!.Status}|{read.HasDelete}|{read.Counts!.Create}|{read.Counts.Delete}");
         Assert.AreEqual(
             "Delete /subscriptions/x/resourceGroups/rg-payments/providers/Microsoft.Storage/storageAccounts/old;Create /subscriptions/x/resourceGroups/rg-payments/providers/Microsoft.Storage/storageAccounts/stpayments01",
@@ -171,17 +171,58 @@ public sealed partial class PreviewRunPersistenceTests
     }
 
     [TestMethod]
-    public async Task ARunTakenAndNeverFinishedReadsAsFailedOnceItExpires()
+    public async Task ARunTakenAndNeverFinishedReadsAndIsStoredAsInterruptedOnceItExpires()
     {
         await QueueAsync();
-        await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken));
+        await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), [], TestContext.CancellationToken));
 
         _time.Advance(PreviewRun.Timeout);
         var read = await ReadAsync();
-        var next = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken));
+        var next = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), [], TestContext.CancellationToken));
 
-        Assert.AreEqual($"{PreviewRunStatus.Failed}|{PreviewFailureCodes.TimedOut}", $"{read!.Status}|{read.FailureCode}");
+        Assert.AreEqual($"{PreviewRunStatus.NotFinished}|{PreviewNotFinishedReasons.Interrupted}", $"{read!.Status}|{read.FailureCode}");
         Assert.IsNull(next);
+        var stored = await InScopeAsync<PlatformDbContext, PreviewRun>(db => db.Set<PreviewRun>().SingleAsync(TestContext.CancellationToken));
+        Assert.AreEqual($"{PreviewRunStatus.NotFinished}|{PreviewNotFinishedReasons.Interrupted}", $"{stored.Status}|{stored.FailureCode}");
+    }
+
+    [TestMethod]
+    public async Task TheClaimTakesAnOrphanedRunningRunAgainBeforeItsExpiryButNeverOneItsOwnPassSkips()
+    {
+        var previewRunId = await QueueAsync();
+        var stopped = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), [], TestContext.CancellationToken));
+        _time.Advance(TimeSpan.FromMinutes(1));
+
+        var skipped = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), [previewRunId], TestContext.CancellationToken));
+        var retakeKey = Guid.NewGuid();
+        var retaken = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(retakeKey, [], TestContext.CancellationToken));
+        var late = await Assert.ThrowsExactlyAsync<DomainException>(() => InScopeAsync<PreviewRuns>(runs =>
+            runs.SucceedAsync(previewRunId, stopped!.Version, new PreviewResult([]), TestContext.CancellationToken)));
+
+        var stored = await InScopeAsync<PlatformDbContext, PreviewRun>(db => db.Set<PreviewRun>().SingleAsync(TestContext.CancellationToken));
+        Assert.IsNull(skipped);
+        Assert.AreEqual($"{previewRunId}|{stopped!.Version + 1}|{stopped.ExpiresAtUtc}", $"{retaken!.PreviewRunId}|{retaken.Version}|{retaken.ExpiresAtUtc}");
+        Assert.AreEqual(PreviewErrorCodes.VersionConflict, late.Code);
+        Assert.AreEqual(
+            $"{PreviewRunStatus.Running}|{retakeKey}|{At.AddMinutes(1)}|{retaken.Version}",
+            $"{stored.Status}|{stored.ClaimKey}|{stored.StartedAtUtc}|{stored.Version}");
+    }
+
+    [TestMethod]
+    public async Task TheClaimLeavesARunWithLessThanAMinuteLeftAndTheEarliestOpenExpiryNamesIt()
+    {
+        var empty = await InScopeAsync<PreviewRuns, DateTimeOffset?>(runs => runs.GetEarliestOpenExpiryAsync(TestContext.CancellationToken));
+        await QueueAsync();
+        _time.Advance(PreviewRun.Timeout - TimeSpan.FromSeconds(59));
+
+        var claimed = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), [], TestContext.CancellationToken));
+        var firstExpiry = await InScopeAsync<PreviewRuns, DateTimeOffset?>(runs => runs.GetEarliestOpenExpiryAsync(TestContext.CancellationToken));
+
+        Assert.IsNull(empty);
+        Assert.IsNull(claimed);
+        Assert.AreEqual(At + PreviewRun.Timeout, firstExpiry);
+        var stored = await InScopeAsync<PlatformDbContext, PreviewRun>(db => db.Set<PreviewRun>().SingleAsync(TestContext.CancellationToken));
+        Assert.AreEqual(PreviewRunStatus.Queued, stored.Status);
     }
 
     [TestMethod]
@@ -263,18 +304,18 @@ public sealed partial class PreviewRunPersistenceTests
     public async Task ExpiredRunsReachTheirFinalStatusWhenTheJobLooksForWork()
     {
         var running = await QueueAsync();
-        await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken));
+        await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), [], TestContext.CancellationToken));
         _time.Advance(PreviewRun.Timeout);
         var queued = await QueueAsync();
         _time.Advance(PreviewRun.Timeout);
         var current = await QueueAsync();
 
-        var claimed = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken));
+        var claimed = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), [], TestContext.CancellationToken));
 
         var stored = await InScopeAsync<PlatformDbContext, List<PreviewRun>>(db => db.Set<PreviewRun>().OrderBy(r => r.Id).ToListAsync(TestContext.CancellationToken));
         Assert.AreEqual(current, claimed!.PreviewRunId);
         Assert.AreEqual(
-            $"{running} {PreviewRunStatus.Failed} {PreviewFailureCodes.TimedOut};{queued} {PreviewRunStatus.Failed} {PreviewFailureCodes.TimedOut};{current} {PreviewRunStatus.Running} ",
+            $"{running} {PreviewRunStatus.NotFinished} {PreviewNotFinishedReasons.Interrupted};{queued} {PreviewRunStatus.NotFinished} {PreviewNotFinishedReasons.NotStarted};{current} {PreviewRunStatus.Running} ",
             string.Join(';', stored.Select(r => $"{r.Id} {r.Status} {r.FailureCode}")));
     }
 
@@ -300,7 +341,7 @@ public sealed partial class PreviewRunPersistenceTests
 
         var stored = await InScopeAsync<PlatformDbContext, List<PreviewRun>>(db => db.Set<PreviewRun>().OrderBy(r => r.Id).ToListAsync(TestContext.CancellationToken));
         Assert.AreEqual(
-            $"{expired} {PreviewRunStatus.Failed} {PreviewFailureCodes.TimedOut};{again} {PreviewRunStatus.Queued} ",
+            $"{expired} {PreviewRunStatus.NotFinished} {PreviewNotFinishedReasons.NotStarted};{again} {PreviewRunStatus.Queued} ",
             string.Join(';', stored.Select(r => $"{r.Id} {r.Status} {r.FailureCode}")));
         Assert.AreEqual(2, await CountAsync<AuditEntry>());
     }
@@ -311,11 +352,11 @@ public sealed partial class PreviewRunPersistenceTests
         var expired = await QueueAsync();
         _time.Advance(PreviewRun.Timeout);
 
-        var claimed = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken));
+        var claimed = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), [], TestContext.CancellationToken));
 
         var stored = await InScopeAsync<PlatformDbContext, PreviewRun>(db => db.Set<PreviewRun>().SingleAsync(TestContext.CancellationToken));
         Assert.IsNull(claimed);
-        Assert.AreEqual($"{expired} {PreviewRunStatus.Failed} {PreviewFailureCodes.TimedOut}", $"{stored.Id} {stored.Status} {stored.FailureCode}");
+        Assert.AreEqual($"{expired} {PreviewRunStatus.NotFinished} {PreviewNotFinishedReasons.NotStarted}", $"{stored.Id} {stored.Status} {stored.FailureCode}");
     }
 
     [TestMethod]
@@ -339,7 +380,7 @@ public sealed partial class PreviewRunPersistenceTests
     public async Task DeletesAreReadFirstWhateverOrderTheirRowsWereGiven()
     {
         await QueueAsync();
-        var claimed = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken));
+        var claimed = await InScopeAsync<PreviewRuns, ClaimedPreview?>(runs => runs.ClaimNextAsync(Guid.NewGuid(), [], TestContext.CancellationToken));
         var changes = Enumerable.Range(0, 40)
             .Select(n => new PredictedChange($"/subscriptions/x/resourceGroups/rg-payments/providers/Microsoft.Web/sites/create{n:D2}", PredictedChangeKind.Create, null))
             .Concat(Enumerable.Range(0, 5).Select(n => new PredictedChange($"/subscriptions/x/resourceGroups/rg-payments/providers/Microsoft.Web/sites/delete{n}", PredictedChangeKind.Delete, null)))
@@ -482,7 +523,10 @@ public sealed partial class PreviewRunPersistenceTests
         public Task<PreviewRun?> GetOpenForVersionForUpdateAsync(int changeRequestId, int versionNumber, CancellationToken cancellationToken) =>
             inner.GetOpenForVersionForUpdateAsync(changeRequestId, versionNumber, cancellationToken);
 
-        public Task<PreviewRun?> GetNextQueuedForUpdateAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) => inner.GetNextQueuedForUpdateAsync(nowUtc, cancellationToken);
+        public Task<PreviewRun?> GetNextToTakeForUpdateAsync(DateTimeOffset nowUtc, IReadOnlyCollection<int> skippedRunIds, CancellationToken cancellationToken) =>
+            inner.GetNextToTakeForUpdateAsync(nowUtc, skippedRunIds, cancellationToken);
+
+        public Task<DateTimeOffset?> GetEarliestOpenExpiryAsync(CancellationToken cancellationToken) => inner.GetEarliestOpenExpiryAsync(cancellationToken);
 
         public Task<IReadOnlyList<PreviewRun>> ListExpiredOpenForUpdateAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
             inner.ListExpiredOpenForUpdateAsync(nowUtc, cancellationToken);

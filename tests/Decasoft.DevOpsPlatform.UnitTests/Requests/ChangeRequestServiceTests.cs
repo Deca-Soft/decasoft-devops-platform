@@ -258,6 +258,20 @@ public sealed partial class ChangeRequestServiceTests
     }
 
     [TestMethod]
+    public async Task APreviewThatDidNotFinishCountsAsNoPreviewForSubmitting()
+    {
+        var setup = new Setup();
+        var requestId = await setup.DraftWithVersionAsync();
+        setup.NotFinishedPreview(requestId);
+
+        var error = await CodeAsync(() => setup.Drafts(new RequestUser(Requester, AppRoles.Requester))
+            .SubmitAsync(new(Guid.NewGuid(), requestId, setup.Request(requestId).Version), CancellationToken.None));
+
+        Assert.AreEqual($"{ChangeRequestErrorCodes.PreviewRequired}|{PreviewRunStatus.NotFinished}", $"{error}|{setup.Store.Runs.Single().Status}");
+        Assert.AreEqual(ChangeRequestStatus.Draft, setup.Request(requestId).Status);
+    }
+
+    [TestMethod]
     public async Task APreviewOfAnEarlierVersionDoesNotLetTheNewOneBeSubmitted()
     {
         var setup = new Setup();
@@ -745,6 +759,12 @@ public sealed partial class ChangeRequestServiceTests
             var run = QueuedPreview(requestId);
             run.Start(run.Version, Guid.NewGuid(), At);
             run.Fail(run.Version, PreviewFailureCodes.AzureError, azureErrorCode: null, At);
+        }
+
+        public void NotFinishedPreview(int requestId)
+        {
+            var run = QueuedPreview(requestId);
+            run.Expire(run.Version, run.ExpiresAtUtc);
         }
 
         public PreviewRun QueuedPreview(int requestId, string? bundleHash = null, string instanceName = DeploymentFixture.AccountName, StackSettings? settings = null)

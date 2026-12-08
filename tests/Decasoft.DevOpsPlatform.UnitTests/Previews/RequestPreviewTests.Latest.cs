@@ -45,7 +45,7 @@ public sealed partial class RequestPreviewTests
     }
 
     [TestMethod]
-    public async Task APreviewStillOpenPastItsTimeoutReadsAsFailed()
+    public async Task APreviewStillOpenPastItsTimeoutReadsAsNotFinished()
     {
         var setup = new Setup();
         await setup.QueueAsync();
@@ -53,7 +53,7 @@ public sealed partial class RequestPreviewTests
         setup.Time.Advance(PreviewRun.Timeout);
         var statuses = await setup.ListLatestOfMineAsync(Requester, AppRoles.Requester, DeploymentFixture.RequestId);
 
-        Assert.AreEqual($"{DeploymentFixture.RequestId} v1 {PreviewRunStatus.Failed}", Describe(statuses));
+        Assert.AreEqual($"{DeploymentFixture.RequestId} v1 {PreviewRunStatus.NotFinished}", Describe(statuses));
     }
 
     // The failed preview was of version 1: version 2 hasn't been previewed, so nothing about it failed.

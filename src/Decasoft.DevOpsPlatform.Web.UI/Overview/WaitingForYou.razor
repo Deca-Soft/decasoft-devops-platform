@@ -197,7 +197,7 @@ else
             // final and Recent activity already shows it.
             var drafts = mine.Requests.Where(r => r.Status == ChangeRequestStatus.Draft).ToList();
             var shownDrafts = drafts.Take(Shown).ToList();
-            var failedPreviews = await ReadFailedPreviewsAsync([.. shownDrafts.Select(r => r.ChangeRequestId)]);
+            var latestPreviews = await ReadLatestPreviewsAsync([.. shownDrafts.Select(r => r.ChangeRequestId)]);
             var shown = deciding.Take(Shown).Concat(shownReady).Concat(shownDrafts).ToList();
             IReadOnlyCollection<int> environmentIds = [.. shown.Select(r => r.EnvironmentId).Distinct()];
             var names = environmentIds.Count == 0
@@ -206,7 +206,7 @@ else
 
             toDecide = names is null ? [] : [.. deciding.Take(Shown).Select(names.Item)];
             toRun = names is null ? [] : [.. shownReady.Select(names.Item)];
-            toActOn = names is null ? [] : [.. shownDrafts.Select(r => names.Item(r) with { Status = RequestText.Draft(failedPreviews.Contains(r.ChangeRequestId)) })];
+            toActOn = names is null ? [] : [.. shownDrafts.Select(r => names.Item(r) with { Status = RequestText.Draft(latestPreviews.TryGetValue(r.ChangeRequestId, out var latest) ? latest : (PreviewRunStatus?)null) })];
             decideTotal = deciding.Count;
             decideCutShort = inbox?.MoreThanListed == true;
             runTotal = ready.Requests.Count;
@@ -240,7 +240,7 @@ else
         }
     }
 
-    private async Task<HashSet<int>> ReadFailedPreviewsAsync(IReadOnlyCollection<int> draftIds)
+    private async Task<Dictionary<int, PreviewRunStatus>> ReadLatestPreviewsAsync(IReadOnlyCollection<int> draftIds)
     {
         if (draftIds.Count == 0)
         {
@@ -248,7 +248,7 @@ else
         }
 
         var latest = await Runner.RunAsync<RequestPreviews, IReadOnlyList<RequestPreviewStatusDto>>((s, ct) => s.ListLatestOfMineAsync(draftIds, ct), CancellationToken.None);
-        return [.. latest.Where(p => p.Status == PreviewRunStatus.Failed).Select(p => p.ChangeRequestId)];
+        return latest.ToDictionary(p => p.ChangeRequestId, p => p.Status);
     }
 
     private static string Count(int total) => total == 1 ? "1 request" : string.Create(CultureInfo.InvariantCulture, $"{total} requests");

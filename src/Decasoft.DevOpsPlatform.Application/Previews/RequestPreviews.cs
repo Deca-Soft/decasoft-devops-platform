@@ -130,7 +130,7 @@ public sealed class RequestPreviews(
                     }
 
                     // An expired row still holds the version's one open slot in the database's unique index.
-                    open.Fail(open.Version, PreviewFailureCodes.TimedOut, azureErrorCode: null, now);
+                    open.Expire(open.Version, now);
                     expiredRunId = open.Id;
                     notified = notifications.AddPreviewFinished(open);
                     await unitOfWork.SaveAsync(ct).ConfigureAwait(false);

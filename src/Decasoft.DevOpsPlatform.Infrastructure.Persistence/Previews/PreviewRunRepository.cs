@@ -25,12 +25,20 @@ internal sealed class PreviewRunRepository(PlatformDbContext db) : IPreviewRunRe
                 r => r.ChangeRequestId == changeRequestId && r.VersionNumber == versionNumber && (r.Status == PreviewRunStatus.Queued || r.Status == PreviewRunStatus.Running),
                 cancellationToken);
 
-    public Task<PreviewRun?> GetNextQueuedForUpdateAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
-        db.Set<PreviewRun>()
+    public Task<PreviewRun?> GetNextToTakeForUpdateAsync(DateTimeOffset nowUtc, IReadOnlyCollection<int> skippedRunIds, CancellationToken cancellationToken)
+    {
+        var minimumExpiry = nowUtc + PreviewRun.MinimumTimeToStart;
+        return db.Set<PreviewRun>()
             .AsTracking()
-            .Where(r => r.Status == PreviewRunStatus.Queued && r.ExpiresAtUtc > nowUtc)
+            .Where(r => (r.Status == PreviewRunStatus.Queued || (r.Status == PreviewRunStatus.Running && !skippedRunIds.Contains(r.Id))) && r.ExpiresAtUtc >= minimumExpiry)
             .OrderBy(r => r.Id)
             .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    public Task<DateTimeOffset?> GetEarliestOpenExpiryAsync(CancellationToken cancellationToken) =>
+        db.Set<PreviewRun>()
+            .Where(r => r.Status == PreviewRunStatus.Queued || r.Status == PreviewRunStatus.Running)
+            .MinAsync(r => (DateTimeOffset?)r.ExpiresAtUtc, cancellationToken);
 
     public async Task<IReadOnlyList<PreviewRun>> ListExpiredOpenForUpdateAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
         await db.Set<PreviewRun>()

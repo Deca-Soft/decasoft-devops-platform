@@ -104,6 +104,26 @@ public sealed class HomePageTests : ComponentTest
         Assert.DoesNotContain("Draft", home.Find($"[data-testid={TestIds.HomeMineList}]").TextContent);
     }
 
+    // Sebs's comment 10122 on DOP-139: a preview cut off or never started is not a failure, here or in Recent activity.
+    [TestMethod]
+    public void ADraftWhoseLatestPreviewDidNotFinishSaysSoAsAWarningNotAFailure()
+    {
+        AnswerReads(
+            mine: Listed(Request(11, ChangeRequestStatus.Draft), Request(12, ChangeRequestStatus.Draft)),
+            activity: new NotificationListDto(Reader,
+                [new NotificationItemDto(5, NotificationType.PreviewNotFinished, 11, "Storage account stacct11", Now.AddMinutes(-5), NotificationState.Unread, null)],
+                MoreThanListed: false),
+            previews: [Preview(11, PreviewRunStatus.NotFinished), Preview(12, PreviewRunStatus.Failed)]);
+        using var context = CreateContext();
+
+        var home = RenderHome(context, AppRoles.Requester);
+
+        var badges = home.FindAll($"{MineItems} .item-badges fluent-badge");
+        Assert.AreEqual("Preview didn't finish|Preview failed", string.Join('|', badges.Select(badge => badge.TextContent.Trim())));
+        Assert.AreEqual("warning attn|danger ", $"{badges[0].GetAttribute("color")} {badges[0].ClassName}|{badges[1].GetAttribute("color")} {badges[1].ClassName}");
+        Assert.AreEqual("Preview didn't finish", Assert.ContainsSingle(home.FindAll($"{ActivityItems} .item-type")).TextContent.Trim());
+    }
+
     // One capped read for the drafts on screen: never one per draft, nor one for every request read.
     [TestMethod]
     public void OnlyTheShownDraftsPreviewsAreReadAndInOneCall()
