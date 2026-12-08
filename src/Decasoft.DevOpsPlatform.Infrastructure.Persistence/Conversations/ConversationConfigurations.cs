@@ -46,6 +46,7 @@ internal sealed class ConversationMessageConfiguration : IEntityTypeConfiguratio
             table.HasCheckConstraint("CK_ConversationMessages_Role", EnumColumn.IsOneOf<MessageRole>("Role"));
             table.HasCheckConstraint("CK_ConversationMessages_Origin", EnumColumn.IsOneOf<MessageOrigin>("Origin"));
             table.HasCheckConstraint("CK_ConversationMessages_Sequence", "[Sequence] > 0");
+            table.HasCheckConstraint("CK_ConversationMessages_ForAssistantSequence", "[ForAssistantSequence] IS NULL OR ([Origin] = N'ToolResults' AND [ForAssistantSequence] > 0)");
         });
         builder.HasKey(m => m.Id);
 
@@ -56,6 +57,10 @@ internal sealed class ConversationMessageConfiguration : IEntityTypeConfiguratio
 
         builder.HasIndex(m => m.CreationKey).IsUnique().HasDatabaseName("UX_ConversationMessages_CreationKey");
         builder.HasIndex(m => new { m.ConversationId, m.Sequence }).IsUnique().HasDatabaseName("UX_ConversationMessages_ConversationId_Sequence");
+        builder.HasIndex(m => new { m.ConversationId, m.ForAssistantSequence })
+            .IsUnique()
+            .HasFilter("[ForAssistantSequence] IS NOT NULL")
+            .HasDatabaseName("UX_ConversationMessages_ConversationId_ForAssistantSequence");
 
         builder.HasOne<Conversation>().WithMany().HasForeignKey(m => m.ConversationId).OnDelete(DeleteBehavior.Restrict);
     }

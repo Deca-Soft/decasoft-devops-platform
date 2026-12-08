@@ -16,6 +16,8 @@ internal sealed class AgentLimitsValidator : IValidateOptions<AgentLimits>
         Count(failures, nameof(AgentLimits.MaxModelCallsPerMessage), options.MaxModelCallsPerMessage, AgentLimits.ModelCallsCeiling);
         Count(failures, nameof(AgentLimits.MaxToolCallsPerMessage), options.MaxToolCallsPerMessage, AgentLimits.ToolCallsCeiling);
         Count(failures, nameof(AgentLimits.MaxToolResultBytes), options.MaxToolResultBytes, AgentLimits.ToolResultBytesCeiling);
+        Count(failures, nameof(AgentLimits.MaxTokensPerCall), options.MaxTokensPerCall, AgentLimits.MaxTokensPerCallCeiling);
+        Count(failures, nameof(AgentLimits.MaxAssistantMessageBytes), options.MaxAssistantMessageBytes, AgentLimits.AssistantMessageBytesCeiling);
         Duration(failures, nameof(AgentLimits.MessageDeadline), options.MessageDeadline, AgentLimits.MessageDeadlineCeiling);
         Duration(failures, nameof(AgentLimits.ToolTimeout), options.ToolTimeout, AgentLimits.ToolTimeoutCeiling);
         Duration(failures, nameof(AgentLimits.ClaimWait), options.ClaimWait, AgentLimits.ClaimWaitCeiling);

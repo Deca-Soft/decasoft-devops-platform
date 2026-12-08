@@ -77,6 +77,30 @@ public sealed partial class AgentChatPersistenceTests
     }
 
     [TestMethod]
+    public async Task AClaimWhoseWindowWouldStartInsideAToolExchangeStartsItAtTheFirstUserMessage()
+    {
+        await SendAsync(null, Guid.NewGuid(), "Hello.");
+        await SqlAsync(
+            """
+            DECLARE @conversation int = (SELECT [Id] FROM [Conversations]);
+            WITH [n] AS (SELECT TOP (202) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS [i] FROM sys.all_objects)
+            INSERT INTO [ConversationMessages] ([CreationKey], [ConversationId], [Sequence], [Role], [Origin], [ContentJson], [ContentSha256], [InContext], [CreatedAtUtc])
+            SELECT NEWID(), @conversation, 1 + [i],
+                CASE WHEN [i] = 20 THEN N'User' WHEN [i] % 2 = 1 THEN N'Assistant' ELSE N'User' END,
+                CASE WHEN [i] = 20 THEN N'UserTyped' WHEN [i] % 2 = 1 THEN N'ModelResponse' ELSE N'ToolResults' END,
+                N'[]', HASHBYTES('SHA2_256', '[]'), 1, '2026-12-08T12:00:00+00:00'
+            FROM [n];
+            """);
+
+        var claimed = await ClaimAsync(Guid.NewGuid());
+
+        Assert.AreEqual(
+            $"21|{MessageRole.User}|{MessageOrigin.UserTyped}|203|True",
+            $"{claimed!.Messages[0].Sequence}|{claimed.Messages[0].Role}|{claimed.Messages[0].Origin}|{claimed.Messages[^1].Sequence}|{claimed.OlderMessages}",
+            "The newest 200 start at 4, an assistant message whose earlier exchange was cut; the first message the person typed after it is 21.");
+    }
+
+    [TestMethod]
     public async Task AQueuedTurnPastItsDeadlineBecomesInterruptedAtClaimNotTimedOut()
     {
         var sent = await SendAsync(null, Guid.NewGuid(), "Hello.");
@@ -291,9 +315,11 @@ public sealed partial class AgentChatPersistenceTests
 
         public Task<int> FailQueuedOfRetiredAsync(int maxCount, CancellationToken cancellationToken) => inner.FailQueuedOfRetiredAsync(maxCount, cancellationToken);
 
-        public Task<int> InterruptExpiredAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken) => inner.InterruptExpiredAsync(nowUtc, maxCount, cancellationToken);
+        public Task<IReadOnlyList<EndedTurn>> InterruptExpiredAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken) =>
+            inner.InterruptExpiredAsync(nowUtc, maxCount, cancellationToken);
 
-        public Task<int> AbandonExpiredAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken) => inner.AbandonExpiredAsync(nowUtc, maxCount, cancellationToken);
+        public Task<IReadOnlyList<EndedTurn>> AbandonExpiredAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken) =>
+            inner.AbandonExpiredAsync(nowUtc, maxCount, cancellationToken);
 
         public Task<bool> TryTakeAsync(Guid claimKey, string promptVersion, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, CancellationToken cancellationToken) =>
             inner.TryTakeAsync(claimKey, promptVersion, nowUtc, leaseExpiresAtUtc, cancellationToken);
@@ -309,5 +335,28 @@ public sealed partial class AgentChatPersistenceTests
             inner.GetAsync(turnId, selector, cancellationToken);
 
         public Task<bool> HasUntrustedToolResultAsync(int turnId, CancellationToken cancellationToken) => inner.HasUntrustedToolResultAsync(turnId, cancellationToken);
+
+        public Task<bool> FenceAsync(int turnId, Guid leaseOwner, DateTimeOffset nowUtc, CancellationToken cancellationToken) => inner.FenceAsync(turnId, leaseOwner, nowUtc, cancellationToken);
+
+        public Task<bool> CountToolCallAsync(int turnId, Guid leaseOwner, DateTimeOffset nowUtc, int maxToolCalls, CancellationToken cancellationToken) =>
+            inner.CountToolCallAsync(turnId, leaseOwner, nowUtc, maxToolCalls, cancellationToken);
+
+        public Task<bool> RenewForModelCallAsync(
+            int turnId, Guid leaseOwner, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, int sequence, int maxModelCalls, CancellationToken cancellationToken) =>
+            inner.RenewForModelCallAsync(turnId, leaseOwner, nowUtc, leaseExpiresAtUtc, sequence, maxModelCalls, cancellationToken);
+
+        public Task<TResult?> FindModelCallAsync<TResult>(int turnId, int sequence, byte attempt, Expression<Func<AgentModelCall, TResult>> selector, CancellationToken cancellationToken) =>
+            inner.FindModelCallAsync(turnId, sequence, attempt, selector, cancellationToken);
+
+        public void AddModelCall(AgentModelCall modelCall) => inner.AddModelCall(modelCall);
+
+        public Task<IReadOnlyList<TResult>> ListContextAfterAsync<TResult>(
+            int conversationId, int afterSequence, int maxCount, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken) =>
+            inner.ListContextAfterAsync(conversationId, afterSequence, maxCount, selector, cancellationToken);
+
+        public Task<int> LastSequenceAsync(int conversationId, CancellationToken cancellationToken) => inner.LastSequenceAsync(conversationId, cancellationToken);
+
+        public Task<TResult?> FindMessageAsync<TResult>(Guid creationKey, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken) =>
+            inner.FindMessageAsync(creationKey, selector, cancellationToken);
     }
 }
