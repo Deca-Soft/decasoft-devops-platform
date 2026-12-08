@@ -10,7 +10,9 @@ schedules:
     branches:
       include:
         - main
-    always: true
+    # Skips only when main is unchanged since the last fully successful scheduled run; failed or partially
+    # succeeded runs do not count, so it still runs every night until one is green.
+    always: false
 
 # A pinned image, not ubuntu-latest: the approved Linux screenshots depend on the image's fonts.
 pool:
