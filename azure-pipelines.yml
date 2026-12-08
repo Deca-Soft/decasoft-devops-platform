@@ -1,10 +1,22 @@
 # CI for Decasoft Agentic DevOps Platform: build with warnings as errors and run tests.
 # Local-only tests (TestCategory=LocalOnly) don't run here, except the blueprint recompile (docs/18).
 # Free tier: 1,800 Microsoft-hosted minutes a month, one job at a time, 60 minutes per job.
-# To save minutes nothing starts it on its own: no push trigger, and the build-validation policy on main is
-# optional and manual. It is queued by hand, once per batch, before the batch closes (CLAUDE.md "Build and test").
+# To save minutes no push starts it and the build-validation policy on main is optional and manual: it runs on
+# main once a day at 00:00 UTC, and by hand when a branch needs it (CLAUDE.md "Build and test").
 # https://learn.microsoft.com/azure/devops/pipelines/repos/azure-repos-git?view=azure-devops#opting-out-of-ci
 trigger: none
+
+# Scheduled triggers set in the pipeline's UI settings would replace this block without a warning.
+# https://learn.microsoft.com/azure/devops/pipelines/yaml-schema/schedules-cron?view=azure-pipelines#remarks
+schedules:
+  - cron: "0 0 * * *"
+    displayName: Daily at 00:00 UTC
+    branches:
+      include:
+        - main
+    # Skips only when main is unchanged since the last fully successful scheduled run; failed or partially
+    # succeeded runs do not count, so it still runs every day until one is green.
+    always: false
 
 pool:
   vmImage: ubuntu-latest
