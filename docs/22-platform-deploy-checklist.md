@@ -33,7 +33,7 @@ Before every write action the Web host asks Microsoft Graph whether the person's
 
 ## Session cookie (DOP-125)
 
-Deploying the first version with DOP-125 signs everyone out once: the session cookie's name changes from `.AspNetCore.Cookies` to `__Host-DevopsApp`, so the old cookie is no longer read.
+The session cookie is `__Host-DevopsApp` (`PlatformSignIn.SessionCookieName`). The Web host's first deploy (DOP-149) comes after DOP-125, so no browser holds the older `.AspNetCore.Cookies` and that deploy signs nobody out.
 
 ## Circuit hub origin (DOP-125)
 
@@ -42,3 +42,7 @@ The Web host refuses a connection to its circuit hub (`/_blazor`) from any origi
 | Check | Why |
 | --- | --- |
 | `CircuitHub__AllowedOrigins__0` is present and is the app's own address, `https://<app-name>.azurewebsites.net`, with nothing after the host, no `:443`, and a custom domain with non-ASCII letters in its punycode form (`xn--...`), as browsers send it; one more numbered entry per other address people open the app at (a custom domain) | Unset, the host refuses to start outside `Development`. An address missing from the list still signs in, but its pages never get their live connection: the hub answers 403 and logs a Warning, at most one a minute |
+
+## Review history
+
+- 2026-12-07, general documentation review: "Session cookie" said the first deploy with DOP-125 signs everyone out. Nothing was deployed before DOP-125, so nobody holds the old cookie; the section says so.
