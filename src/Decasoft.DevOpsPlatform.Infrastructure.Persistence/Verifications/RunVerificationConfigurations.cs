@@ -53,7 +53,6 @@ internal sealed class RunVerificationConfiguration : IEntityTypeConfiguration<Ru
             .HasFilter(OpenFilter)
             .HasDatabaseName(OpenPerRequestIndex);
 
-        // A verification names a run the request has, with that run's bundle hash.
         builder.HasOne<ChangeRequestRun>().WithMany()
             .HasForeignKey(v => new { v.ChangeRequestId, v.VersionNumber, v.Attempt, v.BundleHash })
             .HasPrincipalKey(r => new { r.ChangeRequestId, r.VersionNumber, r.Attempt, r.BundleHash })

@@ -7,8 +7,9 @@ namespace Decasoft.DevOpsPlatform.Domain.Verifications;
 
 /// <summary>
 /// One check, after a run was marked, that Azure holds what the approved version deploys: the deployment stack the scripts created
-/// is read, and the version's deployment previewed again with full resource payloads. Written by Mark as run or Verify again and
-/// then only by the preview job, which finishes it for the person who started it, so it carries its own <see cref="Version"/>.
+/// is read, and the version's deployment previewed again with full resource payloads. Queued by Mark as run or Verify again;
+/// Verify again also finishes the request's expired open one as not finished; otherwise only the preview job writes it, finishing it
+/// for the person who started it. Both can write it, so it carries its own <see cref="Version"/>.
 /// </summary>
 public sealed partial class RunVerification
 {
