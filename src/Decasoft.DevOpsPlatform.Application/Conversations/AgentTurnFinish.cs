@@ -17,7 +17,13 @@ public sealed record TurnFinished(AgentTurnStatus Status, string? ErrorCode);
 /// lease, and read again after a conflict, at most <see cref="MaxAttempts"/> times. The same finish repeated answers the same.
 /// </summary>
 public sealed partial class AgentTurnFinish(
-    IAgentTurnRepository turns, IConversationRepository conversations, IAuditEntryRepository audit, IUnitOfWork unitOfWork, TimeProvider time, ILogger<AgentTurnFinish> logger)
+    IAgentTurnRepository turns,
+    IConversationRepository conversations,
+    IAuditEntryRepository audit,
+    IUnitOfWork unitOfWork,
+    Tools.AgentToolResults toolResults,
+    TimeProvider time,
+    ILogger<AgentTurnFinish> logger)
 {
     /// <summary>As <c>UserSessions.RevokeAllAsync</c>: a renewal between the read and the save is a conflict, and the finish reads again.</summary>
     public const int MaxAttempts = 5;
@@ -63,6 +69,9 @@ public sealed partial class AgentTurnFinish(
                 if (!turn.HasFinishedAs(ticket.LeaseOwner, command.Outcome, command.ErrorCode))
                 {
                     turn.Finish(ticket.LeaseOwner, command.Outcome, command.ErrorCode);
+
+                    // Every outcome closes them, Completed too: a max_tokens stop can leave tool calls the turn never ran.
+                    await toolResults.ClosePendingAsync(turn.ConversationId, turn.Id, ct).ConfigureAwait(false);
                     if (command.Outcome == AgentTurnStatus.Refused)
                     {
                         refusalCounted = await RecordRefusalAsync(ticket, turn, command.RefusalCategory, ct).ConfigureAwait(false);

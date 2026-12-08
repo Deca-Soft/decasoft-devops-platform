@@ -36,10 +36,19 @@ public enum AppAction
     /// <summary>Send a message to the agent, or stop its answer, in one's own conversation.</summary>
     Chat = 17,
 
-    ReadPlatformSettings = 18,
+    /// <summary>The agent's <c>projects_list_mine_v1</c>: the projects the person sees, with their environments.</summary>
+    ListOwnProjects = 18,
+
+    /// <summary>The agent's <c>blueprints_list_v1</c>: the blueprints a requester may draft.</summary>
+    ListBlueprints = 19,
+
+    /// <summary>The agent's inventory tools: list, get, resolve names of and compare the resources the person sees.</summary>
+    ListInventoryResources = 20,
+
+    ReadPlatformSettings = 21,
 
     /// <summary>Change a platform setting, with a reason the audit ledger keeps (docs/10 "Rules for settings").</summary>
-    ChangePlatformSettings = 19,
+    ChangePlatformSettings = 22,
 }
 
 /// <summary>Decides for the operation's current user. Deny by default: an action with no row, or a user with no listed role, is refused.</summary>

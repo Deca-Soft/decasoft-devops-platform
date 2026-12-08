@@ -59,7 +59,23 @@ public sealed class ConversationMessage
     /// <summary>Fixed at insert: a request built later never contained a row excluded here, so excluding it is not an edit (docs/23 §6.1).</summary>
     public bool InContext { get; private set; }
 
+    /// <summary>For a <see cref="MessageOrigin.ToolResults"/> row, the assistant message it answers: unique, so it is appended once (docs/23 §4.1).</summary>
+    public int? ForAssistantSequence { get; private set; }
+
     public DateTimeOffset CreatedAtUtc { get; private set; }
+
+    /// <summary>The user-role message that answers every <c>tool_use</c> of the assistant message at <paramref name="forAssistantSequence"/>.</summary>
+    public static ConversationMessage ToolResults(Guid creationKey, int conversationId, int sequence, int forAssistantSequence, string contentJson, DateTimeOffset nowUtc)
+    {
+        if (forAssistantSequence < 1 || forAssistantSequence >= sequence)
+        {
+            throw new DomainException(ConversationErrorCodes.ReferenceInvalid, DomainErrorKind.Validation, "Tool results answer an earlier assistant message.");
+        }
+
+        var message = Record(creationKey, conversationId, sequence, MessageRole.User, MessageOrigin.ToolResults, contentJson, inContext: true, nowUtc);
+        message.ForAssistantSequence = forAssistantSequence;
+        return message;
+    }
 
     public static ConversationMessage Record(
         Guid creationKey, int conversationId, int sequence, MessageRole role, MessageOrigin origin, string contentJson, bool inContext, DateTimeOffset nowUtc)

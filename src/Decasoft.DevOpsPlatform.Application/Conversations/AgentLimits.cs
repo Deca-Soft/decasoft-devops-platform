@@ -13,6 +13,8 @@ public sealed class AgentLimits
     public const int ModelCallsCeiling = 20;
     public const int ToolCallsCeiling = 40;
     public const int ToolResultBytesCeiling = 64 * 1024;
+    public const int MaxTokensPerCallCeiling = 32_000;
+    public const int AssistantMessageBytesCeiling = 512 * 1024;
 
     public static readonly TimeSpan MessageDeadlineCeiling = TimeSpan.FromSeconds(600);
     public static readonly TimeSpan ToolTimeoutCeiling = TimeSpan.FromSeconds(60);
@@ -42,6 +44,12 @@ public sealed class AgentLimits
     public TimeSpan ToolTimeout { get; init; } = TimeSpan.FromSeconds(15);
 
     public int MaxToolResultBytes { get; init; } = 24 * 1024;
+
+    /// <summary>The <c>max_tokens</c> of a model call while nothing meters it (DOP-189 lowers it near a budget).</summary>
+    public int MaxTokensPerCall { get; init; } = 8_000;
+
+    /// <summary>The UTF-8 size of an assistant <c>content</c> array <c>complete</c> accepts (docs/23 §4.1).</summary>
+    public int MaxAssistantMessageBytes { get; init; } = 256 * 1024;
 
     /// <summary>Each model call's timeout is the smaller of this and the turn's remaining deadline (docs/23 §6.2).</summary>
     public TimeSpan ModelCallTimeout { get; init; } = TimeSpan.FromSeconds(180);

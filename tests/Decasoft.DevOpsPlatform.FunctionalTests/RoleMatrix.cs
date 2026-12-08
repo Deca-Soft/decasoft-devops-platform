@@ -63,6 +63,9 @@ internal static class RoleMatrix
         [AppAction.ApproveInventoryRemoval] = "Approve removal shows only on a refused removal of a finished scan, and a scan needs the inventory reader, which these tests refuse.",
         [AppAction.ReadOwnConversations] = "No page shows a conversation until the New request page's chat column (DOP-165).",
         [AppAction.Chat] = "No page sends a message or stops an answer until the New request page's chat column (DOP-165).",
+        [AppAction.ListOwnProjects] = "Only the internal tool-call API runs it, for the agent's projects_list_mine_v1; no page does.",
+        [AppAction.ListBlueprints] = "Only the internal tool-call API runs it, for the agent's blueprints_list_v1; no page does.",
+        [AppAction.ListInventoryResources] = "Only the internal tool-call API runs it, for the agent's inventory tools; no page does.",
         [AppAction.ReadPlatformSettings] = "No page shows the platform settings until the settings page (DOP-178).",
         [AppAction.ChangePlatformSettings] = "No page changes a platform setting until the settings page (DOP-178).",
     };

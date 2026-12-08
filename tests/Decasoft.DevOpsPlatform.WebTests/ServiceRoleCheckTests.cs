@@ -122,6 +122,10 @@ public sealed class ServiceRoleCheckTests
         [typeof(InventoryGroups), typeof(RequestNotifications), typeof(RequestDraftNotices), typeof(NotificationItems), typeof(RequestRunRecorder),
         typeof(AgentNewTurnCheck), typeof(AgentMessageGate), typeof(AgentSendStore), typeof(VerificationQueuing), typeof(SettingStore)];
 
+    // Closed list (docs/17 "Security patterns in code"): job-only services that take IAuthorizer to ask it for the internal API
+    // ticket's roles; no page runs them, which OperationAuthorizationTests holds with the same list.
+    private static readonly HashSet<Type> JobOnlyServices = [typeof(Application.Conversations.Tools.AgentToolRunner)];
+
     public TestContext TestContext { get; set; } = null!;
 
     public static IEnumerable<object[]> ServiceMethods =>
@@ -233,6 +237,7 @@ public sealed class ServiceRoleCheckTests
         typeof(IAuthorizer).Assembly.GetExportedTypes()
             .Where(type => type is { IsClass: true, IsAbstract: false })
             .Where(type => type.GetConstructors().Any(constructor => constructor.GetParameters().Any(parameter => parameter.ParameterType == typeof(IAuthorizer))))
+            .Where(type => !JobOnlyServices.Contains(type))
             .OrderBy(type => type.FullName, StringComparer.Ordinal);
 
     private static IEnumerable<MethodInfo> PublicMethods(Type service) =>

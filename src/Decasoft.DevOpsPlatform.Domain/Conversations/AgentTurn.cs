@@ -134,6 +134,20 @@ public sealed class AgentTurn
         Version++;
     }
 
+    /// <summary>
+    /// Fences a write made for the worker holding the turn, such as a completed model call: raises <see cref="Version"/>, so a
+    /// renewal, claim or Stop since the load makes the save a conflict.
+    /// </summary>
+    public void RecordWork(Guid leaseOwner)
+    {
+        if (Status != AgentTurnStatus.Running || LeaseOwner != leaseOwner)
+        {
+            throw AgentErrors.LeaseLostError();
+        }
+
+        Version++;
+    }
+
     /// <summary>Whether <see cref="Finish"/> with these values already happened: a repeat changes nothing more.</summary>
     public bool HasFinishedAs(Guid leaseOwner, AgentTurnStatus outcome, string? errorCode) =>
         LeaseOwner == leaseOwner && Status == outcome && IsFinishOutcome(outcome)

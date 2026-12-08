@@ -21,7 +21,7 @@ namespace Decasoft.DevOpsPlatform.IntegrationTests;
 [CIOptInCondition(TestSqlServer.EnabledVariable)]
 public sealed class PlatformSettingStorageTests
 {
-    private const string PreviousMigration = "20261208212552_RunVerifications";
+    private const string PreviousMigration = "20261208214829_AgentToolResultsMessage";
     private const string ThisMigration = "PlatformSettings";
     private const string Reason = "Raised after the first month's real numbers.";
 

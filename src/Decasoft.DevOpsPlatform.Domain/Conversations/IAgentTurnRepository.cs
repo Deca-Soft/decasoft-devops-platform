@@ -16,6 +16,8 @@ public sealed record LeasedTurn(
     DateTimeOffset DeadlineUtc,
     byte Attempt);
 
+public sealed record EndedTurn(int TurnId, int ConversationId);
+
 /// <summary>
 /// The turn as a job row (docs/23 §6): every write but a lifecycle save is one conditional UPDATE that also raises
 /// <see cref="AgentTurn.Version"/>. The claim's statements run only inside the claim's transaction.
@@ -45,10 +47,12 @@ public interface IAgentTurnRepository
     /// Ends as Interrupted, never TimedOut, at most <paramref name="maxCount"/> turns past their deadline that no worker runs:
     /// Queued, or Running with an expired lease (CLAUDE.md invariant 17).
     /// </summary>
-    Task<int> InterruptExpiredAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken);
+    /// <returns>The turns it ended.</returns>
+    Task<IReadOnlyList<EndedTurn>> InterruptExpiredAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken);
 
     /// <summary>Fails with <see cref="AgentErrors.TurnAbandoned"/> at most <paramref name="maxCount"/> Running turns whose lease expired before their deadline after <see cref="AgentTurn.MaxAttempts"/> claims.</summary>
-    Task<int> AbandonExpiredAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken);
+    /// <returns>The turns it ended.</returns>
+    Task<IReadOnlyList<EndedTurn>> AbandonExpiredAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken);
 
     /// <summary>
     /// Takes the lowest Queued Chat turn, or Running one whose lease expired, before its deadline and under its attempt cap, of
@@ -65,6 +69,38 @@ public interface IAgentTurnRepository
     /// <summary>Heartbeat: extends a Running turn's lease that <paramref name="leaseOwner"/> holds and is still valid.</summary>
     /// <returns>Whether the lease was renewed.</returns>
     Task<bool> RenewLeaseAsync(int turnId, Guid leaseOwner, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// A reserve's renewal (docs/23 §6.2 step 3): one conditional UPDATE that extends a Running turn's still valid lease that
+    /// <paramref name="leaseOwner"/> holds, before its deadline, and counts the model call <paramref name="sequence"/> once, up to
+    /// <paramref name="maxModelCalls"/>; a repeat of a counted sequence counts nothing more.
+    /// </summary>
+    /// <returns>Whether the row changed; false changes nothing.</returns>
+    Task<bool> RenewForModelCallAsync(
+        int turnId, Guid leaseOwner, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, int sequence, int maxModelCalls, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Step 10's fence (docs/23 §4.1): raises the Version of a Running turn whose still valid lease <paramref name="leaseOwner"/>
+    /// holds, taking its row for the rest of the transaction.
+    /// </summary>
+    /// <returns>False when the turn ended, another worker holds it or the lease expired; nothing changed.</returns>
+    Task<bool> FenceAsync(int turnId, Guid leaseOwner, DateTimeOffset nowUtc, CancellationToken cancellationToken);
+
+    /// <summary>As <see cref="FenceAsync"/>, and counts one tool call of the message while fewer than <paramref name="maxToolCalls"/> were.</summary>
+    Task<bool> CountToolCallAsync(int turnId, Guid leaseOwner, DateTimeOffset nowUtc, int maxToolCalls, CancellationToken cancellationToken);
+
+    Task<TResult?> FindModelCallAsync<TResult>(int turnId, int sequence, byte attempt, Expression<Func<AgentModelCall, TResult>> selector, CancellationToken cancellationToken);
+
+    void AddModelCall(AgentModelCall modelCall);
+
+    /// <summary>The conversation's in-context messages after <paramref name="afterSequence"/>, in sequence order, at most <paramref name="maxCount"/>.</summary>
+    Task<IReadOnlyList<TResult>> ListContextAfterAsync<TResult>(
+        int conversationId, int afterSequence, int maxCount, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken);
+
+    /// <returns>The conversation's highest message sequence; 0 with none.</returns>
+    Task<int> LastSequenceAsync(int conversationId, CancellationToken cancellationToken);
+
+    Task<TResult?> FindMessageAsync<TResult>(Guid creationKey, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken);
 
     Task<TResult?> GetAsync<TResult>(int turnId, Expression<Func<AgentTurn, TResult>> selector, CancellationToken cancellationToken);
 

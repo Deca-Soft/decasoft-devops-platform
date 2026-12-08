@@ -673,6 +673,9 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("CreationKey")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<int?>("ForAssistantSequence")
+                        .HasColumnType("int");
+
                     b.Property<bool>("InContext")
                         .HasColumnType("bit");
 
@@ -695,12 +698,19 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("UX_ConversationMessages_CreationKey");
 
+                    b.HasIndex("ConversationId", "ForAssistantSequence")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ConversationMessages_ConversationId_ForAssistantSequence")
+                        .HasFilter("[ForAssistantSequence] IS NOT NULL");
+
                     b.HasIndex("ConversationId", "Sequence")
                         .IsUnique()
                         .HasDatabaseName("UX_ConversationMessages_ConversationId_Sequence");
 
                     b.ToTable("ConversationMessages", null, t =>
                         {
+                            t.HasCheckConstraint("CK_ConversationMessages_ForAssistantSequence", "[ForAssistantSequence] IS NULL OR ([Origin] = N'ToolResults' AND [ForAssistantSequence] > 0)");
+
                             t.HasCheckConstraint("CK_ConversationMessages_Origin", "[Origin] COLLATE Latin1_General_100_BIN2 IN (N'UserTyped', N'Notice', N'ToolResults', N'ModelResponse', N'SystemNotice')");
 
                             t.HasCheckConstraint("CK_ConversationMessages_Role", "[Role] COLLATE Latin1_General_100_BIN2 IN (N'User', N'Assistant', N'System')");
