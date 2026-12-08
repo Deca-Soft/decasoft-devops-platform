@@ -24,15 +24,17 @@ public sealed class AgentToolTests
 
     public TestContext TestContext { get; set; } = null!;
 
-    private static AgentToolRegistration[] RealTools =>
-    [
-        AgentToolServices.Registration<ProjectsListMineTool, NoInput>(),
-        AgentToolServices.Registration<BlueprintsListTool, NoInput>(),
-        AgentToolServices.Registration<InventoryListResourcesTool, ListResourcesInput>(),
-        AgentToolServices.Registration<InventoryGetResourceTool, GetResourceInput>(),
-        AgentToolServices.Registration<InventoryResolveNamesTool, ResolveNamesInput>(),
-        AgentToolServices.Registration<InventoryCompareEnvironmentsTool, CompareEnvironmentsInput>(),
-    ];
+    private static AgentToolRegistration[] RealTools => [.. AgentToolServices.Catalog];
+
+    [TestMethod]
+    public void TheAgentsHostsCatalogListsExactlyTheToolsTheWebHostRegisters()
+    {
+        var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection().AddCatalogTools();
+
+        var registered = services.Where(d => d.ServiceType == typeof(AgentToolRegistration)).Select(d => (AgentToolRegistration)d.ImplementationInstance!).ToList();
+
+        CollectionAssert.AreEqual(AgentToolServices.Catalog.ToList(), registered);
+    }
 
     [TestMethod]
     public void TheCatalogRefusesToStartWhenAToolHasNoAuthorizerRow()

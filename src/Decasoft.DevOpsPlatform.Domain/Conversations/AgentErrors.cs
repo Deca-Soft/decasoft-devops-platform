@@ -34,6 +34,13 @@ public static class AgentErrors
     public const string ToolFailed = "agent.tool_call.failed";
     public const string ToolNotRun = "agent.tool_call.not_run";
 
+    /// <summary>How the Agents host ends a turn the model could not finish (docs/23 §12).</summary>
+    public const string Busy = "agent.busy";
+
+    public const string CredentialRejected = "agent.credential_rejected";
+    public const string ReplyTooLong = "agent.reply_too_long";
+    public const string ModelFailed = "agent.model_failed";
+
     /// <summary>The result code of a reference outside the caller's visibility and of one that doesn't exist alike (docs/23 §4.2).</summary>
     public const string ToolNotFound = "agent.tool_call.not_found";
 

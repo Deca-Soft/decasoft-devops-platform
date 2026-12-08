@@ -485,6 +485,9 @@ public sealed class ServiceRoleCheckTests
 
         public Task<bool> HasActiveTurnAsync(Guid publicId, CancellationToken cancellationToken) => Counted(false);
 
+        public Task<TResult?> GetLatestTurnAsync<TResult>(int conversationId, Expression<Func<AgentTurn, TResult>> selector, CancellationToken cancellationToken) =>
+            Counted<TResult?>(default);
+
         public Task<bool> IsPromptVersionRetiredAsync(string promptVersion, DateTimeOffset idleSinceUtc, CancellationToken cancellationToken) => Counted(false);
 
         public Task<int> RequestStopAsync(int turnId, int conversationId, CancellationToken cancellationToken) => Counted(0);

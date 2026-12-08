@@ -142,6 +142,31 @@ public sealed partial class AgentTurnApiTests : IDisposable
     }
 
     [TestMethod]
+    public async Task TheOwnersOpenChatHearsTheClaimTheReplyAndTheFinishOfItsConversationOnly()
+    {
+        await using var factory = Host();
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+        using var agents = AgentsClient(factory);
+        var sent = await SendAsync(circuit, "Hello.");
+        var conversationId = await InDatabaseAsync(db => db.Set<Conversation>().Where(c => c.PublicId == sent.ConversationPublicId).Select(c => c.Id).SingleAsync(TestContext.CancellationToken));
+        var notifier = factory.Services.GetRequiredService<AgentConversationNotifier>();
+        var heard = 0;
+        var heardByOthers = 0;
+        using var chat = notifier.Subscribe(conversationId, () => Interlocked.Increment(ref heard));
+        using var other = notifier.Subscribe(conversationId + 1, () => Interlocked.Increment(ref heardByOthers));
+
+        var ticket = (await JsonAsync(await ClaimAsync(agents, Guid.NewGuid()))).GetProperty("ticket").GetString()!;
+        var afterClaim = heard;
+        using var complete = await PostAsync(
+            agents, $"/internal/v1/agent/turns/{sent.TurnId}/model-calls/1/1/complete", ticket, new { role = "assistant", content = new[] { new { type = "text", text = "Hi." } }, stopReason = "end_turn" });
+        var afterReply = heard;
+        using var finish = await PostAsync(agents, $"/internal/v1/agent/turns/{sent.TurnId}/finish", ticket, new { outcome = "Completed" });
+
+        Assert.AreEqual($"{HttpStatusCode.OK}|{HttpStatusCode.OK}", $"{complete.StatusCode}|{finish.StatusCode}");
+        Assert.AreEqual("1|2|3|0", $"{afterClaim}|{afterReply}|{heard}|{heardByOthers}");
+    }
+
+    [TestMethod]
     public async Task AWorkerWhoseDeadlineFiredFinishesItsTurnAsTimedOutWithTheTimedOutCode()
     {
         await using var factory = Host();

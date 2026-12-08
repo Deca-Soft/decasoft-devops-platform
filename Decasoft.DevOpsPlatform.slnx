@@ -3,11 +3,13 @@
     <Project Path="src/Decasoft.DevOpsPlatform.Application/Decasoft.DevOpsPlatform.Application.csproj" />
     <Project Path="src/Decasoft.DevOpsPlatform.Domain/Decasoft.DevOpsPlatform.Domain.csproj" />
     <Project Path="src/Decasoft.DevOpsPlatform.Infrastructure.Azure/Decasoft.DevOpsPlatform.Infrastructure.Azure.csproj" />
+    <Project Path="src/Decasoft.DevOpsPlatform.Infrastructure.Claude/Decasoft.DevOpsPlatform.Infrastructure.Claude.csproj" />
     <Project Path="src/Decasoft.DevOpsPlatform.Infrastructure.Persistence/Decasoft.DevOpsPlatform.Infrastructure.Persistence.csproj" />
     <Project Path="src/Decasoft.DevOpsPlatform.Web.UI/Decasoft.DevOpsPlatform.Web.UI.csproj" />
   </Folder>
   <Folder Name="/hosts/">
     <Project Path="hosts/Decasoft.DevOpsPlatform.AppHost/Decasoft.DevOpsPlatform.AppHost.csproj" />
+    <Project Path="hosts/Decasoft.DevOpsPlatform.Hosts.Agents/Decasoft.DevOpsPlatform.Hosts.Agents.csproj" />
     <Project Path="hosts/Decasoft.DevOpsPlatform.Hosts.Web/Decasoft.DevOpsPlatform.Hosts.Web.csproj" />
     <Project Path="hosts/Decasoft.DevOpsPlatform.ServiceDefaults/Decasoft.DevOpsPlatform.ServiceDefaults.csproj" />
   </Folder>

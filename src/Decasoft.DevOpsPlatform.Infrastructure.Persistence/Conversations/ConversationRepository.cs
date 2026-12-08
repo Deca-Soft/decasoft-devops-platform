@@ -56,6 +56,18 @@ internal sealed class ConversationRepository(PlatformDbContext db) : IConversati
             .AnyAsync(t => conversation.Contains(t.ConversationId) && (t.Status == AgentTurnStatus.Queued || t.Status == AgentTurnStatus.Running), cancellationToken);
     }
 
+    public async Task<TResult?> GetLatestTurnAsync<TResult>(int conversationId, Expression<Func<AgentTurn, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        return await db.Set<AgentTurn>()
+            .AsNoTracking()
+            .Where(t => t.ConversationId == conversationId)
+            .OrderByDescending(t => t.Id)
+            .Select(selector)
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
     public Task<bool> IsPromptVersionRetiredAsync(string promptVersion, DateTimeOffset idleSinceUtc, CancellationToken cancellationToken)
     {
         var idleSince = idleSinceUtc.ToUniversalTime();

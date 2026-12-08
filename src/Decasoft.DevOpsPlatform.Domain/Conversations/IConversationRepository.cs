@@ -27,6 +27,9 @@ public interface IConversationRepository
 
     Task<bool> HasActiveTurnAsync(Guid publicId, CancellationToken cancellationToken);
 
+    /// <returns>The conversation's newest turn, by id; null before its first.</returns>
+    Task<TResult?> GetLatestTurnAsync<TResult>(int conversationId, Expression<Func<AgentTurn, TResult>> selector, CancellationToken cancellationToken);
+
     /// <summary>
     /// Whether <paramref name="promptVersion"/> last claimed before <paramref name="idleSinceUtc"/>, or never, while another
     /// version of its role claimed since then (docs/23 §6.2 step 6).

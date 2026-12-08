@@ -227,6 +227,9 @@ public sealed partial class AgentChatPersistenceTests
 
         public Task<bool> HasActiveTurnAsync(Guid publicId, CancellationToken cancellationToken) => inner.HasActiveTurnAsync(publicId, cancellationToken);
 
+        public Task<TResult?> GetLatestTurnAsync<TResult>(int conversationId, Expression<Func<AgentTurn, TResult>> selector, CancellationToken cancellationToken) =>
+            inner.GetLatestTurnAsync(conversationId, selector, cancellationToken);
+
         public Task<bool> IsPromptVersionRetiredAsync(string promptVersion, DateTimeOffset idleSinceUtc, CancellationToken cancellationToken) =>
             inner.IsPromptVersionRetiredAsync(promptVersion, idleSinceUtc, cancellationToken);
 
