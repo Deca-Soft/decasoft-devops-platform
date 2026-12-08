@@ -4,6 +4,7 @@ using System.Security.Claims;
 using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Users;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
@@ -27,7 +28,7 @@ public sealed class CircuitUserTests
         using var client = factory.CreateHttpsClient();
         await EntraSignIn.SignInThroughTheCallbackAsync(client, TestContext.CancellationToken);
         var sessionUser = await EntraSignIn.ReadSessionUserAsync(client, TestContext.CancellationToken);
-        await using var circuit = TestCircuit.Open(factory.Services, sessionUser);
+        await using var circuit = await TestCircuit.OpenAsync(factory.Services, sessionUser, TestContext.CancellationToken);
 
         var seen = await circuit.RunReadingTheCurrentUserAsync(TestContext.CancellationToken);
 
@@ -59,7 +60,7 @@ public sealed class CircuitUserTests
         var entraOnly = new ClaimsPrincipal(new ClaimsIdentity(
             [new Claim("name", "Old Cookie"), new Claim("oid", LocalEntra.DefaultObjectId), new Claim("roles", "Admin")],
             "Cookies", "name", "roles"));
-        await using var circuit = TestCircuit.Open(factory.Services, entraOnly);
+        await using var circuit = await TestCircuit.OpenAsync(factory.Services, entraOnly, TestContext.CancellationToken);
         var ran = false;
 
         var error = await Assert.ThrowsExactlyAsync<DomainException>(() => circuit.Runner.RunAsync<ICurrentUser, int>(
@@ -90,7 +91,7 @@ public sealed class CircuitUserTests
             });
         using var client = factory.CreateHttpsClient();
         await EntraSignIn.SignInThroughTheCallbackAsync(client, TestContext.CancellationToken);
-        await using var circuit = TestCircuit.Open(factory.Services, await EntraSignIn.ReadSessionUserAsync(client, TestContext.CancellationToken));
+        await using var circuit = await TestCircuit.OpenAsync(factory.Services, await EntraSignIn.ReadSessionUserAsync(client, TestContext.CancellationToken), TestContext.CancellationToken);
         var signedOut = new TaskCompletionSource<AuthenticationState>(TaskCreationOptions.RunContinuationsAsynchronously);
         circuit.Authentication.AuthenticationStateChanged += state => _ = state.ContinueWith(t => signedOut.TrySetResult(t.Result), TaskScheduler.Default);
 
@@ -105,6 +106,53 @@ public sealed class CircuitUserTests
         Assert.IsFalse((await circuit.Authentication.GetAuthenticationStateAsync()).User.Identity?.IsAuthenticated ?? false);
         var error = await Assert.ThrowsExactlyAsync<DomainException>(() => circuit.RunReadingTheCurrentUserAsync(TestContext.CancellationToken));
         Assert.AreEqual("auth.session_ended", error.Code);
+    }
+
+    // A revocation no push reached (another process, or a save that committed and then threw): only the runner's read sees it.
+    [TestMethod]
+    public async Task ASessionEndedWithoutAPushRefusesTheCircuitsNextOperation()
+    {
+        using var entra = new LocalEntra { Roles = ["Viewer"] };
+        await using var factory = new WebHostFactory(localEntra: entra, settings: new Dictionary<string, string> { ["Session:RevalidationInterval"] = "01:00:00" });
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+        var userId = (await circuit.RunReadingTheCurrentUserAsync(TestContext.CancellationToken)).UserId;
+
+        await TestCircuit.RevokeWithoutPushAsync(factory.Services, userId, TestContext.CancellationToken);
+
+        Assert.IsTrue((await circuit.Authentication.GetAuthenticationStateAsync()).User.Identity?.IsAuthenticated ?? false, "Arranged: nothing told the circuit.");
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => circuit.RunReadingTheCurrentUserAsync(TestContext.CancellationToken));
+        Assert.AreEqual("auth.session_ended", error.Code);
+    }
+
+    [TestMethod]
+    public async Task AnOperationRefusedForAnEndedSessionSignsTheCircuitOut()
+    {
+        using var entra = new LocalEntra { Roles = ["Viewer"] };
+        await using var factory = new WebHostFactory(localEntra: entra, settings: new Dictionary<string, string> { ["Session:RevalidationInterval"] = "01:00:00" });
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+        var userId = (await circuit.RunReadingTheCurrentUserAsync(TestContext.CancellationToken)).UserId;
+        await TestCircuit.RevokeWithoutPushAsync(factory.Services, userId, TestContext.CancellationToken);
+
+        await Assert.ThrowsExactlyAsync<DomainException>(() => circuit.RunReadingTheCurrentUserAsync(TestContext.CancellationToken));
+
+        Assert.IsFalse((await circuit.Authentication.GetAuthenticationStateAsync()).User.Identity?.IsAuthenticated ?? false);
+    }
+
+    [TestMethod]
+    public async Task AnIdleCircuitRevalidatesWithoutReadingItsUser()
+    {
+        using var entra = new LocalEntra { Roles = ["Viewer"] };
+        await using var factory = new WebHostFactory(localEntra: entra, settings: new Dictionary<string, string> { ["Session:RevalidationInterval"] = "00:00:00.100" });
+        using var client = factory.CreateHttpsClient();
+        await EntraSignIn.SignInThroughTheCallbackAsync(client, TestContext.CancellationToken);
+        await using var circuit = await TestCircuit.OpenAsync(factory.Services, await EntraSignIn.ReadSessionUserAsync(client, TestContext.CancellationToken), TestContext.CancellationToken);
+        var users = (InMemoryUserRepository)factory.Services.GetRequiredService<IUserRepository>();
+        var before = users.ReadsById;
+
+        await Task.Delay(TimeSpan.FromSeconds(1), TestContext.CancellationToken);
+
+        Assert.AreEqual(0, users.ReadsById - before, "Revalidation reads nothing from the database.");
+        Assert.IsTrue((await circuit.Authentication.GetAuthenticationStateAsync()).User.Identity?.IsAuthenticated ?? false);
     }
 
     [TestMethod]

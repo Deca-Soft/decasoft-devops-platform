@@ -41,7 +41,7 @@ internal static partial class SignOutEndpoint
         {
             try
             {
-                await sessions.RevokeAllAsync(user.UserId, context.RequestAborted);
+                await sessions.RevokeAllAsync(user.UserId, SessionEndReason.SignedOut, context.RequestAborted);
             }
             catch (Exception error) when (!context.RequestAborted.IsCancellationRequested)
             {

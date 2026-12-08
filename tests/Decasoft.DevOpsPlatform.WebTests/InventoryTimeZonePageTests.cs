@@ -69,7 +69,7 @@ public sealed class InventoryTimeZonePageTests
         var userId = int.Parse((await circuit.Authentication.GetAuthenticationStateAsync()).User.FindFirst("platform_user_id")!.Value, CultureInfo.InvariantCulture);
         // The user signs out elsewhere while the grid counts: the grid was rendered, then its read refused.
         inventory.DuringFirstCount = () => factory.Services.GetRequiredService<IBackgroundOperationRunner>()
-            .RunAsync<UserSessions>((sessions, ct) => sessions.RevokeAllAsync(userId, ct), TestContext.CancellationToken);
+            .RunAsync<UserSessions>((sessions, ct) => sessions.RevokeAllAsync(userId, SessionEndReason.SignedOut, ct), TestContext.CancellationToken);
         var (page, inventoryPage) = await RenderedPage.RenderWithComponentAsync<Inventory>(circuit, "/inventory");
         await using var rendered = page;
         var refusedBefore = Refusals(log);

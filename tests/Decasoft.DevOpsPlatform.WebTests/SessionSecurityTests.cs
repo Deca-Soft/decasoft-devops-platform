@@ -80,7 +80,7 @@ public sealed class SessionSecurityTests
         await EntraSignIn.SignInThroughTheCallbackAsync(client, TestContext.CancellationToken);
         var sessionUser = await EntraSignIn.ReadSessionUserAsync(client, TestContext.CancellationToken);
         ((ClaimsIdentity)sessionUser.Identity!).AddClaim(new Claim("platform_user_id", "999"));
-        await using var circuit = TestCircuit.Open(factory.Services, sessionUser);
+        await using var circuit = await TestCircuit.OpenAsync(factory.Services, sessionUser, TestContext.CancellationToken);
 
         var error = await Assert.ThrowsExactlyAsync<DomainException>(() => circuit.RunReadingTheCurrentUserAsync(TestContext.CancellationToken));
 
@@ -114,7 +114,7 @@ public sealed class SessionSecurityTests
         using var stays = factory.CreateHttpsClient();
         await EntraSignIn.SignInThroughTheCallbackAsync(signsOut, TestContext.CancellationToken);
         await EntraSignIn.SignInThroughTheCallbackAsync(stays, TestContext.CancellationToken);
-        await using var circuit = TestCircuit.Open(factory.Services, await EntraSignIn.ReadSessionUserAsync(stays, TestContext.CancellationToken));
+        await using var circuit = await TestCircuit.OpenAsync(factory.Services, await EntraSignIn.ReadSessionUserAsync(stays, TestContext.CancellationToken), TestContext.CancellationToken);
         await circuit.RunReadingTheCurrentUserAsync(TestContext.CancellationToken);
         var signedOut = WhenSignedOut(circuit.Authentication);
 
@@ -141,7 +141,7 @@ public sealed class SessionSecurityTests
         time.Advance(TimeSpan.FromMicroseconds(300));
 
         await EntraSignIn.SignInThroughTheCallbackAsync(client, TestContext.CancellationToken);
-        await using var circuit = TestCircuit.Open(factory.Services, await EntraSignIn.ReadSessionUserAsync(client, TestContext.CancellationToken));
+        await using var circuit = await TestCircuit.OpenAsync(factory.Services, await EntraSignIn.ReadSessionUserAsync(client, TestContext.CancellationToken), TestContext.CancellationToken);
 
         var seen = await circuit.RunReadingTheCurrentUserAsync(TestContext.CancellationToken);
         Assert.AreEqual(Guid.Parse(LocalEntra.DefaultObjectId), seen.ObjectId);

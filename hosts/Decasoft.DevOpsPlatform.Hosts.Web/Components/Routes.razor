@@ -1,13 +1,21 @@
-﻿@using Decasoft.DevOpsPlatform.Web.UI
+﻿@using Decasoft.DevOpsPlatform.Application.Users
+@using Decasoft.DevOpsPlatform.Web.UI
 
 <Router AppAssembly="typeof(Program).Assembly" AdditionalAssemblies="new[] { typeof(Decasoft.DevOpsPlatform.Web.UI.Pages.Home).Assembly }" NotFoundPage="typeof(Pages.NotFound)">
     <Found Context="routeData">
         <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)">
             <NotAuthorized>
-                @* In a circuit the user turns anonymous only when revalidation ends the session; the page and its data go. *@
-                <AccessMessage Message="@(context.User.Identity?.IsAuthenticated == true ? DomainErrorTranslator.Forbidden : DomainErrorTranslator.SessionEnded)" />
+                @* In a circuit the user turns anonymous when its session ends (a push, the read when it opens or reconnects, a refused operation, revalidation); the page and its data go. *@
+                <AccessMessage Message="@NotAuthorizedMessage(context)" />
             </NotAuthorized>
         </AuthorizeRouteView>
         <FocusOnNavigate RouteData="routeData" Selector="h1" />
     </Found>
 </Router>
+
+@code {
+    private static UserMessage NotAuthorizedMessage(AuthenticationState state) =>
+        state.User.Identity?.IsAuthenticated == true ? DomainErrorTranslator.Forbidden
+        : state is EndedSession { Reason: SessionEndReason.EntraRefused } ? DomainErrorTranslator.AccountChanged
+        : DomainErrorTranslator.SessionEnded;
+}

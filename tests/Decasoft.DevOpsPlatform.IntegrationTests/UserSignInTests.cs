@@ -12,6 +12,7 @@ using Decasoft.DevOpsPlatform.WebTests;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 
 namespace Decasoft.DevOpsPlatform.IntegrationTests;
 
@@ -159,7 +160,7 @@ public sealed class UserSignInTests
         await using var factory = new WebHostFactory(localEntra: entra, sqlConnectionString: connectionString);
         using var client = factory.CreateHttpsClient();
         await EntraSignIn.SignInThroughTheCallbackAsync(client, TestContext.CancellationToken);
-        await using var circuit = TestCircuit.Open(factory.Services, await EntraSignIn.ReadSessionUserAsync(client, TestContext.CancellationToken));
+        await using var circuit = await TestCircuit.OpenAsync(factory.Services, await EntraSignIn.ReadSessionUserAsync(client, TestContext.CancellationToken), TestContext.CancellationToken);
 
         var seen = await circuit.RunReadingTheCurrentUserAsync(TestContext.CancellationToken);
 
@@ -182,7 +183,7 @@ public sealed class UserSignInTests
         using var stays = factory.CreateHttpsClient();
         await EntraSignIn.SignInThroughTheCallbackAsync(signsOut, TestContext.CancellationToken);
         await EntraSignIn.SignInThroughTheCallbackAsync(stays, TestContext.CancellationToken);
-        await using var circuit = TestCircuit.Open(factory.Services, await EntraSignIn.ReadSessionUserAsync(stays, TestContext.CancellationToken));
+        await using var circuit = await TestCircuit.OpenAsync(factory.Services, await EntraSignIn.ReadSessionUserAsync(stays, TestContext.CancellationToken), TestContext.CancellationToken);
         await circuit.RunReadingTheCurrentUserAsync(TestContext.CancellationToken);
         var signedOut = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         circuit.Authentication.AuthenticationStateChanged += state =>
@@ -192,9 +193,57 @@ public sealed class UserSignInTests
 
         var error = await Assert.ThrowsExactlyAsync<Domain.Common.DomainException>(() => circuit.RunReadingTheCurrentUserAsync(TestContext.CancellationToken));
         Assert.AreEqual("auth.session_ended", error.Code);
-        Assert.IsFalse(await signedOut.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken), "Revalidation left the circuit signed in.");
+        Assert.IsFalse(await signedOut.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken), "The sign-out left the other browser's circuit signed in.");
         using var page = await stays.GetAsync(new Uri("/inventory", UriKind.Relative), TestContext.CancellationToken);
         Assert.AreEqual(HttpStatusCode.Redirect, page.StatusCode, "The other browser's cookie still opened a page.");
+    }
+
+    // A revocation no push reached (another process, or a save that committed and then threw): only the runner's read sees it.
+    [TestMethod]
+    public async Task ASessionEndedWithoutAPushRefusesTheCircuitsNextOperation()
+    {
+        var connectionString = RequireDatabase();
+        using var entra = new LocalEntra { Roles = ["Viewer"], ObjectId = Guid.NewGuid().ToString() };
+        await using var factory = new WebHostFactory(
+            localEntra: entra,
+            sqlConnectionString: connectionString,
+            settings: new Dictionary<string, string> { ["Session:RevalidationInterval"] = "01:00:00" });
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+        var userId = (await circuit.RunReadingTheCurrentUserAsync(TestContext.CancellationToken)).UserId;
+
+        await TestCircuit.RevokeWithoutPushAsync(factory.Services, userId, TestContext.CancellationToken);
+
+        Assert.IsTrue((await circuit.Authentication.GetAuthenticationStateAsync()).User.Identity?.IsAuthenticated ?? false, "Arranged: nothing told the circuit.");
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => circuit.RunReadingTheCurrentUserAsync(TestContext.CancellationToken));
+        Assert.AreEqual("auth.session_ended", error.Code);
+    }
+
+    [TestMethod]
+    public async Task AnIdleCircuitSendsNoSqlToCheckItsSession()
+    {
+        var connectionString = RequireDatabase();
+        using var entra = new LocalEntra { Roles = ["Viewer"], ObjectId = Guid.NewGuid().ToString() };
+        var log = new LogRecorder();
+        await using var factory = new WebHostFactory(
+            localEntra: entra,
+            sqlConnectionString: connectionString,
+            settings: new Dictionary<string, string>
+            {
+                ["Session:RevalidationInterval"] = "00:00:00.100",
+                ["Logging:LogLevel:Microsoft.EntityFrameworkCore.Database.Command"] = "Information",
+            },
+            configureServices: services => services.AddSingleton<ILoggerProvider>(log));
+        using var client = factory.CreateHttpsClient();
+        await EntraSignIn.SignInThroughTheCallbackAsync(client, TestContext.CancellationToken);
+        await using var circuit = await TestCircuit.OpenAsync(factory.Services, await EntraSignIn.ReadSessionUserAsync(client, TestContext.CancellationToken), TestContext.CancellationToken);
+        var before = UsersCommands(log);
+
+        await Task.Delay(TimeSpan.FromSeconds(2), TestContext.CancellationToken);
+
+        var during = UsersCommands(log) - before;
+        TestContext.WriteLine($"SQL commands on Users from about 20 idle revalidations in 2 s: {during}.");
+        Assert.AreEqual(0, during);
+        Assert.IsTrue((await circuit.Authentication.GetAuthenticationStateAsync()).User.Identity?.IsAuthenticated ?? false);
     }
 
     [TestMethod]
@@ -248,7 +297,7 @@ public sealed class UserSignInTests
         var staleUser = await stale.ServiceProvider.GetRequiredService<IUserRepository>().GetForUpdateAsync(userId, TestContext.CancellationToken);
         await using (var other = services.CreateAsyncScope())
         {
-            await other.ServiceProvider.GetRequiredService<UserSessions>().RevokeAllAsync(userId, TestContext.CancellationToken);
+            await other.ServiceProvider.GetRequiredService<UserSessions>().RevokeAllAsync(userId, SessionEndReason.SignedOut, TestContext.CancellationToken);
         }
 
         staleUser!.RevokeSessions(DateTimeOffset.UtcNow);
@@ -324,6 +373,10 @@ public sealed class UserSignInTests
             .Select(u => u.Version)
             .SingleAsync(TestContext.CancellationToken);
     }
+
+    private static int UsersCommands(LogRecorder log) =>
+        log.Lines.Count(line => line.EventName == "Microsoft.EntityFrameworkCore.Database.Command.CommandExecuted"
+            && line.Message.Contains("[Users]", StringComparison.Ordinal));
 
     private static string RequireDatabase()
     {

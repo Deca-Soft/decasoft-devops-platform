@@ -34,6 +34,8 @@ public static class DependencyInjection
 
         services.AddScoped<Users.UserRegistration>();
         services.AddScoped<Users.UserSessions>();
+        // Singleton: every sign-out of this process and every open circuit must share it; it holds the circuits' handlers (docs/17).
+        services.AddSingleton<Users.SessionEndNotifier>();
 
         // Singleton: stateless; it opens a scope per step through the IBackgroundOperationRunner (itself a Singleton).
         services.AddSingleton<Inventory.InventorySyncCoordinator>();
