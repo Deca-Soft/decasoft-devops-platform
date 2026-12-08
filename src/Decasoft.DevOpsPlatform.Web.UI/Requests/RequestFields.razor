@@ -5,7 +5,7 @@
     var error = Values.Error(field.Name);
     if (Locked || (field.IsInstance && InstanceLocked))
     {
-        <div class="field" data-field="@field.Name">
+        <div class="field" data-field="@field.Name" data-testid="@TestIds.RequestField(field.Name)">
             <span class="label">@RequestFieldValues.Label(field)</span>
             <span class="locked mono">@Values[field.Name]</span>
             @if (field.IsInstance && !Locked)
@@ -22,7 +22,8 @@
             <label for="@InputId(field)">@RequestFieldValues.Label(field)</label>
             <span class="select-wrap">
                 <select id="@InputId(field)" class="select" @bind:get="Values[field.Name]" @bind:set="value => SetAsync(field, value)"
-                        aria-invalid="@(error is null ? null : "true")" aria-describedby="@(error is null ? null : MessageId(field))" data-field="@field.Name">
+                        aria-invalid="@(error is null ? null : "true")" aria-describedby="@(error is null ? null : MessageId(field))" data-field="@field.Name"
+                        data-testid="@TestIds.RequestField(field.Name)">
                     @foreach (var choice in choices)
                     {
                         <option value="@choice">@choice</option>
@@ -40,7 +41,8 @@
     {
         <FluentTextInput Label="@RequestFieldValues.Label(field)" Value="@Values[field.Name]" ValueChanged="@((string? value) => SetAsync(field, value))"
                          Immediate="true" MaxLength="@field.MaxLength" Message="@(error ?? RequestFieldValues.Hint(field))"
-                         MessageState="@(error is null ? null : MessageState.Error)" data-field="@field.Name" />
+                         MessageState="@(error is null ? null : MessageState.Error)" data-field="@field.Name"
+                         data-testid="@TestIds.RequestField(field.Name)" />
     }
 }
 

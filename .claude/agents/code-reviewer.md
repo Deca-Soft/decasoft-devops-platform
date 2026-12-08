@@ -24,7 +24,7 @@ use `git merge-base main HEAD` and `git diff main...HEAD`. Say which revision yo
 
 Read each touched file in full, not only its hunks. Evaluate correctness, security, layering, EF Core
 usage, async and cancellation, idempotency, test quality and regression risk. "Safe to merge" means safe
-to land on `main`, which runs CI and is what Sebs builds on.
+to land on `main`, which is what Sebs builds on; hosted CI does not run on the merge (it runs on `main` once a day).
 
 ## Ranking findings
 

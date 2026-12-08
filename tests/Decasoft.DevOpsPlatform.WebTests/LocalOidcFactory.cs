@@ -80,11 +80,7 @@ internal sealed class LocalOidcFactory(string environment = "Development", TimeP
     }
 
     // Program refuses to start outside Development before any host exists to dispose, so its appsettings must not be watched.
-    protected override IHost CreateHost(IHostBuilder builder)
-    {
-        builder.ConfigureHostConfiguration(configuration => configuration.AddInMemoryCollection([new("hostBuilder:reloadConfigOnChange", "false")]));
-        return base.CreateHost(builder);
-    }
+    protected override IHost CreateHost(IHostBuilder builder) => base.CreateHost(NoConfigFileWatch.On(builder));
 
     private ProviderOnlyHandler CreateHandler() => new(this) { InnerHandler = Server.CreateHandler() };
 

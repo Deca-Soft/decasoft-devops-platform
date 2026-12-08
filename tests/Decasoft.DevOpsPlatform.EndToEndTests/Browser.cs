@@ -3,15 +3,15 @@ using Microsoft.Playwright;
 
 namespace Decasoft.DevOpsPlatform.EndToEndTests;
 
-[TestClass]
-public sealed class Browser
+/// <summary>One Chromium per test run. Linked into the functional tests; each project closes it in its own assembly cleanup.</summary>
+internal static class Browser
 {
     private static readonly SemaphoreSlim Gate = new(1, 1);
     private static IPlaywright? s_playwright;
     private static IBrowser? s_browser;
     private static ExceptionDispatchInfo? s_launchFailure;
 
-    internal static async Task<IBrowser> GetAsync()
+    public static async Task<IBrowser> GetAsync()
     {
         await Gate.WaitAsync();
         try
@@ -43,7 +43,6 @@ public sealed class Browser
         }
     }
 
-    [AssemblyCleanup]
     public static async Task CloseAsync()
     {
         if (s_browser is not null)
