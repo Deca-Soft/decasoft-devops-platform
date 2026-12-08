@@ -178,6 +178,37 @@ public sealed class FlowTests : FunctionalTest
             "Once the request is verified, its stack takes a new request.");
     }
 
+    // DOP-192: the first check after the run finds a difference; the requester retries the same version and runs it again.
+    [TestMethod]
+    public async Task FlowHTheRequesterRetriesAFailedRunAndTheSecondAttemptIsVerified()
+    {
+        var project = await SetUpProjectAsync(await SignInAsync("admin"), "flowh", Members);
+        var requester = await SignInAsync("requester");
+        var changeRequestId = await CreateAndSubmitAsync(requester, project, TestProject.Dev, ScriptedPreviews.DiffersOnceAccount);
+        await ApproveAsync(await SignInAsync("approver"), changeRequestId);
+
+        await MarkRunAsync(requester, changeRequestId);
+        Assert.AreEqual("Differences", await WaitForVerificationAsync(requester, changeRequestId), "The scripted what-if finds a difference the first time.");
+        await ExpectStatusAsync(requester, "Failed");
+        await requester.Page.GetByTestId(TestIds.RequestRetry).ClickAsync();
+        await ConfirmRequestDialogAsync(requester, "Retry");
+        await ExpectStatusAsync(requester, "Approved");
+        await StepAsync(requester, "retried");
+        await MarkRunAsync(requester, changeRequestId);
+
+        Assert.AreEqual("Verified", await WaitForVerificationAsync(requester, changeRequestId), "The scripted what-if finds no difference the second time.");
+        await ExpectStatusAsync(requester, "Verified");
+        Assert.AreEqual(
+            "Verified|1:1,1:2|1",
+            await Database.ScalarAsync<string>(
+                "SELECT CONCAT(r.Status, '|', (SELECT STRING_AGG(CONCAT(VersionNumber, ':', Attempt), ',') WITHIN GROUP (ORDER BY Attempt) FROM dbo.ChangeRequestRuns "
+                + "WHERE ChangeRequestId = r.Id AND MarkedAtUtc IS NOT NULL), '|', "
+                + "(SELECT COUNT(*) FROM dbo.AuditEntries WHERE Action = @action AND ChangeRequestId = r.Id)) FROM dbo.ChangeRequests r WHERE r.Id = @id",
+                ("@action", AuditEntry.ChangeRequestRetried),
+                ("@id", changeRequestId)),
+            "Status Verified, two attempts of version 1 both marked as run, and one retry recorded.");
+    }
+
     [TestMethod]
     public async Task FlowGTheBellAndTheRequestPageChangeByPushWithNoReloadOrNavigation()
     {

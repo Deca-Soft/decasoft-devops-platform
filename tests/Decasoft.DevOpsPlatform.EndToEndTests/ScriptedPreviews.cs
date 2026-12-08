@@ -12,13 +12,19 @@ namespace Decasoft.DevOpsPlatform.EndToEndTests;
 /// <summary>
 /// The what-if for the request tests: the stack's storage account is created, and an account named <see cref="FailingAccount"/>
 /// fails as Azure would refuse it. A verification after a run finds the account as approved (no difference), except one named
-/// <see cref="DifferingAccount"/>, whose TLS setting differs. No call leaves the machine; every other test keeps <see cref="RefusedAzure"/>.
+/// <see cref="DifferingAccount"/>, whose TLS setting differs, and <see cref="DiffersOnceAccount"/>, which differs only the first time. No call
+/// leaves the machine; every other test keeps <see cref="RefusedAzure"/>.
 /// </summary>
 internal sealed class ScriptedPreviews : IPreviewService, IRunVerificationReader
 {
     public const string FailingAccount = "stpreviewfails";
 
     public const string DifferingAccount = "stverifydiffers";
+
+    /// <summary>Differs at its first verification only, as a run fixed by hand and retried would.</summary>
+    public const string DiffersOnceAccount = "stdiffersonce";
+
+    private int _differedOnce;
 
     public ConcurrentQueue<string> Previewed { get; } = new();
 
@@ -65,7 +71,8 @@ internal sealed class ScriptedPreviews : IPreviewService, IRunVerificationReader
         ArgumentNullException.ThrowIfNull(deployment);
         var account = Account(deployment.StackName);
         Verified.Enqueue(account);
-        ComparedChange change = account == DifferingAccount
+        var differs = account == DifferingAccount || (account == DiffersOnceAccount && Interlocked.Exchange(ref _differedOnce, 1) == 0);
+        ComparedChange change = differs
             ? new(ResourceId(deployment.Scope, account), PreviewChangeKind.Modify, [new("properties.minimumTlsVersion", PropertyChangeKind.Modify)])
             : new(ResourceId(deployment.Scope, account), PreviewChangeKind.NoChange, []);
         return Task.FromResult<IReadOnlyList<ComparedChange>>([change]);

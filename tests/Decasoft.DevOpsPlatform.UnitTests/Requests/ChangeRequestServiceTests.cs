@@ -713,12 +713,15 @@ public sealed partial class ChangeRequestServiceTests
                 new RoleAuthorizer(user), new VisibleScopeResolver(user), user, Time);
 
         public ChangeRequestDownloads Downloads(RequestUser user) =>
-            new(Store, Store, Store, Store, BlueprintFiles.Gate(), new DeploymentScriptGenerator(new SecretScanner(CanarySet.None, new FakeTimeProvider())), Tokens,
+            new(Store, Store, Store, Scripts, Tokens,
                 new RoleAuthorizer(user), new TokenRoleGuard(user), new VisibleScopeResolver(user), user, Time);
 
         public ChangeRequestRuns Runs(RequestUser user) =>
             new(Store, new RoleAuthorizer(user), new TokenRoleGuard(user), new VisibleScopeResolver(user), user,
-                new RequestRunRecorder(Store, Store, Store, Store, new VerificationQueuing(Store, Trigger, Time), Events, Time));
+                new RequestRunRecorder(Store, Store, Store, Store, new VerificationQueuing(Store, Trigger, Time), Events, Time),
+                new RequestRetries(Store, Store, Store, Store, Scripts, Events, Time));
+
+        public ApprovedScripts Scripts => new(Store, BlueprintFiles.Gate(), new DeploymentScriptGenerator(new SecretScanner(CanarySet.None, new FakeTimeProvider())));
 
         public CountingTrigger Trigger { get; } = new();
 

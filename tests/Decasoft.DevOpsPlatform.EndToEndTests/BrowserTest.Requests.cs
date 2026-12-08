@@ -71,6 +71,15 @@ public abstract partial class BrowserTest
     internal async Task ApproveSeededAsync(ChangeRequest request) =>
         Seeds.Approve(request, Inventory.Projects.Environments.Single(e => e.ResourceGroup == DevResourceGroup), await UserIdOfAsync(ApproverObjectId), RequestsSeededAt.AddMinutes(10));
 
+    /// <summary>Approved, marked as run by the requester, and failed by a check that found the account's TLS setting changed.</summary>
+    internal async Task FailedSeededAsync(ChangeRequest request)
+    {
+        await ApproveSeededAsync(request);
+        Seeds.RunAndVerify(
+            request, await UserIdOfAsync(RequesterObjectId), RequestsSeededAt.AddMinutes(20),
+            new ComparedChange(VerifiedAccountId, PreviewChangeKind.Modify, [new("properties.minimumTlsVersion", PropertyChangeKind.Modify)]));
+    }
+
     internal static ILocator ReadyToRunItems(IPage page) => page.GetByTestId(TestIds.ApprovalsRunList).GetByTestId(TestIds.RequestListItem);
 
     internal static async Task OpenNotificationsAsync(IPage page)
@@ -143,6 +152,13 @@ public abstract partial class BrowserTest
                 await SignInAsync(page, "requester");
                 await GoToAsync(page, $"/requests/{dev.Id}");
                 await Expect(page.GetByTestId(TestIds.RequestVerification)).ToHaveAttributeAsync("data-status", "Verified");
+                await page.GetByTestId(TestIds.RequestRun).EvaluateAsync("e => e.scrollIntoView({ block: 'center' })");
+                break;
+            case Screen.RequestFailed:
+                await FailedSeededAsync(dev);
+                await SignInAsync(page, "requester");
+                await GoToAsync(page, $"/requests/{dev.Id}");
+                await Expect(page.GetByTestId(TestIds.RequestRetry)).ToBeVisibleAsync();
                 await page.GetByTestId(TestIds.RequestRun).EvaluateAsync("e => e.scrollIntoView({ block: 'center' })");
                 break;
             case Screen.Approvals:

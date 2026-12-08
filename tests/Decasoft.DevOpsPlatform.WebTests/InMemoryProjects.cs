@@ -368,10 +368,15 @@ internal sealed class InMemoryProjects : IProjectRepository, IProjectEnvironment
         public Task<IReadOnlyList<TResult>> ListAwaitingDecisionAsync<TResult>(int approverUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
             Unsupported<Task<IReadOnlyList<TResult>>>();
 
-        public Task<IReadOnlyList<TResult>> ListApprovedAsync<TResult>(int? requesterUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+        public Task<IReadOnlyList<TResult>> ListInStatusAsync<TResult>(ChangeRequestStatus status, int? requesterUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
             Unsupported<Task<IReadOnlyList<TResult>>>();
 
         public Task<bool> AnyOpenOnStackAsync(int environmentId, string stackKey, CancellationToken cancellationToken) => Unsupported<Task<bool>>();
+
+        public Task<bool> AnyRunOnStackAfterAsync(int environmentId, string stackKey, int exceptChangeRequestId, DateTimeOffset afterUtc, CancellationToken cancellationToken) =>
+            Unsupported<Task<bool>>();
+
+        public Task<ChangeRequest?> GetForUpdateWithRunsAsync(int changeRequestId, CancellationToken cancellationToken) => Unsupported<Task<ChangeRequest?>>();
 
         public Task<IReadOnlyList<TResult>> ListByProjectAsync<TResult>(int projectId, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
             Unsupported<Task<IReadOnlyList<TResult>>>();

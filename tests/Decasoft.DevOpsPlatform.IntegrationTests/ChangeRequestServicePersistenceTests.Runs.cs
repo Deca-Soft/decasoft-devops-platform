@@ -185,7 +185,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
 
     private Task<List<string>> RunRowsAsync() =>
         InScopeAsync<PlatformDbContext, List<string>>(async db => [.. (await db.Set<ChangeRequestRun>().OrderBy(r => r.Id).ToListAsync(TestContext.CancellationToken))
-            .Select(r => $"{r.ChangeRequestId}|{r.VersionNumber}|{r.BundleHash}|{r.Attempt}|{r.MarkedByUserId}|{r.MarkedAtUtc}|{r.MarkedAtUtc.Offset}")]);
+            .Select(r => $"{r.ChangeRequestId}|{r.VersionNumber}|{r.BundleHash}|{r.Attempt}|{r.MarkedByUserId}|{r.MarkedAtUtc}|{r.MarkedAtUtc?.Offset}")]);
 
     // Straight through the aggregate. A decision is saved alone: EF inserts several rows with MERGE, which an append-only ledger refuses.
     private Task SeedApprovedAsync(int count) =>

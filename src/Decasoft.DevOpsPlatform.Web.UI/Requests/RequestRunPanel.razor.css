@@ -20,6 +20,12 @@
     gap: var(--spacingVerticalS) var(--spacingHorizontalM);
 }
 
+.row-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacingVerticalS) var(--spacingHorizontalS);
+}
+
 .panel-title {
     margin: 0;
     font-size: var(--fontSizeBase400);

@@ -35,7 +35,7 @@ else
         {
             <p class="quiet" data-testid="@TestIds.HomeMineCapped">Only your @ChangeRequest.ListMaxCount newest requests were checked.</p>
         }
-        else if (toDecide.Count == 0 && toRun.Count == 0 && toActOn.Count == 0)
+        else if (toDecide.Count == 0 && toRun.Count == 0 && toRecover.Count == 0 && toActOn.Count == 0)
         {
             <p class="quiet" role="status" data-testid="@TestIds.HomeWaitingEmpty">Nothing waits for you right now.</p>
         }
@@ -69,6 +69,17 @@ else
                 }
             </div>
         }
+        @if (toRecover.Count > 0)
+        {
+            <div class="group">
+                <div class="group-head">
+                    <h3>Run failed</h3>
+                    <span class="group-count">@(recoverCutShort ? MoreThan(recoverTotal) : Count(recoverTotal))</span>
+                </div>
+                <p class="group-sub">The check after the run found differences. Choose how to recover on the request's page: retry the same version, or fix it as a new version.</p>
+                <RequestList Items="toRecover" Href="RequestText.Href" Label="Failed runs to recover" TestId="@TestIds.HomeRecoverList" TimeZoneId="@TimeZoneId" />
+            </div>
+        }
         @if (toActOn.Count > 0)
         {
             <div class="group">
@@ -93,6 +104,7 @@ else
     private readonly CoalescedReads reads;
     private IReadOnlyList<RequestListItem> toDecide = [];
     private IReadOnlyList<RequestListItem> toRun = [];
+    private IReadOnlyList<RequestListItem> toRecover = [];
     private IReadOnlyList<RequestListItem> toActOn = [];
     private Dictionary<int, int> listedVersions = [];
     private HashSet<int> shownDraftIds = [];
@@ -101,6 +113,8 @@ else
     private bool decideCutShort;
     private int runTotal;
     private bool runCutShort;
+    private int recoverTotal;
+    private bool recoverCutShort;
     private int actOnTotal;
     private bool mineCapped;
     // Heard while the first read runs, judged once it says what the page lists; null once it ended. Touched on the circuit only.
@@ -193,12 +207,14 @@ else
             var mine = await Runner.RunAsync<ChangeRequestDrafts, ChangeRequestListDto>((s, ct) => s.ListMineAsync(ct), CancellationToken.None);
             var ready = await Runner.RunAsync<ChangeRequestRuns, ChangeRequestListDto>((s, ct) => s.ListReadyToMarkAsync(ct), CancellationToken.None);
             var shownReady = ready.Requests.Take(Shown).ToList();
+            var recover = await Runner.RunAsync<ChangeRequestRuns, FailedRequestListDto>((s, ct) => s.ListToRecoverAsync(ct), CancellationToken.None);
+            var shownRecover = recover.Requests.Take(Shown).ToList();
             // Of the reader's own requests only a draft is listed as theirs to act on: an approved one is in the run list, a rejection is
             // final and Recent activity already shows it.
             var drafts = mine.Requests.Where(r => r.Status == ChangeRequestStatus.Draft).ToList();
             var shownDrafts = drafts.Take(Shown).ToList();
             var latestPreviews = await ReadLatestPreviewsAsync([.. shownDrafts.Select(r => r.ChangeRequestId)]);
-            var shown = deciding.Take(Shown).Concat(shownReady).Concat(shownDrafts).ToList();
+            var shown = deciding.Take(Shown).Concat(shownReady).Concat(shownRecover).Concat(shownDrafts).ToList();
             IReadOnlyCollection<int> environmentIds = [.. shown.Select(r => r.EnvironmentId).Distinct()];
             var names = environmentIds.Count == 0
                 ? null
@@ -206,15 +222,18 @@ else
 
             toDecide = names is null ? [] : [.. deciding.Take(Shown).Select(names.Item)];
             toRun = names is null ? [] : [.. shownReady.Select(names.Item)];
+            toRecover = names is null ? [] : [.. shownRecover.Select(names.Item)];
             toActOn = names is null ? [] : [.. shownDrafts.Select(r => names.Item(r) with { Status = RequestText.Draft(latestPreviews.TryGetValue(r.ChangeRequestId, out var latest) ? latest : (PreviewRunStatus?)null) })];
             decideTotal = deciding.Count;
             decideCutShort = inbox?.MoreThanListed == true;
             runTotal = ready.Requests.Count;
             runCutShort = ready.MoreThanListed;
+            recoverTotal = recover.Requests.Count;
+            recoverCutShort = recover.MoreThanListed;
             actOnTotal = drafts.Count;
             mineCapped = mine.MoreThanListed;
             readerUserId = mine.UserId;
-            listedVersions = deciding.Concat(mine.Requests).Concat(ready.Requests).GroupBy(r => r.ChangeRequestId).ToDictionary(g => g.Key, g => g.Max(r => r.Version));
+            listedVersions = deciding.Concat(mine.Requests).Concat(ready.Requests).Concat(recover.Requests).GroupBy(r => r.ChangeRequestId).ToDictionary(g => g.Key, g => g.Max(r => r.Version));
             shownDraftIds = [.. shownDrafts.Select(r => r.ChangeRequestId)];
             error = null;
             loaded = true;

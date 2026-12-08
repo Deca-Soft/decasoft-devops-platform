@@ -191,7 +191,7 @@ else
         }
     </section>
 
-    <RequestRunPanel Page="page" Busy="busy" OpenDialog="OpenDialogAsync" Send="DecideAsync" />
+    <RequestRunPanel Page="page" Busy="busy" OpenDialog="OpenDialogAsync" Send="DecideAsync" StartFix="StartEditing" />
 
     <section class="panel" aria-label="History" data-testid="@TestIds.RequestHistory">
         <h2 class="panel-title">History</h2>
@@ -225,7 +225,7 @@ else
     {
         <section class="panel" aria-label="Edit parameters" data-testid="@TestIds.RequestEdit">
             <h2 class="panel-title">Edit parameters</h2>
-            <p class="note">Saving makes version @(request.VersionCount + 1) and previews it. @(request.Status == ChangeRequestStatus.Approved ? "The approval of the current version will no longer apply." : string.Empty)</p>
+            <p class="note">Saving makes version @(request.VersionCount + 1) and previews it. @(request.Status switch { ChangeRequestStatus.Approved => "The approval of the current version will no longer apply.", ChangeRequestStatus.Failed => "The new version needs its own approval before it runs.", _ => string.Empty })</p>
             <div class="fields">
                 <RequestFields Values="editValues" InstanceLocked="true" />
             </div>

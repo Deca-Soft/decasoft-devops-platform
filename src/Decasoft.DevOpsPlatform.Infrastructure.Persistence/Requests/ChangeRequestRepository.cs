@@ -14,6 +14,9 @@ internal sealed class ChangeRequestRepository(PlatformDbContext db) : IChangeReq
     public Task<ChangeRequest?> GetForUpdateWithVersionsAsync(int changeRequestId, CancellationToken cancellationToken) =>
         db.Set<ChangeRequest>().AsTracking().Include(r => r.Versions).FirstOrDefaultAsync(r => r.Id == changeRequestId, cancellationToken);
 
+    public Task<ChangeRequest?> GetForUpdateWithRunsAsync(int changeRequestId, CancellationToken cancellationToken) =>
+        db.Set<ChangeRequest>().AsTracking().Include(r => r.Runs).FirstOrDefaultAsync(r => r.Id == changeRequestId, cancellationToken);
+
     public Task<ChangeRequest?> GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) =>
         db.Set<ChangeRequest>().AsTracking().FirstOrDefaultAsync(r => r.CreationKey == creationKey, cancellationToken);
 
@@ -42,6 +45,12 @@ internal sealed class ChangeRequestRepository(PlatformDbContext db) : IChangeReq
     public Task<bool> AnyOpenOnStackAsync(int environmentId, string stackKey, CancellationToken cancellationToken) =>
         db.Set<ChangeRequest>().AnyAsync(
             r => r.EnvironmentId == environmentId && r.StackKey == stackKey && ChangeRequest.OpenStatuses.Contains(r.Status), cancellationToken);
+
+    public Task<bool> AnyRunOnStackAfterAsync(int environmentId, string stackKey, int exceptChangeRequestId, DateTimeOffset afterUtc, CancellationToken cancellationToken) =>
+        db.Set<ChangeRequest>()
+            .Where(r => r.EnvironmentId == environmentId && r.StackKey == stackKey && r.Id != exceptChangeRequestId)
+            .SelectMany(r => r.Runs)
+            .AnyAsync(run => run.MarkedAtUtc > afterUtc, cancellationToken);
 
     public async Task<IReadOnlyList<TResult>> ListVisibleAmongAsync<TResult>(
         IReadOnlyCollection<int> changeRequestIds, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken)
@@ -95,16 +104,16 @@ internal sealed class ChangeRequestRepository(PlatformDbContext db) : IChangeReq
             .ConfigureAwait(false);
     }
 
-    public async Task<IReadOnlyList<TResult>> ListApprovedAsync<TResult>(int? requesterUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<TResult>> ListInStatusAsync<TResult>(ChangeRequestStatus status, int? requesterUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken)
     {
         ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
-        var approved = Visible(scope).Where(r => r.Status == ChangeRequestStatus.Approved);
+        var listed = Visible(scope).Where(r => r.Status == status);
         if (requesterUserId is { } requester)
         {
-            approved = approved.Where(r => r.RequesterUserId == requester);
+            listed = listed.Where(r => r.RequesterUserId == requester);
         }
 
-        return await approved
+        return await listed
             .OrderBy(r => r.Id)
             .Take(ChangeRequest.ListMaxCount + 1)
             .Select(selector)

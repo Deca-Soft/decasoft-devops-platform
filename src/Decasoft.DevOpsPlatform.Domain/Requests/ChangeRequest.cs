@@ -34,11 +34,13 @@ public static class ChangeRequestErrorCodes
     public const string ScriptsNotApproved = "change_requests.scripts_not_approved";
     public const string DownloadTokenInvalid = "change_requests.download_token_invalid";
     public const string ApprovalsMissing = "change_requests.approvals_missing";
+    public const string TooManyRuns = "change_requests.too_many_runs";
+    public const string NewerRunOnStack = "change_requests.newer_run_on_stack";
 }
 
 /// <summary>
 /// Where a change request is (docs/18 #12). A verification after a run marks it Verified when Azure holds what was approved, or
-/// Failed when it differs; Verify again turns a Failed request Verified.
+/// Failed when it differs; Verify again turns a Failed request Verified, Retry turns it Approved and a new version turns it Draft.
 /// </summary>
 public enum ChangeRequestStatus
 {
@@ -114,7 +116,7 @@ public sealed class ChangeRequest : AuditableEntity
 
     public IReadOnlyCollection<ChangeRequestVersion> Versions => _versions;
 
-    /// <summary>How many times the latest version was marked as run: the next run is the attempt after it.</summary>
+    /// <summary>How many attempts the latest version has: those marked as run, and one a Retry added that waits to be marked.</summary>
     public int LatestVersionRuns { get; private set; }
 
     public IReadOnlyCollection<ChangeRequestDecision> Decisions => _decisions;
@@ -160,12 +162,13 @@ public sealed class ChangeRequest : AuditableEntity
 
     /// <param name="creationKey">The command's key: a retried command finds the version its first attempt wrote.</param>
     /// <remarks>
-    /// Needs every version loaded when the request is approved, to mark the approved one superseded; it refuses to guess.
+    /// Needs every version loaded when the request is approved, to mark the approved one superseded; it refuses to guess. From
+    /// Failed it is Fix as new version: the request holds its stack again, which the caller checks is free first.
     /// </remarks>
     public ChangeRequestVersion AddVersion(int expectedVersion, Guid creationKey, int authorUserId, string bundleHash, IReadOnlyList<ParameterSource> parameters, DateTimeOffset createdAtUtc)
     {
         RequireVersion(expectedVersion);
-        RequireStatus(ChangeRequestStatus.Draft, ChangeRequestStatus.Submitted, ChangeRequestStatus.Approved);
+        RequireStatus(ChangeRequestStatus.Draft, ChangeRequestStatus.Submitted, ChangeRequestStatus.Approved, ChangeRequestStatus.Failed);
         if (VersionCount >= MaxVersions)
         {
             throw new DomainException(ChangeRequestErrorCodes.TooManyVersions, DomainErrorKind.Rule, $"A change request has at most {MaxVersions} versions; start a new request.");
@@ -218,8 +221,11 @@ public sealed class ChangeRequest : AuditableEntity
     public ChangeRequestDecision Reject(int expectedVersion, Guid creationKey, int approverUserId, string bundleHash, bool isProduction, DateTimeOffset decidedAtUtc) =>
         Decide(expectedVersion, creationKey, ChangeRequestOutcome.Rejected, approverUserId, bundleHash, isProduction, decidedAtUtc);
 
-    /// <summary>Stage 1: a person records that the approved version was run by hand. A run request frees its stack.</summary>
-    /// <param name="creationKey">The command's key: a retried command finds the run its first attempt recorded.</param>
+    /// <summary>
+    /// Stage 1: a person records that the approved version was run by hand. A run request frees its stack. After a Retry it marks
+    /// the attempt the Retry added, which needs the request's runs loaded; it refuses to guess.
+    /// </summary>
+    /// <param name="creationKey">The command's key, which a version's first run carries.</param>
     /// <param name="approvals">How many approvers approved the latest version.</param>
     /// <param name="isProduction">
     /// Whether the environment is production now, at the run: then the version needs two approvals, otherwise one (docs/18 #12).
@@ -234,16 +240,49 @@ public sealed class ChangeRequest : AuditableEntity
             throw new DomainException(ChangeRequestErrorCodes.ReferenceInvalid, DomainErrorKind.Validation, "A run needs the person who marked it.");
         }
 
-        if (approvals < (isProduction ? 2 : 1))
+        RequireApprovals(approvals, isProduction);
+        ChangeRequestRun run;
+        if (LatestVersionRuns == 0)
         {
-            throw new DomainException(
-                ChangeRequestErrorCodes.ApprovalsMissing, DomainErrorKind.Rule, "The approved version has fewer approvals than its environment needs now.");
+            run = ChangeRequestRun.Create(this, creationKey, 1, markedByUserId, markedAtUtc);
+            _runs.Add(run);
+            LatestVersionRuns = run.Attempt;
+        }
+        else
+        {
+            run = _runs.SingleOrDefault(r => r.VersionNumber == VersionCount && r.Attempt == LatestVersionRuns && r.MarkedAtUtc is null)
+                ?? throw new InvalidOperationException("The attempt a retry added is not loaded.");
+            run.Mark(markedByUserId, markedAtUtc);
         }
 
-        var run = ChangeRequestRun.Create(this, creationKey, LatestVersionRuns + 1, markedByUserId, markedAtUtc);
+        Status = ChangeRequestStatus.Run;
+        Touch();
+        return run;
+    }
+
+    /// <summary>
+    /// Retry after a failed run: the same approved version again, with no new decision. It adds the next attempt, not run yet,
+    /// which Mark as run then marks. The stack, the scripts and the environment's place are the caller's checks.
+    /// </summary>
+    /// <param name="creationKey">The command's key, which the new attempt carries.</param>
+    /// <param name="approvals">How many approvers approved the latest version.</param>
+    /// <param name="isProduction">Whether the environment is production now: the approvals must still be enough for it.</param>
+    public ChangeRequestRun Retry(int expectedVersion, Guid creationKey, int approvals, bool isProduction)
+    {
+        RequireVersion(expectedVersion);
+        RequireStatus(ChangeRequestStatus.Failed);
+        RequireKey(creationKey);
+        RequireApprovals(approvals, isProduction);
+        if (LatestVersionRuns >= ChangeRequestRun.MaxAttemptsPerVersion)
+        {
+            throw new DomainException(
+                ChangeRequestErrorCodes.TooManyRuns, DomainErrorKind.Rule, $"A version runs at most {ChangeRequestRun.MaxAttemptsPerVersion} times; fix it as a new version.");
+        }
+
+        var run = ChangeRequestRun.CreateNotRun(this, creationKey, LatestVersionRuns + 1);
         _runs.Add(run);
         LatestVersionRuns = run.Attempt;
-        Status = ChangeRequestStatus.Run;
+        Status = ChangeRequestStatus.Approved;
         Touch();
         return run;
     }
@@ -254,7 +293,10 @@ public sealed class ChangeRequest : AuditableEntity
     /// </summary>
     public void MarkVerified(int expectedVersion) => FinishRun(expectedVersion, ChangeRequestStatus.Verified, ChangeRequestStatus.Run, ChangeRequestStatus.Failed);
 
-    /// <summary>A verification found differences between Azure and what was approved.</summary>
+    /// <summary>
+    /// A verification found differences between Azure and what was approved. The request recovers with Retry (the same version,
+    /// a new attempt) or with a new version on the same request (docs/18 #12).
+    /// </summary>
     public void MarkFailed(int expectedVersion) => FinishRun(expectedVersion, ChangeRequestStatus.Failed, ChangeRequestStatus.Run);
 
     public void Cancel(int expectedVersion)
@@ -271,6 +313,15 @@ public sealed class ChangeRequest : AuditableEntity
         if (creationKey == Guid.Empty)
         {
             throw new DomainException(ChangeRequestErrorCodes.CreationKeyRequired, DomainErrorKind.Validation, "A change to a change request needs a creation key.");
+        }
+    }
+
+    private static void RequireApprovals(int approvals, bool isProduction)
+    {
+        if (approvals < (isProduction ? 2 : 1))
+        {
+            throw new DomainException(
+                ChangeRequestErrorCodes.ApprovalsMissing, DomainErrorKind.Rule, "The approved version has fewer approvals than its environment needs now.");
         }
     }
 

@@ -19,11 +19,9 @@ public sealed record RequestDownloadDto(int ChangeRequestId, int VersionNumber, 
 /// </summary>
 public sealed class ChangeRequestDownloads(
     IChangeRequestRepository requests,
-    IPreviewRunRepository previews,
     IAuditEntryRepository audit,
     IUnitOfWork unitOfWork,
-    TemplateGate gate,
-    DeploymentScriptGenerator generator,
+    ApprovedScripts scripts,
     ScriptDownloadTokens tokens,
     IAuthorizer authorizer,
     IActionGuard guard,
@@ -112,16 +110,7 @@ public sealed class ChangeRequestDownloads(
             throw new DomainException(ChangeRequestErrorCodes.BundleChanged, DomainErrorKind.Conflict, "The approved version is no longer the one asked for.");
         }
 
-        var stored = await previews.GetLatestForVersionAsync(changeRequestId, versionNumber, RequestPreviewProjections.Deployment, cancellationToken).ConfigureAwait(false)
-            ?? throw new DomainException(ChangeRequestErrorCodes.ScriptUnavailable, DomainErrorKind.Rule, "The approved version has no preview to build its scripts from.");
-        var (inputs, settings) = PreviewDeployment.Read(stored.Deployment);
-        var generated = generator.Generate(PreparedDeployment.Prepare(gate, inputs), settings);
-        if (!string.Equals(generated.Bundle.Sha256, bundleHash, StringComparison.Ordinal))
-        {
-            throw new DomainException(
-                ChangeRequestErrorCodes.ScriptsChanged, DomainErrorKind.Conflict, "The deployment scripts changed since this version was approved; it needs a new version and approval.");
-        }
-
+        var generated = await scripts.RebuildAsync(changeRequestId, versionNumber, bundleHash, cancellationToken).ConfigureAwait(false);
         return [generated.Bash, generated.PowerShell, generated.Template, generated.Parameters];
     }
 

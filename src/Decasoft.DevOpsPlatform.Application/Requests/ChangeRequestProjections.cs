@@ -23,6 +23,9 @@ public sealed record ChangeRequestSummaryDto(
 /// <param name="MoreThanListed">The list reached <see cref="ChangeRequest.ListMaxCount"/>.</param>
 public sealed record ChangeRequestListDto(int UserId, IReadOnlyList<ChangeRequestSummaryDto> Requests, bool MoreThanListed);
 
+/// <summary>The failed requests a reader may recover: a list of its own, beside the approved ones to run.</summary>
+public sealed record FailedRequestListDto(IReadOnlyList<ChangeRequestSummaryDto> Requests, bool MoreThanListed);
+
 public sealed record ChangeRequestParameterDto(string Name, ParameterProvenance Provenance);
 
 public sealed record ChangeRequestVersionDto(

@@ -14,6 +14,7 @@ public static class TestIds
     public const string HomeMineCapped = "home-mine-capped";
     public const string HomeRunList = "home-run-list";
     public const string HomeRunMore = "home-run-more";
+    public const string HomeRecoverList = "home-recover-list";
     public const string HomeActivity = "home-activity";
     public const string HomeActivityItem = "home-activity-item";
     public const string HomeActivityEmpty = "home-activity-empty";
@@ -142,6 +143,8 @@ public static class TestIds
     public const string RequestVerificationStack = "request-verification-stack";
     public const string RequestVerificationTemplateHash = "request-verification-template-hash";
     public const string RequestVerifyAgain = "request-verify-again";
+    public const string RequestRetry = "request-retry";
+    public const string RequestFixVersion = "request-fix-version";
     public const string RequestHistory = "request-history";
     public const string RequestDialog = "request-dialog";
     public const string RequestDialogReason = "request-dialog-reason";

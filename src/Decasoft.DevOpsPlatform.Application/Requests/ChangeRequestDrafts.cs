@@ -126,8 +126,9 @@ public sealed class ChangeRequestDrafts(
     /// <see cref="ChangeRequestErrorCodes.NotFound"/>; <see cref="ChangeRequestErrorCodes.NotRequester"/>;
     /// <see cref="ChangeRequestErrorCodes.ReferenceInvalid"/> for inputs of another request;
     /// <see cref="ChangeRequestErrorCodes.DeploymentMismatch"/> for inputs of another stack, environment or group;
-    /// <see cref="ChangeRequestErrorCodes.VersionConflict"/>, also when another version was added meanwhile; a refusal of the
-    /// gate, the parameters or <see cref="DeploymentScriptGenerator.DemandDeployable"/>.
+    /// <see cref="ChangeRequestErrorCodes.VersionConflict"/>, also when another version was added meanwhile;
+    /// <see cref="ChangeRequestErrorCodes.StackHasOpenRequest"/> for a failed request whose stack another request holds now; a
+    /// refusal of the gate, the parameters or <see cref="DeploymentScriptGenerator.DemandDeployable"/>.
     /// </exception>
     public async Task<int> AddVersionAsync(AddRequestVersionCommand command, DeploymentInputs inputs, StackSettings settings, CancellationToken cancellationToken)
     {
@@ -147,6 +148,7 @@ public sealed class ChangeRequestDrafts(
         var scope = visibility.ResolveRequests(roles);
         var actor = user.UserId;
         var number = 0;
+        (int EnvironmentId, string StackKey)? reopenedStack = null;
         var outcome = await KeyedRequestCommand.RunAsync(
             unitOfWork,
             async (rerun, ct) =>
@@ -167,10 +169,23 @@ public sealed class ChangeRequestDrafts(
                 RequireRequester(facts, actor);
                 var request = await requests.GetForUpdateWithVersionsAsync(command.ChangeRequestId, ct).ConfigureAwait(false) ?? throw ChangeRequest.NotFoundError();
                 var environment = await environments.GetForUpdateAsync(request.EnvironmentId, ct).ConfigureAwait(false) ?? throw ChangeRequest.EnvironmentNotFoundError();
-                if (!IsFor(prepared, request, environment))
+                if (!ApprovedScripts.IsFor(prepared, request, environment))
                 {
-                    throw new DomainException(
-                        ChangeRequestErrorCodes.DeploymentMismatch, DomainErrorKind.Conflict, "The deployment is not for the request's stack, environment and resource group as they are now.");
+                    throw ApprovedScripts.DeploymentMismatch();
+                }
+
+                reopenedStack = null;
+                if (request.Status == ChangeRequestStatus.Failed && request.Version == command.ExpectedVersion)
+                {
+                    // Fix as new version reopens a closed request: its stack may be another request's now, and an environment
+                    // edit that saw no open request must fail on the hold, as for a new request.
+                    reopenedStack = (request.EnvironmentId, request.StackKey);
+                    if (await requests.AnyOpenOnStackAsync(request.EnvironmentId, request.StackKey, ct).ConfigureAwait(false))
+                    {
+                        throw StackHasOpenRequest();
+                    }
+
+                    environment.HoldForNewChangeRequest();
                 }
 
                 var version = request.AddVersion(command.ExpectedVersion, command.CreationKey, actor, bundleHash, parameters, time.GetUtcNow());
@@ -182,7 +197,17 @@ public sealed class ChangeRequestDrafts(
             {
                 // Two adds that read the same version both take the next number; only a version with this command's key is done.
                 number = (await requests.GetVisibleAsync(command.ChangeRequestId, scope, ChangeRequestProjections.VersionWithKey(command.CreationKey), ct).ConfigureAwait(false))?.Number
-                    ?? throw VersionConflict();
+                    ?? 0;
+                if (number == 0)
+                {
+                    // The open-stack index refused the reopened request: another request took the stack meanwhile.
+                    throw reopenedStack is { } stack
+                        && (await requests.GetAsync(command.ChangeRequestId, r => new StatusOf(r.Status), ct).ConfigureAwait(false))?.Status == ChangeRequestStatus.Failed
+                        && await requests.AnyOpenOnStackAsync(stack.EnvironmentId, stack.StackKey, ct).ConfigureAwait(false)
+                        ? StackHasOpenRequest()
+                        : VersionConflict();
+                }
+
                 return KeyedOutcome.Nothing;
             },
             cancellationToken).ConfigureAwait(false);
@@ -332,13 +357,6 @@ public sealed class ChangeRequestDrafts(
             _ => false,
         };
 
-    // A version's hash alone can't tell: the inputs must name the request's own stack and its environment's group as it is now.
-    private static bool IsFor(PreparedDeployment prepared, ChangeRequest request, ProjectEnvironment environment) =>
-        prepared.EnvironmentId == request.EnvironmentId
-        && environment.ProjectId == request.ProjectId
-        && string.Equals(prepared.StackName.Value, request.StackName, StringComparison.Ordinal)
-        && prepared.Scope.SubscriptionId == environment.SubscriptionId
-        && ResourceGroupNames.Same(prepared.Scope.ResourceGroupName, environment.ResourceGroup);
 
     private static void RequireRequester(RequestFacts facts, int actor)
     {
@@ -353,4 +371,6 @@ public sealed class ChangeRequestDrafts(
 
     private static DomainException VersionConflict() =>
         new(ChangeRequestErrorCodes.VersionConflict, DomainErrorKind.Conflict, "The change request changed after it was read.");
+
+    private sealed record StatusOf(ChangeRequestStatus Status);
 }

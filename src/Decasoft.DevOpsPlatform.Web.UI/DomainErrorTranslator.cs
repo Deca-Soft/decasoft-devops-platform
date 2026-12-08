@@ -7,6 +7,7 @@ using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
+using Decasoft.DevOpsPlatform.Domain.Verifications;
 
 namespace Decasoft.DevOpsPlatform.Web.UI;
 
@@ -55,6 +56,9 @@ public static class DomainErrorTranslator
         [ChangeRequestErrorCodes.ScriptsNotApproved] = "Scripts are downloaded once the request is approved. Until then, read them on this page.",
         [ChangeRequestErrorCodes.DownloadTokenInvalid] = "That download link has expired or was already used. Download the scripts again from the request page.",
         [ChangeRequestErrorCodes.ApprovalsMissing] = "The approved version has fewer approvals than its environment needs now: production needs two approvers. The requester can save a new version and have it approved again.",
+        [ChangeRequestErrorCodes.TooManyRuns] = "This version was run as many times as a version may be. Fix it as a new version, which needs a new approval.",
+        [ChangeRequestErrorCodes.NewerRunOnStack] = "Another request was run on this instance after this one. Running this version again would undo it, so it can't be retried. Fix it as a new version instead.",
+        [VerificationErrorCodes.OpenExists] = "A check of an earlier run is still running. Mark the request as run once it finishes.",
         [RequestScope.MemberRequiredCode] = "Your account has no Microsoft Entra object ID, so the requests you may see can't be worked out. Sign in again; if this keeps happening, tell an Admin.",
         [PreviewErrorCodes.CreationKeyRequired] = "The preview couldn't be queued. Reload the page and try again.",
         [PreviewErrorCodes.ReferenceInvalid] = "The preview couldn't be queued. Reload the page and try again.",

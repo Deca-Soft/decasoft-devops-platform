@@ -77,6 +77,9 @@ internal sealed partial class FakeRequestStore :
     public Task<ChangeRequest?> GetForUpdateWithVersionsAsync(int changeRequestId, CancellationToken cancellationToken) =>
         Task.FromResult(Requests.FirstOrDefault(r => r.Id == changeRequestId));
 
+    public Task<ChangeRequest?> GetForUpdateWithRunsAsync(int changeRequestId, CancellationToken cancellationToken) =>
+        Task.FromResult(Requests.FirstOrDefault(r => r.Id == changeRequestId));
+
     public Task<ChangeRequest?> GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) =>
         Task.FromResult(Requests.FirstOrDefault(r => r.CreationKey == creationKey));
 
@@ -98,9 +101,9 @@ internal sealed partial class FakeRequestStore :
             .Where(r => r.Status == ChangeRequestStatus.Submitted && r.RequesterUserId != approverUserId && r.FirstApproverUserId != approverUserId)
             .OrderBy(r => r.Id).Take(ChangeRequest.ListMaxCount + 1).AsQueryable().Select(selector)]);
 
-    public Task<IReadOnlyList<TResult>> ListApprovedAsync<TResult>(int? requesterUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+    public Task<IReadOnlyList<TResult>> ListInStatusAsync<TResult>(ChangeRequestStatus status, int? requesterUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<TResult>>([.. Visible(scope)
-            .Where(r => r.Status == ChangeRequestStatus.Approved && (requesterUserId is null || r.RequesterUserId == requesterUserId))
+            .Where(r => r.Status == status && (requesterUserId is null || r.RequesterUserId == requesterUserId))
             .OrderBy(r => r.Id).Take(ChangeRequest.ListMaxCount + 1).AsQueryable().Select(selector)]);
 
     public Task<bool> AnyInEnvironmentAsync(int environmentId, CancellationToken cancellationToken) => Task.FromResult(Requests.Any(r => r.EnvironmentId == environmentId));
@@ -110,6 +113,9 @@ internal sealed partial class FakeRequestStore :
 
     public Task<bool> AnyOpenOnStackAsync(int environmentId, string stackKey, CancellationToken cancellationToken) =>
         Task.FromResult(Requests.Any(r => r.EnvironmentId == environmentId && r.StackKey == stackKey && ChangeRequest.OpenStatuses.Contains(r.Status)));
+
+    public Task<bool> AnyRunOnStackAfterAsync(int environmentId, string stackKey, int exceptChangeRequestId, DateTimeOffset afterUtc, CancellationToken cancellationToken) =>
+        Task.FromResult(Requests.Any(r => r.EnvironmentId == environmentId && r.StackKey == stackKey && r.Id != exceptChangeRequestId && r.Runs.Any(run => run.MarkedAtUtc > afterUtc)));
 
     Task<Project?> IProjectRepository.GetForUpdateAsync(int projectId, CancellationToken cancellationToken) =>
         Task.FromResult(Projects.FirstOrDefault(p => p.Id == projectId));
@@ -153,6 +159,12 @@ internal sealed partial class FakeRequestStore :
         }
 
         _pendingRequests.Clear();
+        // The filtered unique index on the open statuses: a request reopened onto a stack another request holds is refused.
+        if (Requests.Where(r => ChangeRequest.OpenStatuses.Contains(r.Status)).GroupBy(r => (r.EnvironmentId, r.StackKey)).Any(g => g.Count() > 1))
+        {
+            throw Duplicate();
+        }
+
         foreach (var request in Requests)
         {
             if (request.Versions.GroupBy(v => v.Number).Any(g => g.Count() > 1)
@@ -210,7 +222,7 @@ internal sealed partial class FakeRequestStore :
     public async Task ExecuteInTransactionAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken)
     {
         var requestsBefore = Requests.ToList();
-        var rows = Requests.Cast<object>().Concat(Environments).Concat(Verifications).Concat(Runs).Select(Row.Of).ToList();
+        var rows = Requests.Cast<object>().Concat(Requests.SelectMany(r => r.Runs)).Concat(Environments).Concat(Verifications).Concat(Runs).Select(Row.Of).ToList();
         _transactions++;
         try
         {
