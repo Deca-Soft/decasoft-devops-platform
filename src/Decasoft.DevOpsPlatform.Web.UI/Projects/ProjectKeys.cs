@@ -6,11 +6,11 @@ namespace Decasoft.DevOpsPlatform.Web.UI.Projects;
 
 public static class ProjectKeys
 {
-    public const string Hint = "A short id used in URLs and scripts. It can't be changed later.";
+    public const string Hint = "A short id used in URLs and scripts. Leave it empty to use the one made from the name. It can't be changed later.";
 
     /// <summary>
-    /// The key a new project's name suggests: lower case, accents dropped, every other character outside a-z and 0-9 a single
-    /// hyphen, cut to <see cref="Project.KeyMaxLength"/>.
+    /// The key made from a new project's name when the key is left empty: lower case, accents dropped, every other character
+    /// outside a-z and 0-9 a single hyphen, cut to <see cref="Project.KeyMaxLength"/>.
     /// </summary>
     /// <returns>Empty when fewer than 2 characters are left, as for a name in Cyrillic or Han.</returns>
     public static string FromName(string? name)

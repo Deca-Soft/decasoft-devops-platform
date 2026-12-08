@@ -241,6 +241,75 @@ public sealed class MemberPickerTests : BrowserTest
         await Expect(page.Locator("#blazor-error-ui")).ToBeHiddenAsync();
     }
 
+    // A guard on DOP-78's rendered value, which never follows the typing: it passed before DOP-181 too.
+    [TestMethod]
+    public async Task GuardTheSearchKeepsEveryCharacterTypedWhileRendersArriveLate()
+    {
+        const string typed = "anahi.ruiz@contoso";
+        var (page, circuit) = await OpenProjectsOverASlowCircuitAsync();
+        await ChooseProjectActionAsync(page, ProjectCard(page, "billing"), "Add member");
+        var dialog = ProjectsDialog(page);
+        var search = dialog.GetByTestId(TestIds.MemberSearch);
+        await Expect(search).ToBeFocusedAsync();
+
+        await search.PressSequentiallyAsync(typed, new() { Delay = KeyGapMilliseconds });
+
+        await Expect(search).ToHaveValueAsync(typed);
+        var options = dialog.GetByTestId(TestIds.MemberOptions).GetByRole(AriaRole.Option);
+        await Expect(options).ToHaveCountAsync(1);
+        await Expect(options).ToContainTextAsync("Anahí Ruiz");
+        Assert.AreEqual(1, circuit.Connections, "The circuit's socket went through the delaying route.");
+        Assert.IsGreaterThan(0, circuit.DelayedFrames, "The server's frames were held.");
+    }
+
+    [TestMethod]
+    public async Task ABackspaceSentBeforeAPersonsPickArrivesLeavesTheSearchShowingWhatWasTyped()
+    {
+        const string typed = "anahi.ruiz@contoso";
+        var (page, circuit) = await OpenProjectsOverASlowCircuitAsync();
+        await ChooseProjectActionAsync(page, ProjectCard(page, "billing"), "Add member");
+        var dialog = ProjectsDialog(page);
+        var search = dialog.GetByTestId(TestIds.MemberSearch);
+        var options = dialog.GetByTestId(TestIds.MemberOptions).GetByRole(AriaRole.Option);
+        await Expect(search).ToBeFocusedAsync();
+        await search.PressSequentiallyAsync(typed);
+        await Expect(options).ToHaveCountAsync(1);
+        await search.PressAsync("ArrowDown");
+        await Expect(options.First).ToHaveAttributeAsync("aria-selected", "true");
+        await circuit.SettleAsync();
+        circuit.Hold();
+        var settled = circuit.RenderBatchesSent;
+
+        await page.Keyboard.PressAsync("Enter");
+        var picked = await circuit.RendersAfterAsync(settled);
+        await page.Keyboard.PressAsync("Backspace");
+        await circuit.RendersAfterAsync(picked);
+        circuit.ReleaseAll();
+        await circuit.SettleAsync();
+
+        await Expect(dialog.GetByTestId(TestIds.MemberPicked)).ToHaveCountAsync(0);
+        await Expect(search).ToHaveValueAsync(typed[..^1]);
+    }
+
+    [TestMethod]
+    public async Task PickingTheSamePersonAgainAfterEditingTheSearchShowsTheirNameAgain()
+    {
+        var page = await OpenScreenAsync(Screen.ProjectsMemberSearch, DesktopWidth);
+        var dialog = ProjectsDialog(page);
+        var search = dialog.GetByTestId(TestIds.MemberSearch);
+        var anahi = dialog.GetByTestId(TestIds.MemberOptions).GetByRole(AriaRole.Option).Filter(new() { HasText = "Anahí Ruiz" });
+        var picked = dialog.GetByTestId(TestIds.MemberPicked);
+        await anahi.ClickAsync();
+        await Expect(search).ToHaveValueAsync("Anahí Ruiz");
+        await search.FillAsync("anah");
+        await Expect(picked).ToHaveCountAsync(0);
+
+        await anahi.ClickAsync();
+
+        await Expect(picked).ToContainTextAsync("Anahí Ruiz");
+        await Expect(search).ToHaveValueAsync("Anahí Ruiz");
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         var until = DateTime.UtcNow.AddSeconds(10);
