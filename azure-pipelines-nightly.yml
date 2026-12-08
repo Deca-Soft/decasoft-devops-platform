@@ -1,17 +1,19 @@
-# Runs what PR CI skips (SQL tests on a container, the secret scanner's timing tests, end-to-end browser tests, functional
+# Runs what CI skips (SQL tests on a container, the secret scanner's timing tests, end-to-end browser tests, functional
 # browser tests on SQL) only on schedule or by hand, because it shares CI's 1,800 free hosted minutes a month. Live Azure and
 # Claude tests never run here.
 trigger: none
 pr: none
 
 schedules:
-  - cron: '0 6 * * *'
-    displayName: Nightly at 06:00 UTC
+  # Three nights a week, because the free minutes do not cover it and CI every day; daily again once a
+  # self-hosted agent exists.
+  - cron: '0 6 * * 1,3,5'
+    displayName: Monday, Wednesday and Friday at 06:00 UTC
     branches:
       include:
         - main
     # Skips only when main is unchanged since the last fully successful scheduled run; failed or partially
-    # succeeded runs do not count, so it still runs every night until one is green.
+    # succeeded runs do not count, so it still runs on each of those days until one is green.
     always: false
 
 # A pinned image, not ubuntu-latest: the approved Linux screenshots depend on the image's fonts.
@@ -46,7 +48,7 @@ jobs:
           DEVOPSAPP_SQL_TESTS: 1
           DEVOPSAPP_SQL_CONTAINER: 1
 
-      # Wall-clock bounds on the secret scanner, which a busy PR agent would fail.
+      # Wall-clock bounds on the secret scanner, which a busy CI agent would fail.
       - script: dotnet test --project tests/Decasoft.DevOpsPlatform.UnitTests -c $(configuration) --no-build --filter "TestCategory=LocalOnly" --report-trx --results-directory $(testResults)/timing
         displayName: Secret scanner timing tests
         condition: and(succeededOrFailed(), eq(variables.built, 'true'))

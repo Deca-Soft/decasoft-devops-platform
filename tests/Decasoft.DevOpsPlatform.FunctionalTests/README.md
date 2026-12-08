@@ -8,7 +8,7 @@ are in `CLAUDE.md` ("Build and test").
 They run locally and in the nightly pipeline (`azure-pipelines-nightly.yml`), never on a PR: every class carries
 `[TestCategory("LocalOnly")]` and `[CIOptInCondition(Functional.EnabledVariable)]`, and each test is inconclusive
 unless `DEVOPSAPP_FUNCTIONAL_TESTS=1`; then no database, provider or host is started. One test is not local-only and
-runs on every PR: `CIOptInConditionGuardTests` fails if a local-only class lacks that attribute or also keeps
+runs in CI: `CIOptInConditionGuardTests` fails if a local-only class lacks that attribute or also keeps
 `[CICondition]`.
 
 This project is separate from `Decasoft.DevOpsPlatform.EndToEndTests` so that project keeps its in-memory data and its
