@@ -1,3 +1,4 @@
+using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 
 namespace Decasoft.DevOpsPlatform.Hosts.Web;
@@ -18,8 +19,11 @@ internal sealed class NotSignedInUser : ICurrentUser
         new("No signed-in user in this scope: only operations run from a circuit act as a user.");
 }
 
-/// <summary>The scope's <see cref="ICurrentUser"/>: nobody until the circuit runner signs its user in.</summary>
-internal sealed class OperationUser : ICurrentUser
+/// <summary>
+/// The scope's <see cref="ICurrentUser"/>: nobody until the circuit runner signs its user in, or a background job acts for the
+/// person who started its work (<see cref="IJobActor"/>).
+/// </summary>
+internal sealed class OperationUser : ICurrentUser, IJobActor
 {
     private ICurrentUser _user = new NotSignedInUser();
 
@@ -32,11 +36,37 @@ internal sealed class OperationUser : ICurrentUser
     public void SignIn(SignedInUser user)
     {
         ArgumentNullException.ThrowIfNull(user);
-        if (_user is SignedInUser)
+        if (_user is not NotSignedInUser)
         {
             throw new InvalidOperationException("This scope already has a user.");
         }
 
         _user = user;
+    }
+
+    public void ActAs(int userId)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(userId, 1);
+        if (_user is JobActor { UserId: var actingFor } && actingFor == userId)
+        {
+            return;
+        }
+
+        if (_user is not NotSignedInUser)
+        {
+            throw new InvalidOperationException("This scope already has a user.");
+        }
+
+        _user = new JobActor(userId);
+    }
+
+    // Who a job's write is recorded for; no roles and no object ID, so nothing can be authorized as them.
+    private sealed class JobActor(int userId) : ICurrentUser
+    {
+        public int UserId { get; } = userId;
+
+        public Guid ObjectId => throw new InvalidOperationException("A job acting for a person has no object ID.");
+
+        public IReadOnlyList<string> Roles => throw new InvalidOperationException("A job acting for a person has no roles.");
     }
 }

@@ -58,6 +58,8 @@ public sealed class AuditEntry
 
     public const string ChangeRequestFailed = "change_request.failed";
 
+    public const string ChangeRequestVerificationQueued = "change_request.verification_queued";
+
     public const string ChangeRequestPreviewQueued = "change_request.preview_queued";
 
     public const string ChangeRequestScriptDownloaded = "change_request.script_downloaded";
@@ -68,7 +70,7 @@ public sealed class AuditEntry
         [ProjectCreated, ProjectRenamed, ProjectDeleted, EnvironmentAdded, EnvironmentChanged, EnvironmentRemoved, MemberAdded, MemberRemoved];
 
     private static readonly HashSet<string> ChangeRequestActions =
-        [ChangeRequestCreated, ChangeRequestVersionAdded, ChangeRequestSubmitted, ChangeRequestApproved, ChangeRequestRejected, ChangeRequestCancelled, ChangeRequestMarkedRun, ChangeRequestVerified, ChangeRequestFailed, ChangeRequestPreviewQueued, ChangeRequestScriptDownloaded];
+        [ChangeRequestCreated, ChangeRequestVersionAdded, ChangeRequestSubmitted, ChangeRequestApproved, ChangeRequestRejected, ChangeRequestCancelled, ChangeRequestMarkedRun, ChangeRequestVerified, ChangeRequestFailed, ChangeRequestVerificationQueued, ChangeRequestPreviewQueued, ChangeRequestScriptDownloaded];
 
     private AuditEntry()
     {
@@ -162,6 +164,9 @@ public sealed class AuditEntry
 
     public static AuditEntry RequestFailed(Guid creationKey, int actorUserId, ChangeRequest request, DateTimeOffset occurredAtUtc) =>
         Request(creationKey, ChangeRequestFailed, actorUserId, request, occurredAtUtc);
+
+    public static AuditEntry RequestVerificationQueued(Guid creationKey, int actorUserId, ChangeRequest request, DateTimeOffset occurredAtUtc) =>
+        Request(creationKey, ChangeRequestVerificationQueued, actorUserId, request, occurredAtUtc);
 
     public static AuditEntry RequestApproved(Guid creationKey, ChangeRequestDecision decision, DateTimeOffset occurredAtUtc) =>
         Decision(creationKey, ChangeRequestApproved, ChangeRequestOutcome.Approved, decision, occurredAtUtc);

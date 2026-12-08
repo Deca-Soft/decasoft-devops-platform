@@ -3,8 +3,10 @@ using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
+using Decasoft.DevOpsPlatform.Domain.Verifications;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence.Previews;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence.Requests;
+using Decasoft.DevOpsPlatform.Infrastructure.Persistence.Verifications;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
@@ -61,6 +63,11 @@ internal sealed class EfUnitOfWork(PlatformDbContext context) : IUnitOfWork
         {
             context.ChangeTracker.Clear();
             throw new DomainException(PreviewErrorCodes.OpenRunExists, DomainErrorKind.Conflict, "The version already has a preview waiting or running.");
+        }
+        catch (DbUpdateException error) when (IsDuplicateIn(error, RunVerificationConfiguration.OpenPerRequestIndex))
+        {
+            context.ChangeTracker.Clear();
+            throw new DomainException(VerificationErrorCodes.OpenExists, DomainErrorKind.Conflict, "The request already has a verification waiting or running.");
         }
         catch (DbUpdateException error) when (error.InnerException is SqlException { Number: DuplicateKeyInUniqueIndex or DuplicateKeyInConstraint })
         {

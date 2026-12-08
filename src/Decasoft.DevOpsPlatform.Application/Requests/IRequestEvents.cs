@@ -24,6 +24,9 @@ public interface IRequestEventPublisher
 {
     void PublishPreviewFinished(int changeRequestId);
 
+    /// <summary>A verification of the request was queued, taken, or finished with or without a result.</summary>
+    void PublishVerificationChanged(int changeRequestId);
+
     /// <param name="version">The request's <see cref="Domain.Common.AuditableEntity.Version"/> once the change committed.</param>
     /// <param name="requesterUserId">Who made the request, which no change alters.</param>
     void PublishRequestChanged(int changeRequestId, int version, int requesterUserId);
@@ -38,13 +41,19 @@ public enum RequestEventKind
     /// <summary>A preview of the request succeeded or failed and its result is stored.</summary>
     PreviewFinished = 1,
 
-    /// <summary>A command on the request committed: created, a version added, submitted, approved, rejected, cancelled or marked as run.</summary>
+    /// <summary>
+    /// A command on the request committed: created, a version added, submitted, approved, rejected, cancelled or marked as run; or
+    /// a verification marked it verified or failed.
+    /// </summary>
     RequestChanged = 2,
+
+    /// <summary>A verification of the request was queued, taken, or finished: the page reads it again.</summary>
+    VerificationChanged = 3,
 }
 
-/// <param name="Version">The request's version after the change; null for <see cref="RequestEventKind.PreviewFinished"/>.</param>
+/// <param name="Version">The request's version after the change; null for <see cref="RequestEventKind.PreviewFinished"/> and <see cref="RequestEventKind.VerificationChanged"/>.</param>
 /// <param name="RequesterUserId">
 /// Who made the request, so a list of a person's own requests tells their new request from another person's; null for
-/// <see cref="RequestEventKind.PreviewFinished"/>.
+/// <see cref="RequestEventKind.PreviewFinished"/> and <see cref="RequestEventKind.VerificationChanged"/>.
 /// </param>
 public readonly record struct RequestEvent(RequestEventKind Kind, int ChangeRequestId, int? Version, int? RequesterUserId);

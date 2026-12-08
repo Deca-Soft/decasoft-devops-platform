@@ -6,6 +6,8 @@ using Decasoft.DevOpsPlatform.Application.Requests;
 using Decasoft.DevOpsPlatform.Application.Secrets;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Application.Users;
+using Decasoft.DevOpsPlatform.Application.Verifications;
+using Decasoft.DevOpsPlatform.Application.Jobs;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
 using Decasoft.DevOpsPlatform.Domain.Common;
@@ -16,6 +18,7 @@ using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.UnitTests.Blueprints;
 using Decasoft.DevOpsPlatform.UnitTests.Deployments;
 using Decasoft.DevOpsPlatform.UnitTests.Inventory;
+using Decasoft.DevOpsPlatform.UnitTests.Previews;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
@@ -706,7 +709,7 @@ public sealed partial class ChangeRequestServiceTests
         }
 
         public ChangeRequestViews Views(RequestUser user) =>
-            new(Store, Store, Store, Store, Store, BlueprintFiles.Gate(), new DeploymentScriptGenerator(new SecretScanner(CanarySet.None, new FakeTimeProvider())),
+            new(Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), new DeploymentScriptGenerator(new SecretScanner(CanarySet.None, new FakeTimeProvider())),
                 new RoleAuthorizer(user), new VisibleScopeResolver(user), user, Time);
 
         public ChangeRequestDownloads Downloads(RequestUser user) =>
@@ -714,7 +717,31 @@ public sealed partial class ChangeRequestServiceTests
                 new RoleAuthorizer(user), new TokenRoleGuard(user), new VisibleScopeResolver(user), user, Time);
 
         public ChangeRequestRuns Runs(RequestUser user) =>
-            new(Store, new RoleAuthorizer(user), new TokenRoleGuard(user), new VisibleScopeResolver(user), user, new RequestRunRecorder(Store, Store, Store, Store, Events, Time));
+            new(Store, new RoleAuthorizer(user), new TokenRoleGuard(user), new VisibleScopeResolver(user), user,
+                new RequestRunRecorder(Store, Store, Store, Store, new VerificationQueuing(Store, Trigger, Time), Events, Time));
+
+        public CountingTrigger Trigger { get; } = new();
+
+        public FakeVerificationReader Reader { get; } = new();
+
+        public RecordingJobActor Actor { get; } = new();
+
+        public FakeJobLeaseStore Leases { get; } = new();
+
+        public VerificationResults Results => new(Store, Store, Store, Store, Actor, Events, Time);
+
+        /// <summary>One pass of the preview job, which runs the verifications too.</summary>
+        public Task<PreviewPassResult> PassAsync(CancellationToken cancellationToken = default)
+        {
+            var runner = new FakeOperationRunner(
+                new PreviewRuns(Store, Store, Notifications, Events, Time),
+                new VerificationRuns(Store, Store, Store, Events, Time),
+                Results,
+                new VerificationExecution(BlueprintFiles.Gate(), Reader),
+                new JobLeases(Leases, Leases, Time));
+            var verifications = new VerificationWorker(runner, Time, NullLogger<VerificationWorker>.Instance);
+            return new PreviewWorker(runner, Events, verifications, Time, NullLogger<PreviewWorker>.Instance).RunAsync(TestLeases.Timing, cancellationToken);
+        }
 
         public Task<int> CreatedAsync(RequestUser? user = null, string instanceName = DeploymentFixture.AccountName) =>
             Drafts(user ?? new RequestUser(Requester, AppRoles.Requester))

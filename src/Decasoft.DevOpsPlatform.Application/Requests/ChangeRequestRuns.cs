@@ -29,8 +29,19 @@ public sealed class ChangeRequestRuns(
     {
         var roles = await guard.DemandAsync(AppAction.MarkRequestRun, cancellationToken).ConfigureAwait(false);
         ArgumentNullException.ThrowIfNull(command);
-        var marker = new RunMarker(user.UserId, visibility.ResolveRequests(roles), roles.Any(AuthorizationTable.Rows[AppAction.ReadAnyRequestPreview].Contains));
-        await recorder.MarkRunAsync(command, marker, cancellationToken).ConfigureAwait(false);
+        await recorder.MarkRunAsync(command, MarkerOf(roles), cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Queues a new verification of the latest run (DOP-191), for the people who may mark the request as run.</summary>
+    /// <exception cref="DomainException">
+    /// As <see cref="MarkRunAsync"/>, except that the request must be in Run or Failed; nothing is queued while a verification
+    /// of the request waits or runs.
+    /// </exception>
+    public async Task VerifyAgainAsync(ChangeRequestStepCommand command, CancellationToken cancellationToken)
+    {
+        var roles = await guard.DemandAsync(AppAction.MarkRequestRun, cancellationToken).ConfigureAwait(false);
+        ArgumentNullException.ThrowIfNull(command);
+        await recorder.VerifyAgainAsync(command, MarkerOf(roles), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -56,4 +67,7 @@ public sealed class ChangeRequestRuns(
         ArgumentNullException.ThrowIfNull(authorizer);
         return authorizer.IsAllowed(AppAction.MarkRequestRun) && (isMine || authorizer.IsAllowed(AppAction.ReadAnyRequestPreview));
     }
+
+    private RunMarker MarkerOf(IReadOnlyCollection<string> roles) =>
+        new(user.UserId, visibility.ResolveRequests(roles), roles.Any(AuthorizationTable.Rows[AppAction.ReadAnyRequestPreview].Contains));
 }

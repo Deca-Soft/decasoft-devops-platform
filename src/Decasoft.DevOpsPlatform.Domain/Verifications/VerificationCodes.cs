@@ -9,6 +9,9 @@ public static class VerificationErrorCodes
     public const string VersionConflict = "verifications.version_conflict";
     public const string NotAllowedInStatus = "verifications.not_allowed_in_status";
     public const string NotFound = "verifications.not_found";
+
+    /// <summary>The database refused a second verification waiting or running for the same request.</summary>
+    public const string OpenExists = "verifications.open_exists";
 }
 
 /// <summary>Why a verification could not verify, as stored. Azure's own error code, when there is one, is kept apart.</summary>

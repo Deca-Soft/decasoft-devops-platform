@@ -498,6 +498,8 @@ public sealed class ServiceRoleCheckTests
 
         public void PublishPreviewFinished(int changeRequestId) => Interlocked.Increment(ref _calls);
 
+        public void PublishVerificationChanged(int changeRequestId) => Interlocked.Increment(ref _calls);
+
         public void PublishRequestChanged(int changeRequestId, int version, int requesterUserId) => Interlocked.Increment(ref _calls);
 
         public void PublishNotificationsChanged(IReadOnlyCollection<int> recipientUserIds)

@@ -2,6 +2,7 @@ using Decasoft.DevOpsPlatform.Application.Azure.Previews;
 using Decasoft.DevOpsPlatform.Application.Jobs;
 using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Application.Requests;
+using Decasoft.DevOpsPlatform.Application.Verifications;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Microsoft.Extensions.Logging;
@@ -18,18 +19,22 @@ public enum PreviewPassEnd
 /// <param name="Previewed">Runs this pass took: each finished as succeeded or failed, or left running when neither could be recorded.</param>
 /// <param name="RetryAtUtc">
 /// For a pass that didn't run or stopped, when trying again can get the lease; for a pass that ran, or whose lease was taken
-/// over, when the first run it couldn't take or finish expires, so a pass then stores it as not finished; null otherwise.
+/// over, when the first run or verification it couldn't take or finish expires, so a pass then stores it as not finished; null
+/// otherwise.
 /// </param>
-public sealed record PreviewPassResult(PreviewPassEnd End, int Previewed, DateTimeOffset? RetryAtUtc);
+/// <param name="Verified">Verifications this pass took, counted as <paramref name="Previewed"/> counts runs.</param>
+public sealed record PreviewPassResult(PreviewPassEnd End, int Previewed, DateTimeOffset? RetryAtUtc, int Verified = 0);
 
 /// <summary>
 /// One pass of the preview job: under the job lease, takes queued runs, and running runs a stopped pass left, oldest first until
-/// none is left, previews each with the preview identity and records the result. Each step runs in its own scope; a run's Azure
-/// call starts only after the run and its audit entry were committed by <see cref="RequestPreviews.QueueAsync"/>. Each recorded
-/// result is published to the open request pages of this process. On the host's stopping token or a lost lease it writes
-/// nothing: the next pass takes the run again, or its expiry finishes it as not finished.
+/// none is left, previews each with the preview identity and records the result; then, the same way, the verifications after a
+/// run (<see cref="VerificationWorker"/>). Each step runs in its own scope; a run's Azure call starts only after the run and its
+/// audit entry were committed by <see cref="RequestPreviews.QueueAsync"/>. Each recorded result is published to the open request
+/// pages of this process. On the host's stopping token or a lost lease it writes nothing: the next pass takes the run again, or
+/// its expiry finishes it as not finished.
 /// </summary>
-public sealed partial class PreviewWorker(IBackgroundOperationRunner runner, IRequestEventPublisher events, TimeProvider time, ILogger<PreviewWorker> logger)
+public sealed partial class PreviewWorker(
+    IBackgroundOperationRunner runner, IRequestEventPublisher events, VerificationWorker verifications, TimeProvider time, ILogger<PreviewWorker> logger)
 {
     public const string LeaseName = "request-previews";
 
@@ -49,7 +54,9 @@ public sealed partial class PreviewWorker(IBackgroundOperationRunner runner, IRe
         }
 
         var previewed = 0;
+        var verified = 0;
         Dictionary<int, DateTimeOffset> unfinishedExpiries = [];
+        Dictionary<int, DateTimeOffset> unfinishedVerifications = [];
         try
         {
             while (true)
@@ -62,8 +69,23 @@ public sealed partial class PreviewWorker(IBackgroundOperationRunner runner, IRe
                     (runs, ct) => runs.ClaimNextAsync(claimKey, unfinishedExpiries.Keys, ct), cancellationToken).ConfigureAwait(false);
                 if (claimed is null)
                 {
-                    var firstExpiry = await runner.RunAsync<PreviewRuns, DateTimeOffset?>((runs, ct) => runs.GetEarliestOpenExpiryAsync(ct), cancellationToken).ConfigureAwait(false);
-                    return new PreviewPassResult(PreviewPassEnd.Ran, previewed, firstExpiry);
+                    var verification = await verifications.ClaimNextAsync(claimKey, unfinishedVerifications.Keys, cancellationToken).ConfigureAwait(false);
+                    if (verification is null)
+                    {
+                        var firstExpiry = Earliest(
+                            await runner.RunAsync<PreviewRuns, DateTimeOffset?>((runs, ct) => runs.GetEarliestOpenExpiryAsync(ct), cancellationToken).ConfigureAwait(false),
+                            await verifications.GetEarliestOpenExpiryAsync(cancellationToken).ConfigureAwait(false));
+                        return new PreviewPassResult(PreviewPassEnd.Ran, previewed, firstExpiry, verified);
+                    }
+
+                    unfinishedVerifications[verification.RunVerificationId] = verification.ExpiresAtUtc;
+                    if (await verifications.VerifyOneAsync(verification, lease, leaseTiming, cancellationToken).ConfigureAwait(false))
+                    {
+                        unfinishedVerifications.Remove(verification.RunVerificationId);
+                    }
+
+                    verified++;
+                    continue;
                 }
 
                 unfinishedExpiries[claimed.PreviewRunId] = claimed.ExpiresAtUtc;
@@ -81,8 +103,8 @@ public sealed partial class PreviewWorker(IBackgroundOperationRunner runner, IRe
             LogLeaseLost(logger, cause);
             // Taken over: the new holder takes what this pass left, but it may stop too. Unconfirmed: the lease is free once it expires.
             var retryAt = cause != JobRunLease.TakenOver ? time.GetUtcNow() + leaseTiming.Duration
-                : unfinishedExpiries.Count > 0 ? unfinishedExpiries.Values.Min() : (DateTimeOffset?)null;
-            return new PreviewPassResult(PreviewPassEnd.LeaseLost, previewed, retryAt);
+                : Earliest(unfinishedExpiries.Values.Concat(unfinishedVerifications.Values).Select(expiry => (DateTimeOffset?)expiry).ToArray());
+            return new PreviewPassResult(PreviewPassEnd.LeaseLost, previewed, retryAt, verified);
         }
         finally
         {
@@ -171,6 +193,8 @@ public sealed partial class PreviewWorker(IBackgroundOperationRunner runner, IRe
             return false;
         }
     }
+
+    private static DateTimeOffset? Earliest(params DateTimeOffset?[] expiries) => expiries.Min();
 
     private async Task ReleaseAsync(JobRunLease lease, CancellationToken releaseToken)
     {

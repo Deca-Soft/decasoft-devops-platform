@@ -11,6 +11,7 @@ using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Domain.Users;
+using Decasoft.DevOpsPlatform.Domain.Verifications;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Requests;
 
@@ -18,8 +19,8 @@ namespace Decasoft.DevOpsPlatform.UnitTests.Requests;
 /// The request, project, preview and audit tables as one database: what a transaction changed is undone when it throws,
 /// audit entries are seen only once committed, and the unique indexes the services rely on refuse a duplicate on save.
 /// </summary>
-internal sealed class FakeRequestStore :
-    IChangeRequestRepository, IProjectRepository, IProjectEnvironmentRepository, IProjectMemberRepository, IPreviewRunRepository, IAuditEntryRepository, INotificationRepository, IUnitOfWork
+internal sealed partial class FakeRequestStore :
+    IChangeRequestRepository, IProjectRepository, IProjectEnvironmentRepository, IProjectMemberRepository, IPreviewRunRepository, IAuditEntryRepository, INotificationRepository, IRunVerificationRepository, IUnitOfWork
 {
     private readonly List<ChangeRequest> _pendingRequests = [];
     private readonly List<AuditEntry> _pendingAudit = [];
@@ -197,6 +198,7 @@ internal sealed class FakeRequestStore :
         }
 
         _pendingNotifications.Clear();
+        SaveVerifications();
         if (_transactions == 0)
         {
             Commit();
@@ -208,7 +210,7 @@ internal sealed class FakeRequestStore :
     public async Task ExecuteInTransactionAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken)
     {
         var requestsBefore = Requests.ToList();
-        var rows = Requests.Cast<object>().Concat(Environments).Select(Row.Of).ToList();
+        var rows = Requests.Cast<object>().Concat(Environments).Concat(Verifications).Concat(Runs).Select(Row.Of).ToList();
         _transactions++;
         try
         {
@@ -231,6 +233,7 @@ internal sealed class FakeRequestStore :
             _uncommittedAudit.Clear();
             _pendingNotifications.Clear();
             _uncommittedNotifications.Clear();
+            RollBackVerifications();
             throw;
         }
         finally
@@ -392,15 +395,19 @@ internal sealed class FakeRequestStore :
 
     Task<PreviewRun?> IPreviewRunRepository.GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) => throw new NotSupportedException();
 
-    public Task<PreviewRun?> GetForUpdateByClaimKeyAsync(Guid claimKey, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public Task<PreviewRun?> GetForUpdateByClaimKeyAsync(Guid claimKey, CancellationToken cancellationToken) => Task.FromResult(Runs.SingleOrDefault(r => r.ClaimKey == claimKey));
 
     public Task<PreviewRun?> GetOpenForVersionForUpdateAsync(int changeRequestId, int versionNumber, CancellationToken cancellationToken) => throw new NotSupportedException();
 
-    public Task<PreviewRun?> GetNextToTakeForUpdateAsync(DateTimeOffset nowUtc, IReadOnlyCollection<int> skippedRunIds, CancellationToken cancellationToken) => throw new NotSupportedException();
+    // The verification tests queue no preview: their pass finds none to take.
+    public Task<PreviewRun?> GetNextToTakeForUpdateAsync(DateTimeOffset nowUtc, IReadOnlyCollection<int> skippedRunIds, CancellationToken cancellationToken) =>
+        Task.FromResult(Runs.FirstOrDefault(r => r.Status == PreviewRunStatus.Queued && r.ExpiresAtUtc - nowUtc >= PreviewRun.MinimumTimeToStart));
 
-    public Task<DateTimeOffset?> GetEarliestOpenExpiryAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<DateTimeOffset?> IPreviewRunRepository.GetEarliestOpenExpiryAsync(CancellationToken cancellationToken) =>
+        Task.FromResult(Runs.Where(r => r.Status is PreviewRunStatus.Queued or PreviewRunStatus.Running).Select(r => (DateTimeOffset?)r.ExpiresAtUtc).Min());
 
-    public Task<IReadOnlyList<PreviewRun>> ListExpiredOpenForUpdateAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<IReadOnlyList<PreviewRun>> IPreviewRunRepository.ListExpiredOpenForUpdateAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<PreviewRun>>([.. Runs.Where(r => r.Status is PreviewRunStatus.Queued or PreviewRunStatus.Running && r.ExpiresAtUtc <= nowUtc)]);
 
     public Task<int> CountOpenRequestedByAsync(int requestedByUserId, DateTimeOffset nowUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
 
@@ -419,6 +426,7 @@ internal sealed class FakeRequestStore :
         _uncommittedAudit.Clear();
         Notifications.AddRange(_uncommittedNotifications);
         _uncommittedNotifications.Clear();
+        _uncommittedVerifications.Clear();
         Commits++;
     }
 
