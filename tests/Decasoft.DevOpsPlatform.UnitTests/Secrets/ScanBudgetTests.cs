@@ -160,7 +160,7 @@ public sealed class ScanBudgetTests
         return scan.Hits.Any(hit => hit.Start <= at && hit.Start + hit.Length >= at + value.Length);
     }
 
-    private static string ProseOf(int length) => string.Concat(Enumerable.Repeat(Prose, (length / Prose.Length) + 1));
+    internal static string ProseOf(int length) => string.Concat(Enumerable.Repeat(Prose, (length / Prose.Length) + 1));
 
     private static (SecretScan Scan, TimeSpan Cost) CostPerScan(Func<SecretScan> scan)
     {
