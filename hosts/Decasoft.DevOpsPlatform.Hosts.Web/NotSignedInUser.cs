@@ -1,4 +1,5 @@
 using Decasoft.DevOpsPlatform.Application.Operations;
+using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 
 namespace Decasoft.DevOpsPlatform.Hosts.Web;
@@ -23,7 +24,7 @@ internal sealed class NotSignedInUser : ICurrentUser
 /// The scope's <see cref="ICurrentUser"/>: nobody until the circuit runner signs its user in, the Internal Agent API the
 /// person its verified ticket names, or a background job acts for the person who started its work (<see cref="IJobActor"/>).
 /// </summary>
-internal sealed class OperationUser : ICurrentUser, IJobActor
+internal sealed class OperationUser : ICurrentUser, IJobActor, IStepUpEvidence
 {
     private ICurrentUser _user = new NotSignedInUser();
 
@@ -34,6 +35,9 @@ internal sealed class OperationUser : ICurrentUser, IJobActor
     public IReadOnlyList<string> Roles => _user.Roles;
 
     public DateTimeOffset? SessionIssuedAtUtc => _user.SessionIssuedAtUtc;
+
+    // Only a circuit's session can carry one: an agent turn or a job never stands in for a verification.
+    public StepUpProof? Proof => (_user as SignedInUser)?.StepUp;
 
     public void SignIn(SignedInUser user) => Take(user);
 

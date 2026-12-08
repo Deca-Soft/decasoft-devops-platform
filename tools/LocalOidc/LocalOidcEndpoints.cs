@@ -12,6 +12,10 @@ internal static class LocalOidcEndpoints
 {
     private static readonly TimeSpan TokenLifetime = TimeSpan.FromHours(1);
 
+    // A verification without a second factor, as Entra ID reports one: amr without mfa (docs/12 "Sign-in and step-up verification").
+    private const string SecondFactorField = "second_factor";
+    private const string SkipSecondFactor = "skip";
+
     public static void MapLocalOidcEndpoints(this WebApplication app, string tenantId)
     {
         var tenantPath = "/" + tenantId;
@@ -40,7 +44,7 @@ internal static class LocalOidcEndpoints
             ["scopes_supported"] = new JsonArray("openid", "profile", "email", "offline_access"),
             ["token_endpoint_auth_methods_supported"] = new JsonArray("client_secret_post", "private_key_jwt"),
             ["code_challenge_methods_supported"] = new JsonArray("S256"),
-            ["claims_supported"] = new JsonArray("iss", "aud", "sub", "oid", "tid", "name", "preferred_username", "roles", "nonce", "iat", "nbf", "exp", "auth_time", "ver"),
+            ["claims_supported"] = new JsonArray("iss", "aud", "sub", "oid", "tid", "name", "preferred_username", "roles", "nonce", "iat", "nbf", "exp", "auth_time", "amr", "ver"),
         });
     }
 
@@ -63,6 +67,8 @@ internal static class LocalOidcEndpoints
             }
         }
 
+        html.Append("<p><label><input type=\"checkbox\" name=\"").Append(SecondFactorField).Append("\" value=\"").Append(SkipSecondFactor).Append("\"> ")
+            .Append("Sign in without a second factor (the token's amr has no mfa)</label></p>");
         foreach (var user in TestUsers.All)
         {
             var roles = user.Roles.Count == 0 ? "no app role" : string.Join(", ", user.Roles);
@@ -87,7 +93,7 @@ internal static class LocalOidcEndpoints
             return Results.BadRequest("user must be one of the listed test users.");
         }
 
-        var code = codes.Issue(user, authorization);
+        var code = codes.Issue(user, authorization, secondFactor: FormValue(form, SecondFactorField) != SkipSecondFactor);
         var response = new Dictionary<string, string?> { ["code"] = code };
         if (authorization.State is not null)
         {
@@ -164,6 +170,7 @@ internal static class LocalOidcEndpoints
             ["sub"] = "local-oidc-" + issued.User.Key,
             ["name"] = issued.User.Name,
             ["preferred_username"] = issued.User.UserName,
+            ["amr"] = issued.SecondFactor ? new JsonArray("pwd", "mfa") : new JsonArray("pwd"),
         };
         if (issued.Request.Nonce is not null)
         {

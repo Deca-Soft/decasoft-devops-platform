@@ -352,6 +352,27 @@ Each ID goes into one setting of the Web host:
 
 The Web host refuses to start with either development setting outside `Development` or on App Service (`WEBSITE_SITE_NAME` set), and with an `InternalAgent:TenantId` other than the sign-in tenant.
 
+## 11. Step-up verification (MFA on each approval)
+
+Approving a request sends the approver to Microsoft to sign in again with a second factor, every time, whatever the session's age ([12](12-security-overview.md) "Sign-in and step-up verification"). The app asks Entra ID for a fresh sign-in (`prompt=login`, [authorization request](https://learn.microsoft.com/entra/identity-platform/v2-oauth2-auth-code-flow#request-an-authorization-code)) and accepts the approval only when that sign-in's ID token carries `amr` with `mfa` and an `auth_time` under five minutes old. A v2.0 ID token carries neither claim until the registration asks for it ([optional claims reference](https://learn.microsoft.com/entra/identity-platform/optional-claims-reference)), and whether Entra ID asks the second factor is the tenant's setting. Both are done by a person in the tenant; the setup script does not do them yet.
+
+**1. The two optional claims**, on each sign-in registration of step 2 (`DevopsApp-local` and each hosted one), by an owner of the registration: Entra admin center, App registrations, the registration, Token configuration, **Add optional claim**, token type **ID**, tick `auth_time` and `amr`, Add ([configure optional claims](https://learn.microsoft.com/entra/identity-platform/optional-claims#amr-claim)). The manifest then reads:
+
+```json
+"optionalClaims": {
+    "idToken": [
+        { "name": "auth_time", "essential": false },
+        { "name": "amr", "essential": false }
+    ]
+}
+```
+
+Without `auth_time` the verification fails and the approver is told it didn't finish (the log names `StepUpWithoutAuthTime`); without `amr` every approval is refused as having no second factor.
+
+**2. A second factor at that sign-in.** Without Microsoft Entra ID P1, MFA comes from security defaults or per-user MFA set to **Enforced** for the approvers ([per-user MFA](https://learn.microsoft.com/entra/identity/authentication/howto-mfa-userstates)); with per-user MFA, leave **Remember multifactor authentication on trusted devices** off, or Entra ID may skip the phone prompt ([reauthentication prompts](https://learn.microsoft.com/entra/identity/authentication/concepts-azure-multi-factor-authentication-prompts-session-lifetime)). `prompt=login` makes Entra ID ask for the password again; whether it also asks for the second factor is Entra ID's decision, so check it below. The way Microsoft documents to force a fresh second factor every time is Conditional Access with sign-in frequency **Every time**, which needs P1 ([sign-in frequency](https://learn.microsoft.com/entra/identity/conditional-access/concept-session-lifetime#user-sign-in-frequency)); the app does not use Conditional Access authentication context yet, and P1 is only for a separate test tenant (16 V15).
+
+**Check**, with the person who approves present: sign in, open a submitted request, Approve, confirm. Microsoft asks for the password and then the Authenticator (or the other method registered); back on the request, the dialog opens again and says Microsoft verified you; confirm, and the request reads Approved. If instead the dialog says Microsoft reported no second factor, step 1's `amr` or step 2 is missing.
+
 ## Troubleshooting
 
 **People see "Need admin approval" at their first sign-in (AADSTS90094).** Nobody has granted consent for this registration yet. Assignment is required, so people cannot consent for themselves ([consent errors](https://learn.microsoft.com/entra/identity/enterprise-apps/application-sign-in-unexpected-user-consent-error)). A Cloud Application Administrator grants it once: step 2, "Grant consent for sign-in". If API permissions shows no `openid` or `profile`, run the script first: it declares them.

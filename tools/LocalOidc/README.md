@@ -45,6 +45,17 @@ Every token carries `tid` = `LocalOidc:TenantId` and `aud` = `LocalOidc:ClientId
 are fixed, so each user keeps one row in the platform's `Users` table across sign-ins. The role values
 match `src/Decasoft.DevOpsPlatform.Application/Security/AppRoles.cs`.
 
+## Step-up verification
+
+Approve sends you here again (DOP-43, docs/12 "Sign-in and step-up verification"): the picker shows every time,
+so pick the same user. Each token carries `auth_time`, the moment you picked, and `amr` = `["pwd", "mfa"]`, as
+Entra ID reports a sign-in with a second factor. Tick **Sign in without a second factor** above the buttons to get
+`["pwd"]` instead: the approval is then refused as having no second factor. Picking another user changes nothing
+and sends you back with "the verification didn't finish". The provider ignores `prompt` and `max_age`.
+
+The tests give the provider the web host's fake clock for `auth_time` (the keyed `TimeProvider` service
+`authentication`), so a verification is as fresh to the host as at the pick.
+
 ## Start both apps
 
 Once per machine, trust the ASP.NET Core development certificate (both apps use it for https):

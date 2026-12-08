@@ -115,6 +115,10 @@ public static class DomainErrorTranslator
         [ProjectErrorCodes.EnvironmentHasChangeRequests] = "This environment has change requests, which are kept for the record, so it can't be removed.",
         [ProjectErrorCodes.EnvironmentHasOpenChangeRequests] = "This environment has open change requests, so it can't start or stop being production. Wait until they close.",
         [AuthErrorCodes.AccountUnverified] = "Microsoft Entra ID couldn't confirm your account, so nothing was saved. Try again in a moment.",
+        [AuthErrorCodes.StepUpRequired] = "This needs a fresh sign-in with Microsoft first, so nothing was saved. Try again.",
+        [AuthErrorCodes.StepUpExpired] = "Your verification with Microsoft is more than five minutes old, so nothing was saved. Try again to verify once more.",
+        [AuthErrorCodes.StepUpWithoutMfa] = "Microsoft didn't report a second factor for your verification, so nothing was saved. This needs one, such as the Microsoft Authenticator app; if Microsoft never asks you for it, tell an Admin.",
+        [AuthErrorCodes.StepUpSubjectInvalid] = "The change couldn't be saved. Reload the page and try again.",
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <returns>Null for kinds the page words itself.</returns>

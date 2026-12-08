@@ -75,6 +75,7 @@ internal sealed class LocalOidcFactory(string environment = "Development", TimeP
             {
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton(timeProvider);
+                services.AddKeyedSingleton("authentication", timeProvider);
             });
         }
     }

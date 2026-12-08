@@ -31,7 +31,7 @@ Date: 2026-12-04 · Status: Sebs asked to turn the policy-like open decisions of
 
 ## Sign-in
 
-The platform signs users in with Microsoft Entra ID and Microsoft Entra multifactor authentication, with step-up verification planned for approving and for changing settings (details in [12](12-security-overview.md); not tested in the tenant).
+The platform signs users in with Microsoft Entra ID and Microsoft Entra multifactor authentication, with step-up verification before each approval (DOP-43) and, once they exist, before each setting change and Run (details and the table by stage in [12](12-security-overview.md); not yet tried in the tenant).
 
 ## Closed decisions (2026-12-04)
 

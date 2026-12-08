@@ -200,6 +200,9 @@ public abstract partial class FunctionalTest
         await OpenRequestAsync(person, changeRequestId);
         await person.Page.GetByTestId(TestIds.RequestApprove).ClickAsync();
         await ConfirmRequestDialogAsync(person, "Approve v1");
+        // DOP-43: every approval is verified again at the provider, and the page opens the dialog again on return.
+        await Fixture.Provider.VerifyAsync(person.Page, Host.Root, person.User);
+        await ConfirmRequestDialogAsync(person, "Approve v1");
         await ExpectStatusAsync(person, statusAfter);
         await StepAsync(person, "approved");
     }

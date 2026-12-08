@@ -45,6 +45,9 @@ public partial class RequestDetail
     private IDisposable? eventSubscription;
     private ITimer? previewCheck;
     private int? checkedPreviewRunId;
+    private string? stepUpPath;
+    private bool stepUpOutcomeRead;
+    private bool resumeApproval;
 
     [Parameter, EditorRequired]
     public int ChangeRequestId { get; set; }
@@ -57,7 +60,14 @@ public partial class RequestDetail
     [Parameter]
     public EventCallback Changed { get; set; }
 
+    /// <summary>Set by the web host on the way back from a step-up verification (<see cref="StepUpLink"/>).</summary>
+    [SupplyParameterFromQuery(Name = StepUpLink.OutcomeParameter)]
+    public string? StepUpOutcome { get; set; }
+
     private bool PreviewPending => page?.LatestPreview is { Status: PreviewRunStatus.Queued or PreviewRunStatus.Running };
+
+    private bool MayApprove =>
+        canDecide && page is { IsMine: false, ApprovedLatest: false, Request.Summary.Status: ChangeRequestStatus.Submitted };
 
     private bool PreviewSucceeded =>
         page is { LatestPreview: { Status: PreviewRunStatus.Succeeded } preview } && preview.BundleHash == page.Request.Versions[^1].BundleHash;
@@ -90,7 +100,7 @@ public partial class RequestDetail
 
             var request = page.Request.Summary;
             var open = ChangeRequest.OpenStatuses.Contains(request.Status);
-            if (canDecide && !page.IsMine && request.Status == ChangeRequestStatus.Submitted && !page.ApprovedLatest)
+            if (MayApprove)
             {
                 actions.Add(Button($"Approve {RequestText.Version(request.VersionCount)}", ButtonAppearance.Primary, ApproveAsync, TestIds.RequestApprove));
                 actions.Add(Button("Reject", ButtonAppearance.Outline, RejectAsync, TestIds.RequestReject));
@@ -151,6 +161,7 @@ public partial class RequestDetail
             stale = false;
             editing = false;
             unpreviewed = null;
+            ReadStepUpOutcome();
             await LoadAsync();
         }
     }
@@ -158,14 +169,32 @@ public partial class RequestDetail
     // Everything loaded so far was mapped in UTC.
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender)
+        if (firstRender && await TimeZone.ReadAfterFirstRenderAsync(errorType => RequestsLog.TimeZoneReadFailed(Logger, errorType)) && !disposed)
+        {
+            StateHasChanged();
+        }
+
+        // Back from the verification Approve asked for: the approver confirms again what the page now shows.
+        if (resumeApproval && MayApprove && !busy && !dialogShown && blocked is null && !disposed)
+        {
+            resumeApproval = false;
+            await ApproveAsync(verified: true);
+        }
+    }
+
+    // Once per page load: the address keeps the outcome, and the inbox may show another request after it.
+    private void ReadStepUpOutcome()
+    {
+        if (stepUpOutcomeRead)
         {
             return;
         }
 
-        if (await TimeZone.ReadAfterFirstRenderAsync(errorType => RequestsLog.TimeZoneReadFailed(Logger, errorType)) && !disposed)
+        stepUpOutcomeRead = true;
+        resumeApproval = StepUpOutcome == StepUpLink.Verified;
+        if (StepUpOutcome == StepUpLink.Failed)
         {
-            StateHasChanged();
+            commandError = "The verification with Microsoft didn't finish, or signed in another account, so nothing was approved. Press Approve to try again.";
         }
     }
 
@@ -341,7 +370,10 @@ public partial class RequestDetail
             "Submitted for approval.");
     }
 
-    private Task ApproveAsync()
+    private Task ApproveAsync() => ApproveAsync(verified: false);
+
+    /// <param name="verified">The page is back from the step-up verification this approval asked for (DOP-43).</param>
+    private Task ApproveAsync(bool verified)
     {
         var changeRequestId = ChangeRequestId;
         var request = page!.Request.Summary;
@@ -354,15 +386,27 @@ public partial class RequestDetail
             : production
                 ? "Your approval is the first of two this production change needs. Another approver, not you and not the requester, gives the second."
                 : $"You approve version {version} exactly as previewed. A new version would need a new approval.";
+        var stepUp = verified
+            ? "Microsoft verified you for this approval; the verification counts for five minutes."
+            : "Before your approval is recorded, Microsoft asks you to sign in again with your second factor.";
         return OpenDialogAsync($"Approve {RequestText.Version(version)}", new RequestDialogForm
         {
             Title = $"Approve {RequestText.Code(changeRequestId)} {RequestText.Version(version)}",
-            Message = message,
-            SaveAsync = _ => DecideAsync(() => Runner.RunAsync<ChangeRequestApprovals>(
-                (s, ct) => s.ApproveAsync(new DecideRequestCommand(Guid.NewGuid(), changeRequestId, expectedVersion, bundleHash), ct), CancellationToken.None),
-                production && !request.AwaitingSecondApproval ? "Approved. It waits for a second approver." : "Approved."),
+            Message = $"{message} {stepUp}",
+            SaveAsync = _ =>
+            {
+                var command = new DecideRequestCommand(Guid.NewGuid(), changeRequestId, expectedVersion, bundleHash);
+                stepUpPath = StepUpLink.For(AppAction.ApproveRequest, ChangeRequestApprovals.StepUpFor(command), ReturnPath());
+                return DecideAsync(
+                    () => Runner.RunAsync<ChangeRequestApprovals>((s, ct) => s.ApproveAsync(command, ct), CancellationToken.None),
+                    production && !request.AwaitingSecondApproval ? "Approved. It waits for a second approver." : "Approved.");
+            },
         });
     }
+
+    // This page's own address without the last verification's outcome, which the web host adds again on the way back.
+    private string ReturnPath() =>
+        "/" + Navigation.ToBaseRelativePath(Navigation.GetUriWithQueryParameter(StepUpLink.OutcomeParameter, (string?)null));
 
     private Task RejectAsync()
     {
@@ -563,6 +607,13 @@ public partial class RequestDetail
             stale = true;
             error = new CommandError(DomainErrorTranslator.ChangedElsewhere, InDialog: false);
         }
+        catch (DomainException exception) when (exception.Code is AuthErrorCodes.StepUpRequired or AuthErrorCodes.StepUpExpired && stepUpPath is { } verifyAt)
+        {
+            RequestsLog.Refused(Logger, exception.Code);
+            // A full navigation: the verification is a new sign-in at Microsoft, which comes back to this page.
+            Navigation.NavigateTo(verifyAt, forceLoad: true);
+            error = new CommandError(string.Empty, InDialog: false);
+        }
         catch (DomainException exception)
         {
             RequestsLog.Refused(Logger, exception.Code);
@@ -580,6 +631,7 @@ public partial class RequestDetail
         finally
         {
             busy = false;
+            stepUpPath = null;
         }
 
         // What this process said while the command ran: the command's own reload may have read before it committed.

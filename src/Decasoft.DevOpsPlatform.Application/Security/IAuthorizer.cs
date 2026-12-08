@@ -65,4 +65,17 @@ public interface IActionGuard
     /// (Conflict) when Entra ID couldn't be asked or its answer can't be trusted.
     /// </exception>
     Task<IReadOnlyList<string>> DemandAsync(AppAction action, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// As <see cref="DemandAsync(AppAction, CancellationToken)"/>, after the roles and before Entra ID is asked: the session must carry
+    /// a step-up verification for this action and <paramref name="stepUp"/>, under five minutes old and with a second factor
+    /// (docs/12 "Sign-in and step-up verification").
+    /// </summary>
+    /// <exception cref="Domain.Common.DomainException">
+    /// As the other overload; also Forbidden with <see cref="AuthErrorCodes.StepUpRequired"/>, <see cref="AuthErrorCodes.StepUpExpired"/>
+    /// or <see cref="AuthErrorCodes.StepUpWithoutMfa"/>.
+    /// </exception>
+    // Throws by default, so a guard that can't check a verification refuses instead of skipping it.
+    Task<IReadOnlyList<string>> DemandAsync(AppAction action, StepUpSubject stepUp, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This guard can't check a step-up verification.");
 }

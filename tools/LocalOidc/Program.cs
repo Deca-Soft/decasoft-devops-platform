@@ -19,6 +19,7 @@ public sealed class Program
         // so a code issued by /authorize can be redeemed at /token. A restart forgets both.
         builder.Services.AddSingleton(settings);
         builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddKeyedSingleton(AuthorizationCodes.AuthenticationClock, TimeProvider.System);
         builder.Services.AddSingleton<TokenSigner>();
         builder.Services.AddSingleton<AuthorizationCodes>();
 
