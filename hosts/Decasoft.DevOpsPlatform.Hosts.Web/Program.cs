@@ -19,6 +19,7 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Components.Server.Circuits;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
@@ -199,6 +200,7 @@ builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 // After AddRazorComponents, so it replaces the non-revalidating provider registered there.
 builder.Services.AddScoped<AuthenticationStateProvider, SessionAuthenticationStateProvider>();
+builder.Services.AddScoped<CircuitHandler, SessionCheckCircuitHandler>();
 builder.Services.AddFluentUIComponents();
 builder.Services.AddScoped<IUserTimeZone, UserTimeZone>();
 var environmentName = builder.Environment.EnvironmentName;
