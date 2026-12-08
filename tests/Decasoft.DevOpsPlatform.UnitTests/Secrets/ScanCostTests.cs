@@ -1,11 +1,14 @@
+using System.Globalization;
 using Decasoft.DevOpsPlatform.Application.Secrets;
 using Decasoft.DevOpsPlatform.IntegrationTests;
+using Microsoft.Extensions.Time.Testing;
 using static Decasoft.DevOpsPlatform.UnitTests.Secrets.FakeSecrets;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Secrets;
 
-// Timed by the wall clock, so a busy machine fails them: they run in the nightly pipeline and on demand, not in PR CI. Other
-// tests in this process running beside these would measure the machine, not the scan.
+// Timed by the wall clock, so a busy machine fails them: they run on demand and in the nightly pipeline, whose hosted agent
+// stands in for the smallest hosting the budget must hold on (DOP-182), not in PR CI. Other tests in this process running
+// beside these would measure the machine, not the scan.
 [TestClass]
 [TestCategory("LocalOnly")]
 [CIOptInCondition(EnabledVariable)]
@@ -13,6 +16,8 @@ namespace Decasoft.DevOpsPlatform.UnitTests.Secrets;
 public sealed class ScanCostTests
 {
     public const string EnabledVariable = "DEVOPSAPP_TIMING_TESTS";
+
+    public TestContext TestContext { get; set; } = null!;
 
     // mysql's line was quadratic in round 2, so it keeps the 50 ms the round set; the others must stay well under the budget.
     public static IEnumerable<object[]> Repetitions =>
@@ -62,6 +67,11 @@ public sealed class ScanCostTests
         ["name and value table rows with an invisible character in each name", NameValueRows(), false],
         ["name and value tables past a PATH row and a line of dots, six-word names holding an invisible character", NamesFillingTheirColumn(5_150), false],
     ];
+
+    public static IEnumerable<object[]> TimedTexts => [.. QuarterMegabyteTexts, ["prose", Prose(), false]];
+
+    // Named by the label alone: a quarter megabyte in each test's name would fill the logs and the results file.
+    public static string LabelOf(System.Reflection.MethodInfo method, object[] row) => $"{method.Name} ({row[0]})";
 
     // A quarter megabyte of an IIS log, read with a clock that runs twice as fast as the real one.
     [TestMethod]
@@ -148,6 +158,22 @@ public sealed class ScanCostTests
         var (scan, _) = Fastest(() => scanner.Scan(text));
 
         Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
+    }
+
+    // A clock that never moves lets every scan run to its end, so the wall clock reads its whole cost, past the budget too. The
+    // nightly prints these lines from the results; processor time is the whole process's, in steps of 15.6 ms on Windows.
+    [TestMethod]
+    [DynamicData(nameof(TimedTexts), DynamicDataDisplayName = nameof(LabelOf))]
+    public void EachQuarterMegabyteTextScansWithinTheBudgetByTheWallClock(string label, string text, bool withCanary)
+    {
+        var scanner = new SecretScanner(withCanary ? CanarySet.FromValues([Canary("timed")]) : CanarySet.None, new FakeTimeProvider());
+
+        var timings = Enumerable.Range(0, 6).Select(_ => Timed(() => scanner.Scan(text))).ToList();
+
+        var fastest = timings.Skip(1).Min(timing => timing.Wall);
+        TestContext.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"Scan time: {label} | wall ms {Milliseconds(timings.Select(timing => timing.Wall))} | processor ms {Milliseconds(timings.Select(timing => timing.Processor))}"));
+        Assert.IsLessThan(SecretScanner.TimeBudget, fastest, $"{label}: fastest warm scan {fastest.TotalMilliseconds} ms");
     }
 
     [TestMethod]
@@ -280,6 +306,25 @@ public sealed class ScanCostTests
 
         return builder.ToString();
     }
+
+    private static string Prose()
+    {
+        const string line = "The password for the build agent is rotated every 90 days by the platform team.\n";
+        return string.Concat(Enumerable.Repeat(line, 250 * 1024 / line.Length));
+    }
+
+    private static (TimeSpan Wall, TimeSpan Processor) Timed(Func<SecretScan> scan)
+    {
+        var processor = Environment.CpuUsage.TotalTime;
+        var started = TimeProvider.System.GetTimestamp();
+        var result = scan();
+        var wall = TimeProvider.System.GetElapsedTime(started);
+        Assert.IsNull(result.Incomplete, "a scan whose clock never moves stopped short");
+        return (wall, Environment.CpuUsage.TotalTime - processor);
+    }
+
+    private static string Milliseconds(IEnumerable<TimeSpan> times) =>
+        string.Join(" ", times.Select(time => time.TotalMilliseconds.ToString("F1", CultureInfo.InvariantCulture)));
 
     // The fastest of five runs: test processes running beside this one slow single runs, never all of them.
     private static (SecretScan Scan, TimeSpan Elapsed) Fastest(Func<SecretScan> scan)

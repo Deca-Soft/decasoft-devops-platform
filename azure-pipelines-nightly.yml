@@ -43,8 +43,18 @@ jobs:
           DEVOPSAPP_SQL_TESTS: 1
           DEVOPSAPP_SQL_CONTAINER: 1
 
-      # Wall-clock bounds on the secret scanner, which a busy PR agent would fail.
-      - script: dotnet test --project tests/Decasoft.DevOpsPlatform.UnitTests -c $(configuration) --no-build --filter "TestCategory=LocalOnly" --report-trx --results-directory $(testResults)/timing
+      # Wall-clock bounds on the secret scanner, which a busy PR agent would fail; this agent stands in for the smallest hosting
+      # until it is measured (DOP-182). The containers and the busiest processes, before and after, show whether anything from
+      # the SQL step was still running; the scan times of each quarter-megabyte text are printed from the results.
+      - script: |
+          set -uo pipefail
+          neighbours() { docker ps --all --format '{{.Image}} {{.Status}}'; cat /proc/loadavg; ps -eo pcpu,etime,comm --sort=-pcpu | head -n 6; }
+          nproc; grep -m1 'model name' /proc/cpuinfo; neighbours
+          dotnet test --project tests/Decasoft.DevOpsPlatform.UnitTests -c $(configuration) --no-build --filter "TestCategory=LocalOnly" --report-trx --results-directory $(testResults)/timing
+          status=$?
+          neighbours
+          grep -ho 'Scan time:[^<]*' $(testResults)/timing/*.trx
+          exit $status
         displayName: Secret scanner timing tests
         condition: and(succeededOrFailed(), eq(variables.built, 'true'))
         env:
