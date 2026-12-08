@@ -1,6 +1,6 @@
 # tools/LocalOidc
 
-A local OpenID Connect provider for development. It lets you sign in to the web app as one of six fixed
+A local OpenID Connect provider for development. It lets you sign in to the web app as one of seven fixed
 test users, through the app's real sign-in code (Microsoft.Identity.Web, the OpenID Connect handler, MSAL's
 code redemption, the session cookie and the platform's user registration), without a Microsoft account.
 
@@ -26,6 +26,19 @@ It signs anyone in as anyone, so it is fenced in on both sides:
 | `viewer` | Local Viewer | `10000000-0000-0000-0000-000000000004` | Viewer |
 | `roleless` | Local Roleless | `10000000-0000-0000-0000-000000000005` | none (gets access denied) |
 | `backup` | Local Backup Approver | `10000000-0000-0000-0000-000000000006` | BackupApprover |
+| `sebs` | Local All Roles | `10000000-0000-0000-0000-000000000007` | Requester, Approver, BackupApprover, Viewer, Admin |
+
+`sebs` is for looking around the local app with one sign-in. It exists only here: Entra ID has no such user,
+and no data is seeded for it. Its roles together see the whole inventory, every project, and any request and
+its previews by the request's link. Still, by design:
+
+- it never approves or rejects its own request, and its approvals queue leaves its own requests out
+  (invariant 12 is per person, not per role); for a production request it approved first, the second approval
+  must come from someone else;
+- My requests lists only the requests it made, and Recent activity and the bell only notifications addressed to
+  it, which start with its first sign-in;
+- it never previews, edits or submits someone else's request;
+- other people's drafts are not private: no list shows them, but each opens by its link.
 
 Every token carries `tid` = `LocalOidc:TenantId` and `aud` = `LocalOidc:ClientId` (set in
 `Properties/launchSettings.json` to the tenant and client IDs of `appsettings.Development.json`). The `oid`s
