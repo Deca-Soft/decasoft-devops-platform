@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.RegularExpressions;
 using Decasoft.DevOpsPlatform.Application;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Application.Users;
@@ -12,6 +13,8 @@ using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 
@@ -23,13 +26,16 @@ namespace Decasoft.DevOpsPlatform.IntegrationTests;
 [CIOptInCondition(TestSqlServer.EnabledVariable)]
 public sealed class AgentAuditColumnsTests
 {
-    // SQL Server's errors for a row a unique index refused, and for a CHECK or FOREIGN KEY constraint that refused one.
+    // SQL Server's errors for a row a unique index refused, for a CHECK or FOREIGN KEY constraint that refused one, and THROW's.
     private const int DuplicateKey = 2601;
     private const int ConstraintViolation = 547;
+    private const int Thrown = 50000;
 
     private const string PreviousMigration = "20261207204041_Notifications";
+    private const string ThisMigration = "AgentAuditColumns";
     private const string ToolUseKeyIndex = "UX_AuditEntries_ConversationId_ToolUseId_Action_AgentTurnAttempt";
     private const string ToolUseKeyCheck = "CK_AuditEntries_ToolUseKey";
+    private const string AgentChecks = "CK_AuditEntries_OutcomeCode,CK_AuditEntries_ToolName,CK_AuditEntries_ToolUseId,CK_AuditEntries_ToolUseKey";
     private const string Started = "agent.tool_call.started";
     private const string Completed = "agent.tool_call.completed";
     private const string AgentColumnsNull =
@@ -125,23 +131,51 @@ public sealed class AgentAuditColumnsTests
         Assert.AreEqual(0, await CountAsync("1 = 1"));
     }
 
+    // The API's tool_use.id and tool names are ^[a-zA-Z0-9_-]+$; outcome codes are the platform's stable codes.
+    [TestMethod]
+    [DataRow("ToolUseId", "", DisplayName = "Empty tool-use id")]
+    [DataRow("ToolUseId", "toolu_01.AbCd", DisplayName = "Tool-use id with a dot")]
+    [DataRow("ToolUseId", "toolu_01 AbCd", DisplayName = "Tool-use id with a space")]
+    [DataRow("ToolUseId", "toolu_01ÄbCd", DisplayName = "Tool-use id with a non-ASCII letter")]
+    [DataRow("ToolName", "", DisplayName = "Empty tool name")]
+    [DataRow("ToolName", "drafts.propose_storage.v1", DisplayName = "Tool name with a dot")]
+    [DataRow("ToolName", "inventory search", DisplayName = "Tool name with a space")]
+    [DataRow("OutcomeCode", "Not_found", DisplayName = "Outcome code with a capital")]
+    [DataRow("OutcomeCode", "not found", DisplayName = "Outcome code with a space")]
+    [DataRow("OutcomeCode", "not-found", DisplayName = "Outcome code with a hyphen")]
+    public async Task AnAgentIdentifierOutsideItsCharacterSetIsRefused(string column, string value)
+    {
+        await MigrateAsync();
+
+        var error = await Assert.ThrowsExactlyAsync<SqlException>(() => SqlAsync(
+            $"""
+            INSERT INTO [AuditEntries] ([CreationKey], [Action], [OccurredAtUtc], [ConversationId], [AgentTurnAttempt], [{column}])
+            VALUES (NEWID(), N'{Started}', SYSUTCDATETIME(), 7, 1, N'{value}');
+            """));
+
+        Assert.AreEqual(ConstraintViolation, error.Number);
+        Assert.Contains($"CK_AuditEntries_{column}", error.Message);
+        Assert.AreEqual(0, await CountAsync("1 = 1"));
+    }
+
+    // The API's ids are case-sensitive base62: two that differ only in case are two tool calls.
+    [TestMethod]
+    public async Task TwoToolUseIdsThatDifferOnlyInCaseAreTwoToolCalls()
+    {
+        await MigrateAsync();
+
+        await InsertAgentRowAsync(conversationId: 7, toolUseId: "toolu_01AbCdEf", Started, attempt: 1);
+        await InsertAgentRowAsync(conversationId: 7, toolUseId: "toolu_01abcdef", Started, attempt: 1);
+
+        Assert.AreEqual(2, await CountAsync("[ConversationId] = 7"));
+    }
+
     [TestMethod]
     public async Task TheAgentColumnsAreNullableWithTheDesignedTypes()
     {
         await MigrateAsync();
 
-        var columns = await ScalarAsync<string>(
-            """
-            SELECT COALESCE(STRING_AGG(CONCAT([name], ' ', TYPE_NAME([user_type_id]), '(', [max_length], ') ', IIF([is_nullable] = 1, 'NULL', 'NOT NULL')), ';'), '') AS [Value]
-            FROM sys.columns
-            WHERE [object_id] = OBJECT_ID(N'AuditEntries')
-                AND [name] IN (N'ConversationId', N'AgentTurnId', N'AgentTurnAttempt', N'ToolUseId', N'ToolName', N'ArgumentsSha256', N'ResultSha256', N'OutcomeCode')
-            """);
-
-        Assert.AreEqual(
-            "AgentTurnAttempt tinyint(1) NULL;AgentTurnId int(4) NULL;ArgumentsSha256 binary(32) NULL;ConversationId int(4) NULL;"
-            + "OutcomeCode nvarchar(128) NULL;ResultSha256 binary(32) NULL;ToolName nvarchar(192) NULL;ToolUseId nvarchar(128) NULL",
-            string.Join(';', columns.Split(';').Order(StringComparer.Ordinal)));
+        await AssertAgentSchemaAsync();
     }
 
     [TestMethod]
@@ -176,13 +210,7 @@ public sealed class AgentAuditColumnsTests
     public async Task TheMigrationAddsTheAgentColumnsToALedgerWithRowsAndLeavesThoseRowsAsTheyWere()
     {
         await MigrateAsync(PreviousMigration);
-        await SqlAsync(
-            $"""
-            INSERT INTO [AuditEntries] ([CreationKey], [Action], [OccurredAtUtc], [Subject], [SubjectId], [ChangeJson])
-            VALUES (NEWID(), N'{AuditEntry.ProjectCreated}', '2026-12-07T09:00:00+00:00', N'Project', 1, N'[]');
-            INSERT INTO [AuditEntries] ([CreationKey], [Action], [OccurredAtUtc], [ChangeRequestId], [ChangeRequestVersion], [BundleHash])
-            VALUES (NEWID(), N'{AuditEntry.ChangeRequestSubmitted}', '2026-12-07T09:05:00+00:00', 42, 1, '{Hash}');
-            """);
+        await InsertLedgerRowsAsync();
         var before = await ExistingColumnsAsync();
 
         await MigrateAsync();
@@ -190,28 +218,80 @@ public sealed class AgentAuditColumnsTests
         Assert.AreEqual(before, await ExistingColumnsAsync());
         Assert.AreEqual("2|2", $"{await CountAsync("1 = 1")}|{await CountAsync(AgentColumnsNull)}");
         Assert.AreEqual("APPEND_ONLY_LEDGER_TABLE", await ScalarAsync<string>("SELECT [ledger_type_desc] AS [Value] FROM sys.tables WHERE [name] = N'AuditEntries'"));
-        Assert.AreEqual(
-            "1|([ToolUseId] IS NOT NULL)|ConversationId,ToolUseId,Action,AgentTurnAttempt",
-            await ScalarAsync<string>(
-                $"""
-                SELECT CONCAT(i.[is_unique], '|', i.[filter_definition], '|',
-                    (SELECT STRING_AGG(c.[name], ',') WITHIN GROUP (ORDER BY ic.[key_ordinal])
-                     FROM sys.index_columns ic JOIN sys.columns c ON c.[object_id] = ic.[object_id] AND c.[column_id] = ic.[column_id]
-                     WHERE ic.[object_id] = i.[object_id] AND ic.[index_id] = i.[index_id])) AS [Value]
-                FROM sys.indexes i
-                WHERE i.[object_id] = OBJECT_ID(N'AuditEntries') AND i.[name] = N'{ToolUseKeyIndex}'
-                """));
-        Assert.AreEqual(
-            1,
-            await ScalarAsync<int>($"SELECT COUNT(*) AS [Value] FROM sys.check_constraints WHERE [name] = N'{ToolUseKeyCheck}' AND [is_not_trusted] = 0 AND [is_disabled] = 0"),
-            "The check was validated against the rows already in the table.");
+        await AssertAgentSchemaAsync();
+    }
+
+    // A generated script compiles each migration as one batch, which MigrateAsync never does (DOP-150).
+    [TestMethod]
+    public async Task TheMigrationAppliesAsASqlScriptToALedgerWithRows()
+    {
+        await MigrateAsync(PreviousMigration);
+        await InsertLedgerRowsAsync();
+        var before = await ExistingColumnsAsync();
+        var script = await InScopeAsync<PlatformDbContext, string>(db => Task.FromResult(db.GetService<IMigrator>().GenerateScript(PreviousMigration, ThisMigration)));
+
+        await InScopeAsync<PlatformDbContext>(async db =>
+        {
+            await using var connection = new SqlConnection(db.Database.GetConnectionString());
+            await connection.OpenAsync(TestContext.CancellationToken);
+            foreach (var batch in Regex.Split(script, @"^\s*GO\s*$", RegexOptions.Multiline).Where(b => !string.IsNullOrWhiteSpace(b)))
+            {
+                await using var command = new SqlCommand(batch, connection);
+                await command.ExecuteNonQueryAsync(TestContext.CancellationToken);
+            }
+        });
+
+        Assert.AreEqual(before, await ExistingColumnsAsync());
+        Assert.AreEqual("2|2", $"{await CountAsync("1 = 1")}|{await CountAsync(AgentColumnsNull)}");
+        Assert.IsTrue(
+            (await InScopeAsync<PlatformDbContext, IEnumerable<string>>(db => db.Database.GetAppliedMigrationsAsync(TestContext.CancellationToken))).Last().EndsWith($"_{ThisMigration}", StringComparison.Ordinal),
+            "The script recorded the migration as applied.");
+        await AssertAgentSchemaAsync();
+    }
+
+    // On a ledger DROP COLUMN only hides a column and Up adds empty ones, so a recorded tool call could be recorded again.
+    [TestMethod]
+    public async Task TheMigrationDoesNotComeDownWhileAToolCallIsRecorded()
+    {
+        await MigrateAsync();
+        await InsertAgentRowAsync(conversationId: 7, toolUseId: "toolu_01AbCdEf", Started, attempt: 1);
+        var before = await AgentRowsAsync();
+
+        var error = await Assert.ThrowsExactlyAsync<SqlException>(() => MigrateAsync(PreviousMigration));
+
+        Assert.AreEqual(Thrown, error.Number);
+        Assert.AreEqual(before, await AgentRowsAsync());
+        var duplicate = await Assert.ThrowsExactlyAsync<SqlException>(() => InsertAgentRowAsync(conversationId: 7, toolUseId: "toolu_01AbCdEf", Started, attempt: 1));
+        Assert.AreEqual(DuplicateKey, duplicate.Number, "The tool call is still recorded once.");
+        await AssertAgentSchemaAsync();
     }
 
     [TestMethod]
-    public async Task TheMigrationComesDownWithAToolCallRecordedAndGoesUpAgain()
+    [DataRow("[ConversationId]", "7")]
+    [DataRow("[AgentTurnId]", "11")]
+    [DataRow("[AgentTurnAttempt]", "1")]
+    [DataRow("[ToolUseId], [ConversationId], [AgentTurnAttempt]", "'toolu_01AbCdEf', 7, 1")]
+    [DataRow("[ToolName]", "'inventory_search'")]
+    [DataRow("[ArgumentsSha256]", "HASHBYTES('SHA2_256', N'arguments')")]
+    [DataRow("[ResultSha256]", "HASHBYTES('SHA2_256', N'result')")]
+    [DataRow("[OutcomeCode]", "'ok'")]
+    public async Task TheMigrationDoesNotComeDownWhileAnyAgentColumnHoldsAValue(string columns, string values)
     {
         await MigrateAsync();
-        await InsertAgentRowAsync(conversationId: 7, toolUseId: "toolu_01", Started, attempt: 1);
+        await SqlAsync($"INSERT INTO [AuditEntries] ([CreationKey], [Action], [OccurredAtUtc], {columns}) VALUES (NEWID(), N'agent.submit_check', SYSUTCDATETIME(), {values});");
+        var before = await AgentRowsAsync();
+
+        var error = await Assert.ThrowsExactlyAsync<SqlException>(() => MigrateAsync(PreviousMigration));
+
+        Assert.AreEqual(Thrown, error.Number);
+        Assert.AreEqual(before, await AgentRowsAsync());
+    }
+
+    [TestMethod]
+    public async Task TheMigrationComesDownAndGoesUpAgainWhileNoAgentColumnHoldsAValue()
+    {
+        await MigrateAsync();
+        await InsertLedgerRowsAsync();
 
         await MigrateAsync(PreviousMigration);
         var down = await ScalarAsync<int>(
@@ -219,12 +299,13 @@ public sealed class AgentAuditColumnsTests
             SELECT COUNT(*) AS [Value] FROM sys.columns WHERE [object_id] = OBJECT_ID(N'AuditEntries') AND [name] = N'ToolUseId'
             """);
         await MigrateAsync();
-        await InsertAgentRowAsync(conversationId: 9, toolUseId: "toolu_02", Started, attempt: 1);
-        var error = await Assert.ThrowsExactlyAsync<SqlException>(() => InsertAgentRowAsync(conversationId: 9, toolUseId: "toolu_02", Started, attempt: 1));
+        await InsertAgentRowAsync(conversationId: 7, toolUseId: "toolu_01AbCdEf", Started, attempt: 1);
+        var error = await Assert.ThrowsExactlyAsync<SqlException>(() => InsertAgentRowAsync(conversationId: 7, toolUseId: "toolu_01AbCdEf", Started, attempt: 1));
 
         Assert.AreEqual(0, down);
         Assert.AreEqual(DuplicateKey, error.Number);
-        Assert.AreEqual(2, await CountAsync("1 = 1"), "The ledger kept the first row through the round trip.");
+        Assert.AreEqual(3, await CountAsync("1 = 1"), "The ledger kept its rows through the round trip.");
+        await AssertAgentSchemaAsync();
     }
 
     private static Dictionary<string, AuditEntry> EveryKindOfEntry(int requester, int approver)
@@ -303,13 +384,69 @@ public sealed class AgentAuditColumnsTests
                 FROM [AuditEntries] ORDER BY [Id] FOR JSON PATH, INCLUDE_NULL_VALUES) AS [Value]
             """);
 
+    private Task<string> AgentRowsAsync() =>
+        ScalarAsync<string>(
+            """
+            SELECT (SELECT [Id], [CreationKey], [Action], [ConversationId], [AgentTurnId], [AgentTurnAttempt], [ToolUseId], [ToolName], [ArgumentsSha256],
+                [ResultSha256], [OutcomeCode]
+                FROM [AuditEntries] ORDER BY [Id] FOR JSON PATH, INCLUDE_NULL_VALUES) AS [Value]
+            """);
+
+    private Task InsertLedgerRowsAsync() =>
+        SqlAsync(
+            $"""
+            INSERT INTO [AuditEntries] ([CreationKey], [Action], [OccurredAtUtc], [Subject], [SubjectId], [ChangeJson])
+            VALUES (NEWID(), N'{AuditEntry.ProjectCreated}', '2026-12-07T09:00:00+00:00', N'Project', 1, N'[]');
+            INSERT INTO [AuditEntries] ([CreationKey], [Action], [OccurredAtUtc], [ChangeRequestId], [ChangeRequestVersion], [BundleHash])
+            VALUES (NEWID(), N'{AuditEntry.ChangeRequestSubmitted}', '2026-12-07T09:05:00+00:00', 42, 1, '{Hash}');
+            """);
+
+    private async Task AssertAgentSchemaAsync()
+    {
+        var columns = await ScalarAsync<string>(
+            """
+            SELECT COALESCE(STRING_AGG(CONCAT([name], ' ', TYPE_NAME([user_type_id]), '(', [max_length], ') ',
+                IIF([collation_name] <> CONVERT(sysname, DATABASEPROPERTYEX(DB_NAME(), 'Collation')), [collation_name] + ' ', ''),
+                IIF([is_nullable] = 1, 'NULL', 'NOT NULL')), ';'), '') AS [Value]
+            FROM sys.columns
+            WHERE [object_id] = OBJECT_ID(N'AuditEntries')
+                AND [name] IN (N'ConversationId', N'AgentTurnId', N'AgentTurnAttempt', N'ToolUseId', N'ToolName', N'ArgumentsSha256', N'ResultSha256', N'OutcomeCode')
+            """);
+        Assert.AreEqual(
+            "AgentTurnAttempt tinyint(1) NULL;AgentTurnId int(4) NULL;ArgumentsSha256 binary(32) NULL;ConversationId int(4) NULL;"
+            + "OutcomeCode varchar(64) NULL;ResultSha256 binary(32) NULL;ToolName varchar(96) NULL;ToolUseId varchar(64) Latin1_General_100_BIN2 NULL",
+            string.Join(';', columns.Split(';').Order(StringComparer.Ordinal)));
+
+        Assert.AreEqual(
+            "1|([ToolUseId] IS NOT NULL)|ConversationId,ToolUseId,Action,AgentTurnAttempt",
+            await ScalarAsync<string>(
+                $"""
+                SELECT CONCAT(i.[is_unique], '|', i.[filter_definition], '|',
+                    (SELECT STRING_AGG(c.[name], ',') WITHIN GROUP (ORDER BY ic.[key_ordinal])
+                     FROM sys.index_columns ic JOIN sys.columns c ON c.[object_id] = ic.[object_id] AND c.[column_id] = ic.[column_id]
+                     WHERE ic.[object_id] = i.[object_id] AND ic.[index_id] = i.[index_id])) AS [Value]
+                FROM sys.indexes i
+                WHERE i.[object_id] = OBJECT_ID(N'AuditEntries') AND i.[name] = N'{ToolUseKeyIndex}'
+                """));
+
+        Assert.AreEqual(
+            AgentChecks,
+            await ScalarAsync<string>(
+                """
+                SELECT COALESCE(STRING_AGG([name], ',') WITHIN GROUP (ORDER BY [name]), '') AS [Value]
+                FROM sys.check_constraints
+                WHERE [parent_object_id] = OBJECT_ID(N'AuditEntries') AND [name] <> N'CK_AuditEntries_BundleHash' AND [is_not_trusted] = 0 AND [is_disabled] = 0
+                """),
+            "The checks were validated against the rows already in the table.");
+    }
+
     private Task InsertAgentRowAsync(int? conversationId, string? toolUseId, string action, int? attempt) =>
         SqlAsync(
             $"""
             INSERT INTO [AuditEntries] ([CreationKey], [Action], [OccurredAtUtc], [ConversationId], [AgentTurnId], [AgentTurnAttempt], [ToolUseId], [ToolName],
                 [ArgumentsSha256], [OutcomeCode])
-            VALUES (NEWID(), N'{action}', SYSUTCDATETIME(), {Literal(conversationId)}, 11, {Literal(attempt)}, {(toolUseId is null ? "NULL" : $"N'{toolUseId}'")},
-                N'inventory.search', HASHBYTES('SHA2_256', N'arguments'), N'ok');
+            VALUES (NEWID(), N'{action}', SYSUTCDATETIME(), {Literal(conversationId)}, 11, {Literal(attempt)}, {(toolUseId is null ? "NULL" : $"'{toolUseId}'")},
+                'inventory_search', HASHBYTES('SHA2_256', N'arguments'), 'ok');
             """);
 
     private static string Literal(int? value) => value?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "NULL";

@@ -12,7 +12,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 {
     [DbContext(typeof(PlatformDbContext))]
-    [Migration("20261208011418_AgentAuditColumns")]
+    [Migration("20261208015757_AgentAuditColumns")]
     partial class AgentAuditColumns
     {
         /// <inheritdoc />
@@ -84,7 +84,8 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                     b.Property<string>("OutcomeCode")
                         .HasMaxLength(64)
-                        .HasColumnType("nvarchar(64)");
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
 
                     b.Property<int?>("PreviewRunId")
                         .HasColumnType("int");
@@ -125,11 +126,14 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                     b.Property<string>("ToolName")
                         .HasMaxLength(96)
-                        .HasColumnType("nvarchar(96)");
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(96)");
 
                     b.Property<string>("ToolUseId")
                         .HasMaxLength(64)
-                        .HasColumnType("nvarchar(64)");
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)")
+                        .UseCollation("Latin1_General_100_BIN2");
 
                     b.Property<int?>("Total")
                         .HasColumnType("int");
@@ -157,6 +161,12 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.ToTable("AuditEntries", null, t =>
                         {
                             t.HasCheckConstraint("CK_AuditEntries_BundleHash", "[BundleHash] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
+
+                            t.HasCheckConstraint("CK_AuditEntries_OutcomeCode", "[OutcomeCode] NOT LIKE '%[^a-z0-9._]%' COLLATE Latin1_General_100_BIN2");
+
+                            t.HasCheckConstraint("CK_AuditEntries_ToolName", "[ToolName] <> '' AND [ToolName] NOT LIKE '%[^A-Za-z0-9_-]%' COLLATE Latin1_General_100_BIN2");
+
+                            t.HasCheckConstraint("CK_AuditEntries_ToolUseId", "[ToolUseId] <> '' AND [ToolUseId] NOT LIKE '%[^A-Za-z0-9_-]%' COLLATE Latin1_General_100_BIN2");
 
                             t.HasCheckConstraint("CK_AuditEntries_ToolUseKey", "[ToolUseId] IS NULL OR ([ConversationId] IS NOT NULL AND [AgentTurnAttempt] IS NOT NULL)");
                         });
