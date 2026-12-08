@@ -14,6 +14,8 @@ public sealed class InventoryToolTests
     private static readonly Guid Subscription = Guid.Parse("00000000-0000-0000-0000-0000000000a1");
     private static readonly Guid Member = Guid.Parse("7c1d2e3f-0000-4000-8000-000000000007");
 
+    internal static Guid SubscriptionId => Subscription;
+
     public TestContext TestContext { get; set; } = null!;
 
     [TestMethod]
@@ -190,7 +192,10 @@ public sealed class InventoryToolTests
         public DateTimeOffset? SessionIssuedAtUtc => At;
     }
 
-    internal sealed record FakeEnvironment(string ProjectKey, string Name, Guid SubscriptionId, string ResourceGroup, HashSet<Guid> Members);
+    internal sealed record FakeEnvironment(string ProjectKey, string Name, Guid SubscriptionId, string ResourceGroup, HashSet<Guid> Members)
+    {
+        public Decasoft.DevOpsPlatform.Domain.Projects.EnvironmentKind Kind { get; init; } = Decasoft.DevOpsPlatform.Domain.Projects.EnvironmentKind.Dev;
+    }
 
     // The SQL reads' rules in memory: a group is visible through an environment that maps it (and, for a member scope, whose
     // project the person belongs to), every group for All.
@@ -200,16 +205,16 @@ public sealed class InventoryToolTests
 
         public List<InventoryItem> Items { get; } = [];
 
-        public void AddItem(string name, string resourceGroup, string tagsJson = "{}")
+        public void AddItem(string name, string resourceGroup, string tagsJson = "{}", string type = "Microsoft.Storage/storageAccounts", string location = "brazilsouth")
         {
-            var item = InventoryItem.Create($"/subscriptions/{Subscription}/resourceGroups/{resourceGroup}/providers/Microsoft.Storage/storageAccounts/{name}", Subscription, resourceGroup, name, "Microsoft.Storage/storageAccounts", "brazilsouth", tagsJson, scanId: 1, At);
+            var item = InventoryItem.Create($"/subscriptions/{Subscription}/resourceGroups/{resourceGroup}/providers/{type}/{name}", Subscription, resourceGroup, name, type, location, tagsJson, scanId: 1, At);
             typeof(InventoryItem).GetProperty(nameof(InventoryItem.Id))!.SetValue(item, Items.Count + 1);
             Items.Add(item);
         }
 
         public Task<ScopedEnvironment?> FindEnvironmentAsync(string projectKey, string environment, InventoryScope scope, CancellationToken cancellationToken) =>
             Task.FromResult(Environments.Where(e => e.ProjectKey == projectKey && e.Name == environment)
-                .Select(e => new ScopedEnvironment(e.ProjectKey, e.Name, e.SubscriptionId, ResourceGroupNames.KeyOf(e.ResourceGroup), Sees(scope, e)))
+                .Select(e => new ScopedEnvironment(e.ProjectKey, e.Name, e.Kind, e.SubscriptionId, ResourceGroupNames.KeyOf(e.ResourceGroup), Sees(scope, e)))
                 .FirstOrDefault());
 
         public Task<IReadOnlyList<TResult>> ListInGroupAsync<TResult>(

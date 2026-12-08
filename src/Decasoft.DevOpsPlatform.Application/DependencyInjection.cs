@@ -89,6 +89,7 @@ public static class DependencyInjection
         services.AddAgentTool<Conversations.Tools.InventoryListResourcesTool, Conversations.Tools.ListResourcesInput>();
         services.AddAgentTool<Conversations.Tools.InventoryGetResourceTool, Conversations.Tools.GetResourceInput>();
         services.AddAgentTool<Conversations.Tools.InventoryResolveNamesTool, Conversations.Tools.ResolveNamesInput>();
+        services.AddAgentTool<Conversations.Tools.InventoryCompareEnvironmentsTool, Conversations.Tools.CompareEnvironmentsInput>();
 
         // Singleton: built once from the tools' registrations, so the host checks the catalog before it serves anything.
         services.AddSingleton<Conversations.Tools.AgentToolCatalog>();

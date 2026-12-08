@@ -3,7 +3,7 @@ using System.Linq.Expressions;
 namespace Decasoft.DevOpsPlatform.Domain.Inventory;
 
 /// <param name="Visible">False for an environment that exists outside the scope: the caller answers as for one that doesn't exist.</param>
-public sealed record ScopedEnvironment(string ProjectKey, string Name, Guid SubscriptionId, string ResourceGroupKey, bool Visible);
+public sealed record ScopedEnvironment(string ProjectKey, string Name, Projects.EnvironmentKind Kind, Guid SubscriptionId, string ResourceGroupKey, bool Visible);
 
 /// <summary>A visible environment that maps a group: where a resource of that group belongs.</summary>
 public sealed record GroupPlacement(Guid SubscriptionId, string ResourceGroupKey, string ProjectKey, string EnvironmentName);

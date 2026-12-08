@@ -206,3 +206,66 @@ public sealed class InventoryResolveNamesTool(IInventoryToolReads reads, IVisibl
         return new ResolvedName(name, match, [.. candidates.Take(MaxCandidates)], candidates.Count > MaxCandidates);
     }
 }
+
+public sealed record CompareEnvironmentsInput(string ProjectKey, string SourceEnvironment, string TargetEnvironment);
+
+public sealed record ToolPair(int SourceRef, string SourceName, int TargetRef, string TargetName, string Type, string LogicalName, string Rule, IReadOnlyList<string> Differences);
+
+/// <param name="Reason"><c>no_pair</c> or <c>ambiguous</c>: the resource was not compared, which says nothing of the other environment.</param>
+public sealed record ToolNotCompared(int ResourceRef, string Name, string Type, string Side, string Reason);
+
+public sealed record CompareEnvironmentsResult(
+    string ProjectKey, string SourceEnvironment, string TargetEnvironment, IReadOnlyList<ToolPair> Pairs, IReadOnlyList<ToolNotCompared> NotCompared, bool Truncated);
+
+/// <summary>
+/// <c>inventory_compare_environments_v1</c>: two visible environments of one project paired by <see cref="Inventory.EnvironmentComparison"/>
+/// over the SQL copy.
+/// </summary>
+public sealed class InventoryCompareEnvironmentsTool(IInventoryToolReads reads, IVisibleScopeResolver scopes) : AgentTool<CompareEnvironmentsInput>, IAgentToolDescription
+{
+    public const int MaxResourcesPerSide = 200;
+    public const int MaxListed = 100;
+
+    private (ScopedEnvironment Source, ScopedEnvironment Target)? _environments;
+
+    public static string ToolName => "inventory_compare_environments_v1";
+
+    public static AppAction ToolAction => AppAction.ListInventoryResources;
+
+    public override string Name => ToolName;
+
+    public override AppAction Action => ToolAction;
+
+    protected override async Task<ToolDenial?> CheckAsync(CompareEnvironmentsInput input, CancellationToken cancellationToken)
+    {
+        var scope = scopes.Resolve();
+        var source = await reads.FindEnvironmentAsync(input.ProjectKey, input.SourceEnvironment, scope, cancellationToken).ConfigureAwait(false);
+        var target = await reads.FindEnvironmentAsync(input.ProjectKey, input.TargetEnvironment, scope, cancellationToken).ConfigureAwait(false);
+        if (source is { Visible: true } && target is { Visible: true })
+        {
+            _environments = (source, target);
+            return null;
+        }
+
+        return InventoryToolRows.NotFound(source is { Visible: false } || target is { Visible: false });
+    }
+
+    protected override async Task<object> RunAsync(CompareEnvironmentsInput input, CancellationToken cancellationToken)
+    {
+        var (source, target) = _environments ?? throw new InvalidOperationException("The call was not checked first.");
+        var sourceRows = await reads.ListInGroupAsync(source.SubscriptionId, source.ResourceGroupKey, null, null, 0, MaxResourcesPerSide + 1, InventoryToolRows.Row, cancellationToken).ConfigureAwait(false);
+        var targetRows = await reads.ListInGroupAsync(target.SubscriptionId, target.ResourceGroupKey, null, null, 0, MaxResourcesPerSide + 1, InventoryToolRows.Row, cancellationToken).ConfigureAwait(false);
+        var compared = Inventory.EnvironmentComparison.Compare(Side(source, sourceRows), Side(target, targetRows));
+        var truncated = sourceRows.Count > MaxResourcesPerSide || targetRows.Count > MaxResourcesPerSide || compared.Pairs.Count > MaxListed || compared.NotCompared.Count > MaxListed;
+        return new CompareEnvironmentsResult(
+            source.ProjectKey,
+            source.Name,
+            target.Name,
+            [.. compared.Pairs.Take(MaxListed).Select(p => new ToolPair(p.Source.Ref, p.Source.Name, p.Target.Ref, p.Target.Name, p.Source.Type, p.LogicalName, p.Rule, p.Differences))],
+            [.. compared.NotCompared.Take(MaxListed).Select(n => new ToolNotCompared(n.Resource.Ref, n.Resource.Name, n.Resource.Type, n.Side, n.Reason))],
+            truncated);
+    }
+
+    private static Inventory.ComparedEnvironment Side(ScopedEnvironment environment, IReadOnlyList<InventoryRow> rows) =>
+        new(environment.Name, environment.Kind.ToString(), [.. rows.Take(MaxResourcesPerSide).Select(r => new Inventory.ComparedResource(r.Id, r.Name, r.Type, r.Location, Inventory.EnvironmentComparison.LogicalNameOf(r.TagsJson)))]);
+}
