@@ -185,7 +185,7 @@ public static class RequestText
             notes.Add(new(notListed, TestIds.RequestPreviewNotListed));
         }
 
-        // Ignore is every other resource of the group under incremental what-if, and also the template's own past what-if's limits.
+        // Ignore is every other resource of the group under incremental what-if, and also the template's own resources past what-if's limits for expanding nested templates.
         if (preview.Counts is { Ignore: > 0 and var ignored })
         {
             notes.Add(new(ignored == 1 ? "Azure did not compare 1 resource (marked Ignore)." : string.Create(CultureInfo.InvariantCulture, $"Azure did not compare {ignored} resources (marked Ignore)."), TestIds.RequestPreviewNotCompared));

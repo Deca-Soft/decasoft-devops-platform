@@ -98,7 +98,7 @@ public sealed partial class RequestPagesTests
         Assert.AreEqual("2 more resources were counted but aren't listed.||1", shown);
     }
 
-    // Ignore is every other resource of the group under incremental what-if, and also the template's own past what-if's limits.
+    // Ignore is every other resource of the group under incremental what-if, and also the template's own resources past what-if's limits for expanding nested templates.
     [TestMethod]
     [DataRow(4, "Azure did not compare 4 resources (marked Ignore).")]
     [DataRow(1, "Azure did not compare 1 resource (marked Ignore).")]
