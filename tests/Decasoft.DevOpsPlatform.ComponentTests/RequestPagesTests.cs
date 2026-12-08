@@ -796,7 +796,7 @@ public sealed class RequestPagesTests : ComponentTest
         Assert.StartsWith("Your role can't preview requests.", DomainErrorTranslator.Describe(PreviewErrorCodes.RoleNotAllowed)!);
 
     [TestMethod]
-    public void ARequesterWhoMayPreviewTheirDraftSeesOnlyThatItHasNoPreviewYet()
+    public void ARequesterWhoMayPreviewTheirUnpreviewedDraftIsToldToEditTheParametersToPreviewANewVersion()
     {
         Decides(false);
         Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(isMine: true, status: ChangeRequestStatus.Draft, previewed: false));
@@ -804,8 +804,23 @@ public sealed class RequestPagesTests : ComponentTest
 
         var page = RenderDetail(context);
 
-        Assert.AreEqual("No preview of v1 yet.", page.Find($"[data-testid={TestIds.RequestNoPreview}]").TextContent.Trim());
+        Assert.AreEqual(
+            "No preview of v1 yet. Edit the parameters to save and preview a new version.",
+            page.Find($"[data-testid={TestIds.RequestNoPreview}]").TextContent.Trim());
         Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.RequestEditParameters}]"));
+    }
+
+    [TestMethod]
+    public void AnUnpreviewedDraftWhoseBlueprintIsGoneIsNotToldToEditParametersThePageDoesNotOffer()
+    {
+        Decides(false);
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(isMine: true, status: ChangeRequestStatus.Draft, previewed: false) with { Blueprint = null });
+        using var context = CreateContext();
+
+        var page = RenderDetail(context);
+
+        Assert.AreEqual("No preview of v1 yet.", page.Find($"[data-testid={TestIds.RequestNoPreview}]").TextContent.Trim());
+        Assert.IsEmpty(page.FindAll($"[data-testid={TestIds.RequestEditParameters}]"));
     }
 
     [TestMethod]
