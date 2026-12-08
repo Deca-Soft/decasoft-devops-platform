@@ -29,6 +29,9 @@ public static class AuthorizationTable
 
         // The requester-capable roles and those that read any request's previews; the service still asks which one applies.
         [AppAction.DownloadRequestScripts] = new[] { AppRoles.Requester, AppRoles.Approver, AppRoles.BackupApprover, AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
+
+        // The chat roles of docs/23 §4.2: a Viewer may not chat. Ownership is the repository's filter, never a role.
+        [AppAction.ReadOwnConversations] = new[] { AppRoles.Requester, AppRoles.Approver, AppRoles.BackupApprover, AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
     }.ToFrozenDictionary();
 
     /// <summary>Every other action is a write, so a new action left off this list gets the Entra check (fails closed).</summary>
@@ -36,7 +39,7 @@ public static class AuthorizationTable
         new[]
         {
             AppAction.ReadInventory, AppAction.ReadProjects, AppAction.SearchPeople, AppAction.ListAzureScopes, AppAction.ReadPreviews, AppAction.ReadAnyRequestPreview,
-            AppAction.ReadRequests,
+            AppAction.ReadRequests, AppAction.ReadOwnConversations,
         }.ToFrozenSet();
 
     public static bool IsWrite(AppAction action) => !Reads.Contains(action);

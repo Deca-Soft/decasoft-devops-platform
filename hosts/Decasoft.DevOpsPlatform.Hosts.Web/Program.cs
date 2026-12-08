@@ -6,6 +6,7 @@ using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Hosts.Web;
 using Decasoft.DevOpsPlatform.Hosts.Web.Components;
+using Decasoft.DevOpsPlatform.Hosts.Web.Conversations;
 using Decasoft.DevOpsPlatform.Hosts.Web.Inventory;
 using Decasoft.DevOpsPlatform.Hosts.Web.Notifications;
 using Decasoft.DevOpsPlatform.Hosts.Web.Previews;
@@ -90,6 +91,14 @@ builder.Services.AddOptions<NotificationCleanupOptions>()
 builder.Services.AddSingleton<IValidateOptions<NotificationCleanupOptions>, NotificationCleanupOptionsValidator>();
 // Singleton, as every hosted service: one loop for the app's lifetime.
 builder.Services.AddHostedService<NotificationCleanupJob>();
+
+builder.Services.AddOptions<TranscriptRetentionOptions>()
+    .BindConfiguration(TranscriptRetentionOptions.SectionName)
+    .ValidateOnStart();
+// Singleton: stateless, like the validators the options system registers itself.
+builder.Services.AddSingleton<IValidateOptions<TranscriptRetentionOptions>, TranscriptRetentionOptionsValidator>();
+// Singleton, as every hosted service: one loop for the app's lifetime.
+builder.Services.AddHostedService<TranscriptRetentionJob>();
 
 builder.Services.AddOptions<EntraSignInOptions>()
     .BindConfiguration(EntraSignInOptions.SectionName)

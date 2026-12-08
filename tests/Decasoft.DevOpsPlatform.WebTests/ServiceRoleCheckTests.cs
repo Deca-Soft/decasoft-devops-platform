@@ -15,6 +15,7 @@ using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
 using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Conversations;
 using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Notifications;
@@ -90,6 +91,7 @@ public sealed class ServiceRoleCheckTests
         typeof(ScriptDownloadTokens),
         typeof(INotificationRepository),
         typeof(IUserRepository),
+        typeof(IConversationRepository),
     ];
 
     // Hold no data a role check protects: the signed-in user the authorizer itself reads, the scope the role table gives
@@ -154,6 +156,7 @@ public sealed class ServiceRoleCheckTests
         var requestEvents = new CountingRequestEvents();
         var notifications = new CountingNotifications();
         var users = new CountingUsers(new InMemoryUserRepository());
+        var conversations = new CountingConversations();
         using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
         await using var factory = new WebHostFactory(localEntra: entra, configureServices: services =>
         {
@@ -171,6 +174,8 @@ public sealed class ServiceRoleCheckTests
             services.AddSingleton<INotificationRepository>(notifications);
             services.RemoveAll<IUserRepository>();
             services.AddSingleton<IUserRepository>(users);
+            services.RemoveAll<IConversationRepository>();
+            services.AddSingleton<IConversationRepository>(conversations);
             unitOfWork.Wrap(services);
         });
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken, withoutRoles: true);
@@ -194,6 +199,7 @@ public sealed class ServiceRoleCheckTests
         Assert.AreEqual(tokensBefore, tokens.Count, "No download token is issued before the role check.");
         Assert.AreEqual(0, notifications.Calls, "No notification is read, added or marked before the role check.");
         Assert.AreEqual(0, users.Listings, "No approver is looked up before the role check.");
+        Assert.AreEqual(0, conversations.Calls, "No conversation is read before the role check.");
         Assert.AreEqual(unitOfWorkTouchesBefore, unitOfWork.Touches, "Signing in saves the user; the refused call must save nothing.");
     }
 
@@ -382,6 +388,34 @@ public sealed class ServiceRoleCheckTests
         public Task<IReadOnlyList<TResult>> ListLatestForVersionsAsync<TResult>(
             IReadOnlyDictionary<int, int> versionNumberByRequestId, Expression<Func<PreviewRun, TResult>> selector, CancellationToken cancellationToken) =>
             Counted<IReadOnlyList<TResult>>([]);
+
+        private Task<T> Counted<T>(T value)
+        {
+            Interlocked.Increment(ref _calls);
+            return Task.FromResult(value);
+        }
+    }
+
+    private sealed class CountingConversations : IConversationRepository
+    {
+        private int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public Task<TResult?> GetOwnedAsync<TResult>(Guid publicId, int ownerUserId, Expression<Func<Conversation, TResult>> selector, CancellationToken cancellationToken) =>
+            Counted<TResult?>(default);
+
+        public Task<IReadOnlyList<MessageLength>> ListOwnedMessageLengthsAsync(int conversationId, int ownerUserId, int afterSequence, int maxCount, CancellationToken cancellationToken) =>
+            Counted<IReadOnlyList<MessageLength>>([]);
+
+        public Task<IReadOnlyList<TResult>> ListOwnedMessagesAsync<TResult>(
+            int conversationId, int ownerUserId, int afterSequence, int throughSequence, int maxCount, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken) =>
+            Counted<IReadOnlyList<TResult>>([]);
+
+        public Task<IReadOnlyList<int>> ListRetentionCandidatesAsync(int afterConversationId, DateTimeOffset lastActivityBeforeUtc, int maxCount, CancellationToken cancellationToken) =>
+            Counted<IReadOnlyList<int>>([]);
+
+        public Task<int> DeleteExpiredAsync(int conversationId, int retentionDays, DateTimeOffset nowUtc, CancellationToken cancellationToken) => Counted(0);
 
         private Task<T> Counted<T>(T value)
         {

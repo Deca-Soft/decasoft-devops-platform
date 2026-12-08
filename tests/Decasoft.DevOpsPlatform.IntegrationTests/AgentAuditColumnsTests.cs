@@ -435,7 +435,8 @@ public sealed class AgentAuditColumnsTests
                 """
                 SELECT COALESCE(STRING_AGG([name], ',') WITHIN GROUP (ORDER BY [name]), '') AS [Value]
                 FROM sys.check_constraints
-                WHERE [parent_object_id] = OBJECT_ID(N'AuditEntries') AND [name] <> N'CK_AuditEntries_BundleHash' AND [is_not_trusted] = 0 AND [is_disabled] = 0
+                WHERE [parent_object_id] = OBJECT_ID(N'AuditEntries') AND [name] NOT IN (N'CK_AuditEntries_BundleHash', N'CK_AuditEntries_ReviewerPromptVersion')
+                    AND [is_not_trusted] = 0 AND [is_disabled] = 0
                 """),
             "The checks were validated against the rows already in the table.");
     }

@@ -111,6 +111,12 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .HasColumnType("binary(32)")
                         .IsFixedLength();
 
+                    b.Property<string>("ReviewerPromptVersion")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("char(64)")
+                        .IsFixedLength();
+
                     b.Property<string>("Subject")
                         .HasMaxLength(16)
                         .HasColumnType("nvarchar(16)");
@@ -160,6 +166,8 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("CK_AuditEntries_BundleHash", "[BundleHash] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
 
                             t.HasCheckConstraint("CK_AuditEntries_OutcomeCode", "[OutcomeCode] NOT LIKE '%[^a-z0-9._]%' COLLATE Latin1_General_100_BIN2");
+
+                            t.HasCheckConstraint("CK_AuditEntries_ReviewerPromptVersion", "[ReviewerPromptVersion] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
 
                             t.HasCheckConstraint("CK_AuditEntries_ToolName", "[ToolName] <> '' AND [ToolName] NOT LIKE '%[^A-Za-z0-9_-]%' COLLATE Latin1_General_100_BIN2");
 
@@ -227,6 +235,470 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("UX_ResourceChangeRecords_EventSource_EventId");
 
                     b.ToTable("ResourceChangeRecords", (string)null);
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Conversations.AgentModelCall", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<byte>("Attempt")
+                        .HasColumnType("tinyint");
+
+                    b.Property<long>("CacheReadTokens")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("CacheWriteTokens")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset>("CompletedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ServedModel")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<long>("SettledMicroUsd")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("StopReason")
+                        .HasMaxLength(32)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(32)");
+
+                    b.Property<string>("SystemNoticeCode")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<int>("TurnId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("UsageJson")
+                        .HasMaxLength(16384)
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TurnId", "Sequence", "Attempt")
+                        .IsUnique()
+                        .HasDatabaseName("UX_AgentModelCalls_TurnId_Sequence_Attempt");
+
+                    b.ToTable("AgentModelCalls", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_AgentModelCalls_Amounts", "[CacheReadTokens] >= 0 AND [CacheWriteTokens] >= 0 AND [SettledMicroUsd] >= 0");
+
+                            t.HasCheckConstraint("CK_AgentModelCalls_SystemNoticeCode", "[SystemNoticeCode] NOT LIKE '%[^a-z0-9._]%' COLLATE Latin1_General_100_BIN2");
+                        });
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Conversations.AgentPromptVersion", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("FallbackModels")
+                        .HasMaxLength(512)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(512)");
+
+                    b.Property<DateTimeOffset?>("LastClaimUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("PromptBytes")
+                        .HasColumnType("int");
+
+                    b.Property<string>("PromptVersion")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("char(64)")
+                        .IsFixedLength();
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(32)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PromptVersion")
+                        .IsUnique()
+                        .HasDatabaseName("UX_PromptVersions_PromptVersion");
+
+                    b.ToTable("PromptVersions", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PromptVersions_PromptBytes", "[PromptBytes] > 0");
+
+                            t.HasCheckConstraint("CK_PromptVersions_PromptVersion", "[PromptVersion] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
+                        });
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Conversations.AgentToolCallResult", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Code")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<DateTimeOffset>("CompletedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("ConversationId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsError")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("ResultJson")
+                        .IsRequired()
+                        .HasMaxLength(262144)
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<byte[]>("ResultSha256")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("binary(32)")
+                        .IsFixedLength();
+
+                    b.Property<string>("ToolUseId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ConversationId", "ToolUseId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_AgentToolCallResults_ConversationId_ToolUseId");
+
+                    b.ToTable("AgentToolCallResults", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_AgentToolCallResults_Code", "[Code] NOT LIKE '%[^a-z0-9._]%' COLLATE Latin1_General_100_BIN2");
+
+                            t.HasCheckConstraint("CK_AgentToolCallResults_ToolUseId", "[ToolUseId] <> '' AND [ToolUseId] NOT LIKE '%[^A-Za-z0-9_-]%' COLLATE Latin1_General_100_BIN2");
+                        });
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Conversations.AgentToolCallStart", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("ConversationId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("InputJson")
+                        .IsRequired()
+                        .HasMaxLength(262144)
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<byte[]>("InputSha256")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("binary(32)")
+                        .IsFixedLength();
+
+                    b.Property<DateTimeOffset>("StartedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("ToolName")
+                        .IsRequired()
+                        .HasMaxLength(96)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(96)");
+
+                    b.Property<string>("ToolUseId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<int>("TurnId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("ConversationId", "ToolUseId")
+                        .HasName("AK_AgentToolCallStarts_ConversationId_ToolUseId");
+
+                    b.HasIndex("TurnId", "ConversationId")
+                        .HasDatabaseName("IX_AgentToolCallStarts_TurnId_ConversationId");
+
+                    b.ToTable("AgentToolCallStarts", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_AgentToolCallStarts_ToolName", "[ToolName] <> '' AND [ToolName] NOT LIKE '%[^A-Za-z0-9_-]%' COLLATE Latin1_General_100_BIN2");
+
+                            t.HasCheckConstraint("CK_AgentToolCallStarts_ToolUseId", "[ToolUseId] <> '' AND [ToolUseId] NOT LIKE '%[^A-Za-z0-9_-]%' COLLATE Latin1_General_100_BIN2");
+                        });
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Conversations.AgentTurn", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<byte>("Attempt")
+                        .HasColumnType("tinyint");
+
+                    b.Property<bool>("CancelRequested")
+                        .HasColumnType("bit");
+
+                    b.Property<int?>("ChainId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ConversationId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("CreationKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("DeadlineUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("ErrorCode")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<DateTimeOffset?>("LeaseExpiresAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("LeaseOwner")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("ModelCalls")
+                        .HasColumnType("int");
+
+                    b.Property<string>("PromptVersion")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("char(64)")
+                        .IsFixedLength();
+
+                    b.Property<string>("ReviewerRole")
+                        .HasMaxLength(32)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(32)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<byte?>("Step")
+                        .HasColumnType("tinyint");
+
+                    b.Property<int>("ToolCalls")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("Id", "ConversationId")
+                        .HasName("AK_AgentTurns_Id_ConversationId");
+
+                    b.HasIndex("ConversationId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_AgentTurns_ActivePerConversation")
+                        .HasFilter("[Status] IN (N'Queued', N'Running')");
+
+                    b.HasIndex("CreationKey")
+                        .IsUnique()
+                        .HasDatabaseName("UX_AgentTurns_CreationKey");
+
+                    b.HasIndex("ConversationId", "Id")
+                        .HasDatabaseName("IX_AgentTurns_ConversationId_Id");
+
+                    b.ToTable("AgentTurns", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_AgentTurns_Counts", "[ModelCalls] >= 0 AND [ToolCalls] >= 0");
+
+                            t.HasCheckConstraint("CK_AgentTurns_ErrorCode", "[ErrorCode] NOT LIKE '%[^a-z0-9._]%' COLLATE Latin1_General_100_BIN2");
+
+                            t.HasCheckConstraint("CK_AgentTurns_Kind", "[Kind] COLLATE Latin1_General_100_BIN2 IN (N'Chat', N'Review')");
+
+                            t.HasCheckConstraint("CK_AgentTurns_PromptVersion", "[PromptVersion] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
+
+                            t.HasCheckConstraint("CK_AgentTurns_Status", "[Status] COLLATE Latin1_General_100_BIN2 IN (N'Queued', N'Running', N'Completed', N'Failed', N'Cancelled', N'Refused', N'LimitReached', N'TimedOut', N'Interrupted')");
+                        });
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Conversations.Conversation", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("CloseReason")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<int>("CountedRefusals")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("CreationKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int?>("DraftChangeRequestId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset>("LastActivityUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("OwnerUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("PromptVersion")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("char(64)")
+                        .IsFixedLength();
+
+                    b.Property<Guid>("PublicId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreationKey")
+                        .IsUnique()
+                        .HasDatabaseName("UX_Conversations_CreationKey");
+
+                    b.HasIndex("DraftChangeRequestId")
+                        .HasDatabaseName("IX_Conversations_DraftChangeRequestId")
+                        .HasFilter("[DraftChangeRequestId] IS NOT NULL");
+
+                    b.HasIndex("PublicId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_Conversations_PublicId");
+
+                    b.HasIndex("LastActivityUtc", "Id")
+                        .HasDatabaseName("IX_Conversations_LastActivityUtc_Id");
+
+                    b.HasIndex("OwnerUserId", "Id")
+                        .HasDatabaseName("IX_Conversations_OwnerUserId_Id");
+
+                    b.ToTable("Conversations", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Conversations_PromptVersion", "[PromptVersion] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
+
+                            t.HasCheckConstraint("CK_Conversations_Status", "[Status] COLLATE Latin1_General_100_BIN2 IN (N'Open', N'Closed', N'ReadOnly')");
+                        });
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Conversations.ConversationMessage", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("ContentJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<byte[]>("ContentSha256")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("binary(32)")
+                        .IsFixedLength();
+
+                    b.Property<int>("ConversationId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("CreationKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("InContext")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Origin")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreationKey")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ConversationMessages_CreationKey");
+
+                    b.HasIndex("ConversationId", "Sequence")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ConversationMessages_ConversationId_Sequence");
+
+                    b.ToTable("ConversationMessages", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ConversationMessages_Origin", "[Origin] COLLATE Latin1_General_100_BIN2 IN (N'UserTyped', N'Notice', N'ToolResults', N'ModelResponse', N'SystemNotice')");
+
+                            t.HasCheckConstraint("CK_ConversationMessages_Role", "[Role] COLLATE Latin1_General_100_BIN2 IN (N'User', N'Assistant', N'System')");
+
+                            t.HasCheckConstraint("CK_ConversationMessages_Sequence", "[Sequence] > 0");
+                        });
                 });
 
             modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Inventory.InventoryItem", b =>
@@ -1388,6 +1860,79 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("ActorUserId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Conversations.AgentModelCall", b =>
+                {
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Conversations.AgentTurn", null)
+                        .WithMany()
+                        .HasForeignKey("TurnId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Conversations.AgentToolCallResult", b =>
+                {
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Conversations.Conversation", null)
+                        .WithMany()
+                        .HasForeignKey("ConversationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Conversations.AgentToolCallStart", null)
+                        .WithMany()
+                        .HasForeignKey("ConversationId", "ToolUseId")
+                        .HasPrincipalKey("ConversationId", "ToolUseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Conversations.AgentToolCallStart", b =>
+                {
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Conversations.Conversation", null)
+                        .WithMany()
+                        .HasForeignKey("ConversationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Conversations.AgentTurn", null)
+                        .WithMany()
+                        .HasForeignKey("TurnId", "ConversationId")
+                        .HasPrincipalKey("Id", "ConversationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Conversations.AgentTurn", b =>
+                {
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Conversations.Conversation", null)
+                        .WithMany()
+                        .HasForeignKey("ConversationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Conversations.Conversation", b =>
+                {
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Requests.ChangeRequest", null)
+                        .WithMany()
+                        .HasForeignKey("DraftChangeRequestId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Users.User", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Conversations.ConversationMessage", b =>
+                {
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Conversations.Conversation", null)
+                        .WithMany()
+                        .HasForeignKey("ConversationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Inventory.InventoryRemovalRefusal", b =>

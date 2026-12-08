@@ -34,6 +34,7 @@ public sealed class LoneWriteTests
         ["NotificationRepository.cs:DeleteExpiredAsync"] = "Retention, bounded by the batch's highest id read first: a repeat re-checks the same rows, finds nothing more and reports 0.",
         ["UserSessions.cs:RevokeOnceAsync"] = "A stamp: the repeat's stale Version is a conflict, and RevokeAllAsync reads the user again and stamps a time never earlier.",
         ["ChangeFeedIngestion.cs:RecordAsync"] = "Insert on the event's source and id: the repeat's DuplicateKey counts as already recorded.",
+        ["ConversationRepository.cs:DeleteExpiredAsync"] = "Transcript retention: the procedure deletes one conversation in its own transaction, so a repeat finds it gone and reports 0.",
     };
 
     [TestMethod]
