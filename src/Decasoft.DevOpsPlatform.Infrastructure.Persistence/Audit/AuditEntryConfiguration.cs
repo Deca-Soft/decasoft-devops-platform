@@ -23,6 +23,7 @@ internal sealed class AuditEntryConfiguration : IEntityTypeConfiguration<AuditEn
             table.HasCheckConstraint("CK_AuditEntries_ToolUseId", ToolColumns.IsApiIdentifier("ToolUseId"));
             table.HasCheckConstraint("CK_AuditEntries_ToolName", ToolColumns.IsApiIdentifier("ToolName"));
             table.HasCheckConstraint("CK_AuditEntries_OutcomeCode", $"[OutcomeCode] NOT LIKE '%[^a-z0-9._]%' COLLATE {Collations.Binary}");
+            table.HasCheckConstraint("CK_AuditEntries_ReviewerPromptVersion", BundleHashColumn.IsLowerHex("ReviewerPromptVersion"));
         });
         builder.HasKey(a => a.Id);
 

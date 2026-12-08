@@ -16,6 +16,7 @@ public static class ConversationErrorCodes
     public const string NotFound = "conversations.not_found";
     public const string ReferenceInvalid = "conversations.reference_invalid";
     public const string RetentionOutOfRange = "conversations.retention_out_of_range";
+    public const string RetentionDeleteFailed = "conversations.retention_delete_failed";
 }
 
 /// <summary>
@@ -31,8 +32,7 @@ public sealed class Conversation
 
     public const int MaximumRetentionDays = 3650;
 
-    /// <summary>Conversations one retention run deletes at most, one per transaction (docs/23 §11).</summary>
-    public const int RetentionRunMaxCount = 200;
+    public const int RetentionListMaxCount = 200;
 
     private Conversation()
     {
@@ -52,7 +52,6 @@ public sealed class Conversation
 
     public string? CloseReason { get; private set; }
 
-    /// <summary>Stamped at the first claim; null until then.</summary>
     public string? PromptVersion { get; private set; }
 
     public int CountedRefusals { get; private set; }

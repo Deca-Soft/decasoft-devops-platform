@@ -405,8 +405,11 @@ public sealed class ServiceRoleCheckTests
         public Task<TResult?> GetOwnedAsync<TResult>(Guid publicId, int ownerUserId, Expression<Func<Conversation, TResult>> selector, CancellationToken cancellationToken) =>
             Counted<TResult?>(default);
 
+        public Task<IReadOnlyList<MessageLength>> ListOwnedMessageLengthsAsync(int conversationId, int ownerUserId, int afterSequence, int maxCount, CancellationToken cancellationToken) =>
+            Counted<IReadOnlyList<MessageLength>>([]);
+
         public Task<IReadOnlyList<TResult>> ListOwnedMessagesAsync<TResult>(
-            int conversationId, int ownerUserId, int afterSequence, int maxCount, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken) =>
+            int conversationId, int ownerUserId, int afterSequence, int throughSequence, int maxCount, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken) =>
             Counted<IReadOnlyList<TResult>>([]);
 
         public Task<IReadOnlyList<int>> ListRetentionCandidatesAsync(int afterConversationId, DateTimeOffset lastActivityBeforeUtc, int maxCount, CancellationToken cancellationToken) =>

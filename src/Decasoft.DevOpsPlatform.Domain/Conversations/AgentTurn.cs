@@ -25,11 +25,7 @@ public enum AgentTurnStatus
     Interrupted = 9,
 }
 
-/// <summary>
-/// The job row of one answer (docs/23 §6). A conversation has at most one Queued or Running turn, held by a filtered unique
-/// index. Lifecycle saves carry <see cref="Version"/>; the claim, the lease renewals, Stop and the per-message counts are single
-/// conditional UPDATEs that also raise it (docs/17 "Concurrency").
-/// </summary>
+/// <summary>The job row of one answer (docs/23 §6): at most one Queued or Running turn per conversation, by a filtered unique index.</summary>
 public sealed class AgentTurn
 {
     public const int ReviewerRoleMaxLength = 32;
@@ -54,7 +50,6 @@ public sealed class AgentTurn
 
     public string? ReviewerRole { get; private set; }
 
-    /// <summary>A review turn's reviewer prompt version, stamped at its first claim.</summary>
     public string? PromptVersion { get; private set; }
 
     public AgentTurnStatus Status { get; private set; }

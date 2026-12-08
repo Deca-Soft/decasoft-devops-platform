@@ -87,6 +87,30 @@ public sealed class ConversationReadTests
     }
 
     [TestMethod]
+    public async Task AReadStopsAtItsContentLimitAndSaysMoreFollow()
+    {
+        const int Budget = ConversationMessage.ReadMaxContentLength;
+        var store = new FakeConversationStore();
+        var conversation = Conversation.Start(Guid.NewGuid(), Reader, Now);
+        var id = store.Add(conversation);
+        store.AddMessage(id, Message(id, 1, "small"));
+        for (var sequence = 2; sequence <= 4; sequence++)
+        {
+            store.AddMessage(id, Message(id, sequence, new string('x', (Budget / 2) + 1)));
+        }
+
+        var reads = Reads(store, AppRoles.Requester);
+        var pages = new List<ConversationDto> { await reads.GetAsync(conversation.PublicId, 0, TestContext.CancellationToken) };
+        while (pages[^1].MoreMessages)
+        {
+            pages.Add(await reads.GetAsync(conversation.PublicId, pages[^1].Messages[^1].Sequence, TestContext.CancellationToken));
+        }
+
+        Assert.AreEqual("1,2|3|4", string.Join('|', pages.Select(p => string.Join(',', p.Messages.Select(m => m.Sequence)))));
+        Assert.IsTrue(pages.All(p => p.Messages.Sum(m => m.ContentJson.Length) <= Budget), "No page holds more content than its limit.");
+    }
+
+    [TestMethod]
     public void NoActionLetsAnyoneReadAnotherPersonsConversation()
     {
         var conversationActions = Enum.GetValues<AppAction>().Where(a => a.ToString().Contains("Conversation", StringComparison.Ordinal)).ToArray();

@@ -2,11 +2,8 @@ using Decasoft.DevOpsPlatform.Domain.Common;
 
 namespace Decasoft.DevOpsPlatform.Domain.Conversations;
 
-/// <summary>
-/// A frozen system prompt and tool set, named by the SHA-256 the Agents host computes over it (docs/23 §6.1). The hash is the
-/// natural key, like <c>Users.ObjectId</c>. No <c>Version</c>: <see cref="LastClaimUtc"/> only moves forward by a conditional UPDATE
-/// (docs/17 "Concurrency").
-/// </summary>
+/// <summary>A frozen system prompt and tool set, keyed by the SHA-256 the Agents host computes over it (docs/23 §6.1). No
+/// <c>Version</c>: <see cref="LastClaimUtc"/> only moves forward by a conditional UPDATE (docs/17 "Concurrency").</summary>
 public sealed class AgentPromptVersion
 {
     /// <summary>Lowercase hex of a SHA-256.</summary>

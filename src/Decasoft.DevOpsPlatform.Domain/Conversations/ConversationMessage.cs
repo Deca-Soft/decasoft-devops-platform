@@ -20,6 +20,9 @@ public enum MessageOrigin
     SystemNotice = 5,
 }
 
+/// <param name="ContentLength">In UTF-16 code units, as <see cref="string.Length"/> counts them.</param>
+public sealed record MessageLength(int Sequence, int ContentLength);
+
 /// <summary>
 /// Insert-only: no method changes or removes a message, and the runtime role can't either; only retention deletes it, with its
 /// whole conversation (docs/23 §6, §11). <see cref="ContentJson"/> is the API's <c>content</c> array exactly as sent or received.
@@ -29,6 +32,9 @@ public sealed class ConversationMessage
     public const int ContentMaxLength = 1_048_576;
 
     public const int ReadMaxCount = 200;
+
+    /// <summary>Characters of content one read returns at most; the largest message still fits a page alone.</summary>
+    public const int ReadMaxContentLength = ContentMaxLength;
 
     private ConversationMessage()
     {

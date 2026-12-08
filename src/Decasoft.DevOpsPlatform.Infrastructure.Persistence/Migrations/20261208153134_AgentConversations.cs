@@ -11,6 +11,9 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
+            // The filtered indexes need it, and the procedure keeps the setting it was created with; sqlcmd without -I turns it off.
+            migrationBuilder.Sql("SET QUOTED_IDENTIFIER ON;");
+
             migrationBuilder.AddColumn<string>(
                 name: "ReviewerPromptVersion",
                 table: "AuditEntries",
@@ -77,33 +80,6 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                 });
 
             migrationBuilder.CreateTable(
-                name: "AgentToolCallResults",
-                columns: table => new
-                {
-                    Id = table.Column<int>(type: "int", nullable: false)
-                        .Annotation("SqlServer:Identity", "1, 1"),
-                    ConversationId = table.Column<int>(type: "int", nullable: false),
-                    ToolUseId = table.Column<string>(type: "varchar(64)", unicode: false, maxLength: 64, nullable: false, collation: "Latin1_General_100_BIN2"),
-                    ResultJson = table.Column<string>(type: "nvarchar(max)", maxLength: 262144, nullable: false),
-                    ResultSha256 = table.Column<byte[]>(type: "binary(32)", fixedLength: true, maxLength: 32, nullable: false),
-                    IsError = table.Column<bool>(type: "bit", nullable: false),
-                    Code = table.Column<string>(type: "varchar(64)", unicode: false, maxLength: 64, nullable: true),
-                    CompletedAtUtc = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false)
-                },
-                constraints: table =>
-                {
-                    table.PrimaryKey("PK_AgentToolCallResults", x => x.Id);
-                    table.CheckConstraint("CK_AgentToolCallResults_Code", "[Code] NOT LIKE '%[^a-z0-9._]%' COLLATE Latin1_General_100_BIN2");
-                    table.CheckConstraint("CK_AgentToolCallResults_ToolUseId", "[ToolUseId] <> '' AND [ToolUseId] NOT LIKE '%[^A-Za-z0-9_-]%' COLLATE Latin1_General_100_BIN2");
-                    table.ForeignKey(
-                        name: "FK_AgentToolCallResults_Conversations_ConversationId",
-                        column: x => x.ConversationId,
-                        principalTable: "Conversations",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Restrict);
-                });
-
-            migrationBuilder.CreateTable(
                 name: "AgentTurns",
                 columns: table => new
                 {
@@ -131,6 +107,7 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                 constraints: table =>
                 {
                     table.PrimaryKey("PK_AgentTurns", x => x.Id);
+                    table.UniqueConstraint("AK_AgentTurns_Id_ConversationId", x => new { x.Id, x.ConversationId });
                     table.CheckConstraint("CK_AgentTurns_Counts", "[ModelCalls] >= 0 AND [ToolCalls] >= 0");
                     table.CheckConstraint("CK_AgentTurns_ErrorCode", "[ErrorCode] NOT LIKE '%[^a-z0-9._]%' COLLATE Latin1_General_100_BIN2");
                     table.CheckConstraint("CK_AgentTurns_Kind", "[Kind] COLLATE Latin1_General_100_BIN2 IN (N'Chat', N'Review')");
@@ -222,16 +199,50 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                 constraints: table =>
                 {
                     table.PrimaryKey("PK_AgentToolCallStarts", x => x.Id);
+                    table.UniqueConstraint("AK_AgentToolCallStarts_ConversationId_ToolUseId", x => new { x.ConversationId, x.ToolUseId });
                     table.CheckConstraint("CK_AgentToolCallStarts_ToolName", "[ToolName] <> '' AND [ToolName] NOT LIKE '%[^A-Za-z0-9_-]%' COLLATE Latin1_General_100_BIN2");
                     table.CheckConstraint("CK_AgentToolCallStarts_ToolUseId", "[ToolUseId] <> '' AND [ToolUseId] NOT LIKE '%[^A-Za-z0-9_-]%' COLLATE Latin1_General_100_BIN2");
                     table.ForeignKey(
-                        name: "FK_AgentToolCallStarts_AgentTurns_TurnId",
-                        column: x => x.TurnId,
+                        name: "FK_AgentToolCallStarts_AgentTurns_TurnId_ConversationId",
+                        columns: x => new { x.TurnId, x.ConversationId },
                         principalTable: "AgentTurns",
-                        principalColumn: "Id",
+                        principalColumns: new[] { "Id", "ConversationId" },
                         onDelete: ReferentialAction.Restrict);
                     table.ForeignKey(
                         name: "FK_AgentToolCallStarts_Conversations_ConversationId",
+                        column: x => x.ConversationId,
+                        principalTable: "Conversations",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "AgentToolCallResults",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "int", nullable: false)
+                        .Annotation("SqlServer:Identity", "1, 1"),
+                    ConversationId = table.Column<int>(type: "int", nullable: false),
+                    ToolUseId = table.Column<string>(type: "varchar(64)", unicode: false, maxLength: 64, nullable: false, collation: "Latin1_General_100_BIN2"),
+                    ResultJson = table.Column<string>(type: "nvarchar(max)", maxLength: 262144, nullable: false),
+                    ResultSha256 = table.Column<byte[]>(type: "binary(32)", fixedLength: true, maxLength: 32, nullable: false),
+                    IsError = table.Column<bool>(type: "bit", nullable: false),
+                    Code = table.Column<string>(type: "varchar(64)", unicode: false, maxLength: 64, nullable: true),
+                    CompletedAtUtc = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_AgentToolCallResults", x => x.Id);
+                    table.CheckConstraint("CK_AgentToolCallResults_Code", "[Code] NOT LIKE '%[^a-z0-9._]%' COLLATE Latin1_General_100_BIN2");
+                    table.CheckConstraint("CK_AgentToolCallResults_ToolUseId", "[ToolUseId] <> '' AND [ToolUseId] NOT LIKE '%[^A-Za-z0-9_-]%' COLLATE Latin1_General_100_BIN2");
+                    table.ForeignKey(
+                        name: "FK_AgentToolCallResults_AgentToolCallStarts_ConversationId_ToolUseId",
+                        columns: x => new { x.ConversationId, x.ToolUseId },
+                        principalTable: "AgentToolCallStarts",
+                        principalColumns: new[] { "ConversationId", "ToolUseId" },
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "FK_AgentToolCallResults_Conversations_ConversationId",
                         column: x => x.ConversationId,
                         principalTable: "Conversations",
                         principalColumn: "Id",
@@ -251,15 +262,9 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                 unique: true);
 
             migrationBuilder.CreateIndex(
-                name: "IX_AgentToolCallStarts_TurnId",
+                name: "IX_AgentToolCallStarts_TurnId_ConversationId",
                 table: "AgentToolCallStarts",
-                column: "TurnId");
-
-            migrationBuilder.CreateIndex(
-                name: "UX_AgentToolCallStarts_ConversationId_ToolUseId",
-                table: "AgentToolCallStarts",
-                columns: new[] { "ConversationId", "ToolUseId" },
-                unique: true);
+                columns: new[] { "TurnId", "ConversationId" });
 
             migrationBuilder.CreateIndex(
                 name: "IX_AgentTurns_ConversationId_Id",
@@ -326,6 +331,9 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                 unique: true);
 
             // Each statement through EXEC: a SQL script compiles the whole migration as one batch, before the tables exist (DOP-150).
+            migrationBuilder.Sql(Exec(
+                "ALTER TABLE [AuditEntries] ADD CONSTRAINT [CK_AuditEntries_ReviewerPromptVersion] "
+                + "CHECK ([ReviewerPromptVersion] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2)"));
             migrationBuilder.Sql(Exec(RetentionProcedure));
 
             // The runtime identity's role (docs/22 "Database user"): read and write, except that the transcript tables are
@@ -347,6 +355,11 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
             migrationBuilder.Sql(Exec(
                 "IF EXISTS (SELECT 1 FROM [AuditEntries] WHERE [ReviewerPromptVersion] IS NOT NULL) "
                 + "THROW 50000, N'AgentConversations cannot be reverted while AuditEntries holds a reviewer prompt version.', 1;"));
+
+            // A later Up restarts IDENTITY at 1, so a ledger row would then name somebody else's new conversation or turn.
+            migrationBuilder.Sql(Exec(
+                "IF EXISTS (SELECT 1 FROM [Conversations]) OR EXISTS (SELECT 1 FROM [AuditEntries] WHERE [ConversationId] IS NOT NULL OR [AgentTurnId] IS NOT NULL) "
+                + "THROW 50000, N'AgentConversations cannot be reverted while a conversation exists or AuditEntries names one.', 1;"));
 
             // A role with members can't be dropped: a deployed identity stays in it until someone removes it on purpose.
             migrationBuilder.Sql($"IF DATABASE_PRINCIPAL_ID(N'{RuntimeRole}') IS NOT NULL {Exec($"DROP ROLE [{RuntimeRole}]")}");
@@ -373,6 +386,10 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
             migrationBuilder.DropTable(
                 name: "Conversations");
 
+            migrationBuilder.DropCheckConstraint(
+                name: "CK_AuditEntries_ReviewerPromptVersion",
+                table: "AuditEntries");
+
             migrationBuilder.DropColumn(
                 name: "ReviewerPromptVersion",
                 table: "AuditEntries");
@@ -382,9 +399,8 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
         private static readonly string[] InsertOnlyTables = ["ConversationMessages", "AgentToolCallStarts", "AgentToolCallResults", "AgentModelCalls"];
 
-        // Frozen with the migration. Eligibility is checked again under the conversation's update lock, so a turn queued or a
-        // request submitted after the job listed it keeps it; a request's own retention is not decided, so a conversation whose
-        // draft was submitted is kept (docs/23 §11, D3). The ledger rows naming it stay.
+        // Frozen with the migration. Eligibility is checked again under the conversation's update lock, and the ledger is read with
+        // locks so a submission in flight is waited for, not read past: a turn or submission after the job's list keeps it (D3).
         private const string RetentionProcedure = """
             CREATE PROCEDURE [dbo].[DeleteExpiredConversation]
                 @ConversationId int, @RetentionDays int, @NowUtc datetimeoffset, @Deleted int OUTPUT
@@ -395,6 +411,9 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                 SET @Deleted = 0;
                 IF @RetentionDays IS NULL OR @RetentionDays < 90 OR @NowUtc IS NULL
                     THROW 50000, N'A transcript is kept at least 90 days.', 1;
+                -- Only a time ahead of this clock shortens the minimum; synced clocks differ by seconds, not minutes.
+                IF @NowUtc > TODATETIMEOFFSET(DATEADD(minute, 5, SYSUTCDATETIME()), 0)
+                    THROW 50000, N'The time given is more than 5 minutes ahead of the database clock.', 1;
 
                 DECLARE @Cutoff datetimeoffset = DATEADD(day, -@RetentionDays, @NowUtc);
                 BEGIN TRANSACTION;
@@ -406,7 +425,7 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                             SELECT 1 FROM [dbo].[AgentTurns] t WITH (UPDLOCK, HOLDLOCK)
                             WHERE t.[ConversationId] = c.[Id] AND t.[Status] IN (N'Queued', N'Running'))
                         AND (c.[DraftChangeRequestId] IS NULL OR NOT EXISTS (
-                            SELECT 1 FROM [dbo].[AuditEntries] a
+                            SELECT 1 FROM [dbo].[AuditEntries] a WITH (READCOMMITTEDLOCK)
                             WHERE a.[ChangeRequestId] = c.[DraftChangeRequestId] AND a.[Action] = N'change_request.submitted')))
                 BEGIN
                     DELETE FROM [dbo].[AgentToolCallResults] WHERE [ConversationId] = @ConversationId;

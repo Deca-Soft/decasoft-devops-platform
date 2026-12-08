@@ -20,8 +20,8 @@ namespace Decasoft.DevOpsPlatform.IntegrationTests;
 [CIOptInCondition(TestSqlServer.EnabledVariable)]
 public sealed partial class AgentConversationStorageTests
 {
-    // SQL Server's errors for a row a unique index refused, for a permission denied, and THROW's.
     private const int DuplicateKey = 2601;
+    private const int DuplicateConstraintKey = 2627;
     private const int PermissionDenied = 229;
     private const int Thrown = 50000;
 
@@ -31,7 +31,8 @@ public sealed partial class AgentConversationStorageTests
     private const string Probe = "runtime_probe";
     private const string Hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-    private static readonly DateTimeOffset Now = new(2027, 12, 8, 9, 0, 0, TimeSpan.Zero);
+    // The procedure refuses a time ahead of the database clock, so the fake clock starts at the real one.
+    private static readonly DateTimeOffset Now = TimeProvider.System.GetUtcNow();
     private static readonly string[] InsertOnlyTables = ["ConversationMessages", "AgentToolCallStarts", "AgentToolCallResults", "AgentModelCalls"];
 
     // A column each table can set to itself: an IDENTITY column can't be updated at all, whoever asks.
@@ -121,6 +122,12 @@ public sealed partial class AgentConversationStorageTests
         {
             await using var connection = new SqlConnection(db.Database.GetConnectionString());
             await connection.OpenAsync(TestContext.CancellationToken);
+            // As sqlcmd runs a script without -I; SqlClient alone would hide a procedure created with it off.
+            await using (var sqlcmdDefault = new SqlCommand("SET QUOTED_IDENTIFIER OFF;", connection))
+            {
+                await sqlcmdDefault.ExecuteNonQueryAsync(TestContext.CancellationToken);
+            }
+
             foreach (var batch in Regex.Split(script, @"^\s*GO\s*$", RegexOptions.Multiline).Where(b => !string.IsNullOrWhiteSpace(b)))
             {
                 await using var command = new SqlCommand(batch, connection);
@@ -134,6 +141,8 @@ public sealed partial class AgentConversationStorageTests
             "The script recorded the migration as applied.");
         Assert.AreEqual(1, await ScalarAsync<int>($"SELECT COUNT(*) AS [Value] FROM sys.database_principals WHERE [name] = N'{RuntimeRole}' AND [type] = 'R'"));
         Assert.AreEqual(1, await ScalarAsync<int>("SELECT COUNT(*) AS [Value] FROM sys.procedures WHERE [name] = N'DeleteExpiredConversation'"));
+        Assert.AreEqual(1, await ScalarAsync<int>("SELECT OBJECTPROPERTY(OBJECT_ID(N'dbo.DeleteExpiredConversation'), 'ExecIsQuotedIdentOn') AS [Value]"), "Its DELETE on AgentTurns needs it: the table has a filtered index.");
+        Assert.AreEqual(1, await ScalarAsync<int>("SELECT COUNT(*) AS [Value] FROM sys.check_constraints WHERE [name] = N'CK_AuditEntries_ReviewerPromptVersion' AND [is_not_trusted] = 0 AND [is_disabled] = 0"), "Validated against the ledger's rows.");
         var conversation = await SeedConversationAsync(owner, Now.AddDays(-400));
         Assert.AreEqual(1, await DeleteExpiredAsync(conversation.ConversationId, 365), "The procedure the script made works.");
     }
@@ -151,12 +160,35 @@ public sealed partial class AgentConversationStorageTests
         Assert.AreEqual(1, await ScalarAsync<int>("SELECT COUNT(*) AS [Value] FROM sys.tables WHERE [name] = N'Conversations'"), "Nothing of the migration came down.");
     }
 
+    // A later Up restarts IDENTITY at 1, so an old ledger row would name somebody else's new conversation.
     [TestMethod]
-    public async Task TheMigrationComesDownAndGoesUpAgainWhileNoLedgerRowHoldsAReviewerPromptVersion()
+    [DataRow(true, false, DisplayName = "A conversation")]
+    [DataRow(false, true, DisplayName = "Only a ledger row naming a conversation")]
+    public async Task TheMigrationDoesNotComeDownWhileAConversationOrALedgerRowNamingOneExists(bool conversation, bool ledgerRow)
     {
         await MigrateAsync();
         var owner = await RegisterAsync();
-        await SeedConversationAsync(owner, Now);
+        if (conversation)
+        {
+            await SqlAsync(ConversationSql(owner, "NEWID()"));
+        }
+
+        if (ledgerRow)
+        {
+            await SqlAsync("INSERT INTO [AuditEntries] ([CreationKey], [Action], [OccurredAtUtc], [ConversationId], [AgentTurnId]) VALUES (NEWID(), N'agent.turn.finished', SYSUTCDATETIME(), 7, 11);");
+        }
+
+        var error = await Assert.ThrowsExactlyAsync<SqlException>(() => MigrateAsync(PreviousMigration));
+
+        Assert.AreEqual(Thrown, error.Number);
+        Assert.AreEqual(1, await ScalarAsync<int>("SELECT COUNT(*) AS [Value] FROM sys.tables WHERE [name] = N'Conversations'"), "Nothing of the migration came down.");
+    }
+
+    [TestMethod]
+    public async Task TheMigrationComesDownAndGoesUpAgainWhileNothingNamesAConversationOrAReviewerPromptVersion()
+    {
+        await MigrateAsync();
+        await RegisterAsync();
 
         await MigrateAsync(PreviousMigration);
         var down = await ScalarAsync<int>(
@@ -173,7 +205,7 @@ public sealed partial class AgentConversationStorageTests
     [DataRow("UX_ConversationMessages_CreationKey", DisplayName = "CreationKey on ConversationMessages")]
     [DataRow("UX_AgentTurns_CreationKey", DisplayName = "CreationKey on AgentTurns")]
     [DataRow("UX_ConversationMessages_ConversationId_Sequence", DisplayName = "(ConversationId, Sequence)")]
-    [DataRow("UX_AgentToolCallStarts_ConversationId_ToolUseId", DisplayName = "(ConversationId, ToolUseId) on starts")]
+    [DataRow("AK_AgentToolCallStarts_ConversationId_ToolUseId", DisplayName = "(ConversationId, ToolUseId) on starts")]
     [DataRow("UX_AgentToolCallResults_ConversationId_ToolUseId", DisplayName = "(ConversationId, ToolUseId) on results")]
     [DataRow("UX_AgentModelCalls_TurnId_Sequence_Attempt", DisplayName = "(TurnId, Sequence, Attempt) on model calls")]
     [DataRow("UX_PromptVersions_PromptVersion", DisplayName = "The PromptVersions key")]
@@ -189,7 +221,7 @@ public sealed partial class AgentConversationStorageTests
             "UX_ConversationMessages_CreationKey" => (MessageSql(seeded.ConversationId, key, sequence: 2), MessageSql(seeded.ConversationId, key, sequence: 3)),
             "UX_AgentTurns_CreationKey" => (TurnSql(seeded.ConversationId, "Completed", key), TurnSql(seeded.ConversationId, "Completed", key)),
             "UX_ConversationMessages_ConversationId_Sequence" => (null, MessageSql(seeded.ConversationId, "NEWID()", sequence: 1)),
-            "UX_AgentToolCallStarts_ConversationId_ToolUseId" => (null, StartSql(seeded.ConversationId, seeded.TurnId, SeededToolUseId)),
+            "AK_AgentToolCallStarts_ConversationId_ToolUseId" => (null, StartSql(seeded.ConversationId, seeded.TurnId, SeededToolUseId)),
             "UX_AgentToolCallResults_ConversationId_ToolUseId" => (null, ResultSql(seeded.ConversationId, SeededToolUseId)),
             "UX_AgentModelCalls_TurnId_Sequence_Attempt" => (null, ModelCallSql(seeded.TurnId, sequence: 1, attempt: 1)),
             _ => (null, PromptVersionSql()),
@@ -201,7 +233,7 @@ public sealed partial class AgentConversationStorageTests
 
         var error = await Assert.ThrowsExactlyAsync<SqlException>(() => SqlAsync(second));
 
-        Assert.AreEqual(DuplicateKey, error.Number);
+        Assert.AreEqual(index.StartsWith("AK_", StringComparison.Ordinal) ? DuplicateConstraintKey : DuplicateKey, error.Number);
         Assert.Contains(index, error.Message);
     }
 

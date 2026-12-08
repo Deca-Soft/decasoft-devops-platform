@@ -1,21 +1,19 @@
 using System.Reflection;
-using Decasoft.DevOpsPlatform.Domain.Conversations;
 
 namespace Decasoft.DevOpsPlatform.ArchitectureTests;
 
 /// <summary>
 /// The insert-only tables of docs/23 §6 have no update or delete path in code: an entity with no method that changes it and
-/// no setter outside itself can only be inserted. The runtime role's DENY holds the same line in the database.
+/// no setter outside itself can only be inserted. The runtime role's DENY holds the same line in the database
+/// (<c>AgentConversationStorageTests</c> ties the two lists).
 /// </summary>
 [TestClass]
 public sealed class InsertOnlyEntityTests
 {
-    private static readonly Type[] InsertOnly = [typeof(ConversationMessage), typeof(AgentToolCallStart), typeof(AgentToolCallResult), typeof(AgentModelCall)];
-
     [TestMethod]
     public void AnInsertOnlyEntityHasNoMethodOrSetterThatChangesIt()
     {
-        var offenders = InsertOnly.SelectMany(Mutators).ToArray();
+        var offenders = InsertOnlyEntities.Types.SelectMany(Mutators).ToArray();
 
         Assert.IsEmpty(offenders, $"Insert-only entities are written once: {string.Join(", ", offenders)}.");
     }

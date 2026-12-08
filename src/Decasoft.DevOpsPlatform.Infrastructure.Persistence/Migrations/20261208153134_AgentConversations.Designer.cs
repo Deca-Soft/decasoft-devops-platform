@@ -170,6 +170,8 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                             t.HasCheckConstraint("CK_AuditEntries_OutcomeCode", "[OutcomeCode] NOT LIKE '%[^a-z0-9._]%' COLLATE Latin1_General_100_BIN2");
 
+                            t.HasCheckConstraint("CK_AuditEntries_ReviewerPromptVersion", "[ReviewerPromptVersion] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
+
                             t.HasCheckConstraint("CK_AuditEntries_ToolName", "[ToolName] <> '' AND [ToolName] NOT LIKE '%[^A-Za-z0-9_-]%' COLLATE Latin1_General_100_BIN2");
 
                             t.HasCheckConstraint("CK_AuditEntries_ToolUseId", "[ToolUseId] <> '' AND [ToolUseId] NOT LIKE '%[^A-Za-z0-9_-]%' COLLATE Latin1_General_100_BIN2");
@@ -443,12 +445,11 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("TurnId")
-                        .HasDatabaseName("IX_AgentToolCallStarts_TurnId");
+                    b.HasAlternateKey("ConversationId", "ToolUseId")
+                        .HasName("AK_AgentToolCallStarts_ConversationId_ToolUseId");
 
-                    b.HasIndex("ConversationId", "ToolUseId")
-                        .IsUnique()
-                        .HasDatabaseName("UX_AgentToolCallStarts_ConversationId_ToolUseId");
+                    b.HasIndex("TurnId", "ConversationId")
+                        .HasDatabaseName("IX_AgentToolCallStarts_TurnId_ConversationId");
 
                     b.ToTable("AgentToolCallStarts", null, t =>
                         {
@@ -533,6 +534,9 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .HasColumnType("int");
 
                     b.HasKey("Id");
+
+                    b.HasAlternateKey("Id", "ConversationId")
+                        .HasName("AK_AgentTurns_Id_ConversationId");
 
                     b.HasIndex("ConversationId")
                         .IsUnique()
@@ -1877,6 +1881,13 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .HasForeignKey("ConversationId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Conversations.AgentToolCallStart", null)
+                        .WithMany()
+                        .HasForeignKey("ConversationId", "ToolUseId")
+                        .HasPrincipalKey("ConversationId", "ToolUseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Conversations.AgentToolCallStart", b =>
@@ -1889,7 +1900,8 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                     b.HasOne("Decasoft.DevOpsPlatform.Domain.Conversations.AgentTurn", null)
                         .WithMany()
-                        .HasForeignKey("TurnId")
+                        .HasForeignKey("TurnId", "ConversationId")
+                        .HasPrincipalKey("Id", "ConversationId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

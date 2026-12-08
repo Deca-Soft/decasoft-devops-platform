@@ -8,10 +8,8 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Conversations;
 
-// No foreign key from AuditEntries.ConversationId or AgentTurnId to these tables, now or later: retention deletes conversations
-// and turns while their ledger rows stay, and a ledger row can never be changed to drop the reference (docs/23 §7, §11).
-// Children reference their conversation without cascade: the retention procedure deletes each table by name, and a table it
-// missed refuses the delete instead of vanishing with it.
+// No foreign key from AuditEntries to these tables, now or later: retention deletes them while the ledger rows stay (docs/23 §7).
+// No cascade either: a table the retention procedure missed refuses the delete instead of vanishing with it.
 internal sealed class ConversationConfiguration : IEntityTypeConfiguration<Conversation>
 {
     public void Configure(EntityTypeBuilder<Conversation> builder)
@@ -95,6 +93,9 @@ internal sealed class AgentTurnConfiguration : IEntityTypeConfiguration<AgentTur
             .HasDatabaseName(ActivePerConversationIndex);
         builder.HasIndex(t => new { t.ConversationId, t.Id }).HasDatabaseName("IX_AgentTurns_ConversationId_Id");
 
+        // The target of the tool-call starts' foreign key: a start's turn belongs to the start's conversation.
+        builder.HasAlternateKey(t => new { t.Id, t.ConversationId }).HasName("AK_AgentTurns_Id_ConversationId");
+
         builder.HasOne<Conversation>().WithMany().HasForeignKey(t => t.ConversationId).OnDelete(DeleteBehavior.Restrict);
     }
 }
@@ -137,11 +138,15 @@ internal sealed class AgentToolCallStartConfiguration : IEntityTypeConfiguration
         builder.Property(s => s.InputJson).HasMaxLength(AgentToolCallStart.JsonMaxLength).IsRequired();
         builder.Property(s => s.InputSha256).HasMaxLength(AuditEntry.Sha256Length).IsFixedLength().IsRequired();
 
-        builder.HasIndex(s => new { s.ConversationId, s.ToolUseId }).IsUnique().HasDatabaseName("UX_AgentToolCallStarts_ConversationId_ToolUseId");
-        builder.HasIndex(s => s.TurnId).HasDatabaseName("IX_AgentToolCallStarts_TurnId");
+        // A key rather than a unique index: it is also the target of the results' foreign key.
+        builder.HasAlternateKey(s => new { s.ConversationId, s.ToolUseId }).HasName("AK_AgentToolCallStarts_ConversationId_ToolUseId");
+        builder.HasIndex(s => new { s.TurnId, s.ConversationId }).HasDatabaseName("IX_AgentToolCallStarts_TurnId_ConversationId");
 
         builder.HasOne<Conversation>().WithMany().HasForeignKey(s => s.ConversationId).OnDelete(DeleteBehavior.Restrict);
-        builder.HasOne<AgentTurn>().WithMany().HasForeignKey(s => s.TurnId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<AgentTurn>().WithMany()
+            .HasForeignKey(s => new { s.TurnId, s.ConversationId })
+            .HasPrincipalKey(t => new { t.Id, t.ConversationId })
+            .OnDelete(DeleteBehavior.Restrict);
     }
 }
 
@@ -164,6 +169,10 @@ internal sealed class AgentToolCallResultConfiguration : IEntityTypeConfiguratio
         builder.HasIndex(r => new { r.ConversationId, r.ToolUseId }).IsUnique().HasDatabaseName("UX_AgentToolCallResults_ConversationId_ToolUseId");
 
         builder.HasOne<Conversation>().WithMany().HasForeignKey(r => r.ConversationId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<AgentToolCallStart>().WithMany()
+            .HasForeignKey(r => new { r.ConversationId, r.ToolUseId })
+            .HasPrincipalKey(s => new { s.ConversationId, s.ToolUseId })
+            .OnDelete(DeleteBehavior.Restrict);
     }
 }
 

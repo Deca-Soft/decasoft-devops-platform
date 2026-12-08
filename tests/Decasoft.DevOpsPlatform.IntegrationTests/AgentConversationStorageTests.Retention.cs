@@ -93,6 +93,24 @@ public sealed partial class AgentConversationStorageTests
         Assert.AreEqual("1,1,1,1,1,1", string.Join(',', await CountsAsync(old.ConversationId)));
     }
 
+    // The 90-day minimum counts from the caller's time, so a caller far ahead of the database clock could delete young transcripts.
+    [TestMethod]
+    public async Task TheProcedureRefusesATimeMoreThanFiveMinutesAheadOfTheDatabaseClock()
+    {
+        await MigrateAsync();
+        var owner = await RegisterAsync();
+        var young = await SeedConversationAsync(owner, Now);
+
+        var farAhead = await Assert.ThrowsExactlyAsync<SqlException>(() => ProcedureAtAsync(young.ConversationId, "DATEADD(day, 1000, SYSUTCDATETIME())"));
+        var justOver = await Assert.ThrowsExactlyAsync<SqlException>(() => ProcedureAtAsync(young.ConversationId, "DATEADD(second, 330, SYSUTCDATETIME())"));
+        var slightlyAhead = await ProcedureAtAsync(young.ConversationId, "DATEADD(minute, 4, SYSUTCDATETIME())");
+        var behind = await ProcedureAtAsync(young.ConversationId, "DATEADD(hour, -2, SYSUTCDATETIME())");
+
+        Assert.AreEqual($"{Thrown}|{Thrown}", $"{farAhead.Number}|{justOver.Number}");
+        Assert.AreEqual("0|0", $"{slightlyAhead}|{behind}", "Within the tolerance, or behind the clock, the time is used; the conversation is too young.");
+        Assert.AreEqual("1,1,1,1,1,1", string.Join(',', await CountsAsync(young.ConversationId)));
+    }
+
     [TestMethod]
     public async Task ARetentionDeleteWhoseAnswerWasLostIsRunAgainAndReportsOnlyWhatTheRetryDeleted()
     {
@@ -147,8 +165,17 @@ public sealed partial class AgentConversationStorageTests
     private Task<int> DeleteExpiredAsync(int conversationId, int retentionDays) =>
         InScopeAsync<TranscriptRetention, int>(r => r.DeleteAsync(conversationId, retentionDays, TestContext.CancellationToken));
 
+    private Task<int> ProcedureAtAsync(int conversationId, string nowUtcExpression) =>
+        RawScalarAsync(
+            $"""
+            DECLARE @Deleted int, @NowUtc datetimeoffset = {nowUtcExpression};
+            EXEC dbo.DeleteExpiredConversation @ConversationId = {conversationId}, @RetentionDays = {Conversation.MinimumRetentionDays}, @NowUtc = @NowUtc, @Deleted = @Deleted OUTPUT;
+            SELECT @Deleted;
+            """,
+            asProbe: false);
+
     private Task<IReadOnlyList<int>> ListEligibleAsync() =>
-        InScopeAsync<TranscriptRetention, IReadOnlyList<int>>(r => r.ListEligibleAsync(0, Retention, Conversation.RetentionRunMaxCount, TestContext.CancellationToken));
+        InScopeAsync<TranscriptRetention, IReadOnlyList<int>>(r => r.ListEligibleAsync(0, Retention, Conversation.RetentionListMaxCount, TestContext.CancellationToken));
 
     private async Task<List<int>> CountsAsync(int conversationId)
     {

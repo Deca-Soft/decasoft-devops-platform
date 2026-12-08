@@ -37,4 +37,9 @@
     <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\LogRecorder.cs" Link="WebHost\LogRecorder.cs" />
   </ItemGroup>
 
+  <!-- The insert-only list the architecture test checks in code, checked here against the database's DENY list. -->
+  <ItemGroup>
+    <Compile Include="..\Decasoft.DevOpsPlatform.ArchitectureTests\InsertOnlyEntities.cs" Link="Shared\InsertOnlyEntities.cs" />
+  </ItemGroup>
+
 </Project>

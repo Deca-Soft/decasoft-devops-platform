@@ -6,8 +6,10 @@ namespace Decasoft.DevOpsPlatform.Application.Conversations;
 
 public sealed record ConversationMessageDto(int Sequence, MessageRole Role, MessageOrigin Origin, string ContentJson, bool InContext, DateTimeOffset CreatedAtUtc);
 
-/// <param name="Messages">In sequence order, after the sequence asked for, at most <see cref="ConversationMessage.ReadMaxCount"/>.</param>
-/// <param name="MoreMessages">More messages follow the last one listed.</param>
+/// <param name="Messages">
+/// In sequence order, after the sequence asked for: at most <see cref="ConversationMessage.ReadMaxCount"/>, and at most
+/// <see cref="ConversationMessage.ReadMaxContentLength"/> characters of content.
+/// </param>
 public sealed record ConversationDto(
     Guid PublicId, ConversationStatus Status, int? DraftChangeRequestId, DateTimeOffset LastActivityUtc, int Version,
     IReadOnlyList<ConversationMessageDto> Messages, bool MoreMessages);
@@ -30,8 +32,13 @@ public sealed class ConversationReads(IConversationRepository conversations, IAu
         var ownerUserId = user.UserId;
         var conversation = await conversations.GetOwnedAsync(publicId, ownerUserId, ConversationProjections.Header, cancellationToken).ConfigureAwait(false)
             ?? throw Conversation.NotFoundError();
-        var messages = await conversations.ListOwnedMessagesAsync(
-            conversation.ConversationId, ownerUserId, afterSequence, ConversationMessage.ReadMaxCount + 1, ConversationProjections.Message, cancellationToken).ConfigureAwait(false);
+        var lengths = await conversations.ListOwnedMessageLengthsAsync(
+            conversation.ConversationId, ownerUserId, afterSequence, ConversationMessage.ReadMaxCount + 1, cancellationToken).ConfigureAwait(false);
+        var (count, more) = FitPage(lengths);
+        var messages = count == 0
+            ? []
+            : await conversations.ListOwnedMessagesAsync(
+                conversation.ConversationId, ownerUserId, afterSequence, lengths[count - 1].Sequence, count, ConversationProjections.Message, cancellationToken).ConfigureAwait(false);
 
         return new ConversationDto(
             conversation.PublicId,
@@ -39,7 +46,23 @@ public sealed class ConversationReads(IConversationRepository conversations, IAu
             conversation.DraftChangeRequestId,
             conversation.LastActivityUtc,
             conversation.Version,
-            [.. messages.Take(ConversationMessage.ReadMaxCount)],
-            messages.Count > ConversationMessage.ReadMaxCount);
+            messages,
+            more);
+    }
+
+    // The first message always counts, so a page never comes back empty while messages follow.
+    private static (int Count, bool More) FitPage(IReadOnlyList<MessageLength> lengths)
+    {
+        long content = 0;
+        for (var index = 0; index < lengths.Count; index++)
+        {
+            content += lengths[index].ContentLength;
+            if (index == ConversationMessage.ReadMaxCount || (index > 0 && content > ConversationMessage.ReadMaxContentLength))
+            {
+                return (index, true);
+            }
+        }
+
+        return (lengths.Count, false);
     }
 }

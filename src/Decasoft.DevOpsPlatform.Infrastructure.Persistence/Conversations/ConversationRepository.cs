@@ -22,17 +22,17 @@ internal sealed class ConversationRepository(PlatformDbContext db) : IConversati
             .ConfigureAwait(false);
     }
 
+    public async Task<IReadOnlyList<MessageLength>> ListOwnedMessageLengthsAsync(int conversationId, int ownerUserId, int afterSequence, int maxCount, CancellationToken cancellationToken) =>
+        await OwnedMessages(conversationId, ownerUserId, afterSequence, int.MaxValue, maxCount)
+            .Select(m => new MessageLength(m.Sequence, (EF.Functions.DataLength(m.ContentJson) ?? 0) / sizeof(char)))
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
     public async Task<IReadOnlyList<TResult>> ListOwnedMessagesAsync<TResult>(
-        int conversationId, int ownerUserId, int afterSequence, int maxCount, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken)
+        int conversationId, int ownerUserId, int afterSequence, int throughSequence, int maxCount, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken)
     {
         ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
-        var take = Math.Clamp(maxCount, 1, ConversationMessage.ReadMaxCount + 1);
-        var owned = db.Set<Conversation>().Where(c => c.Id == conversationId && c.OwnerUserId == ownerUserId);
-        return await db.Set<ConversationMessage>()
-            .AsNoTracking()
-            .Where(m => m.ConversationId == conversationId && m.Sequence > afterSequence && owned.Any())
-            .OrderBy(m => m.Sequence).ThenBy(m => m.Id)
-            .Take(take)
+        return await OwnedMessages(conversationId, ownerUserId, afterSequence, throughSequence, maxCount)
             .Select(selector)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
@@ -40,7 +40,7 @@ internal sealed class ConversationRepository(PlatformDbContext db) : IConversati
 
     public async Task<IReadOnlyList<int>> ListRetentionCandidatesAsync(int afterConversationId, DateTimeOffset lastActivityBeforeUtc, int maxCount, CancellationToken cancellationToken)
     {
-        var take = Math.Clamp(maxCount, 1, Conversation.RetentionRunMaxCount);
+        var take = Math.Clamp(maxCount, 1, Conversation.RetentionListMaxCount);
         var before = lastActivityBeforeUtc.ToUniversalTime();
         var turns = db.Set<AgentTurn>();
         var submitted = db.Set<AuditEntry>().Where(a => a.Action == AuditEntry.ChangeRequestSubmitted);
@@ -78,4 +78,15 @@ internal sealed class ConversationRepository(PlatformDbContext db) : IConversati
             },
             verifySucceeded: null,
             cancellationToken);
+
+    private IQueryable<ConversationMessage> OwnedMessages(int conversationId, int ownerUserId, int afterSequence, int throughSequence, int maxCount)
+    {
+        var take = Math.Clamp(maxCount, 1, ConversationMessage.ReadMaxCount + 1);
+        var owned = db.Set<Conversation>().Where(c => c.Id == conversationId && c.OwnerUserId == ownerUserId);
+        return db.Set<ConversationMessage>()
+            .AsNoTracking()
+            .Where(m => m.ConversationId == conversationId && m.Sequence > afterSequence && m.Sequence <= throughSequence && owned.Any())
+            .OrderBy(m => m.Sequence).ThenBy(m => m.Id)
+            .Take(take);
+    }
 }
