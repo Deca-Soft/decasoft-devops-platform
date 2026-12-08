@@ -32,6 +32,8 @@ public sealed class Conversation
 
     public const string RefusalsCloseReason = "refusals";
 
+    public const string SecretInOutputCloseReason = "secret_in_output";
+
     /// <summary>Why a conversation of a retired prompt version is ReadOnly (docs/23 §6.2 step 6).</summary>
     public const string PromptVersionRetiredCloseReason = "prompt_version_retired";
 
@@ -132,6 +134,19 @@ public sealed class Conversation
                 Status = ConversationStatus.Closed;
                 CloseReason = RefusalsCloseReason;
             }
+        }
+
+        LastActivityUtc = nowUtc.ToUniversalTime();
+        Version++;
+    }
+
+    /// <summary>A canary reached the model's output, which only the data path can do (docs/23 §9).</summary>
+    public void CloseForSecretInOutput(DateTimeOffset nowUtc)
+    {
+        if (Status == ConversationStatus.Open)
+        {
+            Status = ConversationStatus.Closed;
+            CloseReason = SecretInOutputCloseReason;
         }
 
         LastActivityUtc = nowUtc.ToUniversalTime();

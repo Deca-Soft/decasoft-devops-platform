@@ -1,0 +1,110 @@
+using System.Text.Json;
+using Decasoft.DevOpsPlatform.Application.Security;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Decasoft.DevOpsPlatform.Application.Conversations.Tools;
+
+/// <param name="ResultCode">The code the result row stores; out of scope and not found store the same one (docs/23 §4.2).</param>
+/// <param name="LedgerOutcome">The ledger's outcome code, the only place a not-visible reference differs from a missing one.</param>
+public sealed record ToolDenial(string ResultCode, string LedgerOutcome);
+
+/// <summary>
+/// One tool of the catalog (docs/23 §4): a C# record input whose strict schema is generated, one authorizer row, and a read
+/// through the repositories and read ports of docs/23 §4.1 step 8, with the scope from the current user, never from the input.
+/// </summary>
+public interface IAgentTool
+{
+    /// <summary>Versioned, in the Messages API's characters: <c>projects_list_mine_v1</c>.</summary>
+    string Name { get; }
+
+    AppAction Action { get; }
+
+    Type InputType { get; }
+
+    /// <summary>Visibility of what the input names, decided before the call is started (docs/23 §4.1 step 5).</summary>
+    /// <returns>Null when the call may run.</returns>
+    Task<ToolDenial?> CheckAsync(object input, CancellationToken cancellationToken);
+
+    /// <returns>A DTO projection, never raw Azure JSON; the dispatcher curates it.</returns>
+    Task<object> RunAsync(object input, CancellationToken cancellationToken);
+}
+
+/// <summary>What the catalog knows of a tool before any scope exists: the host checks it at start (docs/23 §4.2).</summary>
+public interface IAgentToolDescription
+{
+    static abstract string ToolName { get; }
+
+    static abstract AppAction ToolAction { get; }
+
+    /// <summary>What the model reads about the tool: what it returns, and what its result does not say.</summary>
+    static abstract string ToolDescription { get; }
+}
+
+/// <summary>A tool as the catalog lists it, registered with the tool by <see cref="AgentToolServices.AddAgentTool{TTool, TInput}"/>.</summary>
+public sealed record AgentToolRegistration(string Name, AppAction Action, Type InputType, string Description);
+
+public static class AgentToolServices
+{
+    /// <summary>The tool, Scoped as the services it reads, and its registration, a Singleton the catalog reads at start.</summary>
+    public static IServiceCollection AddAgentTool<TTool, TInput>(this IServiceCollection services)
+        where TTool : AgentTool<TInput>, IAgentToolDescription
+        where TInput : class
+    {
+        services.AddScoped<IAgentTool, TTool>();
+        return services.AddSingleton(Registration<TTool, TInput>());
+    }
+
+    public static AgentToolRegistration Registration<TTool, TInput>()
+        where TTool : AgentTool<TInput>, IAgentToolDescription
+        where TInput : class =>
+        new(TTool.ToolName, TTool.ToolAction, typeof(TInput), TTool.ToolDescription);
+}
+
+/// <summary>An input with no fields.</summary>
+public sealed record NoInput;
+
+public abstract class AgentTool<TInput> : IAgentTool
+    where TInput : class
+{
+    public abstract string Name { get; }
+
+    public abstract AppAction Action { get; }
+
+    public Type InputType => typeof(TInput);
+
+    public Task<ToolDenial?> CheckAsync(object input, CancellationToken cancellationToken) => CheckAsync((TInput)input, cancellationToken);
+
+    public async Task<object> RunAsync(object input, CancellationToken cancellationToken) => await RunAsync((TInput)input, cancellationToken).ConfigureAwait(false);
+
+    protected virtual Task<ToolDenial?> CheckAsync(TInput input, CancellationToken cancellationToken) => Task.FromResult<ToolDenial?>(null);
+
+    protected abstract Task<object> RunAsync(TInput input, CancellationToken cancellationToken);
+}
+
+/// <summary>Azure text as a tool result gives it (docs/23 §4.3): cut to its limit, saying how much was cut.</summary>
+public static class ToolText
+{
+    public const int TagKeyMaxLength = 64;
+    public const int TagValueMaxLength = 128;
+    public const int MaxTags = 15;
+
+    public static string Cut(string value, int maxLength)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        return value.Length <= maxLength ? value : $"{value[..maxLength]}…[truncated {value.Length - maxLength}]";
+    }
+}
+
+internal static class ToolJson
+{
+    public static JsonSerializerOptions Options { get; } = new(JsonSerializerDefaults.Web) { TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver() };
+
+    /// <summary>Refuses unknown fields and missing or null required ones, as the strict schema does.</summary>
+    public static JsonSerializerOptions InputOptions { get; } = new(JsonSerializerDefaults.Web)
+    {
+        UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
+        RespectNullableAnnotations = true,
+        RespectRequiredConstructorParameters = true,
+        TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver(),
+    };
+}

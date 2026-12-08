@@ -22,11 +22,34 @@ public static class AgentErrors
     public const string TicketRejected = "agent.ticket_rejected";
     public const string LeaseLost = "agent.lease_lost";
     public const string FinishInvalid = "agent.finish_invalid";
+    public const string LeaseExpired = "agent.lease_expired";
+    public const string AppendRefused = "agent.append_refused";
+    public const string OutputWithheld = "agent.output_withheld";
+    public const string OutputScanTooLong = "agent.output_scan_too_long";
+    public const string OutputScanOutOfTime = "agent.output_scan_out_of_time";
+    public const string UnknownToolUse = "agent.tool_call.unknown_tool_use";
+    public const string UnknownTool = "agent.tool_call.unknown_tool";
+    public const string ToolInputInvalid = "agent.tool_call.input_invalid";
+    public const string ToolTimedOut = "agent.tool_call.timed_out";
+    public const string ToolFailed = "agent.tool_call.failed";
+    public const string ToolNotRun = "agent.tool_call.not_run";
+
+    /// <summary>The result code of a reference outside the caller's visibility and of one that doesn't exist alike (docs/23 §4.2).</summary>
+    public const string ToolNotFound = "agent.tool_call.not_found";
+
+    /// <summary>The ledger's outcome of a denial for a reference that exists outside the caller's visibility; only the ledger tells it apart.</summary>
+    public const string NotVisibleOutcome = "not_visible";
+
+    public const string NotFoundOutcome = "not_found";
 
     /// <summary>The limit a <see cref="LimitRefused"/> names in the ledger.</summary>
     public const string MessageCharactersLimit = "message_characters";
 
     public const string UserMessagesLimit = "user_messages";
+
+    public const string ModelCallsLimit = "model_calls";
+
+    public const string ToolCallsLimit = "tool_calls";
 
     public static DomainException DisabledError() =>
         new(Disabled, DomainErrorKind.Rule, "The assistant is turned off.");
@@ -55,6 +78,20 @@ public static class AgentErrors
 
     public static DomainException FinishInvalidError() =>
         new(FinishInvalid, DomainErrorKind.Validation, "A turn ends as Completed, Cancelled after Stop, Refused, Failed with a stable code, or TimedOut.");
+
+    /// <summary>The worker's lease ran out: a reserve or a tool call starts new work only under a valid lease (docs/23 §6.2 step 3).</summary>
+    public static DomainException LeaseExpiredError() =>
+        new(LeaseExpired, DomainErrorKind.Conflict, "The turn's lease expired.");
+
+    public static DomainException TurnTimedOutError() =>
+        new(TurnTimedOut, DomainErrorKind.Rule, "The turn is past its deadline.");
+
+    /// <param name="reason">A stable code for what was refused, such as <c>role</c>; never the content.</param>
+    public static DomainException AppendRefusedError(string reason) =>
+        new(AppendRefused, DomainErrorKind.Validation, $"The assistant message was refused: {reason}.");
+
+    public static DomainException UnknownToolUseError() =>
+        new(UnknownToolUse, DomainErrorKind.NotFound, "No unanswered tool call with that id is in the latest assistant message.");
 
     public static DomainException MessageEmptyError() =>
         new(MessageEmpty, DomainErrorKind.Validation, "Type a message first.");

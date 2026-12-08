@@ -47,6 +47,8 @@ public static class DependencyInjection
         services.AddScoped<INotificationRepository, Notifications.NotificationRepository>();
         services.AddScoped<IConversationRepository, Conversations.ConversationRepository>();
         services.AddScoped<IAgentTurnRepository, Conversations.AgentTurnRepository>();
+        services.AddScoped<IAgentToolCallRepository, Conversations.AgentToolCallRepository>();
+        services.AddScoped<IInventoryToolReads, Inventory.InventoryToolReads>();
         return services;
     }
 }
