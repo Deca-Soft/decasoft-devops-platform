@@ -2,6 +2,7 @@ using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Changes;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Azure.Previews;
+using Decasoft.DevOpsPlatform.Application.Azure.Verifications;
 using Decasoft.DevOpsPlatform.Application.Jobs;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Users;
@@ -110,6 +111,8 @@ internal sealed class PlatformHost : WebApplicationFactory<Program>
             services.AddSingleton<IInventoryReader>(Azure);
             services.AddSingleton<IChangeFeed>(Azure);
             services.AddSingleton(_previews ?? Azure);
+            services.RemoveAll<IRunVerificationReader>();
+            services.AddSingleton(_previews as IRunVerificationReader ?? Azure);
             services.RemoveAll<IEntraPeopleSearch>();
             services.AddSingleton<IEntraPeopleSearch>(People);
             services.RemoveAll<IAzureScopeDirectory>();

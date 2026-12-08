@@ -1,9 +1,11 @@
 @using Decasoft.DevOpsPlatform.Application.Operations
 @using Decasoft.DevOpsPlatform.Application.Requests
+@using Decasoft.DevOpsPlatform.Application.Verifications
 @using Decasoft.DevOpsPlatform.Domain.Requests
+@using Decasoft.DevOpsPlatform.Domain.Verifications
 @inject IOperationRunner Runner
 
-@if (Markable || Request.Status == ChangeRequestStatus.Run)
+@if (Markable || Request.Status is ChangeRequestStatus.Run or ChangeRequestStatus.Verified or ChangeRequestStatus.Failed)
 {
     <section class="panel" aria-label="Run" data-testid="@TestIds.RequestRun">
         <div class="panel-head">
@@ -13,14 +15,62 @@
                 <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size16.CheckmarkCircle())"
                               Disabled="Busy" OnClick="MarkRunAsync" data-testid="@TestIds.RequestMarkRun">Mark as run</FluentButton>
             }
+            else if (MayVerifyAgain)
+            {
+                <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Outline" IconStart="@(new Icons.Regular.Size16.ArrowSync())"
+                              Disabled="Busy" OnClick="VerifyAgainAsync" data-testid="@TestIds.RequestVerifyAgain">Verify again</FluentButton>
+            }
         </div>
         @if (Markable)
         {
             <p class="note">Run the approved scripts of version @Request.VersionCount yourself, then mark the request as run. The platform can't confirm what ran.</p>
         }
+        else if (Page.LatestVerification is not { } verification)
+        {
+            <p class="note">@RunVerificationText.WithoutCheck(Request.Status, Request.VersionCount, Page.ShowsDeployment)</p>
+        }
         else
         {
-            <p class="note">Version @Request.VersionCount was marked as run. Nothing has checked the run yet.</p>
+            <div class="verification" data-testid="@TestIds.RequestVerification" data-status="@verification.Status">
+                <FluentMessageBar Intent="@IntentOf(verification.Status)" AllowDismiss="false" Class="@(verification.Status is VerificationStatus.Differences ? "attn" : null)"
+                                  role="@(verification.Status is VerificationStatus.Queued or VerificationStatus.Running ? "status" : null)">
+                    @RunVerificationText.Headline(verification, Request.Status)
+                </FluentMessageBar>
+                @if (verification.Changes.Count > 0)
+                {
+                    <ul class="differences" aria-label="Differences" data-testid="@TestIds.RequestVerificationChanges">
+                        @foreach (var change in verification.Changes)
+                        {
+                            <li class="difference"><span class="mono">@change.ResourceId</span> <span>@RunVerificationText.Change(change)</span></li>
+                        }
+                    </ul>
+                }
+                @if (verification.ChangesOmitted > 0)
+                {
+                    <p class="note">@verification.ChangesOmitted more not listed.</p>
+                }
+                @if (verification.NotComparedCount > 0)
+                {
+                    <p class="note" data-testid="@TestIds.RequestVerificationNotCompared">@RunVerificationText.NotCompared(verification.NotComparedCount)</p>
+                }
+                @if (verification.StackFound is not null)
+                {
+                    <p class="note" data-testid="@TestIds.RequestVerificationStack">@RunVerificationText.Stack(verification)</p>
+                    @if (verification.StackResources.Any(r => r.State == StackResourceState.Failed))
+                    {
+                        <ul class="differences" aria-label="Resources the deployment failed to apply">
+                            @foreach (var failed in verification.StackResources.Where(r => r.State == StackResourceState.Failed))
+                            {
+                                <li class="difference"><span class="mono">@failed.ResourceId</span> <span>failed to apply@(failed.ErrorCode is { } code ? $" ({code})" : string.Empty)</span></li>
+                            }
+                        </ul>
+                    }
+                }
+                @if (verification.TemplateHashCheck == TemplateHashChecks.NotChecked)
+                {
+                    <p class="note" data-testid="@TestIds.RequestVerificationTemplateHash">@RunVerificationText.TemplateHashNotChecked</p>
+                }
+            </div>
         }
     </section>
 }
@@ -38,11 +88,23 @@
 
     /// <summary>The page's command, which reads the request again and shows a refusal the dialog can't explain in the page's bars.</summary>
     [Parameter, EditorRequired]
-    public required Func<Func<Task>, string, Task<string?>> Send { get; set; }
+    public required Func<Func<Task<string>>, Task<string?>> Send { get; set; }
 
     private ChangeRequestSummaryDto Request => Page.Request.Summary;
 
     private bool Markable => Page.MayMarkRun && Request.Status == ChangeRequestStatus.Approved;
+
+    // A check already waiting or running answers for itself; the command would queue nothing.
+    private bool MayVerifyAgain => Page.MayMarkRun && Request.Status is ChangeRequestStatus.Run or ChangeRequestStatus.Failed
+        && Page.LatestVerification is not { Status: VerificationStatus.Queued or VerificationStatus.Running };
+
+    private static MessageBarIntent IntentOf(VerificationStatus status) => status switch
+    {
+        VerificationStatus.Verified => MessageBarIntent.Success,
+        VerificationStatus.Differences => MessageBarIntent.Error,
+        VerificationStatus.Queued or VerificationStatus.Running => MessageBarIntent.Info,
+        _ => MessageBarIntent.Warning,
+    };
 
     private Task MarkRunAsync()
     {
@@ -62,8 +124,25 @@
             SaveAsync = _ =>
             {
                 var command = new ChangeRequestStepCommand(Guid.NewGuid(), changeRequestId, expectedVersion);
-                return Send(() => Runner.RunAsync<ChangeRequestRuns>((s, ct) => s.MarkRunAsync(command, ct), CancellationToken.None), "Marked as run.");
+                return Send(async () =>
+                {
+                    await Runner.RunAsync<ChangeRequestRuns>((s, ct) => s.MarkRunAsync(command, ct), CancellationToken.None);
+                    return "Marked as run.";
+                });
             },
         }, "Cancel");
+    }
+
+    private Task VerifyAgainAsync()
+    {
+        if (!MayVerifyAgain)
+        {
+            return Task.CompletedTask;
+        }
+
+        var command = new ChangeRequestStepCommand(Guid.NewGuid(), Request.ChangeRequestId, Request.Version);
+        return Send(async () => await Runner.RunAsync<ChangeRequestRuns, bool>((s, ct) => s.VerifyAgainAsync(command, ct), CancellationToken.None)
+            ? "Verification queued."
+            : "A check is already running.");
     }
 }

@@ -11,6 +11,7 @@ using Decasoft.DevOpsPlatform.Domain.Notifications;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
+using Decasoft.DevOpsPlatform.Domain.Verifications;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Previews;
 
@@ -416,6 +417,9 @@ internal sealed class RecordingRequestEvents : Application.Requests.IRequestEven
     public void PublishPreviewFinished(int changeRequestId) =>
         _published.Enqueue(new(Application.Requests.RequestEventKind.PreviewFinished, changeRequestId, Version: null, RequesterUserId: null));
 
+    public void PublishVerificationChanged(int changeRequestId) =>
+        _published.Enqueue(new(Application.Requests.RequestEventKind.VerificationChanged, changeRequestId, Version: null, RequesterUserId: null));
+
     public void PublishRequestChanged(int changeRequestId, int version, int requesterUserId) =>
         _published.Enqueue(new(Application.Requests.RequestEventKind.RequestChanged, changeRequestId, version, requesterUserId));
 
@@ -429,4 +433,27 @@ internal sealed class RecordingRequestEvents : Application.Requests.IRequestEven
             NotifiedRecipients.Enqueue([.. recipientUserIds]);
         }
     }
+}
+
+/// <summary>A RunVerifications table with no row: the preview tests' passes find no verification to take.</summary>
+internal sealed class NoVerifications : IRunVerificationRepository
+{
+    public void Add(RunVerification verification) => throw new NotSupportedException("The preview tests queue no verification.");
+
+    public Task<RunVerification?> GetForUpdateAsync(int runVerificationId, CancellationToken cancellationToken) => Task.FromResult<RunVerification?>(null);
+
+    public Task<RunVerification?> GetForUpdateByClaimKeyAsync(Guid claimKey, CancellationToken cancellationToken) => Task.FromResult<RunVerification?>(null);
+
+    public Task<RunVerification?> GetOpenForRequestForUpdateAsync(int changeRequestId, CancellationToken cancellationToken) => Task.FromResult<RunVerification?>(null);
+
+    public Task<RunVerification?> GetNextToTakeForUpdateAsync(DateTimeOffset nowUtc, IReadOnlyCollection<int> skippedIds, CancellationToken cancellationToken) =>
+        Task.FromResult<RunVerification?>(null);
+
+    public Task<DateTimeOffset?> GetEarliestOpenExpiryAsync(CancellationToken cancellationToken) => Task.FromResult<DateTimeOffset?>(null);
+
+    public Task<IReadOnlyList<RunVerification>> ListExpiredOpenForUpdateAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<RunVerification>>([]);
+
+    public Task<TResult?> GetLatestForRequestAsync<TResult>(int changeRequestId, Expression<Func<RunVerification, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<TResult?>(default);
 }

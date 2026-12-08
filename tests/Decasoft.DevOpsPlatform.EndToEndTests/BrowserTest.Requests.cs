@@ -3,6 +3,8 @@ using Decasoft.DevOpsPlatform.Application.Users;
 using Decasoft.DevOpsPlatform.Domain.Notifications;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
+using Decasoft.DevOpsPlatform.Domain.Previews;
+using Decasoft.DevOpsPlatform.Domain.Verifications;
 using Decasoft.DevOpsPlatform.Web.UI;
 using Decasoft.DevOpsPlatform.WebTests;
 using Microsoft.Extensions.DependencyInjection;
@@ -19,6 +21,8 @@ public abstract partial class BrowserTest
 
     // Fixed, so the screens that show the requests' times look the same on every run.
     internal static readonly DateTimeOffset RequestsSeededAt = new(2026, 12, 7, 9, 30, 0, TimeSpan.Zero);
+
+    private const string VerifiedAccountId = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-platform-dev/providers/Microsoft.Storage/storageAccounts/stplatformdev01";
 
     internal static readonly Guid ApproverObjectId = Guid.Parse("10000000-0000-0000-0000-000000000002");
 
@@ -131,6 +135,14 @@ public abstract partial class BrowserTest
                 await Expect(page.GetByTestId(TestIds.RequestMarkRun)).ToBeVisibleAsync();
                 await Expect(page.GetByTestId(TestIds.RequestChanges)).ToBeVisibleAsync();
                 // The panel sits below the scripts, out of the first view at either width; the shell scrolls inside its content area.
+                await page.GetByTestId(TestIds.RequestRun).EvaluateAsync("e => e.scrollIntoView({ block: 'center' })");
+                break;
+            case Screen.RequestVerified:
+                await ApproveSeededAsync(dev);
+                Seeds.RunAndVerify(dev, await UserIdOfAsync(RequesterObjectId), RequestsSeededAt.AddMinutes(20), new ComparedChange(VerifiedAccountId, PreviewChangeKind.NoChange, []));
+                await SignInAsync(page, "requester");
+                await GoToAsync(page, $"/requests/{dev.Id}");
+                await Expect(page.GetByTestId(TestIds.RequestVerification)).ToHaveAttributeAsync("data-status", "Verified");
                 await page.GetByTestId(TestIds.RequestRun).EvaluateAsync("e => e.scrollIntoView({ block: 'center' })");
                 break;
             case Screen.Approvals:

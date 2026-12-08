@@ -17,6 +17,8 @@ using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
+using Decasoft.DevOpsPlatform.Domain.Verifications;
+using Decasoft.DevOpsPlatform.Application.Verifications;
 using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Notifications;
@@ -94,6 +96,7 @@ public sealed class ServiceRoleCheckTests
         typeof(INotificationRepository),
         typeof(IUserRepository),
         typeof(IConversationRepository),
+        typeof(IRunVerificationRepository),
     ];
 
     // Hold no data a role check protects: the signed-in user the authorizer itself reads, the scope the role table gives
@@ -110,7 +113,7 @@ public sealed class ServiceRoleCheckTests
     // Reach data only through what they take, which this test checks in turn.
     private static readonly HashSet<Type> CountedThroughTheirPorts =
         [typeof(InventoryGroups), typeof(RequestNotifications), typeof(RequestDraftNotices), typeof(NotificationItems), typeof(RequestRunRecorder),
-        typeof(AgentNewTurnCheck), typeof(AgentMessageGate), typeof(AgentSendStore)];
+        typeof(AgentNewTurnCheck), typeof(AgentMessageGate), typeof(AgentSendStore), typeof(VerificationQueuing)];
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -164,6 +167,7 @@ public sealed class ServiceRoleCheckTests
         var notifications = new CountingNotifications();
         var users = new CountingUsers(new InMemoryUserRepository());
         var conversations = new CountingConversations();
+        var verifications = new CountingVerifications();
         using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
         await using var factory = new WebHostFactory(localEntra: entra, configureServices: services =>
         {
@@ -183,6 +187,8 @@ public sealed class ServiceRoleCheckTests
             services.AddSingleton<IUserRepository>(users);
             services.RemoveAll<IConversationRepository>();
             services.AddSingleton<IConversationRepository>(conversations);
+            services.RemoveAll<IRunVerificationRepository>();
+            services.AddSingleton<IRunVerificationRepository>(verifications);
             unitOfWork.Wrap(services);
         });
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken, withoutRoles: true);
@@ -207,6 +213,7 @@ public sealed class ServiceRoleCheckTests
         Assert.AreEqual(0, notifications.Calls, "No notification is read, added or marked before the role check.");
         Assert.AreEqual(0, users.Listings, "No approver is looked up before the role check.");
         Assert.AreEqual(0, conversations.Calls, "No conversation is read before the role check.");
+        Assert.AreEqual(0, verifications.Calls, "No verification is read or queued before the role check.");
         Assert.AreEqual(unitOfWorkTouchesBefore, unitOfWork.Touches, "Signing in saves the user; the refused call must save nothing.");
     }
 
@@ -410,6 +417,36 @@ public sealed class ServiceRoleCheckTests
         }
     }
 
+    private sealed class CountingVerifications : IRunVerificationRepository
+    {
+        private int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public void Add(RunVerification verification) => Interlocked.Increment(ref _calls);
+
+        public Task<RunVerification?> GetForUpdateAsync(int runVerificationId, CancellationToken cancellationToken) => Counted<RunVerification?>(null);
+
+        public Task<RunVerification?> GetForUpdateByClaimKeyAsync(Guid claimKey, CancellationToken cancellationToken) => Counted<RunVerification?>(null);
+
+        public Task<RunVerification?> GetOpenForRequestForUpdateAsync(int changeRequestId, CancellationToken cancellationToken) => Counted<RunVerification?>(null);
+
+        public Task<RunVerification?> GetNextToTakeForUpdateAsync(DateTimeOffset nowUtc, IReadOnlyCollection<int> skippedIds, CancellationToken cancellationToken) => Counted<RunVerification?>(null);
+
+        public Task<DateTimeOffset?> GetEarliestOpenExpiryAsync(CancellationToken cancellationToken) => Counted<DateTimeOffset?>(null);
+
+        public Task<IReadOnlyList<RunVerification>> ListExpiredOpenForUpdateAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) => Counted<IReadOnlyList<RunVerification>>([]);
+
+        public Task<TResult?> GetLatestForRequestAsync<TResult>(int changeRequestId, Expression<Func<RunVerification, TResult>> selector, CancellationToken cancellationToken) =>
+            Counted<TResult?>(default);
+
+        private Task<T> Counted<T>(T value)
+        {
+            Interlocked.Increment(ref _calls);
+            return Task.FromResult(value);
+        }
+    }
+
     private sealed class CountingConversations : IConversationRepository
     {
         private int _calls;
@@ -526,6 +563,8 @@ public sealed class ServiceRoleCheckTests
         }
 
         public void PublishPreviewFinished(int changeRequestId) => Interlocked.Increment(ref _calls);
+
+        public void PublishVerificationChanged(int changeRequestId) => Interlocked.Increment(ref _calls);
 
         public void PublishRequestChanged(int changeRequestId, int version, int requesterUserId) => Interlocked.Increment(ref _calls);
 

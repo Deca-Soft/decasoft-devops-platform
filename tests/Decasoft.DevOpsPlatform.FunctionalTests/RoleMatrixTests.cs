@@ -302,15 +302,16 @@ public sealed partial class RoleMatrixTests : FunctionalTest
     {
         var own = run.OwnRequest!.Value;
         await MarkRunAsync(run.Person, own);
+        // The verification Mark as run starts may already have moved the request on to Verified (DOP-191).
         Assert.AreEqual(
             "Run|1|1",
             await Database.ScalarAsync<string>(
-                "SELECT CONCAT(r.Status, '|', (SELECT COUNT(*) FROM dbo.ChangeRequestRuns WHERE ChangeRequestId = r.Id AND MarkedByUserId = @user), '|', "
+                "SELECT CONCAT(IIF(r.Status = 'Verified', 'Run', r.Status), '|', (SELECT COUNT(*) FROM dbo.ChangeRequestRuns WHERE ChangeRequestId = r.Id AND MarkedByUserId = @user), '|', "
                 + "(SELECT COUNT(*) FROM dbo.AuditEntries WHERE Action = @action AND ChangeRequestId = r.Id AND ActorUserId = @user)) FROM dbo.ChangeRequests r WHERE r.Id = @id",
                 ("@action", AuditEntry.ChangeRequestMarkedRun),
                 ("@id", own),
                 ("@user", run.UserId)),
-            "Not the status Run, one run and one marked-run entry by the role.");
+            "Not the status Run or Verified, one run and one marked-run entry by the role.");
     }
 
     private static int? RequestFor(MatrixRun run, EntryOn on) => on switch

@@ -1,3 +1,4 @@
+using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 
 namespace Decasoft.DevOpsPlatform.Hosts.Web;
@@ -19,10 +20,10 @@ internal sealed class NotSignedInUser : ICurrentUser
 }
 
 /// <summary>
-/// The scope's <see cref="ICurrentUser"/>: nobody until the circuit runner signs its user in, or the Internal Agent API the
-/// person its verified ticket names.
+/// The scope's <see cref="ICurrentUser"/>: nobody until the circuit runner signs its user in, the Internal Agent API the
+/// person its verified ticket names, or a background job acts for the person who started its work (<see cref="IJobActor"/>).
 /// </summary>
-internal sealed class OperationUser : ICurrentUser
+internal sealed class OperationUser : ICurrentUser, IJobActor
 {
     private ICurrentUser _user = new NotSignedInUser();
 
@@ -39,6 +40,17 @@ internal sealed class OperationUser : ICurrentUser
     /// <summary>For an Internal Agent API request only, after its ticket passed every check (docs/23 §3).</summary>
     public void SignInForTurn(InternalAgent.TicketUser user) => Take(user);
 
+    public void ActAs(int userId)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(userId, 1);
+        if (_user is JobActor { UserId: var actingFor } && actingFor == userId)
+        {
+            return;
+        }
+
+        Take(new JobActor(userId));
+    }
+
     private void Take(ICurrentUser user)
     {
         ArgumentNullException.ThrowIfNull(user);
@@ -48,5 +60,15 @@ internal sealed class OperationUser : ICurrentUser
         }
 
         _user = user;
+    }
+
+    // Who a job's write is recorded for; no roles and no object ID, so nothing can be authorized as them.
+    private sealed class JobActor(int userId) : ICurrentUser
+    {
+        public int UserId { get; } = userId;
+
+        public Guid ObjectId => throw new InvalidOperationException("A job acting for a person has no object ID.");
+
+        public IReadOnlyList<string> Roles => throw new InvalidOperationException("A job acting for a person has no roles.");
     }
 }

@@ -9,6 +9,7 @@ using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Domain.Users;
+using Decasoft.DevOpsPlatform.Domain.Verifications;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -42,6 +43,7 @@ public static class DependencyInjection
         services.AddScoped<IProjectMemberRepository, Projects.ProjectMemberRepository>();
         services.AddScoped<IChangeRequestRepository, Requests.ChangeRequestRepository>();
         services.AddScoped<IPreviewRunRepository, Previews.PreviewRunRepository>();
+        services.AddScoped<IRunVerificationRepository, Verifications.RunVerificationRepository>();
         services.AddScoped<INotificationRepository, Notifications.NotificationRepository>();
         services.AddScoped<IConversationRepository, Conversations.ConversationRepository>();
         services.AddScoped<IAgentTurnRepository, Conversations.AgentTurnRepository>();
