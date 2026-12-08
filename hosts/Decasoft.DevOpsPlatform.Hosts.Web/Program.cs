@@ -7,6 +7,7 @@ using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Hosts.Web;
 using Decasoft.DevOpsPlatform.Hosts.Web.Components;
 using Decasoft.DevOpsPlatform.Hosts.Web.Conversations;
+using Decasoft.DevOpsPlatform.Hosts.Web.InternalAgent;
 using Decasoft.DevOpsPlatform.Hosts.Web.Inventory;
 using Decasoft.DevOpsPlatform.Hosts.Web.Notifications;
 using Decasoft.DevOpsPlatform.Hosts.Web.Previews;
@@ -201,6 +202,7 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy(AuthorizationPolicies.AnyAppRole, anyAppRole);
     options.AddPolicy(AuthorizationPolicies.SignedIn, policy => policy.RequireAuthenticatedUser());
 });
+builder.AddInternalAgentAuthentication();
 // Singleton: stateless, like ASP.NET Core's own result handler that it wraps.
 builder.Services.Replace(ServiceDescriptor.Singleton<IAuthorizationMiddlewareResultHandler, ForbiddenRequestLogging>());
 builder.Services.AddCascadingAuthenticationState();
@@ -223,6 +225,7 @@ var app = builder.Build();
 // Microsoft.Identity.Web, and that exception would hide the validator's message.
 _ = app.Services.GetRequiredService<IOptions<EntraSignInOptions>>().Value;
 _ = app.Services.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>().Get(OpenIdConnectDefaults.AuthenticationScheme);
+InternalAgentAuthentication.ThrowIfInvalid(app.Services);
 await TestAuthenticationGuard.ThrowIfTestSchemeOutsideTestingAsync(app.Services, builder.Services, app.Environment);
 EntraCheckStartup.LogIfOff(app.Services);
 
@@ -236,6 +239,8 @@ if (!app.Environment.IsDevelopment())
 // Before the status code pages, so a refused handshake gets a bare 403 instead of a rendered page.
 app.UseMiddleware<CircuitHubOriginCheck>();
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
+// After the status code pages, so it can turn them off for /internal; a missing internal route stays a bare 404.
+app.UseInternalAgentResponses();
 app.UseHttpsRedirection();
 
 app.UseAuthentication();
@@ -249,5 +254,6 @@ app.MapRazorComponents<App>()
     .AddAdditionalAssemblies(typeof(Decasoft.DevOpsPlatform.Web.UI.Pages.Home).Assembly);
 app.MapSignOut();
 app.MapRequestScripts();
+app.MapInternalAgentApi();
 
 await app.RunAsync();

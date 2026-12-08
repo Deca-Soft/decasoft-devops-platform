@@ -314,6 +314,44 @@ Open `https://localhost:7082` and sign in with the account you made Admin in ste
 | Inventory: every scan fails within a few milliseconds | `Azure:Credential` is unset: step 8 |
 | Projects, Add member: "Directory search is unavailable" | Graph refused the search: step 4 |
 
+## 10. Internal Agent API registrations (agent chat)
+
+The agent chat's Agents host calls the Web host's Internal Agent API with an Entra token of its own (docs/23 §3, Layer 1). That token is for a registration of its own, separate from the sign-in registration of step 2. Until `InternalAgent:ClientId` is set, the Web host has no Internal Agent API: every `/internal` address answers 404. Skip this step until the chat is set up.
+
+| Registration | `-Kind` | Who gets a token for it |
+| --- | --- | --- |
+| `DevopsApp Internal Agent API <app-name>`, one per App Service | `Hosted` (the default) | The Agents host's managed identity, through the app role `Agents.CatalogCaller` (applications only) |
+| `DevopsApp Internal Agent API - Development`, one per tenant | `Development` | A developer's own Azure CLI sign-in, through the delegated scope `Agents.DevCaller`; only on their machine, in `Development` |
+
+The script `tools/setup/Set-InternalApiRegistration.ps1` creates or updates one per run, with the conventions of step 2: tagged `DevopsApp`, `-WhatIf` only reads, it asks before each change, a second run prints `No changes.`, and it never creates, reads or prints a secret or a certificate. Both registrations are single-tenant, issue v2.0 access tokens (`requestedAccessTokenVersion` 2, so the token's audience is the client ID, never the app ID URI) and have the app ID URI `api://<client id>`. Their service principals require an assignment, so Entra issues a token only to a principal assigned to them ([require an app role assignment](https://learn.microsoft.com/entra/agent-id/control-user-access-agents#require-an-app-role-assignment)). The hosted one also adds the `idtyp` optional claim to access tokens, so the Web host can tell an app token from a person's ([optional claims](https://learn.microsoft.com/entra/identity-platform/optional-claims-reference#v10-and-v20-optional-claims-set)); it has no delegated scope and pre-authorizes no client. The development one has one scope only an admin can consent to, and pre-authorizes Azure CLI (its client ID is the same in every tenant) for that scope alone ([preAuthorizedApplication](https://learn.microsoft.com/graph/api/resources/preauthorizedapplication?view=graph-rest-1.0)). Anything on an existing registration that would widen who gets a token (another scope, role, pre-authorized client, redirect URI or app ID URI) stops the script before it changes anything.
+
+For each App Service:
+
+```powershell
+./tools/setup/Set-InternalApiRegistration.ps1 -TenantId <tenant-id> -DisplayName 'DevopsApp Internal Agent API <app-name>' -WhatIf
+./tools/setup/Set-InternalApiRegistration.ps1 -TenantId <tenant-id> -DisplayName 'DevopsApp Internal Agent API <app-name>'
+```
+
+Then give the Agents host's managed identity the app role `Agents.CatalogCaller` on that registration's service principal ([assign an app role to a managed identity](https://learn.microsoft.com/entra/identity/managed-identities-azure-resources/assign-app-role-managed-identity-azure-cli)). A role change reaches the identity's tokens only when its cached token expires, which can take hours.
+
+For development, once per tenant; then each developer who runs the chat locally is assigned to its service principal (Enterprise applications, the registration, Users and groups, Add user):
+
+```powershell
+./tools/setup/Set-InternalApiRegistration.ps1 -TenantId <tenant-id> -Kind Development
+```
+
+Each ID goes into one setting of the Web host:
+
+| Setting | Value | Where |
+| --- | --- | --- |
+| `InternalAgent:TenantId` | The tenant ID, the same as `AzureAd:TenantId` | Every host that serves the chat |
+| `InternalAgent:ClientId` | The hosted registration's client ID; it turns the Internal Agent API on | Every host that serves the chat, Development included |
+| `InternalAgent:AgentsObjectId` | The Agents host managed identity's **object (principal) ID**, not its client ID: the token carries it as `oid` (`principalId` in `az identity show`) | App Service |
+| `InternalAgent:DevelopmentClientId` | The development registration's client ID | `Development` only, on a developer's machine |
+| `InternalAgent:DevelopmentCallerObjectIds:0` | The developer's own object ID (`az ad signed-in-user show --query id`) | `Development` only, on a developer's machine |
+
+The Web host refuses to start with either development setting outside `Development` or on App Service (`WEBSITE_SITE_NAME` set), and with an `InternalAgent:TenantId` other than the sign-in tenant.
+
 ## Troubleshooting
 
 **People see "Need admin approval" at their first sign-in (AADSTS90094).** Nobody has granted consent for this registration yet. Assignment is required, so people cannot consent for themselves ([consent errors](https://learn.microsoft.com/entra/identity/enterprise-apps/application-sign-in-unexpected-user-consent-error)). A Cloud Application Administrator grants it once: step 2, "Grant consent for sign-in". If API permissions shows no `openid` or `profile`, run the script first: it declares them.

@@ -66,5 +66,18 @@ internal sealed class LocalEntra : IDisposable
         });
     }
 
+    /// <summary>An access token with exactly these claims, signed with the same key as the id_tokens.</summary>
+    public string CreateAccessToken(string issuer, string audience, IReadOnlyDictionary<string, object> claims) =>
+        new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = issuer,
+            Audience = audience,
+            IssuedAt = DateTime.UtcNow,
+            NotBefore = DateTime.UtcNow.AddMinutes(-1),
+            Expires = DateTime.UtcNow.AddHours(1),
+            SigningCredentials = new SigningCredentials(SigningKey, SecurityAlgorithms.RsaSha256),
+            Claims = claims.ToDictionary(),
+        });
+
     public void Dispose() => _rsa.Dispose();
 }
