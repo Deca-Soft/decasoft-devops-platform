@@ -1,10 +1,7 @@
 namespace Decasoft.DevOpsPlatform.Hosts.Web.Jobs;
 
-/// <summary>
-/// A pass at start and then every <see cref="Interval"/>, until the host stops. A pass that throws is logged and the next
-/// interval runs it again: a free-tier host unloaded when idle may never live a whole interval, and it starts only when someone
-/// uses it, so the database is awake anyway.
-/// </summary>
+// A pass at start too: a free-tier host unloaded when idle may never live a whole interval, and it starts only when someone
+// uses it, so the database is awake anyway.
 internal abstract partial class PeriodicJob(TimeProvider time, ILogger logger) : BackgroundService
 {
     protected abstract string JobName { get; }

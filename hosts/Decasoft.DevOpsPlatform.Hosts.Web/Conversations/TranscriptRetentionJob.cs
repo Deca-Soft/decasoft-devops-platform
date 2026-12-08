@@ -10,7 +10,6 @@ internal sealed class TranscriptRetentionOptions
 {
     public const string SectionName = "Agent";
 
-    /// <summary>How long a conversation is kept after its last activity (docs/23 §11, D3).</summary>
     public TimeSpan TranscriptRetention { get; set; } = TimeSpan.FromDays(365);
 }
 
