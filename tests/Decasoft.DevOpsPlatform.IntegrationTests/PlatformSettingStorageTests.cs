@@ -144,6 +144,23 @@ public sealed class PlatformSettingStorageTests
     }
 
     [TestMethod]
+    public async Task AChangeOfAnExistingSettingWhoseCommitAnswerWasLostIsWrittenAndAuditedOnce()
+    {
+        await MigrateAsync();
+        await SignInAdminAsync();
+        await ChangeAsync(20, expectedVersion: 0);
+
+        _commits.LoseNextAnswer();
+        var outcome = await ChangeAsync(30, expectedVersion: 1);
+
+        Assert.AreEqual(1, _commits.Lost);
+        Assert.AreEqual(SettingWriteOutcome.AlreadyWritten, outcome);
+        Assert.AreEqual("2:30", await ScalarAsync<string>("SELECT CONCAT([Version], ':', [ValueJson]) AS [Value] FROM [PlatformSettings]"));
+        Assert.AreEqual("1:20", await ScalarAsync<string>("SELECT STRING_AGG(CONCAT([Version], ':', [ValueJson]), ';') AS [Value] FROM [PlatformSettingsHistory]"));
+        Assert.AreEqual($"{AuditEntry.SettingChanged},{AuditEntry.SettingChanged}", await LedgerAsync());
+    }
+
+    [TestMethod]
     public async Task AChangeWhoseCommitAnswerWasLostIsWrittenAndAuditedOnce()
     {
         await MigrateAsync();

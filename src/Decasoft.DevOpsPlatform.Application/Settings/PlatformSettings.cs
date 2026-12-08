@@ -30,7 +30,6 @@ public sealed class PlatformSettings(SettingStore store, IAuthorizer authorizer,
         return new SettingDto<T>(state.Value, state.Version, state.ChangedAtUtc);
     }
 
-    /// <summary>Applies to operations created after it; one created before keeps the value it started under.</summary>
     public async Task<SettingWriteOutcome> ChangeAsync<T>(ChangeSettingCommand<T> command, CancellationToken cancellationToken)
         where T : notnull
     {

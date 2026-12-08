@@ -19,9 +19,8 @@ internal sealed class PlatformSettingRepository(PlatformDbContext db) : IPlatfor
             .FirstOrDefaultAsync(cancellationToken);
     }
 
-    // Not TemporalAll(): FOR SYSTEM_TIME leaves out a history row whose period has no length, which two changes within one tick
-    // of the server's clock make (learn.microsoft.com/sql/relational-databases/tables/temporal/overview). Each change raises
-    // Version, so the row and its history hold one version each and the highest number is the latest.
+    // Not TemporalAll(): FOR SYSTEM_TIME leaves out history rows whose period has no length, as two changes in one clock tick
+    // make (learn.microsoft.com/sql/relational-databases/tables/temporal/overview).
     public Task<TResult?> GetInForceAtAsync<TResult>(string name, DateTimeOffset atUtc, Expression<Func<PlatformSetting, TResult>> selector, CancellationToken cancellationToken)
     {
         ReadSelectorGuard.EnsureNoEntity(db.Model, selector);

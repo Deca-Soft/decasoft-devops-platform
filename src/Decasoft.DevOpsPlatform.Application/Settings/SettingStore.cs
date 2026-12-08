@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using System.Text.Json.Nodes;
+using Decasoft.DevOpsPlatform.Application.Audit;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
@@ -83,9 +84,10 @@ public sealed class SettingStore(IPlatformSettingRepository settings, IAuditEntr
                 async ct =>
                 {
                     var row = await settings.GetForUpdateAsync(write.Setting.Name, ct).ConfigureAwait(false);
-                    if (await audit.GetByCreationKeyAsync(write.CommandKey, SettingProjections.KeyUse, ct).ConfigureAwait(false) is { } used)
+                    var thisCommand = new LedgerCommand(AuditEntry.SettingChanged, write.ActorUserId, AuditSubject.Setting, row?.Id);
+                    if (await LedgerCommandKeys.EntryOfAsync(audit, write.CommandKey, thisCommand, KeyInUse, ct).ConfigureAwait(false) is not null)
                     {
-                        outcome = row is not null && IsThisCommand(used, write, row.Id) ? SettingWriteOutcome.AlreadyWritten : throw KeyInUse();
+                        outcome = SettingWriteOutcome.AlreadyWritten;
                         return;
                     }
 
@@ -130,13 +132,6 @@ public sealed class SettingStore(IPlatformSettingRepository settings, IAuditEntr
         return outcome;
     }
 
-    private static bool IsThisCommand<T>(SettingKeyUse used, SettingWrite<T> write, int settingId)
-        where T : notnull =>
-        string.Equals(used.Action, AuditEntry.SettingChanged, StringComparison.Ordinal)
-        && used.Subject == AuditSubject.Setting
-        && used.SubjectId == settingId
-        && used.ActorUserId == write.ActorUserId;
-
     // A stored value that can't be read still gets replaced, and the ledger keeps its text as it was.
     private static (string? ValueJson, JsonNode? Ledger) Before<T>(SettingDefinition<T> setting, PlatformSetting? row)
         where T : notnull
@@ -177,12 +172,8 @@ public sealed class SettingStore(IPlatformSettingRepository settings, IAuditEntr
 
 internal sealed record StoredSetting(string ValueJson, int Version, DateTimeOffset ChangedAtUtc);
 
-internal sealed record SettingKeyUse(string Action, AuditSubject? Subject, int? SubjectId, int? ActorUserId);
-
-// Property access and constructors only: the repositories translate these to SQL.
+// Property access and constructors only: the repository translates it to SQL.
 internal static class SettingProjections
 {
     public static readonly Expression<Func<PlatformSetting, StoredSetting>> Stored = s => new StoredSetting(s.ValueJson, s.Version, s.ChangedAtUtc);
-
-    public static readonly Expression<Func<AuditEntry, SettingKeyUse>> KeyUse = a => new SettingKeyUse(a.Action, a.Subject, a.SubjectId, a.ActorUserId);
 }
