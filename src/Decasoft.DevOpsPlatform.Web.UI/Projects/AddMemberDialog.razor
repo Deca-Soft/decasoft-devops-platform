@@ -22,12 +22,13 @@
                    the contrast of the options (checked in DOP-78), and the accessibility tests count that as a failure. *@
                 <div class="search-wrap">
                     <FluentIcon Value="@(new Icons.Regular.Size20.Search())" aria-hidden="true" />
-                    <input id="@SearchId" class="search" type="text" role="combobox" autocomplete="off" spellcheck="false"
+                    @{ var current = drawn; }
+                    <input @key="current" id="@SearchId" data-keeps-focus class="search" type="text" role="combobox" autocomplete="off" spellcheck="false"
                            aria-autocomplete="list" aria-expanded="@(Form.Search.IsOpen ? "true" : "false")"
                            aria-controls="@(Form.Search.IsOpen ? ListId : null)" aria-activedescendant="@ActiveOptionId"
                            aria-describedby="@HintId" aria-invalid="@(Form.PersonError is null ? null : "true")"
                            maxlength="@ProjectMemberSearch.MaxTermLength" placeholder="Name or email"
-                           value="@shownText" @oninput="TypeAsync" @onkeydown="Key" @onkeyup="KeyUp" autofocus data-testid="@TestIds.MemberSearch" />
+                           value="@shownText" @oninput="change => TypeAsync(current, change)" @onkeydown="Key" @onkeyup="KeyUp" autofocus data-testid="@TestIds.MemberSearch" />
                 </div>
                 <span id="@HintId" class="hint">Type at least @ProjectMemberSearch.MinTermLength characters of a name or email. Use the arrow keys and Enter to pick.</span>
                 @if (Form.Search.IsOpen)
@@ -81,8 +82,10 @@
     private readonly CancellationTokenSource closing = new();
     private bool saving;
 
-    // Changes only when a person is picked: a value rendered after each keystroke could arrive behind the typing and undo it.
+    // Set only with a new box (a pick, or text from a box already replaced): a value rendered into the box being typed in could
+    // arrive behind the typing and undo it (DOP-78, DOP-181).
     private string? shownText;
+    private int drawn;
 
     [Parameter, EditorRequired]
     public required MemberPickerForm Form { get; set; }
@@ -106,8 +109,13 @@
         _ => string.Empty,
     };
 
-    private async Task TypeAsync(ChangeEventArgs change)
+    private async Task TypeAsync(int box, ChangeEventArgs change)
     {
+        if (box != drawn)
+        {
+            Redraw(change.Value as string);
+        }
+
         try
         {
             await Form.TypeAsync(change.Value as string, closing.Token);
@@ -146,7 +154,13 @@
     private void Pick(PersonOption person)
     {
         Form.Pick(person);
-        shownText = Form.Search.Text;
+        Redraw(Form.Search.Text);
+    }
+
+    private void Redraw(string? text)
+    {
+        shownText = text;
+        drawn++;
     }
 
     protected override async Task OnActionClickedAsync(bool primary)

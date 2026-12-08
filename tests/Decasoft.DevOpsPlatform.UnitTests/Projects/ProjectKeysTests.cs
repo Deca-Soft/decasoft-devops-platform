@@ -59,7 +59,7 @@ public sealed class ProjectKeysTests
     [DataRow("Platform for the invoicing of every European payment")]
     [DataRow("abcdefghijklmnopqrstuvwxyz01234 extra")]
     [DataRow("--x--y--")]
-    public void EveryKeySuggestedIsOneTheProjectAccepts(string name)
+    public void EveryKeyMadeFromANameIsOneTheProjectAccepts(string name)
     {
         var key = ProjectKeys.FromName(name);
 

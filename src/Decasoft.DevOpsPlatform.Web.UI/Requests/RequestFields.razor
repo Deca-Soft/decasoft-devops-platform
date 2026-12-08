@@ -21,7 +21,7 @@
         <div class="field">
             <label for="@InputId(field)">@RequestFieldValues.Label(field)</label>
             <span class="select-wrap">
-                <select id="@InputId(field)" class="select" value="@Values[field.Name]" @onchange="change => SetAsync(field, change.Value as string)"
+                <select id="@InputId(field)" class="select" @bind:get="Values[field.Name]" @bind:set="value => SetAsync(field, value)"
                         aria-invalid="@(error is null ? null : "true")" aria-describedby="@(error is null ? null : MessageId(field))" data-field="@field.Name"
                         data-testid="@TestIds.RequestField(field.Name)">
                     @foreach (var choice in choices)
