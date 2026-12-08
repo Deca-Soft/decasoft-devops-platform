@@ -2,6 +2,7 @@ using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Changes;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Azure.Previews;
+using Decasoft.DevOpsPlatform.Application.Azure.Verifications;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Infrastructure.Azure.Changes;
 using Decasoft.DevOpsPlatform.Infrastructure.Azure.Entra;
@@ -68,6 +69,8 @@ public static class DependencyInjection
 
         // Singleton: stateless wrapper over the preview identity's Singleton ArmClient.
         services.AddSingleton<IPreviewService, ArmWhatIfPreviewService>();
+        // Singleton: stateless wrapper over the same ArmClient; the verification after a run reads Azure as the preview identity.
+        services.AddSingleton<IRunVerificationReader, Verifications.ArmRunVerificationReader>();
 
         // Singleton: the same credential, built on the first Graph call; services that only construct the check (every page
         // with a write button) must not need Azure:Credential. PublicationOnly: a failed build is retried, not cached.

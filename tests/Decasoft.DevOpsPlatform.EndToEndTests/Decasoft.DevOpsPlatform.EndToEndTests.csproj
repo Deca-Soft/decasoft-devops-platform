@@ -27,6 +27,7 @@
     <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\InMemoryProjects.cs" Link="WebHost\InMemoryProjects.cs" />
     <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\InMemoryUserRepository.cs" Link="WebHost\InMemoryUserRepository.cs" />
     <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\InMemoryRequests.cs" Link="WebHost\InMemoryRequests.cs" />
+    <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\InMemoryVerifications.cs" Link="WebHost\InMemoryVerifications.cs" />
     <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\InMemoryNotifications.cs" Link="WebHost\InMemoryNotifications.cs" />
     <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\NoConfigFileWatch.cs" Link="WebHost\NoConfigFileWatch.cs" />
     <Compile Include="..\Decasoft.DevOpsPlatform.WebTests\RequestSeeds.cs" Link="WebHost\RequestSeeds.cs" />

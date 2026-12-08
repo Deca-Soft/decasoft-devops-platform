@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Infrastructure;
 using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.AspNetCore.Components.Authorization;
+using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Hosts.Web.InternalAgent;
 using Microsoft.AspNetCore.Components.Server;
@@ -112,6 +113,7 @@ internal static class TestAuthenticationGuard
         ThrowIfDeclaredElsewhere(registrations, typeof(CircuitHandler), BlazorServer, Host);
         ThrowIfDeclaredElsewhere(registrations, typeof(ICurrentUser), Host);
         ThrowIfDeclaredElsewhere(registrations, typeof(OperationUser), Host);
+        ThrowIfDeclaredElsewhere(registrations, typeof(IJobActor), Host);
 
         // The handler provider asks DI for the scheme's handler type first, so a registration could swap the handler behind the name.
         foreach (var scheme in schemes)

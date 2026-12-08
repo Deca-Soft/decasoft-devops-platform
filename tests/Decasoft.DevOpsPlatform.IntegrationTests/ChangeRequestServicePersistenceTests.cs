@@ -6,6 +6,8 @@ using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Application.Projects;
 using Decasoft.DevOpsPlatform.Application.Requests;
+using Decasoft.DevOpsPlatform.Application.Operations;
+using Decasoft.DevOpsPlatform.Application.Azure.Verifications;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Application.Users;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
@@ -66,6 +68,9 @@ public sealed partial class ChangeRequestServicePersistenceTests
         services.AddSingleton<TimeProvider>(_time);
         services.AddScoped<ScopeUser>();
         services.AddScoped<ICurrentUser>(sp => sp.GetRequiredService<ScopeUser>());
+        services.AddScoped<IJobActor>(sp => sp.GetRequiredService<ScopeUser>());
+        services.AddSingleton<IPreviewQueueTrigger>(_wakes);
+        services.AddSingleton<IRunVerificationReader>(new RefusedVerificationReader());
         services.AddSingleton<IEntraDirectory>(new WebTests.EntitledEntraDirectory());
         services.AddSingleton(new EntraCheckSettings(Application: null));
         services.AddSingleton<IInventorySyncTrigger>(new NoScans());
@@ -675,7 +680,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
     }
 
     // Registration runs with no user, as sign-in does; every other operation as the user signed in here.
-    private sealed class ScopeUser : ICurrentUser
+    private sealed class ScopeUser : ICurrentUser, IJobActor
     {
         private int? _userId;
         private string[]? _roles;
@@ -693,6 +698,9 @@ public sealed partial class ChangeRequestServicePersistenceTests
             _roles = roles;
             _objectId = objectId;
         }
+
+        // A job's scope records its write for this person and gets no roles, as the host's OperationUser does.
+        public void ActAs(int userId) => _userId = _userId is { } signedIn && signedIn != userId ? throw new InvalidOperationException("This scope already has a user.") : userId;
 
         private static InvalidOperationException NoUser() => new("No user is signed in to this scope.");
     }

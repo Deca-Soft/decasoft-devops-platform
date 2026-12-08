@@ -1,20 +1,24 @@
+using System.Text.RegularExpressions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Requests;
+using Decasoft.DevOpsPlatform.Domain.Verifications;
 using Decasoft.DevOpsPlatform.Web.UI;
 using Microsoft.Playwright;
 using static Microsoft.Playwright.Assertions;
 
 namespace Decasoft.DevOpsPlatform.EndToEndTests;
 
-// Mark as run (DOP-190): the requester, or an approver from the Approvals page, records that the approved scripts ran, at desktop and phone width.
+// Mark as run (DOP-190) and the verification after it (DOP-191): the requester, or an approver from the Approvals page, records
+// that the approved scripts ran, and the page shows the check, then its result, at desktop and phone width.
 public sealed partial class RequestFlowTests
 {
     [TestMethod]
     [DataRow(DesktopWidth)]
     [DataRow(PhoneWidth)]
-    public async Task TheRequesterMarksTheirApprovedRequestAsRunAndThePageShowsRun(int width)
+    public async Task TheRequesterMarksTheirApprovedRequestAsRunAndThePageShowsTheVerificationThenVerified(int width)
     {
-        var requester = await OpenAsync(width);
+        var previews = new ScriptedPreviews { VerificationHeld = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var requester = await OpenAsync(width, previews: previews);
         var (dev, _) = await SeedRequestsAsync();
         await ApproveSeededAsync(dev);
         await SignInAsync(requester, "requester");
@@ -28,15 +32,27 @@ public sealed partial class RequestFlowTests
 
         await ExpectStatusAsync(requester, "Run");
         await Expect(requester.GetByTestId(TestIds.RequestMarkRun)).ToHaveCountAsync(0);
-        await Expect(requester.GetByTestId(TestIds.RequestRun)).ToContainTextAsync("Version 1 was marked as run");
+        await Expect(requester.GetByTestId(TestIds.RequestVerification)).ToContainTextAsync(new Regex("is waiting to start|Checking Azure against what v1 deploys"));
         await Expect(requester.GetByTestId(TestIds.RequestHistory)).ToContainTextAsync("You marked version 1 as run");
-        var pageProblems = await ScreenChecks.AccessibilityProblemsAsync(requester);
+        var checkingProblems = await ScreenChecks.AccessibilityProblemsAsync(requester);
+
+        previews.VerificationHeld.SetResult();
+
+        await ExpectStatusAsync(requester, "Verified");
+        await Expect(requester.GetByTestId(TestIds.RequestVerification)).ToHaveAttributeAsync("data-status", nameof(VerificationStatus.Verified));
+        await Expect(requester.GetByTestId(TestIds.RequestVerification)).ToContainTextAsync("Verified: Azure holds what v1 deploys.");
+        await Expect(requester.GetByTestId(TestIds.RequestHistory)).ToContainTextAsync("The verification found no difference");
+        var verifiedProblems = await ScreenChecks.AccessibilityProblemsAsync(requester);
         Assert.IsEmpty(dialogProblems, string.Join(Environment.NewLine, dialogProblems));
-        Assert.IsEmpty(pageProblems, string.Join(Environment.NewLine, pageProblems));
+        Assert.IsEmpty(checkingProblems, string.Join(Environment.NewLine, checkingProblems));
+        Assert.IsEmpty(verifiedProblems, string.Join(Environment.NewLine, verifiedProblems));
         var stored = Host.Requests.Requests.Single(r => r.Id == dev.Id);
         var run = Assert.ContainsSingle(stored.Runs);
-        Assert.AreEqual($"{ChangeRequestStatus.Run}|1|1|{await UserIdOfAsync(RequesterObjectId)}", $"{stored.Status}|{run.VersionNumber}|{run.Attempt}|{run.MarkedByUserId}");
+        var requesterId = await UserIdOfAsync(RequesterObjectId);
+        Assert.AreEqual($"{ChangeRequestStatus.Verified}|1|1|{requesterId}", $"{stored.Status}|{run.VersionNumber}|{run.Attempt}|{run.MarkedByUserId}");
+        Assert.AreEqual(VerificationStatus.Verified, Assert.ContainsSingle(Host.Requests.Verifications.Verifications).Status);
         Assert.AreEqual(1, Inventory.Audit.Count(e => e.Action == AuditEntry.ChangeRequestMarkedRun && e.ChangeRequestId == dev.Id));
+        Assert.AreEqual(requesterId, Inventory.Audit.Single(e => e.Action == AuditEntry.ChangeRequestVerified && e.ChangeRequestId == dev.Id).ActorUserId);
     }
 
     [TestMethod]
@@ -44,7 +60,8 @@ public sealed partial class RequestFlowTests
     [DataRow(PhoneWidth)]
     public async Task AnApproverMarksARequestAsRunFromTheApprovalsPageAndItLeavesTheReadyList(int width)
     {
-        var approver = await OpenAsync(width);
+        // Held, so the request stays in Run for the page's checks; the host's shutdown then stops the check, which writes nothing.
+        var approver = await OpenAsync(width, previews: new ScriptedPreviews { VerificationHeld = new(TaskCreationOptions.RunContinuationsAsynchronously) });
         var (dev, _) = await SeedRequestsAsync();
         await ApproveSeededAsync(dev);
         await SignInAsync(approver, "approver");
@@ -62,5 +79,38 @@ public sealed partial class RequestFlowTests
         Assert.IsEmpty(problems, string.Join(Environment.NewLine, problems));
         Assert.AreEqual(ChangeRequestStatus.Run, Host.Requests.Requests.Single(r => r.Id == dev.Id).Status);
         Assert.AreEqual(await UserIdOfAsync(ApproverObjectId), Assert.ContainsSingle(Host.Requests.Requests.Single(r => r.Id == dev.Id).Runs).MarkedByUserId);
+    }
+
+    [TestMethod]
+    public async Task AVerificationThatFindsADifferenceFailsTheRequestAndVerifyAgainQueuesAnother()
+    {
+        // Held until the dialog closed: a result heard under the open dialog would offer the reload instead.
+        var previews = new ScriptedPreviews { VerificationHeld = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var requester = await OpenAsync(DesktopWidth, previews: previews);
+        AddDevEnvironment();
+        await SignInAsync(requester, "requester");
+        await CreateRequestAsync(requester, ScriptedPreviews.DifferingAccount);
+        await WaitForPreviewAsync(requester);
+        await requester.GetByTestId(TestIds.RequestSubmit).ClickAsync();
+        await ExpectStatusAsync(requester, "Awaiting approval");
+        var request = Host.Requests.Requests.Single();
+        var requestId = request.Id;
+        await ApproveSeededAsync(request);
+        await GoToAsync(requester, $"/requests/{requestId}");
+
+        await requester.GetByTestId(TestIds.RequestMarkRun).ClickAsync();
+        await ConfirmRequestDialogAsync(requester, "Mark as run");
+        await ExpectStatusAsync(requester, "Run");
+        previews.VerificationHeld.SetResult();
+
+        await ExpectStatusAsync(requester, "Failed");
+        await Expect(requester.GetByTestId(TestIds.RequestVerificationChanges)).ToContainTextAsync("differs: properties.minimumTlsVersion (changed)");
+        var problems = await ScreenChecks.AccessibilityProblemsAsync(requester);
+        await requester.GetByTestId(TestIds.RequestVerifyAgain).ClickAsync();
+        await Expect(requester.GetByTestId(TestIds.RequestNotice)).ToHaveTextAsync("Verification queued.");
+        await Expect(requester.GetByTestId(TestIds.RequestVerification)).ToHaveAttributeAsync("data-status", nameof(VerificationStatus.Differences));
+        await ExpectStatusAsync(requester, "Failed");
+        Assert.IsEmpty(problems, string.Join(Environment.NewLine, problems));
+        Assert.HasCount(2, Host.Requests.Verifications.Verifications);
     }
 }

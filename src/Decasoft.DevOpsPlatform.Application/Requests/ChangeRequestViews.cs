@@ -11,6 +11,8 @@ using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
+using Decasoft.DevOpsPlatform.Domain.Verifications;
+using Decasoft.DevOpsPlatform.Application.Verifications;
 
 namespace Decasoft.DevOpsPlatform.Application.Requests;
 
@@ -62,6 +64,9 @@ public sealed record RequestHistoryEntryDto(string Action, RequestActor Actor, D
 /// <param name="LatestPreview">The latest version's latest preview.</param>
 /// <param name="PreviewRefusalCode">Why the reader can't queue a preview of the latest version; null when they can.</param>
 /// <param name="MayMarkRun">Whether the reader may mark the request as run once it is approved, as <see cref="ChangeRequestRuns.MayMark"/> answers.</param>
+/// <param name="LatestVerification">
+/// The request's newest verification after a run, for a reader who sees its deployment; null before any run, and for any other reader.
+/// </param>
 public sealed record ChangeRequestPageDto(
     ChangeRequestDetailDto Request,
     RequestTargetDto? Target,
@@ -75,7 +80,8 @@ public sealed record ChangeRequestPageDto(
     IReadOnlyList<RequestHistoryEntryDto> History,
     bool MoreHistoryThanListed,
     string? PreviewRefusalCode,
-    bool MayMarkRun);
+    bool MayMarkRun,
+    RunVerificationDto? LatestVerification = null);
 
 public sealed record NamedEnvironmentDto(int EnvironmentId, int ProjectId, string ProjectName, string Name, bool IsProduction);
 
@@ -92,6 +98,7 @@ public sealed class ChangeRequestViews(
     IProjectRepository projects,
     IProjectEnvironmentRepository environments,
     IPreviewRunRepository previews,
+    IRunVerificationRepository verifications,
     IAuditEntryRepository audit,
     TemplateGate gate,
     DeploymentScriptGenerator generator,
@@ -167,6 +174,13 @@ public sealed class ChangeRequestViews(
             deployment = stored is null ? null : DeploymentOf(stored.Deployment, summary.VersionCount, detail.Versions[^1].BundleHash);
         }
 
+        RunVerificationDto? latestVerification = null;
+        if (showsDeployment && summary.Status is ChangeRequestStatus.Run or ChangeRequestStatus.Verified or ChangeRequestStatus.Failed)
+        {
+            var verification = await verifications.GetLatestForRequestAsync(changeRequestId, RunVerificationProjections.Row, cancellationToken).ConfigureAwait(false);
+            latestVerification = verification?.ToDto(time.GetUtcNow());
+        }
+
         var (_, blueprintKey, instanceName) = RequestStacks.Parts(summary.StackName);
         var blueprint = deployment is { BlueprintKey.Length: > 0 }
             ? BlueprintRegistry.Find(deployment.BlueprintKey, deployment.BlueprintVersion)
@@ -188,7 +202,8 @@ public sealed class ChangeRequestViews(
             [.. history.Take(AuditEntry.RequestHistoryMaxCount).Reverse().Select(entry => ToDto(entry, summary.RequesterUserId))],
             MoreHistoryThanListed: history.Count > AuditEntry.RequestHistoryMaxCount,
             RequestPreviews.QueueRefusal(authorizer, isMine, summary.Status),
-            ChangeRequestRuns.MayMark(authorizer, isMine));
+            ChangeRequestRuns.MayMark(authorizer, isMine),
+            latestVerification);
     }
 
     private static IReadOnlyList<BlueprintDto> Blueprints() => [.. BlueprintRegistry.All.Select(ToDto)];

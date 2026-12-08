@@ -155,6 +155,7 @@ public sealed class TestAuthenticationGuardTests
     [DataRow("a circuit handler that sets the state on circuit open", nameof(SetsAnyoneOnCircuitOpen))]
     [DataRow("a current user the services authorize against", nameof(AnyoneCurrentUser))]
     [DataRow("an operation user built outside the host", "OperationUser")]
+    [DataRow("a job actor that records someone else", "IJobActor")]
     public void TheHostRefusesToStartInProductionWithTheCircuitUserReplaced(string route, string expected)
     {
         using var factory = new WebHostFactory("Production", configureServices: services =>
@@ -171,6 +172,9 @@ public sealed class TestAuthenticationGuardTests
                     break;
                 case "a circuit handler that sets the state on circuit open":
                     services.AddScoped<CircuitHandler, SetsAnyoneOnCircuitOpen>();
+                    break;
+                case "a job actor that records someone else":
+                    services.AddScoped<Application.Operations.IJobActor, AnyoneJobActor>();
                     break;
                 case "a current user the services authorize against":
                     services.AddScoped<ICurrentUser, AnyoneCurrentUser>();
@@ -601,6 +605,13 @@ public sealed class TestAuthenticationGuardTests
             ((IHostEnvironmentAuthenticationStateProvider)authentication).SetAuthenticationState(
                 Task.FromResult(new AuthenticationState(AnyoneCookieEvents.Admin)));
             return Task.CompletedTask;
+        }
+    }
+
+    private sealed class AnyoneJobActor : Application.Operations.IJobActor
+    {
+        public void ActAs(int userId)
+        {
         }
     }
 

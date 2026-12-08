@@ -36,7 +36,10 @@ public static class ChangeRequestErrorCodes
     public const string ApprovalsMissing = "change_requests.approvals_missing";
 }
 
-/// <summary>Where a change request is (docs/18 #12). Verified and Failed come with the run step; nothing reaches them yet.</summary>
+/// <summary>
+/// Where a change request is (docs/18 #12). A verification after a run marks it Verified when Azure holds what was approved, or
+/// Failed when it differs; Verify again turns a Failed request Verified.
+/// </summary>
 public enum ChangeRequestStatus
 {
     Draft = 1,
@@ -245,11 +248,14 @@ public sealed class ChangeRequest : AuditableEntity
         return run;
     }
 
-    /// <summary>The run was checked and did what was approved. Closed, like every status after Run.</summary>
-    public void MarkVerified(int expectedVersion) => FinishRun(expectedVersion, ChangeRequestStatus.Verified);
+    /// <summary>
+    /// A verification found no difference: from Run, or from Failed by Verify again after a fix by hand. Closed, like every status
+    /// after Run.
+    /// </summary>
+    public void MarkVerified(int expectedVersion) => FinishRun(expectedVersion, ChangeRequestStatus.Verified, ChangeRequestStatus.Run, ChangeRequestStatus.Failed);
 
-    /// <summary>The run failed or did something other than what was approved. Closed: a fix is a new request.</summary>
-    public void MarkFailed(int expectedVersion) => FinishRun(expectedVersion, ChangeRequestStatus.Failed);
+    /// <summary>A verification found differences between Azure and what was approved.</summary>
+    public void MarkFailed(int expectedVersion) => FinishRun(expectedVersion, ChangeRequestStatus.Failed, ChangeRequestStatus.Run);
 
     public void Cancel(int expectedVersion)
     {
@@ -305,10 +311,10 @@ public sealed class ChangeRequest : AuditableEntity
         return decision;
     }
 
-    private void FinishRun(int expectedVersion, ChangeRequestStatus outcome)
+    private void FinishRun(int expectedVersion, ChangeRequestStatus outcome, params ReadOnlySpan<ChangeRequestStatus> from)
     {
         RequireVersion(expectedVersion);
-        RequireStatus(ChangeRequestStatus.Run);
+        RequireStatus(from);
         Status = outcome;
         Touch();
     }

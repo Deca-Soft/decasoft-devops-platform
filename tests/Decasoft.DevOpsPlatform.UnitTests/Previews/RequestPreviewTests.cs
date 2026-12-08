@@ -5,6 +5,7 @@ using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Application.Jobs;
 using Decasoft.DevOpsPlatform.Application.Notifications;
 using Decasoft.DevOpsPlatform.Application.Previews;
+using Decasoft.DevOpsPlatform.Application.Verifications;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
@@ -726,7 +727,11 @@ public sealed partial class RequestPreviewTests
         public Task<PreviewPassResult> RunPassAsync(CancellationToken cancellationToken) => Worker(Preview).RunAsync(TestLeases.Timing, cancellationToken);
 
         public PreviewWorker Worker(IPreviewService preview) =>
-            new(new FakeOperationRunner(Runs, new PreviewExecution(BlueprintFiles.Gate(), preview), new JobLeases(Leases, Leases, Time)), Events, Time, Log);
+            Worker(new FakeOperationRunner(
+                Runs, new PreviewExecution(BlueprintFiles.Gate(), preview), new VerificationRuns(new NoVerifications(), Store, Store, Events, Time), new JobLeases(Leases, Leases, Time)));
+
+        private PreviewWorker Worker(FakeOperationRunner runner) =>
+            new(runner, Events, new VerificationWorker(runner, Time, NullLogger<VerificationWorker>.Instance), Time, Log);
 
         private RequestPreviews Service(PreviewUser user)
         {

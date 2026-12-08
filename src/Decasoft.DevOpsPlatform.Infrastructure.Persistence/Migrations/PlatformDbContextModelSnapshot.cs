@@ -1933,6 +1933,235 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Verifications.RunVerification", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AppliedCount")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Attempt")
+                        .HasColumnType("int");
+
+                    b.Property<string>("AzureErrorCode")
+                        .HasMaxLength(128)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(128)");
+
+                    b.Property<string>("BundleHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("char(64)")
+                        .IsFixedLength();
+
+                    b.Property<int>("ChangeRequestId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ChangesOmitted")
+                        .HasColumnType("int");
+
+                    b.Property<Guid?>("ClaimKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CreationKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("DifferenceCount")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset>("ExpiresAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("FailedCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("FailureCode")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<DateTimeOffset?>("FinishedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("NoDifferenceCount")
+                        .HasColumnType("int");
+
+                    b.Property<int>("NotComparableCount")
+                        .HasColumnType("int");
+
+                    b.Property<int>("NotComparedCount")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset>("QueuedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("RequestedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<bool?>("StackFound")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("StackProvisioningState")
+                        .HasMaxLength(128)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(128)");
+
+                    b.Property<int>("StackResourcesOmitted")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset?>("StartedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<string>("TemplateHashCheck")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("int");
+
+                    b.Property<int>("VersionNumber")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChangeRequestId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_RunVerifications_OpenPerRequest")
+                        .HasFilter("[Status] IN (N'Queued', N'Running')");
+
+                    b.HasIndex("ClaimKey")
+                        .IsUnique()
+                        .HasDatabaseName("UX_RunVerifications_ClaimKey")
+                        .HasFilter("[ClaimKey] IS NOT NULL");
+
+                    b.HasIndex("CreationKey")
+                        .IsUnique()
+                        .HasDatabaseName("UX_RunVerifications_CreationKey");
+
+                    b.HasIndex("Id")
+                        .HasDatabaseName("IX_RunVerifications_Open")
+                        .HasFilter("[Status] IN (N'Queued', N'Running')");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("Id"), new[] { "Status", "ExpiresAtUtc" });
+
+                    b.HasIndex("RequestedByUserId");
+
+                    b.HasIndex("ChangeRequestId", "Id")
+                        .HasDatabaseName("IX_RunVerifications_ChangeRequestId_Id");
+
+                    b.HasIndex("ChangeRequestId", "VersionNumber", "Attempt", "BundleHash");
+
+                    b.ToTable("RunVerifications", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_RunVerifications_AzureErrorCode", "[AzureErrorCode] NOT LIKE '%[^A-Za-z0-9._:-]%' COLLATE Latin1_General_100_BIN2");
+
+                            t.HasCheckConstraint("CK_RunVerifications_BundleHash", "[BundleHash] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
+
+                            t.HasCheckConstraint("CK_RunVerifications_FailureCode", "[FailureCode] NOT LIKE '%[^a-z0-9._]%' COLLATE Latin1_General_100_BIN2");
+
+                            t.HasCheckConstraint("CK_RunVerifications_StackProvisioningState", "[StackProvisioningState] NOT LIKE '%[^A-Za-z0-9._:-]%' COLLATE Latin1_General_100_BIN2");
+
+                            t.HasCheckConstraint("CK_RunVerifications_Status", "[Status] COLLATE Latin1_General_100_BIN2 IN (N'Queued', N'Running', N'Verified', N'Differences', N'CouldNotVerify', N'NotFinished')");
+
+                            t.HasCheckConstraint("CK_RunVerifications_TemplateHashCheck", "[TemplateHashCheck] NOT LIKE '%[^a-z0-9._]%' COLLATE Latin1_General_100_BIN2");
+                        });
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Verifications.RunVerificationChange", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<string>("PropertyChange")
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<string>("PropertyPath")
+                        .HasMaxLength(1024)
+                        .HasColumnType("nvarchar(1024)");
+
+                    b.Property<string>("ResourceId")
+                        .IsRequired()
+                        .HasMaxLength(2048)
+                        .HasColumnType("nvarchar(2048)");
+
+                    b.Property<int>("RunVerificationId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RunVerificationId", "Id")
+                        .HasDatabaseName("IX_RunVerificationChanges_RunVerificationId_Id");
+
+                    b.ToTable("RunVerificationChanges", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_RunVerificationChanges_Kind", "[Kind] COLLATE Latin1_General_100_BIN2 IN (N'Create', N'Delete', N'Deploy', N'Ignore', N'Modify', N'NoChange', N'Unsupported', N'Unknown')");
+
+                            t.HasCheckConstraint("CK_RunVerificationChanges_Property", "([PropertyPath] IS NULL AND [PropertyChange] IS NULL) OR ([PropertyPath] IS NOT NULL AND [PropertyChange] IS NOT NULL)");
+
+                            t.HasCheckConstraint("CK_RunVerificationChanges_PropertyChange", "[PropertyChange] COLLATE Latin1_General_100_BIN2 IN (N'Create', N'Delete', N'Modify', N'Array', N'NoEffect')");
+                        });
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Verifications.RunVerificationStackResource", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("ErrorCode")
+                        .HasMaxLength(128)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(128)");
+
+                    b.Property<string>("ResourceId")
+                        .IsRequired()
+                        .HasMaxLength(2048)
+                        .HasColumnType("nvarchar(2048)");
+
+                    b.Property<int>("RunVerificationId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RunVerificationId", "Id")
+                        .HasDatabaseName("IX_RunVerificationStackResources_RunVerificationId_Id");
+
+                    b.ToTable("RunVerificationStackResources", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_RunVerificationStackResources_ErrorCode", "[ErrorCode] NOT LIKE '%[^A-Za-z0-9._:-]%' COLLATE Latin1_General_100_BIN2");
+
+                            t.HasCheckConstraint("CK_RunVerificationStackResources_State", "[State] COLLATE Latin1_General_100_BIN2 IN (N'Applied', N'Failed')");
+                        });
+                });
+
             modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Audit.AuditEntry", b =>
                 {
                     b.HasOne("Decasoft.DevOpsPlatform.Domain.Users.User", null)
@@ -2232,6 +2461,40 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Verifications.RunVerification", b =>
+                {
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Users.User", null)
+                        .WithMany()
+                        .HasForeignKey("RequestedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Requests.ChangeRequestRun", null)
+                        .WithMany()
+                        .HasForeignKey("ChangeRequestId", "VersionNumber", "Attempt", "BundleHash")
+                        .HasPrincipalKey("ChangeRequestId", "VersionNumber", "Attempt", "BundleHash")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Verifications.RunVerificationChange", b =>
+                {
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Verifications.RunVerification", null)
+                        .WithMany("Changes")
+                        .HasForeignKey("RunVerificationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Verifications.RunVerificationStackResource", b =>
+                {
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Verifications.RunVerification", null)
+                        .WithMany("StackResources")
+                        .HasForeignKey("RunVerificationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Previews.PreviewRun", b =>
                 {
                     b.Navigation("Changes");
@@ -2249,6 +2512,13 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Requests.ChangeRequestVersion", b =>
                 {
                     b.Navigation("Parameters");
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Verifications.RunVerification", b =>
+                {
+                    b.Navigation("Changes");
+
+                    b.Navigation("StackResources");
                 });
 #pragma warning restore 612, 618
         }

@@ -231,9 +231,38 @@ public abstract partial class FunctionalTest
         await OpenRequestAsync(person, changeRequestId);
         await person.Page.GetByTestId(TestIds.RequestMarkRun).ClickAsync();
         await ConfirmRequestDialogAsync(person, "Mark as run");
-        await ExpectStatusAsync(person, "Run");
+        // The verification Mark as run starts may finish before the page is read: its result comes in by push (DOP-191).
+        await Expect(person.Page.GetByTestId(TestIds.RequestStatus)).ToHaveTextAsync(RunOrVerified());
         await StepAsync(person, "marked-run");
     }
+
+    /// <summary>
+    /// The verification Mark as run queued has finished in SQL, and the page shows its status after a reload. The job is woken
+    /// at once; nothing wakes it again here, so a job left on a retry timer fails the wait.
+    /// </summary>
+    internal async Task<string> WaitForVerificationAsync(Person person, int changeRequestId)
+    {
+        var waited = Stopwatch.StartNew();
+        string? status;
+        while ((status = await Database.ScalarAsync<object?>(
+            "SELECT TOP (1) Status FROM dbo.RunVerifications WHERE ChangeRequestId = @id ORDER BY Id DESC", ("@id", changeRequestId)) as string) is null or "Queued" or "Running")
+        {
+            if (waited.Elapsed >= PreviewWallBound)
+            {
+                Assert.Fail($"CR-{changeRequestId}'s verification is still {status ?? "missing"} in SQL after {waited.Elapsed.TotalSeconds:F0} s.");
+            }
+
+            await Task.Delay(PreviewPoll);
+        }
+
+        await person.Page.ReloadAsync();
+        await Expect(person.Page.GetByTestId(TestIds.RequestVerification)).ToHaveAttributeAsync("data-status", status);
+        await StepAsync(person, "verified");
+        return status;
+    }
+
+    [GeneratedRegex(@"^\s*(Run|Verified)\s*$")]
+    private static partial Regex RunOrVerified();
 
     internal async Task OpenRequestAsync(Person person, int changeRequestId)
     {
