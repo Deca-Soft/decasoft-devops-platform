@@ -159,13 +159,30 @@ public sealed class PreparedDeployment
         writer.WriteStartObject();
         foreach (var field in blueprint.Fields)
         {
-            WriteParameter(writer, field.Name, value => value.WriteStringValue(values[field.Name]));
+            WriteParameter(writer, field.Name, value => WriteValue(value, field, values[field.Name]!));
         }
 
         WriteParameter(writer, PlatformParameters.ProjectKey, value => value.WriteStringValue(inputs.ProjectKey));
         WriteParameter(writer, PlatformParameters.EnvironmentName, value => value.WriteStringValue(inputs.EnvironmentName));
         WriteParameter(writer, PlatformParameters.RequestId, value => value.WriteNumberValue(inputs.RequestId));
         writer.WriteEndObject();
+    }
+
+    private static void WriteValue(Utf8JsonWriter writer, BlueprintField field, string value)
+    {
+        if (field is not AddressListField)
+        {
+            writer.WriteStringValue(value);
+            return;
+        }
+
+        writer.WriteStartArray();
+        foreach (var address in AddressListField.Split(value))
+        {
+            writer.WriteStringValue(address);
+        }
+
+        writer.WriteEndArray();
     }
 
     private static void WriteParameter(Utf8JsonWriter writer, string name, Action<Utf8JsonWriter> value)

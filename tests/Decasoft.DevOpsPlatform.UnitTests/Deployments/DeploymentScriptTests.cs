@@ -35,6 +35,23 @@ public sealed partial class DeploymentScriptTests
         CollectionAssert.AreEqual(ExpectedSteps, steps);
     }
 
+    // The address list reaches params.json only, as an array; the scripts hold the same steps for every blueprint.
+    [TestMethod]
+    public void AnAppServiceRequestGetsTheSameStepsWithItsOwnStackAndItsAddressesInTheParametersOnly()
+    {
+        var prepared = PreparedDeployment.Prepare(
+            Blueprints.BlueprintFiles.Gate(),
+            DeploymentFixture.Inputs(Blueprints.AppServicePrivateTests.ValidValues()) with { BlueprintKey = "appservice-private" });
+
+        var generated = DeploymentFixture.Generate(prepared);
+
+        CollectionAssert.AreEqual(ExpectedSteps, AzLines(generated.Bash.Content).Select(line => Placeholders(line, generated)).ToList());
+        Assert.AreEqual("stack-billing.e7.appservice-private.devopsapp-web", generated.Bundle.StackName.Value);
+        Assert.Contains("\"20.42.1.7\"", generated.Parameters.Content);
+        Assert.DoesNotContain("20.42.1.7", generated.Bash.Content);
+        Assert.DoesNotContain("20.42.1.7", generated.PowerShell.Content);
+    }
+
     // One step list renders both shells; PowerShell only quotes the @ that would otherwise splat.
     [TestMethod]
     public void BothScriptsRunTheSameCommandsInTheSameOrder()

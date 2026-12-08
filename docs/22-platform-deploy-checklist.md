@@ -4,6 +4,10 @@ Date: 2026-12-05 · Status: to run before the first deploy of the Web host to Ap
 
 Most checks need only a setting's **name**: in the portal (App Service, Environment variables, the Name column). Only the non-secret settings this table names may be read by value: `AzureAd__Instance`, `AzureAd__TenantId`, `AzureAd__ClientId`, `ASPNETCORE_ENVIRONMENT` and `DOTNET_ENVIRONMENT`. Never print or copy any other value; app settings can hold secrets (CLAUDE.md "Azure and secrets").
 
+## Resources from blueprints (DOP-203)
+
+The App Service plan and web app come from the `appservice-private.v1` blueprint, through a request, its preview, approval and a platform run (DOP-149, DOP-170), not by hand. The blueprint sets every app setting this checklist names for sign-in, the Entra ID check, the Azure and preview identities, the database connection (managed identity, no password), the circuit hub origin and forwarded headers (`ASPNETCORE_FORWARDEDHEADERS_ENABLED`); none is a secret and none is a Key Vault reference. It attaches the Web host's and the preview's user-assigned identities by resource ID: the setup script creates them, and the run's identity needs `Microsoft.ManagedIdentity/userAssignedIdentities/assign/action` on both. The rows below still apply: they check what the blueprint set.
+
 ## Sign-in (Entra ID)
 
 The Web host refuses to start with a sign-in setting that points anywhere but Microsoft Entra ID (outside `Development`) or widens the token checks (in every environment): `EntraSignInOptionsValidator`, `OpenIdConnectOptionsValidator`. These checks make sure App Service does not depend on that refusal alone, and does not carry a setting that would make the first start fail. The committed `appsettings.json` has no `AzureAd` section, so App Service has to supply it.
