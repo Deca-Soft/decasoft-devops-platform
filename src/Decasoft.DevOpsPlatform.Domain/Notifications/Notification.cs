@@ -17,10 +17,13 @@ public enum NotificationType
 
     PreviewSucceeded = 5,
 
-    /// <summary>Also a preview that expired before the job finished it.</summary>
+    /// <summary>A failure the preview job recorded, a timeout of its own call included.</summary>
     PreviewFailed = 6,
 
     CancelledByAdmin = 7,
+
+    /// <summary>A preview that expired before any pass finished it: nothing was checked, and nothing failed.</summary>
+    PreviewNotFinished = 8,
 }
 
 /// <summary>What made the notification: the id in <see cref="Notification.SourceId"/> is that row's.</summary>

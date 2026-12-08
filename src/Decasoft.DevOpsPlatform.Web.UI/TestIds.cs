@@ -126,6 +126,10 @@ public static class TestIds
     public const string RequestNoPreview = "request-no-preview";
     public const string RequestPreviewPending = "request-preview-pending";
     public const string RequestPreviewFailed = "request-preview-failed";
+    public const string RequestPreviewNotFinished = "request-preview-not-finished";
+    public const string RequestPreviewNoChange = "request-preview-no-change";
+    public const string RequestPreviewNotListed = "request-preview-not-listed";
+    public const string RequestPreviewNotCompared = "request-preview-not-compared";
     public const string RequestChanges = "request-changes";
     public const string RequestParameters = "request-parameters";
     public const string RequestScripts = "request-scripts";

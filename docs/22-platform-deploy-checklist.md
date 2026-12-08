@@ -61,6 +61,15 @@ The `AgentConversations` migration creates the runtime role `devopsapp_runtime`:
 | The Web host's user is in no other role and is not the server's Entra admin: `SELECT r.[name] FROM sys.database_role_members m JOIN sys.database_principals r ON r.[principal_id] = m.[role_principal_id] JOIN sys.database_principals u ON u.[principal_id] = m.[member_principal_id] WHERE u.[name] = N'<identity name>'` returns `devopsapp_runtime` alone | A member of `db_owner` or `db_securityadmin` can revoke the DENY ([database-level roles](https://learn.microsoft.com/sql/relational-databases/security/authentication-access/database-level-roles)); a DENY does not apply to object owners, so an identity that maps to `dbo`, such as the server's Entra admin, is never denied ([DENY](https://learn.microsoft.com/sql/t-sql/statements/deny-transact-sql)). Either way the transcript tables stop being insert-only in Azure, whatever the SQL tests prove locally |
 | The migrations run as the deploy identity, never as the Web host's | The runtime role can't create tables, roles or procedures |
 
+## Preview states (DOP-139)
+
+The `PreviewNotFinished` migration adds the status `NotFinished` to `PreviewRuns` and the type `PreviewNotFinished` to `Notifications`. A build from before it can't read either value: EF Core's string-to-enum conversion throws `InvalidOperationException` ("Cannot convert string value 'NotFinished' from the database to any value in the mapped 'PreviewRunStatus' enum"), so every page that reads such a row fails, among them the request page, Home and the bell.
+
+| Check | Why |
+| --- | --- |
+| The build with DOP-139 and the `PreviewNotFinished` migration go out together: the migration runs before the new build serves | The new build writes `NotFinished` rows, which the old constraints refuse |
+| A rollback to a build from before DOP-139 runs the migration's `Down` first (`dotnet ef database update MarkAsRun` with the deploy identity), then deploys the old build | `Down` turns `NotFinished` runs into `Failed` / `previews.timed_out` and their notifications into `PreviewFailed`, which the old build reads; skipped, the old build fails on every page that shows one of those rows |
+
 ## Review history
 
 - 2026-12-07, general documentation review: "Session cookie" said the first deploy with DOP-125 signs everyone out. Nothing was deployed before DOP-125, so nobody holds the old cookie; the section says so.

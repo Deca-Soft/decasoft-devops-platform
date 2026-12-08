@@ -69,12 +69,12 @@ public sealed partial class RequestPreviewTests
     }
 
     [TestMethod]
-    public async Task ARunThatCrashedAndIsOlderThanItsTimeoutReadsAsFailed()
+    public async Task ARunThatCrashedAndIsOlderThanItsTimeoutReadsAsNotFinishedInterrupted()
     {
         var setup = new Setup();
         var previewRunId = await setup.QueueAsync();
         // The job took the run and its process stopped before any result.
-        await setup.Runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken);
+        await setup.Runs.ClaimNextAsync(Guid.NewGuid(), [], TestContext.CancellationToken);
 
         setup.Time.Advance(PreviewRun.Timeout - TimeSpan.FromSeconds(1));
         var beforeTimeout = await setup.ReadAsync(Requester);
@@ -83,23 +83,27 @@ public sealed partial class RequestPreviewTests
 
         Assert.AreEqual($"{previewRunId}|{PreviewRunStatus.Running}", $"{beforeTimeout!.PreviewRunId}|{beforeTimeout.Status}");
         Assert.AreEqual(
-            $"{PreviewRunStatus.Failed}|{PreviewFailureCodes.TimedOut}|||",
+            $"{PreviewRunStatus.NotFinished}|{PreviewNotFinishedReasons.Interrupted}|||",
             $"{afterTimeout!.Status}|{afterTimeout.FailureCode}|{afterTimeout.Counts}|{afterTimeout.HasDelete}|{afterTimeout.AzureErrorCode}");
     }
 
     [TestMethod]
-    public async Task AQueuedRunOlderThanItsTimeoutReadsAsFailedAndIsNeverSentToAzure()
+    public async Task AQueuedRunOlderThanItsTimeoutReadsAndIsStoredAsNotStartedAndIsNeverSentToAzure()
     {
         var setup = new Setup();
         await setup.QueueAsync();
 
         setup.Time.Advance(PreviewRun.Timeout);
+        var beforeTheClaim = await setup.ReadAsync(Requester);
         var pass = await setup.RunPassAsync(TestContext.CancellationToken);
         var read = await setup.ReadAsync(Requester);
 
         Assert.AreEqual(0, pass.Previewed);
         Assert.IsEmpty(setup.Preview.Calls);
-        Assert.AreEqual($"{PreviewRunStatus.Failed}|{PreviewFailureCodes.TimedOut}", $"{read!.Status}|{read.FailureCode}");
+        Assert.AreEqual($"{PreviewRunStatus.NotFinished}|{PreviewNotFinishedReasons.NotStarted}", $"{beforeTheClaim!.Status}|{beforeTheClaim.FailureCode}");
+        Assert.AreEqual($"{PreviewRunStatus.NotFinished}|{PreviewNotFinishedReasons.NotStarted}", $"{read!.Status}|{read.FailureCode}");
+        var stored = setup.Store.Runs.Single();
+        Assert.AreEqual($"{PreviewRunStatus.NotFinished}|{PreviewNotFinishedReasons.NotStarted}", $"{stored.Status}|{stored.FailureCode}");
     }
 
     [TestMethod]
@@ -483,13 +487,13 @@ public sealed partial class RequestPreviewTests
 
         var first = await setup.QueueAsync();
         var whileQueued = await setup.QueueAsync();
-        await setup.Runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken);
+        await setup.Runs.ClaimNextAsync(Guid.NewGuid(), [], TestContext.CancellationToken);
         var whileRunning = await setup.QueueAsync();
         setup.Time.Advance(PreviewRun.Timeout);
         var afterExpiry = await setup.QueueAsync();
 
         Assert.AreEqual($"{first}|{first}", $"{whileQueued}|{whileRunning}");
-        Assert.AreNotEqual(first, afterExpiry, "A run that reads as failed is no longer open.");
+        Assert.AreNotEqual(first, afterExpiry, "A run that reads as not finished is no longer open.");
         Assert.AreEqual("2|2", $"{setup.Store.Runs.Count}|{setup.Store.Audit.Count}");
     }
 
@@ -506,7 +510,7 @@ public sealed partial class RequestPreviewTests
     }
 
     [TestMethod]
-    public async Task AnExpiredOpenRunIsFinishedAsTimedOutWhenItsVersionIsQueuedAgain()
+    public async Task AnExpiredOpenRunIsFinishedAsNotStartedWhenItsVersionIsQueuedAgain()
     {
         var setup = new Setup();
         var expired = await setup.QueueAsync();
@@ -515,7 +519,7 @@ public sealed partial class RequestPreviewTests
         var again = await setup.QueueAsync();
 
         Assert.AreEqual(
-            $"{expired} {PreviewRunStatus.Failed} {PreviewFailureCodes.TimedOut};{again} {PreviewRunStatus.Queued} ",
+            $"{expired} {PreviewRunStatus.NotFinished} {PreviewNotFinishedReasons.NotStarted};{again} {PreviewRunStatus.Queued} ",
             string.Join(';', setup.Store.Runs.Select(r => $"{r.Id} {r.Status} {r.FailureCode}")));
     }
 
@@ -590,7 +594,7 @@ public sealed partial class RequestPreviewTests
         await setup.QueueAsync();
         setup.Store.FailNextCommit = true;
 
-        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => setup.Runs.ClaimNextAsync(Guid.NewGuid(), TestContext.CancellationToken));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => setup.Runs.ClaimNextAsync(Guid.NewGuid(), [], TestContext.CancellationToken));
         var pass = await setup.RunPassAsync(TestContext.CancellationToken);
 
         Assert.AreEqual(1, pass.Previewed, "The run was still queued after the failed commit.");

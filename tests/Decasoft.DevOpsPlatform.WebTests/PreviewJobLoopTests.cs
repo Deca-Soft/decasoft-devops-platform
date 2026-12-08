@@ -18,7 +18,7 @@ namespace Decasoft.DevOpsPlatform.WebTests;
 public sealed class PreviewJobLoopTests
 {
     private const int TestTimeout = 60_000;
-    private const string GivesUp = "queued previews run at the next request, or read as failed once they expire.";
+    private const string GivesUp = "open previews run at the next request, or read as not finished once they expire.";
     private static readonly TimeSpan RenewAfter = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
 
@@ -91,6 +91,27 @@ public sealed class PreviewJobLoopTests
         Assert.StartsWith("Preview job did not finish its pass (LeaseHeldElsewhere); it tries again at ", job.Log.Lines[1], "A held lease is tried again each time.");
     }
 
+    // A run the pass couldn't take or finish has nobody else to wake the job by its expiry, when a pass stores it as not finished.
+    [TestMethod]
+    [Timeout(TestTimeout, CooperativeCancellation = true)]
+    public async Task APassThatLeavesAPreviewOpenRunsAgainWhenItExpires()
+    {
+        var ct = TestContext.CancellationToken;
+        await using var job = new PreviewJobUnderTest();
+        var expiry = PreviewJobUnderTest.Start + TimeSpan.FromMinutes(15);
+        job.Runner.FirstOpenExpiry = expiry;
+        job.Trigger.RequestRun();
+        await job.StartAsync(ct);
+        await job.Log.WaitForLinesAsync(1, ct);
+
+        job.Time.Advance(expiry - PreviewJobUnderTest.Start);
+        var atExpiry = await job.Runner.AttemptAsync(2).WaitAsync(Patience, ct);
+        await job.StopAsync(ct);
+
+        Assert.AreEqual(expiry, atExpiry);
+        Assert.StartsWith("Preview job left previews it could not take or finish; it runs again when the first expires, at ", job.Log.Lines[0]);
+    }
+
     private sealed class PreviewJobUnderTest : IAsyncDisposable
     {
         private readonly WebHostFactory _factory;
@@ -140,14 +161,18 @@ public sealed class PreviewJobLoopTests
         }
     }
 
-    // Counts each pass's attempt at the lease, where a test can make it fail; a claim finds no run queued.
+    // Counts each pass's attempt at the lease, where a test can make it fail; a claim finds no run queued, and only the first
+    // pass finds a run left open when FirstOpenExpiry is set.
     private sealed class PassRunner(TimeProvider time, JobLeases leases) : IBackgroundOperationRunner
     {
         private readonly ConcurrentDictionary<int, TaskCompletionSource<DateTimeOffset>> _attempts = new();
         private readonly ConcurrentDictionary<int, TaskCompletionSource> _claims = new();
         private readonly ConcurrentDictionary<int, Exception> _failures = new();
+        private readonly Lock _lock = new();
         private int _attemptCount;
         private int _claimCount;
+
+        public DateTimeOffset? FirstOpenExpiry { get; set; }
 
         public Task<DateTimeOffset> AttemptAsync(int attempt) => _attempts.GetOrAdd(attempt, _ => new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
 
@@ -159,6 +184,16 @@ public sealed class PreviewJobLoopTests
             where TService : notnull
         {
             ArgumentNullException.ThrowIfNull(operation);
+            if (typeof(TService) == typeof(PreviewRuns) && typeof(TResult) == typeof(DateTimeOffset?))
+            {
+                lock (_lock)
+                {
+                    var openExpiry = FirstOpenExpiry;
+                    FirstOpenExpiry = null;
+                    return (TResult)(object?)openExpiry!;
+                }
+            }
+
             if (typeof(TService) == typeof(PreviewRuns))
             {
                 var claim = Interlocked.Increment(ref _claimCount);

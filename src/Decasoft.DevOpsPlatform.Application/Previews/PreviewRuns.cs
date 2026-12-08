@@ -16,14 +16,19 @@ public sealed record ClaimedPreview(int PreviewRunId, int ChangeRequestId, int V
 /// </summary>
 public sealed class PreviewRuns(IPreviewRunRepository runs, IUnitOfWork unitOfWork, RequestNotifications notifications, IRequestEventPublisher events, TimeProvider time)
 {
-    /// <param name="claimKey">New for each claim, so a retried claim returns the run it took instead of taking another.</param>
     /// <summary>
-    /// Also finishes up to <see cref="PreviewRun.ExpiredBatchSize"/> runs that expired still queued or running as timed out, so
+    /// Also finishes up to <see cref="PreviewRun.ExpiredBatchSize"/> runs that expired still queued or running as not finished, so
     /// their rows reach the status readers already see and leave the job's index; their pages and requesters are told.
     /// </summary>
-    /// <returns>The oldest queued run that hasn't expired, now running; null when there is none.</returns>
-    public async Task<ClaimedPreview?> ClaimNextAsync(Guid claimKey, CancellationToken cancellationToken)
+    /// <param name="claimKey">New for each claim, so a retried claim returns the run it took instead of taking another.</param>
+    /// <param name="skippedRunIds">Runs this pass took and left running, so a run whose result can't be saved isn't previewed in a loop.</param>
+    /// <returns>
+    /// The oldest run with at least <see cref="PreviewRun.MinimumTimeToStart"/> left, now running: a queued one, or a running one a
+    /// stopped pass left; null when there is none.
+    /// </returns>
+    public async Task<ClaimedPreview?> ClaimNextAsync(Guid claimKey, IReadOnlyCollection<int> skippedRunIds, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(skippedRunIds);
         PreviewRun? run = null;
         List<PreviewRun> expiredRuns = [];
         List<int> notified = [];
@@ -42,13 +47,13 @@ public sealed class PreviewRuns(IPreviewRunRepository runs, IUnitOfWork unitOfWo
                     var now = time.GetUtcNow();
                     foreach (var expired in await runs.ListExpiredOpenForUpdateAsync(now, ct).ConfigureAwait(false))
                     {
-                        expired.Fail(expired.Version, PreviewFailureCodes.TimedOut, azureErrorCode: null, now);
+                        expired.Expire(expired.Version, now);
                         notified.AddRange(notifications.AddPreviewFinished(expired));
                         expiredRuns.Add(expired);
                         finishedRequestIds.Add(expired.ChangeRequestId);
                     }
 
-                    run = await runs.GetNextQueuedForUpdateAsync(now, ct).ConfigureAwait(false);
+                    run = await runs.GetNextToTakeForUpdateAsync(now, skippedRunIds, ct).ConfigureAwait(false);
                     run?.Start(run.Version, claimKey, now);
                 }
 
@@ -75,7 +80,12 @@ public sealed class PreviewRuns(IPreviewRunRepository runs, IUnitOfWork unitOfWo
         return run is null ? null : new ClaimedPreview(run.Id, run.ChangeRequestId, run.Version, run.BundleHash, run.Deployment, run.ExpiresAtUtc);
     }
 
-    /// <summary>Records the result; a run already finished, by a commit whose answer was lost, is left as it is.</summary>
+    /// <summary>When the first run still queued or running expires, or already expired: one a pass left, or one with too little time to take.</summary>
+    public Task<DateTimeOffset?> GetEarliestOpenExpiryAsync(CancellationToken cancellationToken) => runs.GetEarliestOpenExpiryAsync(cancellationToken);
+
+    /// <summary>
+    /// Records the result; a run already finished, by a commit whose answer was lost or as not finished at its expiry, is left as it is.
+    /// </summary>
     public Task SucceedAsync(int previewRunId, int expectedVersion, PreviewResult result, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(result);
@@ -110,7 +120,7 @@ public sealed class PreviewRuns(IPreviewRunRepository runs, IUnitOfWork unitOfWo
                 notified = [];
                 var run = await runs.GetForUpdateAsync(previewRunId, ct).ConfigureAwait(false)
                     ?? throw new DomainException(PreviewErrorCodes.RunNotFound, DomainErrorKind.NotFound, "The preview doesn't exist.");
-                if (run.Status is PreviewRunStatus.Succeeded or PreviewRunStatus.Failed)
+                if (run.Status is PreviewRunStatus.Succeeded or PreviewRunStatus.Failed or PreviewRunStatus.NotFinished)
                 {
                     // As for the request commands, only a re-run within this call publishes again.
                     if (attempts > 1)

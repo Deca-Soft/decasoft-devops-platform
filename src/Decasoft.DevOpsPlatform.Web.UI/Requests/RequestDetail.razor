@@ -266,6 +266,7 @@ else
         null => @<p class="note" data-testid="@TestIds.RequestNoPreview">No preview of @RequestText.Version(page.Request.Summary.VersionCount) yet.@(page.PreviewRefusalCode is { } refusal ? $" {DomainErrorTranslator.Describe(refusal)}" : page is { Blueprint: not null, Target: not null } ? " Edit the parameters to save and preview a new version." : null)</p>,
         { Status: PreviewRunStatus.Queued or PreviewRunStatus.Running } => @<p class="note pending" role="status" data-testid="@TestIds.RequestPreviewPending">Previewing @RequestText.Version(page.Request.Summary.VersionCount)… the page updates when it finishes.</p>,
         { Status: PreviewRunStatus.Failed } failed => @<FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" data-testid="@TestIds.RequestPreviewFailed">@RequestText.PreviewFailure(failed.FailureCode, failed.AzureErrorCode)</FluentMessageBar>,
+        { Status: PreviewRunStatus.NotFinished } notFinished => @<FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" Class="attn" data-testid="@TestIds.RequestPreviewNotFinished">@RequestText.PreviewNotFinished(notFinished.VersionNumber, notFinished.FailureCode)</FluentMessageBar>,
         { } succeeded => Changes(succeeded),
     };
 
@@ -275,11 +276,7 @@ else
             {
                 <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false">This change deletes resources. Check the red rows before you decide.</FluentMessageBar>
             }
-            @if (preview.Changes.Count == 0)
-            {
-                <p class="note">Azure predicts no change to any resource.</p>
-            }
-            else
+            @if (preview.Changes.Count > 0)
             {
                 <ul class="changes" aria-label="Predicted changes" data-testid="@TestIds.RequestChanges">
                     @foreach (var change in preview.Changes)
@@ -291,9 +288,9 @@ else
                     }
                 </ul>
             }
-            @if (preview.ChangesOmitted > 0)
+            @foreach (var note in RequestText.PreviewNotes(preview))
             {
-                <p class="note">@preview.ChangesOmitted more changes were counted but aren't listed.</p>
+                <p class="note" data-testid="@note.TestId">@note.Text</p>
             }
         </div>;
 }

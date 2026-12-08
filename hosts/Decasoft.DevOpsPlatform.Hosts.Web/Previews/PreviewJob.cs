@@ -140,6 +140,10 @@ internal sealed partial class PreviewJob(
         {
             LogCrashedWillRetry(logger, crash, retryAt);
         }
+        else if (result is { End: PreviewPassEnd.Ran })
+        {
+            LogRunsAtFirstExpiry(logger, retryAt);
+        }
         else if (result is not null)
         {
             LogWillRetry(logger, result.End, retryAt);
@@ -167,9 +171,12 @@ internal sealed partial class PreviewJob(
     [LoggerMessage(Level = LogLevel.Information, Message = "Preview job did not finish its pass ({End}); it tries again at {RetryAtUtc}.")]
     private static partial void LogWillRetry(ILogger logger, PreviewPassEnd end, DateTimeOffset retryAtUtc);
 
+    [LoggerMessage(Level = LogLevel.Information, Message = "Preview job left previews it could not take or finish; it runs again when the first expires, at {RetryAtUtc}.")]
+    private static partial void LogRunsAtFirstExpiry(ILogger logger, DateTimeOffset retryAtUtc);
+
     [LoggerMessage(Level = LogLevel.Error, Message = "Preview job stopped with {ErrorType}; it tries once more at {RetryAtUtc}.")]
     private static partial void LogCrashedWillRetry(ILogger logger, string errorType, DateTimeOffset retryAtUtc);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Preview job stopped with {ErrorType}; queued previews run at the next request, or read as failed once they expire.")]
+    [LoggerMessage(Level = LogLevel.Error, Message = "Preview job stopped with {ErrorType}; open previews run at the next request, or read as not finished once they expire.")]
     private static partial void LogPassCrashed(ILogger logger, string errorType);
 }

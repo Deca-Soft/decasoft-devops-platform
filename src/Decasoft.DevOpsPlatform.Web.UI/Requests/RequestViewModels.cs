@@ -14,6 +14,8 @@ namespace Decasoft.DevOpsPlatform.Web.UI.Requests;
 /// <param name="NeedsAttention">Waiting on someone: the warning badge with only its icon red (docs/17 "UI component library").</param>
 public sealed record RequestBadge(string Text, BadgeColor Color, bool NeedsAttention);
 
+public sealed record PreviewNote(string Text, string TestId);
+
 /// <summary>A request in a list: what the list and inbox show, every name already looked up.</summary>
 /// <param name="IsProduction">Null when the environment couldn't be read: the list then claims neither.</param>
 public sealed record RequestListItem(
@@ -125,9 +127,12 @@ public static class RequestText
     };
 
     /// <summary>A draft as the Home page lists it to its requester, who is the one it waits for.</summary>
-    public static RequestBadge Draft(bool latestPreviewFailed) => latestPreviewFailed
-        ? new("Preview failed", BadgeColor.Danger, NeedsAttention: false)
-        : new("Not submitted", BadgeColor.Informative, NeedsAttention: false);
+    public static RequestBadge Draft(PreviewRunStatus? latestPreview) => latestPreview switch
+    {
+        PreviewRunStatus.Failed => new("Preview failed", BadgeColor.Danger, NeedsAttention: false),
+        PreviewRunStatus.NotFinished => new("Preview didn't finish", BadgeColor.Warning, NeedsAttention: true),
+        _ => new("Not submitted", BadgeColor.Informative, NeedsAttention: false),
+    };
 
     public static string Kind(EnvironmentKind kind) => kind switch
     {
@@ -158,6 +163,44 @@ public static class RequestText
         PreviewFailureCodes.BundleChanged => "The deployment changed since this version was made. Save a new version and preview it.",
         _ when failureCode is not null && DomainErrorTranslator.Describe(failureCode) is { } known => known,
         _ => "The preview failed. Preview again in a moment.",
+    };
+
+    public static string PreviewNotFinished(int versionNumber, string? reason) => reason == PreviewNotFinishedReasons.NotStarted
+        ? $"The preview of {Version(versionNumber)} didn't start before it expired, so nothing was checked."
+        : $"The preview of {Version(versionNumber)} was stopped before it finished, so nothing was checked.";
+
+    /// <summary>The notes under a succeeded preview's list: "no change" only when Azure counted nothing else and nothing was left out.</summary>
+    public static IReadOnlyList<PreviewNote> PreviewNotes(PreviewRunDto preview)
+    {
+        ArgumentNullException.ThrowIfNull(preview);
+        List<PreviewNote> notes = [];
+        if (preview is { ChangesOmitted: 0, Counts: { Create: 0, Delete: 0, Deploy: 0, Ignore: 0, Modify: 0, Unsupported: 0, Unknown: 0 } })
+        {
+            notes.Add(new("Azure predicts no change to any resource.", TestIds.RequestPreviewNoChange));
+        }
+
+        // Omitted entries can be NoChange ones, which the counts strip calls "no change": they are resources, not changes.
+        if (NotListed(preview.ChangesOmitted, preview.Changes.Count) is { } notListed)
+        {
+            notes.Add(new(notListed, TestIds.RequestPreviewNotListed));
+        }
+
+        // Ignore is every other resource of the group under incremental what-if, and also the template's own resources past what-if's limits for expanding nested templates.
+        if (preview.Counts is { Ignore: > 0 and var ignored })
+        {
+            notes.Add(new(ignored == 1 ? "Azure did not compare 1 resource (marked Ignore)." : string.Create(CultureInfo.InvariantCulture, $"Azure did not compare {ignored} resources (marked Ignore)."), TestIds.RequestPreviewNotCompared));
+        }
+
+        return notes;
+    }
+
+    private static string? NotListed(int omitted, int listed) => (omitted, listed) switch
+    {
+        (0, _) => null,
+        (1, 0) => "Azure counted 1 resource, but it can't be listed: its resource ID was missing or too long.",
+        (_, 0) => string.Create(CultureInfo.InvariantCulture, $"Azure counted {omitted} resources, but none can be listed: their resource IDs were missing or too long."),
+        (1, _) => "1 more resource was counted but isn't listed.",
+        _ => string.Create(CultureInfo.InvariantCulture, $"{omitted} more resources were counted but aren't listed."),
     };
 
     public static string History(RequestHistoryEntryDto entry)

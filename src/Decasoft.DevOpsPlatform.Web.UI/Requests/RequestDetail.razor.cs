@@ -297,7 +297,7 @@ public partial class RequestDetail
         previewCheckRunning = true;
         try
         {
-            // Past its expiry the run reads as timed out: one last read shows that, and the checks stop.
+            // Past its expiry the run reads as not finished: one last read shows that, and the checks stop.
             var finished = Time.GetUtcNow() >= pending.ExpiresAtUtc;
             if (!finished)
             {

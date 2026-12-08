@@ -15,6 +15,7 @@ public static class NotificationText
         NotificationType.PreviewSucceeded => "Preview succeeded",
         NotificationType.PreviewFailed => "Preview failed",
         NotificationType.CancelledByAdmin => "Cancelled by an Admin",
+        NotificationType.PreviewNotFinished => "Preview didn't finish",
         _ => "Request changed",
     };
 
