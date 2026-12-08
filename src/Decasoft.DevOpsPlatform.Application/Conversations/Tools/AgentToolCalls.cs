@@ -55,7 +55,8 @@ public sealed class AgentToolCalls(
 
         if (await tool.CheckAsync(input, cancellationToken).ConfigureAwait(false) is { } denial)
         {
-            return await results.DenyAsync(call, use, denial.ResultCode, "Nothing visible to the person matches that reference.", denial.LedgerOutcome, cancellationToken).ConfigureAwait(false);
+            var message = denial.ResultCode == AgentErrors.ToolInputInvalid ? "The input does not match the tool's schema." : "Nothing visible to the person matches that reference.";
+            return await results.DenyAsync(call, use, denial.ResultCode, message, denial.LedgerOutcome, cancellationToken).ConfigureAwait(false);
         }
 
         return await runner.RunAsync(call, use, tool, input, cancellationToken).ConfigureAwait(false);

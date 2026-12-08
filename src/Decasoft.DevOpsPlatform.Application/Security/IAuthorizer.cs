@@ -41,6 +41,9 @@ public enum AppAction
 
     /// <summary>The agent's <c>blueprints_list_v1</c>: the blueprints a requester may draft.</summary>
     ListBlueprints = 19,
+
+    /// <summary>The agent's inventory tools: list, get and resolve the resources the person sees.</summary>
+    ListInventoryResources = 20,
 }
 
 /// <summary>Decides for the operation's current user. Deny by default: an action with no row, or a user with no listed role, is refused.</summary>

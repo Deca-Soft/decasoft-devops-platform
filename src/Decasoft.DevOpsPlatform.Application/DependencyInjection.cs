@@ -86,6 +86,9 @@ public static class DependencyInjection
         services.AddScoped<Conversations.AgentModelCallComplete>();
         services.AddAgentTool<Conversations.Tools.ProjectsListMineTool, Conversations.Tools.NoInput>();
         services.AddAgentTool<Conversations.Tools.BlueprintsListTool, Conversations.Tools.NoInput>();
+        services.AddAgentTool<Conversations.Tools.InventoryListResourcesTool, Conversations.Tools.ListResourcesInput>();
+        services.AddAgentTool<Conversations.Tools.InventoryGetResourceTool, Conversations.Tools.GetResourceInput>();
+        services.AddAgentTool<Conversations.Tools.InventoryResolveNamesTool, Conversations.Tools.ResolveNamesInput>();
 
         // Singleton: built once from the tools' registrations, so the host checks the catalog before it serves anything.
         services.AddSingleton<Conversations.Tools.AgentToolCatalog>();
