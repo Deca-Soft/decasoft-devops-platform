@@ -2,11 +2,7 @@ using System.Reflection;
 
 namespace Decasoft.DevOpsPlatform.ArchitectureTests;
 
-/// <summary>
-/// The insert-only tables of docs/23 §6 have no update or delete path in code: an entity with no method that changes it and
-/// no setter outside itself can only be inserted. The runtime role's DENY holds the same line in the database
-/// (<c>AgentConversationStorageTests</c> ties the two lists).
-/// </summary>
+// The runtime role's DENY holds the same line in the database; AgentConversationStorageTests ties the two lists.
 [TestClass]
 public sealed class InsertOnlyEntityTests
 {

@@ -8,11 +8,7 @@ namespace Decasoft.DevOpsPlatform.Application.Conversations;
 
 public sealed record TranscriptRetentionResult(LeasedPassEnd End, int Deleted);
 
-/// <summary>
-/// One pass of the transcript retention under its own job lease (docs/23 §11): keyset by conversation id, it pages past every
-/// eligible conversation, failed ones included, trying at most <see cref="MaxAttemptsPerPass"/>, and deletes each in its own
-/// scope and transaction.
-/// </summary>
+// Pages past a conversation whose delete fails, so a run of undeletable ones cannot stop retention for every later one.
 public sealed partial class TranscriptRetentionWorker(IBackgroundOperationRunner runner, TimeProvider time, ILogger<TranscriptRetentionWorker> logger)
 {
     public const string LeaseName = "agent-transcript-retention";

@@ -23,10 +23,6 @@ public interface IConversationRepository
     /// </summary>
     Task<IReadOnlyList<int>> ListRetentionCandidatesAsync(int afterConversationId, DateTimeOffset lastActivityBeforeUtc, int maxCount, CancellationToken cancellationToken);
 
-    /// <summary>
-    /// Deletes the whole conversation in one transaction through the retention procedure, if it is still eligible when the
-    /// procedure holds its row.
-    /// </summary>
-    /// <returns>1 when it deleted the conversation, 0 when it was no longer there or no longer eligible.</returns>
+    /// <returns>1 when it deleted the conversation; 0 when, once the procedure held its row, it was gone or no longer eligible.</returns>
     Task<int> DeleteExpiredAsync(int conversationId, int retentionDays, DateTimeOffset nowUtc, CancellationToken cancellationToken);
 }
