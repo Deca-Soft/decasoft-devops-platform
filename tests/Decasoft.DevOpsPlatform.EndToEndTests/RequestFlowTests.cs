@@ -45,6 +45,28 @@ public sealed partial class RequestFlowTests : BrowserTest
     }
 
     [TestMethod]
+    [DataRow("requester")]
+    [DataRow("approver")]
+    [DataRow("backup")]
+    [DataRow("admin")]
+    public async Task EachRoleThatSeesNewRequestGetsItsPreviewQueuedAndSubmitsTheRequest(string user)
+    {
+        var previews = new ScriptedPreviews { Held = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var page = await OpenAsync(DesktopWidth, previews: previews);
+        AddDevEnvironment();
+        await SignInAsync(page, user);
+        await Expect(page.GetByTestId(TestIds.LayoutNav).GetByTestId(TestIds.LayoutNavMyRequests)).ToBeVisibleAsync();
+
+        await CreateRequestAsync(page, "strolepreview01");
+
+        await Expect(page.GetByTestId(TestIds.RequestPreviewPending)).ToBeVisibleAsync();
+        await Expect(page.GetByTestId(TestIds.RequestError)).ToHaveCountAsync(0);
+        previews.Held.SetResult();
+        await page.GetByTestId(TestIds.RequestSubmit).ClickAsync();
+        await ExpectStatusAsync(page, "Awaiting approval");
+    }
+
+    [TestMethod]
     public async Task AProductionChangeSaysOneOfTwoAfterTheFirstApprovalAndIsApprovedByASecondApprover()
     {
         var approver = await OpenAsync(DesktopWidth);

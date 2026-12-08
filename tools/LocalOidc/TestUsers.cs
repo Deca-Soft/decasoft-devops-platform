@@ -12,6 +12,7 @@ internal static class TestUsers
         new("requester", "10000000-0000-0000-0000-000000000003", "Local Requester", "requester@local-oidc.invalid", ["Requester"]),
         new("viewer", "10000000-0000-0000-0000-000000000004", "Local Viewer", "viewer@local-oidc.invalid", ["Viewer"]),
         new("roleless", "10000000-0000-0000-0000-000000000005", "Local Roleless", "roleless@local-oidc.invalid", []),
+        new("backup", "10000000-0000-0000-0000-000000000006", "Local Backup Approver", "backup@local-oidc.invalid", ["BackupApprover"]),
     ];
 
     public static TestUser? Find(string? key) =>

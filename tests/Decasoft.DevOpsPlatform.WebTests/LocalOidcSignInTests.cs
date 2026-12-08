@@ -25,6 +25,7 @@ public sealed partial class LocalOidcSignInTests
     [DataRow("approver", "Approver")]
     [DataRow("requester", "Requester")]
     [DataRow("viewer", "Viewer")]
+    [DataRow("backup", "BackupApprover")]
     public async Task ATestUserWithAnAppRoleSignsInThroughTheLocalProviderAndReachesTheInventoryPage(string user, string role)
     {
         await using var provider = new LocalOidcFactory();

@@ -161,6 +161,23 @@ public sealed class RoleAuthorizerTests
             $"{authorizer.IsAllowed(AppAction.DraftRequest)}|{authorizer.IsAllowed(AppAction.ApproveRequest)}|{authorizer.IsAllowed(AppAction.ReadRequests)}");
     }
 
+    // Viewer reads requests too, so reading them is asked of every drafting role rather than kept in the all-or-none set.
+    private static readonly AppAction[] FinishingARequest = [AppAction.DraftRequest, AppAction.RequestPreview, AppAction.ReadPreviews];
+
+    public static IEnumerable<object[]> EveryAppRole => AppRoles.All.Select(role => new object[] { role });
+
+    [TestMethod]
+    [DynamicData(nameof(EveryAppRole))]
+    public void ARoleMayEitherTakeEveryStepToFinishARequestOrNone(string role)
+    {
+        var allowed = FinishingARequest.Where(action => AuthorizationTable.Rows[action].Contains(role)).ToList();
+
+        Assert.IsTrue(
+            allowed.Count == 0 || allowed.Count == FinishingARequest.Length,
+            $"{role} may {string.Join(", ", allowed)} but not {string.Join(", ", FinishingARequest.Except(allowed))}: it could start a request it can't finish.");
+        Assert.IsTrue(allowed.Count == 0 || AuthorizationTable.Rows[AppAction.ReadRequests].Contains(role), $"{role} drafts requests it can't read.");
+    }
+
     [TestMethod]
     public void DraftingAndDecidingAreWritesAndReadingRequestsIsARead()
     {

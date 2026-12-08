@@ -1,6 +1,6 @@
 # tools/LocalOidc
 
-A local OpenID Connect provider for development. It lets you sign in to the web app as one of five fixed
+A local OpenID Connect provider for development. It lets you sign in to the web app as one of six fixed
 test users, through the app's real sign-in code (Microsoft.Identity.Web, the OpenID Connect handler, MSAL's
 code redemption, the session cookie and the platform's user registration), without a Microsoft account.
 
@@ -25,6 +25,7 @@ It signs anyone in as anyone, so it is fenced in on both sides:
 | `requester` | Local Requester | `10000000-0000-0000-0000-000000000003` | Requester |
 | `viewer` | Local Viewer | `10000000-0000-0000-0000-000000000004` | Viewer |
 | `roleless` | Local Roleless | `10000000-0000-0000-0000-000000000005` | none (gets access denied) |
+| `backup` | Local Backup Approver | `10000000-0000-0000-0000-000000000006` | BackupApprover |
 
 Every token carries `tid` = `LocalOidc:TenantId` and `aud` = `LocalOidc:ClientId` (set in
 `Properties/launchSettings.json` to the tenant and client IDs of `appsettings.Development.json`). The `oid`s
