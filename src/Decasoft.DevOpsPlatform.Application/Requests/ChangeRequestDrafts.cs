@@ -146,61 +146,47 @@ public sealed class ChangeRequestDrafts(
         IReadOnlyList<ParameterSource> parameters = [.. prepared.Blueprint.Fields.Select(field => new ParameterSource(field.Name, ParameterProvenance.Person))];
         var scope = visibility.ResolveRequests(roles);
         var actor = user.UserId;
-        var attempts = 0;
         var number = 0;
-        ChangedRequest? changed = null;
-        IReadOnlyList<int> asked = [];
-        try
-        {
-            await unitOfWork.ExecuteInTransactionAsync(
-                async ct =>
-                {
-                    attempts++;
-                    changed = null;
-                    asked = [];
-                    if (await audit.ExistsAsync(command.CreationKey, ct).ConfigureAwait(false))
-                    {
-                        number = await AddedVersionAsync(command, scope, ct).ConfigureAwait(false);
-                        if (attempts > 1)
-                        {
-                            (changed, asked) = await notices.ReadAddedVersionReplayAsync(command.ChangeRequestId, scope, ct).ConfigureAwait(false);
-                        }
-
-                        return;
-                    }
-
-                    var facts = await requests.GetVisibleAsync(command.ChangeRequestId, scope, ChangeRequestProjections.Facts, ct).ConfigureAwait(false)
-                        ?? throw ChangeRequest.NotFoundError();
-                    RequireRequester(facts, actor);
-                    var request = await requests.GetForUpdateWithVersionsAsync(command.ChangeRequestId, ct).ConfigureAwait(false) ?? throw ChangeRequest.NotFoundError();
-                    var environment = await environments.GetForUpdateAsync(request.EnvironmentId, ct).ConfigureAwait(false) ?? throw ChangeRequest.EnvironmentNotFoundError();
-                    if (!IsFor(prepared, request, environment))
-                    {
-                        throw new DomainException(
-                            ChangeRequestErrorCodes.DeploymentMismatch, DomainErrorKind.Conflict, "The deployment is not for the request's stack, environment and resource group as they are now.");
-                    }
-
-                    var version = request.AddVersion(command.ExpectedVersion, command.CreationKey, actor, bundleHash, parameters, time.GetUtcNow());
-                    audit.Add(AuditEntry.RequestVersionAdded(command.CreationKey, actor, request, time.GetUtcNow()));
-                    number = version.Number;
-                    asked = await notices.AskedToDecideAsync(command.ChangeRequestId, ct).ConfigureAwait(false);
-                    changed = new ChangedRequest(request.Version, request.RequesterUserId);
-                },
-                cancellationToken).ConfigureAwait(false);
-        }
-        catch (DomainException error) when (error.Code is PersistenceErrorCodes.DuplicateKey or PersistenceErrorCodes.ConcurrencyConflict)
-        {
-            // Two adds that read the same version both take the next number; only a version with this command's key is done.
-            if (await requests.GetVisibleAsync(command.ChangeRequestId, scope, ChangeRequestProjections.VersionWithKey(command.CreationKey), cancellationToken).ConfigureAwait(false)
-                is { Number: { } added })
+        var outcome = await KeyedRequestCommand.RunAsync(
+            unitOfWork,
+            async (rerun, ct) =>
             {
-                return added;
-            }
+                if (!await audit.ExistsAsync(command.CreationKey, ct).ConfigureAwait(false))
+                {
+                    return null;
+                }
 
-            throw VersionConflict();
-        }
+                number = await AddedVersionAsync(command, scope, ct).ConfigureAwait(false);
+                // Only a re-run within this call publishes again, as for a step.
+                return rerun ? Outcome(await notices.ReadAddedVersionReplayAsync(command.ChangeRequestId, scope, ct).ConfigureAwait(false)) : KeyedOutcome.Nothing;
+            },
+            async ct =>
+            {
+                var facts = await requests.GetVisibleAsync(command.ChangeRequestId, scope, ChangeRequestProjections.Facts, ct).ConfigureAwait(false)
+                    ?? throw ChangeRequest.NotFoundError();
+                RequireRequester(facts, actor);
+                var request = await requests.GetForUpdateWithVersionsAsync(command.ChangeRequestId, ct).ConfigureAwait(false) ?? throw ChangeRequest.NotFoundError();
+                var environment = await environments.GetForUpdateAsync(request.EnvironmentId, ct).ConfigureAwait(false) ?? throw ChangeRequest.EnvironmentNotFoundError();
+                if (!IsFor(prepared, request, environment))
+                {
+                    throw new DomainException(
+                        ChangeRequestErrorCodes.DeploymentMismatch, DomainErrorKind.Conflict, "The deployment is not for the request's stack, environment and resource group as they are now.");
+                }
 
-        notices.Publish(command.ChangeRequestId, changed, asked);
+                var version = request.AddVersion(command.ExpectedVersion, command.CreationKey, actor, bundleHash, parameters, time.GetUtcNow());
+                audit.Add(AuditEntry.RequestVersionAdded(command.CreationKey, actor, request, time.GetUtcNow()));
+                number = version.Number;
+                return new KeyedOutcome(new ChangedRequest(request.Version, request.RequesterUserId), await notices.AskedToDecideAsync(command.ChangeRequestId, ct).ConfigureAwait(false));
+            },
+            async (_, ct) =>
+            {
+                // Two adds that read the same version both take the next number; only a version with this command's key is done.
+                number = (await requests.GetVisibleAsync(command.ChangeRequestId, scope, ChangeRequestProjections.VersionWithKey(command.CreationKey), ct).ConfigureAwait(false))?.Number
+                    ?? throw VersionConflict();
+                return KeyedOutcome.Nothing;
+            },
+            cancellationToken).ConfigureAwait(false);
+        notices.Publish(command.ChangeRequestId, outcome.Changed, outcome.Told);
         return number;
     }
 
@@ -293,58 +279,34 @@ public sealed class ChangeRequestDrafts(
         CancellationToken cancellationToken)
     {
         var actor = user.UserId;
-        var attempts = 0;
-        ChangedRequest? changed = null;
-        IReadOnlyList<int> notified = [];
-        try
-        {
-            await unitOfWork.ExecuteInTransactionAsync(
-                async ct =>
-                {
-                    attempts++;
-                    changed = null;
-                    notified = [];
-                    if (await CommandKeys.EntryOfAsync(audit, command.CommandKey, action, command.ChangeRequestId, actor, ct).ConfigureAwait(false) is { } entryId)
-                    {
-                        // Only a re-run within this call publishes again. A separate repeat publishes nothing: its first call did, unless
-                        // that call's retries gave up after the commit, and then open pages and bells catch up only on their next read.
-                        if (attempts > 1)
-                        {
-                            (changed, notified) = await notices.ReadStepReplayAsync(command.ChangeRequestId, scope, entryId, endsWait, actor, ct).ConfigureAwait(false);
-                        }
-
-                        return;
-                    }
-
-                    var facts = await requests.GetVisibleAsync(command.ChangeRequestId, scope, ChangeRequestProjections.Facts, ct).ConfigureAwait(false)
-                        ?? throw ChangeRequest.NotFoundError();
-                    if (!anyRequester)
-                    {
-                        RequireRequester(facts, actor);
-                    }
-
-                    var request = await requests.GetForUpdateAsync(command.ChangeRequestId, ct).ConfigureAwait(false) ?? throw ChangeRequest.NotFoundError();
-                    var entry = await step(request, ct).ConfigureAwait(false);
-                    audit.Add(entry);
-                    // The notifications name the entry's id, which its insert gives.
-                    await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
-                    notified = [.. await notify(request, entry.Id, ct).ConfigureAwait(false), .. await notices.WaitEndedAsync(endsWait, command.ChangeRequestId, actor, ct).ConfigureAwait(false)];
-                    changed = new ChangedRequest(request.Version, request.RequesterUserId);
-                },
-                cancellationToken).ConfigureAwait(false);
-        }
-        catch (DomainException error) when (error.Code is PersistenceErrorCodes.DuplicateKey or PersistenceErrorCodes.ConcurrencyConflict)
-        {
-            if (!await CommandKeys.RanBeforeAsync(audit, command.CommandKey, action, command.ChangeRequestId, actor, cancellationToken).ConfigureAwait(false))
+        var outcome = await KeyedRequestCommand.RunStepAsync(
+            unitOfWork,
+            audit,
+            new StepKey(command.CommandKey, action, command.ChangeRequestId, actor),
+            async (entryId, ct) => Outcome(await notices.ReadStepReplayAsync(command.ChangeRequestId, scope, entryId, endsWait, actor, ct).ConfigureAwait(false)),
+            async ct =>
             {
-                throw;
-            }
+                var facts = await requests.GetVisibleAsync(command.ChangeRequestId, scope, ChangeRequestProjections.Facts, ct).ConfigureAwait(false)
+                    ?? throw ChangeRequest.NotFoundError();
+                if (!anyRequester)
+                {
+                    RequireRequester(facts, actor);
+                }
 
-            notified = [];
-        }
-
-        notices.Publish(command.ChangeRequestId, changed, notified);
+                var request = await requests.GetForUpdateAsync(command.ChangeRequestId, ct).ConfigureAwait(false) ?? throw ChangeRequest.NotFoundError();
+                var entry = await step(request, ct).ConfigureAwait(false);
+                audit.Add(entry);
+                // The notifications name the entry's id, which its insert gives.
+                await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
+                IReadOnlyList<int> notified = [.. await notify(request, entry.Id, ct).ConfigureAwait(false), .. await notices.WaitEndedAsync(endsWait, command.ChangeRequestId, actor, ct).ConfigureAwait(false)];
+                return new KeyedOutcome(new ChangedRequest(request.Version, request.RequesterUserId), notified);
+            },
+            otherwise: null,
+            cancellationToken).ConfigureAwait(false);
+        notices.Publish(command.ChangeRequestId, outcome.Changed, outcome.Told);
     }
+
+    private static KeyedOutcome Outcome((ChangedRequest? Changed, IReadOnlyList<int> Told) replay) => new(replay.Changed, replay.Told);
 
     private async Task<int> AddedVersionAsync(AddRequestVersionCommand command, RequestScope scope, CancellationToken cancellationToken) =>
         (await requests.GetVisibleAsync(command.ChangeRequestId, scope, ChangeRequestProjections.VersionWithKey(command.CreationKey), cancellationToken).ConfigureAwait(false))?.Number

@@ -60,6 +60,9 @@ public enum Screen
     /// <summary>The Approver's inbox with both seeded requests, the oldest open.</summary>
     Approvals,
 
+    /// <summary>The Approver's inbox once they approved the seeded dev request: the production one awaiting a decision, the dev one ready to run.</summary>
+    ApprovalsReadyToRun,
+
     /// <summary>The Approver's notification panel open over the inbox: an unread approval item and a read one (<see cref="BrowserTest.SeedNotificationsAsync"/>).</summary>
     Notifications,
 
@@ -506,7 +509,7 @@ public abstract partial class BrowserTest : IAsyncDisposable
                 await WaitForPathAsync(page, "/signed-out");
                 await Assertions.Expect(page.GetByTestId(TestIds.SignedOutTitle)).ToBeVisibleAsync();
                 break;
-            case Screen.MyRequests or Screen.NewRequest or Screen.RequestRequester or Screen.RequestApproved or Screen.Approvals or Screen.Notifications:
+            case Screen.MyRequests or Screen.NewRequest or Screen.RequestRequester or Screen.RequestApproved or Screen.Approvals or Screen.ApprovalsReadyToRun or Screen.Notifications:
                 await OpenRequestScreenAsync(page, screen);
                 break;
             case Screen.HomeApprover or Screen.HomeRequester or Screen.HomeViewer:

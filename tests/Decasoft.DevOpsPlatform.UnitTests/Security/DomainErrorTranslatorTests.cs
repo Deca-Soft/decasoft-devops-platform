@@ -59,6 +59,17 @@ public sealed class DomainErrorTranslatorTests
         Assert.DoesNotContain("looks like a secret", message);
     }
 
+    // An approver reads it too, and only the requester saves a version: the message must not tell the reader to do it.
+    [TestMethod]
+    public void TooFewApprovalsToMarkAsRunNamesTheRequesterAsTheOneWhoSavesANewVersion()
+    {
+        var message = DomainErrorTranslator.Describe(ChangeRequestErrorCodes.ApprovalsMissing);
+
+        Assert.IsNotNull(message);
+        Assert.Contains("The requester can save a new version", message);
+        Assert.DoesNotContain(". Save a new version", message);
+    }
+
     [TestMethod]
     public void OtherKindsAreLeftToThePage()
     {

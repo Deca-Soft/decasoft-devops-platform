@@ -3,6 +3,7 @@ using Decasoft.DevOpsPlatform.Application.Requests;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Web.UI;
+using Decasoft.DevOpsPlatform.Web.UI.Pages;
 
 namespace Decasoft.DevOpsPlatform.ComponentTests;
 
@@ -10,6 +11,12 @@ namespace Decasoft.DevOpsPlatform.ComponentTests;
 public sealed partial class RequestPagesTests
 {
     private const string MarkRun = $"[data-testid={TestIds.RequestMarkRun}]";
+    private const string ReadyItems = $"[data-testid={TestIds.ApprovalsRunList}] [data-testid={TestIds.RequestListItem}]";
+
+    // The inbox reads the list of requests ready to run too; a test that doesn't care gets an empty one.
+    [TestInitialize]
+    public void NothingIsReadyToRunUnlessTheTestSaysSo() =>
+        Runner.Answer<ChangeRequestRuns, ChangeRequestListDto>(new ChangeRequestListDto(Approver, [], MoreThanListed: false));
 
     [TestMethod]
     [DataRow(true)]
@@ -99,6 +106,112 @@ public sealed partial class RequestPagesTests
     }
 
     [TestMethod]
+    public void AChangeHeardUnderTheMarkAsRunDialogOffersTheReloadInsteadOfReadingUnderIt()
+    {
+        Decides(true);
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(status: ChangeRequestStatus.Approved, mayMarkRun: true));
+        using var context = CreateContext();
+        var page = RenderDetail(context);
+        page.Find(MarkRun).Click();
+        page.WaitForElement(Dialogs);
+        var reads = Runner.CallsTo<ChangeRequestViews, ChangeRequestPageDto>().Count;
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(status: ChangeRequestStatus.Run, mayMarkRun: true));
+
+        RequestEvents.PublishRequestChanged(RequestId, RequestVersion + 1, Requester);
+        WaitForTheDispatcher(page);
+
+        Assert.HasCount(reads, Runner.CallsTo<ChangeRequestViews, ChangeRequestPageDto>(), "Nothing is read under the open dialog.");
+        Assert.StartsWith(DomainErrorTranslator.ChangedElsewhere, page.Find($"[data-testid={TestIds.RequestStale}]").TextContent.Trim());
+        Assert.AreEqual("Approved", page.Find($"[data-testid={TestIds.RequestStatus}]").TextContent.Trim(), "The page still shows what the dialog confirms.");
+    }
+
+    // The run section may be gone by the time the answer comes: the refusal is the page's, not the section's.
+    [TestMethod]
+    public void AMarkAsRunRefusedAsStaleClosesTheDialogForThePagesReloadBar()
+    {
+        Decides(false);
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(isMine: true, status: ChangeRequestStatus.Approved, mayMarkRun: true));
+        Runner.FailCommand<ChangeRequestRuns>(new DomainException(ChangeRequestErrorCodes.VersionConflict, DomainErrorKind.Conflict, "The request changed."));
+        using var context = CreateContext();
+        var page = RenderDetail(context);
+
+        page.Find(MarkRun).Click();
+        FooterButton(page, "Mark as run").Click();
+        WaitForTheDispatcher(page);
+
+        page.WaitForAssertion(() => Assert.IsEmpty(page.FindAll(Dialogs)));
+        Assert.StartsWith(DomainErrorTranslator.ChangedElsewhere, page.Find($"[data-testid={TestIds.RequestStale}]").TextContent.Trim());
+        Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.RequestReload}]"));
+    }
+
+    [TestMethod]
+    public void TheApprovalsPageListsTheApprovedRequestsReadyToRunBesideThePendingOnes()
+    {
+        Decides(true);
+        Runner.Answer<ChangeRequestApprovals, ChangeRequestListDto>(Listing());
+        Runner.Answer<ChangeRequestRuns, ChangeRequestListDto>(new ChangeRequestListDto(Approver, [Ready(RequestId + 1)], MoreThanListed: false));
+        Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page());
+        using var context = CreateContext();
+
+        var page = context.Render<Approvals>();
+
+        var item = Assert.ContainsSingle(page.FindAll(ReadyItems));
+        Assert.AreEqual($"/approvals?request={RequestId + 1}", item.QuerySelector("a")!.GetAttribute("href"));
+        Assert.Contains("Approved", item.TextContent);
+        Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.ApprovalsList}] [data-testid={TestIds.RequestListItem}]"));
+        Assert.IsEmpty(page.FindAll($"[data-testid={TestIds.ApprovalsRunEmpty}], [data-testid={TestIds.ApprovalsRunCapped}]"));
+    }
+
+    [TestMethod]
+    public void WithNothingReadyToRunTheApprovalsPageSaysSo()
+    {
+        Runner.Answer<ChangeRequestApprovals, ChangeRequestListDto>(new ChangeRequestListDto(Approver, [], MoreThanListed: false));
+        Runner.Answer<ChangeRequestRuns, ChangeRequestListDto>(new ChangeRequestListDto(Approver, [], MoreThanListed: false));
+        Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
+        using var context = CreateContext();
+
+        var page = context.Render<Approvals>();
+
+        Assert.AreEqual("No approved request waits to be marked as run.", page.Find($"[data-testid={TestIds.ApprovalsRunEmpty}]").TextContent.Trim());
+        Assert.IsEmpty(page.FindAll(ReadyItems));
+    }
+
+    [TestMethod]
+    public void AReadyToRunListCutShortSaysOnlyTheOldestAreShown()
+    {
+        Runner.Answer<ChangeRequestApprovals, ChangeRequestListDto>(new ChangeRequestListDto(Approver, [], MoreThanListed: false));
+        Runner.Answer<ChangeRequestRuns, ChangeRequestListDto>(new ChangeRequestListDto(Approver, [Ready(RequestId + 1)], MoreThanListed: true));
+        Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
+        using var context = CreateContext();
+
+        var page = context.Render<Approvals>();
+
+        Assert.AreEqual(
+            $"Showing the {ChangeRequest.ListMaxCount} oldest approved requests.", page.Find($"[data-testid={TestIds.ApprovalsRunCapped}]").TextContent.Trim());
+    }
+
+    [TestMethod]
+    public void ARequestMarkedAsRunElsewhereLeavesTheReadyToRunListByPush()
+    {
+        Runner.Answer<ChangeRequestApprovals, ChangeRequestListDto>(new ChangeRequestListDto(Approver, [], MoreThanListed: false));
+        Runner.Answer<ChangeRequestRuns, ChangeRequestListDto>(new ChangeRequestListDto(Approver, [Ready(RequestId + 1)], MoreThanListed: false));
+        Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());
+        using var context = CreateContext();
+        var page = context.Render<Approvals>();
+        Assert.HasCount(1, page.FindAll(ReadyItems), "Arranged: one request ready to run.");
+        Runner.Answer<ChangeRequestRuns, ChangeRequestListDto>(new ChangeRequestListDto(Approver, [], MoreThanListed: false));
+
+        RequestEvents.PublishRequestChanged(RequestId + 1, RequestVersion, Requester);
+        WaitForTheDispatcher(page);
+        var ignored = Runner.CallsTo<ChangeRequestRuns, ChangeRequestListDto>().Count;
+        RequestEvents.PublishRequestChanged(RequestId + 1, RequestVersion + 1, Requester);
+
+        page.WaitForAssertion(() => Assert.IsEmpty(page.FindAll(ReadyItems)));
+        Assert.AreEqual(1, ignored, "The version the list shows reads nothing.");
+    }
+
+    [TestMethod]
     public void AnOpenRequestPageShowsRunAfterAnotherPersonsMarkAsRunWithoutAReload()
     {
         Decides(true);
@@ -113,4 +226,7 @@ public sealed partial class RequestPagesTests
         page.WaitForAssertion(() => Assert.AreEqual("Run", page.Find($"[data-testid={TestIds.RequestStatus}]").TextContent.Trim()));
         Assert.IsEmpty(page.FindAll(MarkRun));
     }
+
+    private static ChangeRequestSummaryDto Ready(int changeRequestId) =>
+        Page(status: ChangeRequestStatus.Approved).Request.Summary with { ChangeRequestId = changeRequestId };
 }

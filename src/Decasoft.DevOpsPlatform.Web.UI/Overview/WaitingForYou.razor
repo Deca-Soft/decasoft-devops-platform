@@ -64,7 +64,8 @@ else
                 <RequestList Items="toRun" Href="RequestText.Href" Label="Approved requests ready to run" TestId="@TestIds.HomeRunList" TimeZoneId="@TimeZoneId" />
                 @if (runTotal > Shown || runCutShort)
                 {
-                    <p class="group-sub" data-testid="@TestIds.HomeRunMore">The @Shown oldest are listed.</p>
+                    @* Approvals opens only to the people who decide; a requester's own approved requests are listed in My requests. *@
+                    <a class="more" href="@(Decides ? "/approvals" : "/requests")" data-testid="@TestIds.HomeRunMore">@(Decides ? "See all in Approvals" : "See all in My requests")</a>
                 }
             </div>
         }
@@ -154,9 +155,8 @@ else
         }
     }
 
-    // Any change may make a request one an approver decides or may mark as run. Otherwise the lists hold only the reader's own
-    // requests: only a newer version of a listed one (approved, or marked as run by someone else), or a new one the event names the
-    // reader as requester of, changes them. A finished preview changes only the label of a draft on screen.
+    // Any change may make a request one an approver decides or marks as run; else only a newer version of a listed request, or a
+    // request the event names the reader as requester of, changes the lists. A finished preview changes only a draft's label.
     private bool Concerns(RequestEvent requestEvent) => requestEvent switch
     {
         { Kind: RequestEventKind.PreviewFinished } => shownDraftIds.Contains(requestEvent.ChangeRequestId),

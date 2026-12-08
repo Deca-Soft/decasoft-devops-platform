@@ -212,6 +212,23 @@ public sealed partial class ChangeRequestServiceTests
         Assert.AreEqual(ChangeRequestStatus.Approved, setup.Request(requestId).Status);
     }
 
+    // Two people marking at the same moment both read the request approved; the one whose save meets the other's run reloads.
+    [TestMethod]
+    public async Task AMarkAsRunThatMeetsAnotherPersonsRunOfTheSameVersionIsAVersionConflict()
+    {
+        var setup = new Setup();
+        var requestId = await setup.ApprovedAsync();
+        setup.Published.Clear();
+        setup.Store.DuplicateOnNextCommit = true;
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => MarkRunAsync(setup, requestId, new RequestUser(Approver, AppRoles.Approver)));
+
+        Assert.AreEqual($"{ChangeRequestErrorCodes.VersionConflict}|{DomainErrorKind.Conflict}", $"{error.Code}|{error.Kind}");
+        Assert.AreEqual($"Approved|0", $"{setup.Request(requestId).Status}|{setup.Request(requestId).Runs.Count}");
+        Assert.IsEmpty(setup.Store.Audit.Where(a => a.Action == AuditEntry.ChangeRequestMarkedRun));
+        Assert.IsEmpty(setup.Published, "Nothing committed, so nothing is told.");
+    }
+
     [TestMethod]
     public async Task AMarkAsRunTellsOpenPagesOnceItCommitsAndAgainWhenItsLostCommitRunsAgain()
     {

@@ -346,7 +346,7 @@ public sealed class HomePageTests : ComponentTest
     }
 
     [TestMethod]
-    public void HowItWorksWalksFromRequestThroughPreviewAndApprovalToDownload()
+    public void HowItWorksWalksFromRequestThroughPreviewApprovalAndDownloadToMarkingItAsRun()
     {
         AnswerReads();
         using var context = CreateContext();
@@ -354,7 +354,7 @@ public sealed class HomePageTests : ComponentTest
         var home = RenderHome(context, AppRoles.Requester);
 
         var steps = home.FindAll($"[data-testid={TestIds.HomeHowItWorks}] li strong").Select(s => s.TextContent.Trim());
-        Assert.AreEqual("Request|Preview|Approval|Download", string.Join('|', steps));
+        Assert.AreEqual("Request|Preview|Approval|Download|Mark as run", string.Join('|', steps));
     }
 
     [TestMethod]
@@ -607,6 +607,33 @@ public sealed class HomePageTests : ComponentTest
         Assert.Contains("Approved", item.TextContent);
         Assert.IsEmpty(home.FindAll(MineItems), "Your requests to act on lists only drafts.");
         Assert.IsEmpty(home.FindAll($"[data-testid={TestIds.HomeWaitingEmpty}]"));
+    }
+
+    [TestMethod]
+    [DataRow(AppRoles.Approver, "/approvals", "See all in Approvals")]
+    [DataRow(AppRoles.Requester, "/requests", "See all in My requests")]
+    public void MoreApprovedRequestsReadyToRunThanShownLinkToTheFullList(string role, string href, string text)
+    {
+        AnswerReads(ready: Listed([.. Enumerable.Range(31, 6).Select(id => Request(id, ChangeRequestStatus.Approved))]));
+        using var context = CreateContext();
+
+        var home = RenderHome(context, role);
+
+        Assert.HasCount(5, home.FindAll(RunItems));
+        var more = home.Find($"[data-testid={TestIds.HomeRunMore}]");
+        Assert.AreEqual($"{href}|{text}", $"{more.GetAttribute("href")}|{more.TextContent.Trim()}");
+    }
+
+    [TestMethod]
+    public void FiveOrFewerApprovedRequestsReadyToRunOfferNoLinkToTheFullList()
+    {
+        AnswerReads(ready: Listed([.. Enumerable.Range(31, 5).Select(id => Request(id, ChangeRequestStatus.Approved))]));
+        using var context = CreateContext();
+
+        var home = RenderHome(context, AppRoles.Approver);
+
+        Assert.HasCount(5, home.FindAll(RunItems));
+        Assert.IsEmpty(home.FindAll($"[data-testid={TestIds.HomeRunMore}]"));
     }
 
     [TestMethod]

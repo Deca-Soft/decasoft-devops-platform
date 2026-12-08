@@ -34,7 +34,3 @@
     color: var(--colorNeutralForeground2);
     overflow-wrap: anywhere;
 }
-
-.panel ::deep fluent-message-bar {
-    color: var(--colorNeutralForeground1);
-}

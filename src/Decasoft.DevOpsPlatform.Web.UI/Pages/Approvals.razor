@@ -24,7 +24,7 @@
 
 <header class="page-head">
     <h1 data-testid="@TestIds.ApprovalsTitle">Approvals</h1>
-    <p class="sub">Submitted requests waiting for your decision, oldest first. You never decide on your own requests.</p>
+    <p class="sub">Submitted requests waiting for your decision, and approved ones waiting to be marked as run, oldest first. You never decide on your own requests.</p>
 </header>
 
 @if (blocked is not null)
@@ -42,35 +42,62 @@ else
         {
             <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false" data-testid="@TestIds.ApprovalsCapped">Showing the @ChangeRequest.ListMaxCount oldest requests.</FluentMessageBar>
         }
+        @if (moreReadyThanListed)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false" data-testid="@TestIds.ApprovalsRunCapped">Showing the @ChangeRequest.ListMaxCount oldest approved requests.</FluentMessageBar>
+        }
     </div>
 
     <div class="inbox">
-        <section class="inbox-list" aria-labelledby="pending-title">
-            <div class="list-head">
-                <h2 id="pending-title">Pending</h2>
-                @if (loaded)
-                {
-                    <p class="list-count">@PendingCount</p>
-                }
-            </div>
-            @if (!loaded)
-            {
-                @if (error is null)
-                {
-                    <p class="loading" role="status">Loading the requests…</p>
-                }
-            }
-            else if (items.Count == 0)
-            {
-                <div class="panel empty" role="status" data-testid="@TestIds.ApprovalsEmpty">
-                    <p>Nothing waits for your decision.</p>
+        <div class="inbox-lists">
+            <section class="inbox-list" aria-labelledby="pending-title">
+                <div class="list-head">
+                    <h2 id="pending-title">Pending</h2>
+                    @if (loaded)
+                    {
+                        <p class="list-count">@PendingCount</p>
+                    }
                 </div>
-            }
-            else
+                @if (!loaded)
+                {
+                    @if (error is null)
+                    {
+                        <p class="loading" role="status">Loading the requests…</p>
+                    }
+                }
+                else if (items.Count == 0)
+                {
+                    <div class="panel empty" role="status" data-testid="@TestIds.ApprovalsEmpty">
+                        <p>Nothing waits for your decision.</p>
+                    </div>
+                }
+                else
+                {
+                    <RequestList Items="items" Href="ItemHref" SelectedId="Shown" Label="Requests awaiting your decision" TestId="@TestIds.ApprovalsList" TimeZoneId="@TimeZone.TimeZoneId" />
+                }
+            </section>
+
+            @* Until DOP-193's Execution page lists the runs, approved requests wait here to be marked as run. *@
+            @if (loaded)
             {
-                <RequestList Items="items" Href="ItemHref" SelectedId="Shown" Label="Requests awaiting your decision" TestId="@TestIds.ApprovalsList" TimeZoneId="@TimeZone.TimeZoneId" />
+                <section class="inbox-list" aria-labelledby="ready-title">
+                    <div class="list-head">
+                        <h2 id="ready-title">Approved, ready to run</h2>
+                        <p class="list-count">@ReadyCount</p>
+                    </div>
+                    @if (ready.Count == 0)
+                    {
+                        <div class="panel empty" role="status" data-testid="@TestIds.ApprovalsRunEmpty">
+                            <p>No approved request waits to be marked as run.</p>
+                        </div>
+                    }
+                    else
+                    {
+                        <RequestList Items="ready" Href="ItemHref" SelectedId="Shown" Label="Approved requests ready to run" TestId="@TestIds.ApprovalsRunList" TimeZoneId="@TimeZone.TimeZoneId" />
+                    }
+                </section>
             }
-        </section>
+        </div>
 
         <div class="inbox-detail">
             @if (Shown is { } shown)
@@ -84,11 +111,13 @@ else
 @code {
     private readonly CoalescedReads reads;
     private IReadOnlyList<RequestListItem> items = [];
+    private IReadOnlyList<RequestListItem> ready = [];
     private Dictionary<int, int> listedVersions = [];
     private IDisposable? eventSubscription;
     private bool disposed;
     private bool loaded;
     private bool moreThanListed;
+    private bool moreReadyThanListed;
     private string? error;
     private UserMessage? blocked;
     private int? opened;
@@ -102,6 +131,8 @@ else
     private int? Shown => RequestId ?? opened;
 
     private string PendingCount => items.Count == 1 ? "1 awaiting a decision" : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{items.Count} awaiting a decision");
+
+    private string ReadyCount => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{ready.Count} ready to run");
 
     // Before the first load: a request submitted while it reads is read again.
     protected override void OnInitialized() => eventSubscription = RequestEvents.Subscribe(OnRequestEvent);
@@ -132,7 +163,8 @@ else
     // Called on the publisher's thread: it must neither wait for this circuit nor touch the page's state there.
     private void OnRequestEvent(RequestEvent requestEvent) => _ = InvokeAsync(() => Hear(requestEvent));
 
-    // Any committed change may have made a request one this approver decides; only a version already listed changes nothing.
+    // Any committed change may have made a request one this approver decides or may mark as run; only a version already listed
+    // changes nothing.
     private void Hear(RequestEvent requestEvent)
     {
         if (disposed || blocked is not null || requestEvent is not { Kind: RequestEventKind.RequestChanged, Version: { } version }
@@ -164,12 +196,15 @@ else
         try
         {
             var listed = await Runner.RunAsync<ChangeRequestApprovals, ChangeRequestListDto>((s, ct) => s.ListAwaitingDecisionAsync(ct), CancellationToken.None);
-            var environmentIds = RequestNames.EnvironmentIdsOf(listed);
+            var approved = await Runner.RunAsync<ChangeRequestRuns, ChangeRequestListDto>((s, ct) => s.ListReadyToMarkAsync(ct), CancellationToken.None);
+            IReadOnlyCollection<int> environmentIds = [.. RequestNames.EnvironmentIdsOf(listed).Union(RequestNames.EnvironmentIdsOf(approved))];
             var names = new RequestNames(await Runner.RunAsync<ChangeRequestViews, RequestListNamesDto>((s, ct) => s.GetListNamesAsync(environmentIds, ct), CancellationToken.None));
             items = [.. listed.Requests.Select(names.Item)];
-            listedVersions = listed.Requests.ToDictionary(r => r.ChangeRequestId, r => r.Version);
+            ready = [.. approved.Requests.Select(names.Item)];
+            listedVersions = listed.Requests.Concat(approved.Requests).GroupBy(r => r.ChangeRequestId).ToDictionary(g => g.Key, g => g.Max(r => r.Version));
             opened ??= items.Count > 0 ? items[0].ChangeRequestId : null;
             moreThanListed = listed.MoreThanListed;
+            moreReadyThanListed = approved.MoreThanListed;
             error = null;
             loaded = true;
         }

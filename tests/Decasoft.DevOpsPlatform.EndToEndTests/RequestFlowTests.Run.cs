@@ -1,11 +1,12 @@
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Web.UI;
+using Microsoft.Playwright;
 using static Microsoft.Playwright.Assertions;
 
 namespace Decasoft.DevOpsPlatform.EndToEndTests;
 
-// Mark as run (DOP-190): the requester records that they ran the approved scripts, at desktop and phone width.
+// Mark as run (DOP-190): the requester, or an approver from the Approvals page, records that the approved scripts ran, at desktop and phone width.
 public sealed partial class RequestFlowTests
 {
     [TestMethod]
@@ -36,5 +37,30 @@ public sealed partial class RequestFlowTests
         var run = Assert.ContainsSingle(stored.Runs);
         Assert.AreEqual($"{ChangeRequestStatus.Run}|1|1|{await UserIdOfAsync(RequesterObjectId)}", $"{stored.Status}|{run.VersionNumber}|{run.Attempt}|{run.MarkedByUserId}");
         Assert.AreEqual(1, Inventory.Audit.Count(e => e.Action == AuditEntry.ChangeRequestMarkedRun && e.ChangeRequestId == dev.Id));
+    }
+
+    [TestMethod]
+    [DataRow(DesktopWidth)]
+    [DataRow(PhoneWidth)]
+    public async Task AnApproverMarksARequestAsRunFromTheApprovalsPageAndItLeavesTheReadyList(int width)
+    {
+        var approver = await OpenAsync(width);
+        var (dev, _) = await SeedRequestsAsync();
+        await ApproveSeededAsync(dev);
+        await SignInAsync(approver, "approver");
+        await GoToAsync(approver, "/approvals");
+
+        await ReadyToRunItems(approver).GetByRole(AriaRole.Link).ClickAsync();
+        await ExpectStatusAsync(approver, "Approved");
+        await approver.GetByTestId(TestIds.RequestMarkRun).ClickAsync();
+        await ConfirmRequestDialogAsync(approver, "Mark as run");
+
+        await ExpectStatusAsync(approver, "Run");
+        await Expect(approver.GetByTestId(TestIds.ApprovalsRunEmpty)).ToBeVisibleAsync();
+        await Expect(ReadyToRunItems(approver)).ToHaveCountAsync(0);
+        var problems = await ScreenChecks.AccessibilityProblemsAsync(approver);
+        Assert.IsEmpty(problems, string.Join(Environment.NewLine, problems));
+        Assert.AreEqual(ChangeRequestStatus.Run, Host.Requests.Requests.Single(r => r.Id == dev.Id).Status);
+        Assert.AreEqual(await UserIdOfAsync(ApproverObjectId), Assert.ContainsSingle(Host.Requests.Requests.Single(r => r.Id == dev.Id).Runs).MarkedByUserId);
     }
 }

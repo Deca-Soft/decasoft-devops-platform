@@ -34,7 +34,6 @@ public static class ChangeRequestErrorCodes
     public const string ScriptsNotApproved = "change_requests.scripts_not_approved";
     public const string DownloadTokenInvalid = "change_requests.download_token_invalid";
     public const string ApprovalsMissing = "change_requests.approvals_missing";
-    public const string TooManyRuns = "change_requests.too_many_runs";
 }
 
 /// <summary>Where a change request is (docs/18 #12). Verified and Failed come with the run step; nothing reaches them yet.</summary>
@@ -236,12 +235,6 @@ public sealed class ChangeRequest : AuditableEntity
         {
             throw new DomainException(
                 ChangeRequestErrorCodes.ApprovalsMissing, DomainErrorKind.Rule, "The approved version has fewer approvals than its environment needs now.");
-        }
-
-        if (LatestVersionRuns >= ChangeRequestRun.MaxAttemptsPerVersion)
-        {
-            throw new DomainException(
-                ChangeRequestErrorCodes.TooManyRuns, DomainErrorKind.Rule, $"A version is run at most {ChangeRequestRun.MaxAttemptsPerVersion} times; make a new version.");
         }
 
         var run = ChangeRequestRun.Create(this, creationKey, LatestVersionRuns + 1, markedByUserId, markedAtUtc);
