@@ -7,7 +7,7 @@ namespace Decasoft.DevOpsPlatform.UnitTests.Users;
 [TestClass]
 public sealed class SessionEndNotifierTests
 {
-    private static readonly SessionsRevoked Revoked = new(7, new DateTimeOffset(2026, 12, 7, 8, 0, 0, TimeSpan.Zero));
+    private static readonly SessionsRevoked Revoked = new(7, new DateTimeOffset(2026, 12, 7, 8, 0, 0, TimeSpan.Zero), SessionEndReason.SignedOut);
 
     [TestMethod]
     public void ACircuitWhoseHandlerThrowsKeepsTheOthersHearingAndIsLoggedWithoutItsMessage()

@@ -42,3 +42,11 @@ The Web host refuses a connection to its circuit hub (`/_blazor`) from any origi
 | Check | Why |
 | --- | --- |
 | `CircuitHub__AllowedOrigins__0` is present and is the app's own address, `https://<app-name>.azurewebsites.net`, with nothing after the host, no `:443`, and a custom domain with non-ASCII letters in its punycode form (`xn--...`), as browsers send it; one more numbered entry per other address people open the app at (a custom domain) | Unset, the host refuses to start outside `Development`. An address missing from the list still signs in, but its pages never get their live connection: the hub answers 403 and logs a Warning, at most one a minute |
+
+## Instances (DOP-148)
+
+A sign-out or an Entra refusal is pushed only to the circuits of the instance that saved it (`docs/17-code-architecture.md`, "Stale user in a circuit").
+
+| Check | Why |
+| --- | --- |
+| One instance only: no scale-out (instance count 1, no autoscale rule) and no deployment slot that uses the same database, until a backplane carries the push between instances | A tab on another instance hears nothing; it stays on screen as signed in until its next operation, reconnect or session end, up to the 8-hour session lifetime |

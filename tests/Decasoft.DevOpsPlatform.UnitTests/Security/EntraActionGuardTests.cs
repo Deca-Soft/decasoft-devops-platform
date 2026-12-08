@@ -222,7 +222,7 @@ public sealed class EntraActionGuardTests
 
         await Assert.ThrowsExactlyAsync<DomainException>(() => Guard(directory).DemandAsync(AppAction.RequestInventoryScan, CancellationToken.None));
 
-        Assert.AreEqual(new SessionsRevoked(_store.Stored.Id, Now), Assert.ContainsSingle(heard));
+        Assert.AreEqual(new SessionsRevoked(_store.Stored.Id, Now, SessionEndReason.EntraRefused), Assert.ContainsSingle(heard));
     }
 
     [TestMethod]

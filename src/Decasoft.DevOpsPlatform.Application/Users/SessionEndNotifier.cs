@@ -3,14 +3,15 @@ using Microsoft.Extensions.Logging;
 
 namespace Decasoft.DevOpsPlatform.Application.Users;
 
-/// <summary>A user's sessions ended: every session of <paramref name="UserId"/> issued at or before <paramref name="RevokedAtUtc"/>.</summary>
-public sealed record SessionsRevoked(int UserId, DateTimeOffset RevokedAtUtc);
+public enum SessionEndReason
+{
+    SignedOut,
+    EntraRefused,
+}
 
-/// <summary>
-/// <see cref="UserSessions"/> publishes here after a revocation commits; each circuit of this process subscribes, so the user's
-/// other circuits sign out at once. Publishing never waits for a circuit, and a handler that throws neither fails the
-/// revocation nor keeps the others from hearing it.
-/// </summary>
+/// <summary>Every session of <paramref name="UserId"/> issued at or before <paramref name="RevokedAtUtc"/> ended.</summary>
+public sealed record SessionsRevoked(int UserId, DateTimeOffset RevokedAtUtc, SessionEndReason Reason);
+
 public sealed partial class SessionEndNotifier(ILogger<SessionEndNotifier> logger)
 {
     private readonly Lock _lock = new();

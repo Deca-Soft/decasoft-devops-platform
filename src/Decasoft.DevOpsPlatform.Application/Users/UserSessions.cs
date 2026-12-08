@@ -19,8 +19,7 @@ public sealed class UserSessions(IUserRepository users, IUnitOfWork unitOfWork, 
         return stamp is not null && (stamp.RevokedAtUtc is not { } revokedAtUtc || sessionIssuedAtUtc > revokedAtUtc);
     }
 
-    /// <summary>Ends every session of the user begun until now; once saved, the user's open circuits are told at once.</summary>
-    public async Task RevokeAllAsync(int userId, CancellationToken cancellationToken)
+    public async Task RevokeAllAsync(int userId, SessionEndReason reason, CancellationToken cancellationToken)
     {
         DateTimeOffset? revokedAtUtc;
         for (var attempt = 1; ; attempt++)
@@ -38,11 +37,10 @@ public sealed class UserSessions(IUserRepository users, IUnitOfWork unitOfWork, 
 
         if (revokedAtUtc is { } stamp)
         {
-            sessionEnds.Publish(new SessionsRevoked(userId, stamp));
+            sessionEnds.Publish(new SessionsRevoked(userId, stamp, reason));
         }
     }
 
-    /// <returns>The stamp the saved row holds, or null when there is no such user.</returns>
     private async Task<DateTimeOffset?> RevokeOnceAsync(int userId, CancellationToken cancellationToken)
     {
         var user = await users.GetForUpdateAsync(userId, cancellationToken).ConfigureAwait(false);

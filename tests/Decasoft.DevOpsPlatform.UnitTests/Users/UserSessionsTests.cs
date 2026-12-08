@@ -19,7 +19,7 @@ public sealed class UserSessionsTests
     {
         var store = new FakeUserStore { ConflictsBeforeSaving = 4, CommittedRevokedAtUtc = Now.AddSeconds(-1) };
 
-        await Sessions(store).RevokeAllAsync(UserId, CancellationToken.None);
+        await Sessions(store).RevokeAllAsync(UserId, SessionEndReason.SignedOut, CancellationToken.None);
 
         Assert.AreEqual(5, store.Loads);
         Assert.AreEqual(Now, store.CommittedRevokedAtUtc);
@@ -30,7 +30,7 @@ public sealed class UserSessionsTests
     {
         var store = new FakeUserStore { ConflictsBeforeSaving = 5 };
 
-        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => Sessions(store).RevokeAllAsync(UserId, CancellationToken.None));
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() => Sessions(store).RevokeAllAsync(UserId, SessionEndReason.SignedOut, CancellationToken.None));
 
         Assert.AreEqual(PersistenceErrorCodes.ConcurrencyConflict, error.Code);
         Assert.AreEqual(5, store.Loads);
@@ -45,9 +45,9 @@ public sealed class UserSessionsTests
         var sessionEnds = Notifier();
         using var subscription = sessionEnds.Subscribe(heard.Add);
 
-        await Sessions(store, sessionEnds).RevokeAllAsync(UserId, CancellationToken.None);
+        await Sessions(store, sessionEnds).RevokeAllAsync(UserId, SessionEndReason.SignedOut, CancellationToken.None);
 
-        Assert.AreEqual(new SessionsRevoked(UserId, Now), Assert.ContainsSingle(heard), "Told once, after the attempt that saved.");
+        Assert.AreEqual(new SessionsRevoked(UserId, Now, SessionEndReason.SignedOut), Assert.ContainsSingle(heard), "Told once, after the attempt that saved.");
     }
 
     [TestMethod]
@@ -58,9 +58,9 @@ public sealed class UserSessionsTests
         var sessionEnds = Notifier();
         using var subscription = sessionEnds.Subscribe(heard.Add);
 
-        await Sessions(store, sessionEnds).RevokeAllAsync(UserId, CancellationToken.None);
+        await Sessions(store, sessionEnds).RevokeAllAsync(UserId, SessionEndReason.SignedOut, CancellationToken.None);
 
-        Assert.AreEqual(new SessionsRevoked(UserId, Now.AddSeconds(5)), Assert.ContainsSingle(heard));
+        Assert.AreEqual(new SessionsRevoked(UserId, Now.AddSeconds(5), SessionEndReason.SignedOut), Assert.ContainsSingle(heard));
     }
 
     [TestMethod]
@@ -71,7 +71,7 @@ public sealed class UserSessionsTests
         var sessionEnds = Notifier();
         using var subscription = sessionEnds.Subscribe(heard.Add);
 
-        await Assert.ThrowsExactlyAsync<DomainException>(() => Sessions(store, sessionEnds).RevokeAllAsync(UserId, CancellationToken.None));
+        await Assert.ThrowsExactlyAsync<DomainException>(() => Sessions(store, sessionEnds).RevokeAllAsync(UserId, SessionEndReason.SignedOut, CancellationToken.None));
 
         Assert.IsEmpty(heard);
     }
@@ -84,7 +84,7 @@ public sealed class UserSessionsTests
         var sessionEnds = Notifier();
         using var subscription = sessionEnds.Subscribe(heard.Add);
 
-        await Sessions(store, sessionEnds).RevokeAllAsync(UserId, CancellationToken.None);
+        await Sessions(store, sessionEnds).RevokeAllAsync(UserId, SessionEndReason.SignedOut, CancellationToken.None);
 
         Assert.IsEmpty(heard);
     }

@@ -1,8 +1,12 @@
+using System.Net;
 using Azure.Core;
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Inventory;
+using Decasoft.DevOpsPlatform.Application.Requests;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Hosts.Web.Components;
+using Decasoft.DevOpsPlatform.Web.UI;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -58,6 +62,41 @@ public sealed class EntraAccountCheckTests
 
         var state = await signedOut.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationToken);
         Assert.IsFalse(state.User.Identity?.IsAuthenticated ?? false);
+    }
+
+    // The refusal's own push signs the acting circuit out before the exception reaches the page, so the router speaks first.
+    [TestMethod]
+    public async Task ARefusedWriteOnARequestPageSaysTheAccountChangedInEntra()
+    {
+        var directory = new ScriptedDirectory { Account = new EntraAccount(AccountEnabled: false, [AppRoles.Requester]) };
+        var inventory = new InMemoryInventory().WithProject("platform", [InMemoryInventory.DefaultGroup], Guid.Parse(LocalEntra.DefaultObjectId));
+        var requests = new InMemoryRequests(inventory.Projects, TimeProvider.System);
+        using var entra = new LocalEntra { Roles = [AppRoles.Requester] };
+        await using var factory = new WebHostFactory(
+            localEntra: entra,
+            settings: new Dictionary<string, string> { ["Session:RevalidationInterval"] = "01:00:00" },
+            configureServices: services =>
+            {
+                Replace(services, new CountingTrigger(), directory);
+                inventory.ReplaceRepositories(services);
+                requests.ReplaceRepositories(services);
+            });
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+        var requesterId = (await circuit.RunReadingTheCurrentUserAsync(TestContext.CancellationToken)).UserId;
+        var request = new RequestSeeds(requests, inventory).Previewing(
+            inventory.Projects.Projects.Single(), inventory.Projects.Environments.Single(), requesterId, "stplatform01", DateTimeOffset.UtcNow);
+        await using var page = await RenderedPage.RenderAsync<Routes>(circuit, $"/requests/{request.Id}");
+        Assert.Contains("Previewing v1", WebUtility.HtmlDecode(await page.HtmlAsync()), "Arranged: the request page is on screen.");
+
+        var refused = await Assert.ThrowsExactlyAsync<DomainException>(() => circuit.Runner.RunAsync<ChangeRequestDrafts>(
+            (drafts, ct) => drafts.CancelAsync(new ChangeRequestStepCommand(Guid.NewGuid(), request.Id, request.Version), ct), TestContext.CancellationToken));
+        await page.SettleAsync();
+        var html = WebUtility.HtmlDecode(await page.HtmlAsync());
+
+        Assert.AreEqual(AuthErrorCodes.AccountRevoked, refused.Code);
+        Assert.Contains(DomainErrorTranslator.AccountChanged.Text, html);
+        Assert.DoesNotContain(DomainErrorTranslator.SessionEnded.Text, html);
+        Assert.DoesNotContain("Previewing v1", html);
     }
 
     [TestMethod]
