@@ -1,6 +1,7 @@
 using Decasoft.DevOpsPlatform.Application.Blueprints;
 using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
+using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.UnitTests.Deployments;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Blueprints;
@@ -159,6 +160,36 @@ public sealed class SqlDatabasePrivateTests
         CompiledTemplate.AssertNoIdentityOrRoleResource(template.ResourceTypes);
         Assert.DoesNotContain("CREATE USER", template.Blueprint.ReadTemplateJson(), StringComparison.OrdinalIgnoreCase);
         Assert.IsTrue(template.Resources.All(resource => resource.GetProperty("type").GetString() == "Microsoft.Sql/servers" || !resource.TryGetProperty("identity", out _)));
+    }
+
+    // A firewall rule a new version drops is deleted, not left open (docs/06); the stack deletes nothing else.
+    [TestMethod]
+    public void TheStackDeletesOnlyTheFirewallRulesANewVersionNoLongerHas()
+    {
+        var blueprint = Blueprint();
+
+        Assert.AreEqual(ActionOnUnmanage.DeleteResources, blueprint.StackSettings.ActionOnUnmanage);
+        Assert.AreEqual(DenySettingsMode.None, blueprint.StackSettings.DenySettingsMode);
+        CollectionAssert.AreEqual(new List<string> { "Microsoft.Sql/servers/firewallRules" }, blueprint.DeletedWhenRemoved.ToList());
+    }
+
+    [TestMethod]
+    public void ANewVersionKeepsTheDatabaseNameSoTheStackCanNeverDeleteTheDatabase()
+    {
+        CollectionAssert.AreEqual(new List<string> { "databaseName" }, Blueprint().KeptFields.ToList());
+    }
+
+    // https://learn.microsoft.com/azure/azure-resource-manager/bicep/loops#deploy-in-batches
+    [TestMethod]
+    public void FirewallRulesAreDeployedOneAtATime()
+    {
+        using var template = Template();
+
+        var copy = template.Single("Microsoft.Sql/servers/firewallRules").GetProperty("copy");
+
+        Assert.AreEqual("serial", copy.GetProperty("mode").GetString());
+        Assert.AreEqual(1, copy.GetProperty("batchSize").GetInt32());
+        Assert.Contains("@batchSize(1)", template.Blueprint.ReadBicep());
     }
 
     [TestMethod]

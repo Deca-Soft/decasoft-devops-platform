@@ -1,3 +1,4 @@
+using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 
 namespace Decasoft.DevOpsPlatform.Domain.Blueprints;
@@ -61,6 +62,7 @@ public static class BlueprintRegistry
             new TextField("sqlDatabaseName", minLength: 1, maxLength: 128, LettersDigitsHyphensAndUnderscores, isSecuritySensitive: false),
         ],
         InstanceField = "appName",
+        KeptFields = ["planName"],
         AllowList = new(
             [
                 new("Microsoft.Web/serverfarms", "2025-03-01"),
@@ -90,6 +92,8 @@ public static class BlueprintRegistry
             new AddressListField("allowedAddresses", MaxAllowedAddresses),
         ],
         InstanceField = "serverName",
+        KeptFields = ["databaseName"],
+        DeletedWhenRemoved = ["Microsoft.Sql/servers/firewallRules"],
         AllowList = new(
             [
                 new("Microsoft.Sql/servers", "2025-01-01"),
@@ -97,7 +101,7 @@ public static class BlueprintRegistry
                 new("Microsoft.Sql/servers/firewallRules", "2025-01-01"),
             ],
             []),
-        TemplateSha256 = "9738574b96f9e50d9e1fc6b05162c89e6fd5d36aef26b5abc86eac3fac9b3f83",
+        TemplateSha256 = "86c0bf32811d900036453c594bc4641f327c18b66be276c29db7336b4e7de382",
     };
 
     /// <summary>A standard vault with Azure RBAC, soft delete for 7 days and purge protection; for the Agents host, not the Web host.</summary>
@@ -128,6 +132,9 @@ public static class BlueprintRegistry
 
     public static Blueprint? Find(string key, int version) =>
         All.FirstOrDefault(blueprint => string.Equals(blueprint.Key, key, StringComparison.Ordinal) && blueprint.Version == version);
+
+    /// <summary>The stack settings a request for the blueprint deploys with; an unknown blueprint is refused later, when it is prepared.</summary>
+    public static StackSettings StackSettingsFor(string key, int version) => Find(key, version)?.StackSettings ?? StackSettings.Default;
 
     private static TextField GuidField(string name) =>
         new(name, minLength: 36, maxLength: 36, "0123456789abcdefABCDEF-", isSecuritySensitive: true, GuidPattern, "A GUID in the form xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx.");

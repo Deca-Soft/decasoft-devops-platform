@@ -24,6 +24,7 @@ public static class ChangeRequestErrorCodes
     public const string PreviewRequired = "change_requests.preview_required";
     public const string CreationKeyInUse = "change_requests.creation_key_in_use";
     public const string DeploymentMismatch = "change_requests.deployment_mismatch";
+    public const string KeptValueChanged = "change_requests.kept_value_changed";
     public const string ScriptsChanged = "change_requests.scripts_changed";
     public const string ReasonRequired = "change_requests.reason_required";
     public const string ReasonTooLong = "change_requests.reason_too_long";

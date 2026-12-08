@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
+using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Blueprints;
@@ -190,6 +191,34 @@ public sealed partial class BlueprintRegistryTests
 
         CollectionAssert.AreEquivalent(used, blueprint.AllowList.Resources.ToList());
         Assert.IsEmpty(blueprint.AllowList.RoleDefinitionIds);
+    }
+
+    // Only a blueprint that names what its stack may delete deletes anything; every other one detaches (docs/06).
+    [TestMethod]
+    [DynamicData(nameof(Blueprints))]
+    public void EachStackDeletesOnlyWhenItsBlueprintNamesWhatItMayDelete(string key, int version)
+    {
+        var blueprint = Find(key, version);
+
+        var expected = blueprint.DeletedWhenRemoved.Count == 0 ? ActionOnUnmanage.DetachAll : ActionOnUnmanage.DeleteResources;
+        Assert.AreEqual(expected, blueprint.StackSettings.ActionOnUnmanage);
+        foreach (var type in blueprint.DeletedWhenRemoved)
+        {
+            Assert.IsTrue(blueprint.AllowList.Resources.Any(resource => resource.ResourceType == type), type);
+        }
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(Blueprints))]
+    public void EachKeptFieldIsATextFieldOtherThanTheInstance(string key, int version)
+    {
+        var blueprint = Find(key, version);
+
+        foreach (var name in blueprint.KeptFields)
+        {
+            Assert.IsInstanceOfType<TextField>(blueprint.Fields.SingleOrDefault(field => field.Name == name), name);
+            Assert.AreNotEqual(blueprint.InstanceField, name);
+        }
     }
 
     [TestMethod]

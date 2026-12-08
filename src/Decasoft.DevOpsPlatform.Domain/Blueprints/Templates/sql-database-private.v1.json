@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "12342657721051517846"
+      "templateHash": "11673528975542230190"
     }
   },
   "parameters": {
@@ -106,7 +106,9 @@
     {
       "copy": {
         "name": "firewallRules",
-        "count": "[length(parameters('allowedAddresses'))]"
+        "count": "[length(parameters('allowedAddresses'))]",
+        "mode": "serial",
+        "batchSize": 1
       },
       "type": "Microsoft.Sql/servers/firewallRules",
       "apiVersion": "2025-01-01",

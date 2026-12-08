@@ -5,6 +5,7 @@ using Decasoft.DevOpsPlatform.Application.Conversations.Tools;
 using Decasoft.DevOpsPlatform.Application.Secrets;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Audit;
+using Decasoft.DevOpsPlatform.Domain.Blueprints;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
 using Decasoft.DevOpsPlatform.Domain.Projects;
@@ -192,11 +193,12 @@ public sealed class AgentToolTests
     }
 
     [TestMethod]
-    public async Task BlueprintsListGivesStoragePrivateV1WithItsAllowedEnvironmentKinds()
+    public async Task BlueprintsListGivesEveryRegisteredBlueprintAndStoragePrivateV1WithItsAllowedEnvironmentKinds()
     {
         var result = (BlueprintsResult)await new BlueprintsListTool().RunAsync(new NoInput(), TestContext.CancellationToken);
 
-        var blueprint = Assert.ContainsSingle(result.Blueprints);
+        CollectionAssert.AreEqual(BlueprintRegistry.All.Select(b => $"{b.Key}.v{b.Version}").ToList(), result.Blueprints.Select(b => $"{b.Key}.v{b.Version}").ToList());
+        var blueprint = Assert.ContainsSingle(result.Blueprints.Where(b => b.Key == "storage-private"));
         Assert.AreEqual("storage-private|1|Dev,Test,Prod,Other|accountName,sku", $"{blueprint.Key}|{blueprint.Version}|{string.Join(',', blueprint.AllowedEnvironmentKinds)}|{string.Join(',', blueprint.Parameters.Select(p => p.Name))}");
     }
 

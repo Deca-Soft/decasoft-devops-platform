@@ -17,7 +17,10 @@ public static class BlueprintErrorCodes
     public const string TooManyAddresses = "blueprints.too_many_addresses";
 }
 
-/// <summary>A template parameter the requester fills. Every kind is closed: a list of values, or a length range over a fixed character set.</summary>
+/// <summary>
+/// A template parameter the requester fills. Every kind is closed: a list of values; a length range over a fixed character set,
+/// with a pattern where the set can't say it all; or a list of single public IPv4 addresses.
+/// </summary>
 public abstract class BlueprintField
 {
     protected BlueprintField(string name, bool isSecuritySensitive)

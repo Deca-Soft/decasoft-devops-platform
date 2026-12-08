@@ -96,8 +96,7 @@ public sealed partial class DeploymentScriptTests
         Assert.DoesNotContain("--yes", script);
     }
 
-    // az deployment group what-if ignores --action-on-unmanage (docs/08-review C11): until a stack what-if exists, a mode that
-    // deletes would reach Azure unseen.
+    // storage-private names nothing its stack may delete, so a mode that deletes is refused for it.
     [TestMethod]
     [DataRow(ActionOnUnmanage.DeleteResources)]
     [DataRow(ActionOnUnmanage.DeleteAll)]
@@ -108,6 +107,38 @@ public sealed partial class DeploymentScriptTests
         Assert.AreEqual(DeploymentErrorCodes.UnmanageModeNotPreviewable, error.Code);
         Assert.AreEqual(DomainErrorKind.Rule, error.Kind);
     }
+
+    // az deployment group what-if ignores --action-on-unmanage (docs/08-review C11); the stack what-if reports a firewall rule
+    // the new version dropped as Delete (https://learn.microsoft.com/azure/azure-resource-manager/bicep/deployment-stacks-what-if).
+    [TestMethod]
+    public void ASqlRequestDeletesDroppedRulesAndShowsTheDeleteWithTheStackWhatIfBeforeAndAfterTheDeploy()
+    {
+        var prepared = SqlPrepared();
+
+        var generated = DeploymentFixture.Generate(prepared, settings: prepared.Blueprint.StackSettings);
+
+        const string whatIf = "az stack-whatif group create --subscription 'SUB' --resource-group 'RG' --name 'whatif-BUNDLE' --stack-id '/subscriptions/SUB/resourceGroups/RG/providers/Microsoft.Resources/deploymentStacks/STACK' --template-file template.json --parameters @params.json --action-on-unmanage deleteResources --deny-settings-mode none --retention-interval P1D --validation-level ProviderNoRbac";
+        string[] expected =
+        [
+            whatIf,
+            "az stack group create --subscription 'SUB' --resource-group 'RG' --name 'STACK' --template-file template.json --parameters @params.json --action-on-unmanage deleteResources --deny-settings-mode none",
+            whatIf,
+        ];
+        CollectionAssert.AreEqual(expected, AzLines(generated.Bash.Content).Select(line => Placeholders(line, generated)).ToList());
+        CollectionAssert.AreEqual(expected, AzLines(generated.PowerShell.Content.Replace("\"@params.json\"", "@params.json", StringComparison.Ordinal)).Select(line => Placeholders(line, generated)).ToList());
+    }
+
+    [TestMethod]
+    public void DeleteAllIsRefusedEvenForABlueprintWhoseStackDeletes()
+    {
+        var error = Assert.ThrowsExactly<DomainException>(() => DeploymentFixture.Generate(SqlPrepared(), settings: new StackSettings(ActionOnUnmanage.DeleteAll, DenySettingsMode.None)));
+
+        Assert.AreEqual(DeploymentErrorCodes.UnmanageModeNotPreviewable, error.Code);
+    }
+
+    private static PreparedDeployment SqlPrepared() => PreparedDeployment.Prepare(
+        Blueprints.BlueprintFiles.Gate(),
+        DeploymentFixture.Inputs(Blueprints.SqlDatabasePrivateTests.ValidValues()) with { BlueprintKey = "sql-database-private" });
 
     [TestMethod]
     [DynamicData(nameof(Shells))]

@@ -48,7 +48,9 @@
   {
     "copy": {
       "name": "firewallRules",
-      "count": "[length(parameters('allowedAddresses'))]"
+      "count": "[length(parameters('allowedAddresses'))]",
+      "mode": "serial",
+      "batchSize": 1
     },
     "type": "Microsoft.Sql/servers/firewallRules",
     "apiVersion": "2025-01-01",

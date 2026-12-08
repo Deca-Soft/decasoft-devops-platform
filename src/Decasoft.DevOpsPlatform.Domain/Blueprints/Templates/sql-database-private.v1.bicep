@@ -77,6 +77,7 @@ resource database 'Microsoft.Sql/servers/databases@2025-01-01' = {
   }
 }
 
+@batchSize(1)
 resource firewallRules 'Microsoft.Sql/servers/firewallRules@2025-01-01' = [
   for address in allowedAddresses: {
     parent: server

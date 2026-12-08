@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Decasoft.DevOpsPlatform.Application.Blueprints;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
+using Decasoft.DevOpsPlatform.Domain.Deployments;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Blueprints;
 
@@ -248,6 +249,16 @@ public sealed class AppServicePrivateTests
         CollectionAssert.AreEquivalent(expected.ToList(), settings.ToList());
         Assert.IsFalse(settings.Values.Any(value => value.Contains("@Microsoft.KeyVault", StringComparison.OrdinalIgnoreCase)));
         Assert.IsFalse(settings.Values.Any(value => value.Contains("Password", StringComparison.OrdinalIgnoreCase)));
+    }
+
+    [TestMethod]
+    public void ANewVersionKeepsThePlanNameAndTheStackDetachesWhatItNoLongerHas()
+    {
+        var blueprint = Blueprint();
+
+        CollectionAssert.AreEqual(new List<string> { "planName" }, blueprint.KeptFields.ToList());
+        Assert.IsEmpty(blueprint.DeletedWhenRemoved);
+        Assert.AreSame(StackSettings.Default, blueprint.StackSettings);
     }
 
     private static Blueprint Blueprint() =>
