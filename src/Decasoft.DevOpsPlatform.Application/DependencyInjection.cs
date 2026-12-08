@@ -79,6 +79,10 @@ public static class DependencyInjection
         services.AddScoped<Conversations.AgentTurnClaims>();
         services.AddScoped<Conversations.AgentTurnLeases>();
         services.AddScoped<Conversations.AgentTurnFinish>();
+        services.AddScoped<Conversations.IModelCallBudget, Conversations.UnmeteredModelCallBudget>();
+        services.AddScoped<Conversations.AgentOutputCheck>();
+        services.AddScoped<Conversations.AgentModelCallReserve>();
+        services.AddScoped<Conversations.AgentModelCallComplete>();
         // Singleton: every Send and every waiting claim of this process must share it.
         services.AddSingleton<Conversations.AgentTurnSignal>();
         // Singleton: stateless; it opens a scope per step through the IBackgroundOperationRunner (itself a Singleton).

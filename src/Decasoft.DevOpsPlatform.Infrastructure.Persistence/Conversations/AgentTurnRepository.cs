@@ -177,6 +177,54 @@ internal sealed class AgentTurnRepository(PlatformDbContext db) : IAgentTurnRepo
             .ConfigureAwait(false) == 1;
     }
 
+    public async Task<bool> RenewForModelCallAsync(
+        int turnId, Guid leaseOwner, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, int sequence, int maxModelCalls, CancellationToken cancellationToken)
+    {
+        var now = nowUtc.ToUniversalTime();
+        var expires = leaseExpiresAtUtc.ToUniversalTime();
+        return await db.Set<AgentTurn>()
+            .Where(t => t.Id == turnId && t.Status == AgentTurnStatus.Running && t.LeaseOwner == leaseOwner && t.LeaseExpiresAtUtc > now && t.DeadlineUtc > now
+                && (sequence <= t.ModelCalls || sequence <= maxModelCalls))
+            .ExecuteUpdateAsync(
+                set => set
+                    .SetProperty(t => t.LeaseExpiresAtUtc, expires)
+                    .SetProperty(t => t.ModelCalls, t => t.ModelCalls < sequence ? sequence : t.ModelCalls)
+                    .SetProperty(t => t.Version, t => t.Version + 1),
+                cancellationToken)
+            .ConfigureAwait(false) == 1;
+    }
+
+    public Task<TResult?> FindModelCallAsync<TResult>(int turnId, int sequence, byte attempt, Expression<Func<AgentModelCall, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        return db.Set<AgentModelCall>().AsNoTracking().Where(c => c.TurnId == turnId && c.Sequence == sequence && c.Attempt == attempt).Select(selector).FirstOrDefaultAsync(cancellationToken);
+    }
+
+    public void AddModelCall(AgentModelCall modelCall) => db.Set<AgentModelCall>().Add(modelCall);
+
+    public async Task<IReadOnlyList<TResult>> ListContextAfterAsync<TResult>(
+        int conversationId, int afterSequence, int maxCount, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        return await db.Set<ConversationMessage>()
+            .AsNoTracking()
+            .Where(m => m.ConversationId == conversationId && m.InContext && m.Sequence > afterSequence)
+            .OrderBy(m => m.Sequence).ThenBy(m => m.Id)
+            .Take(Math.Clamp(maxCount, 1, ConversationMessage.ReadMaxCount + 1))
+            .Select(selector)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async Task<int> LastSequenceAsync(int conversationId, CancellationToken cancellationToken) =>
+        await db.Set<ConversationMessage>().Where(m => m.ConversationId == conversationId).MaxAsync(m => (int?)m.Sequence, cancellationToken).ConfigureAwait(false) ?? 0;
+
+    public Task<TResult?> FindMessageAsync<TResult>(Guid creationKey, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        return db.Set<ConversationMessage>().AsNoTracking().Where(m => m.CreationKey == creationKey).Select(selector).FirstOrDefaultAsync(cancellationToken);
+    }
+
     public Task<TResult?> GetAsync<TResult>(int turnId, Expression<Func<AgentTurn, TResult>> selector, CancellationToken cancellationToken)
     {
         ReadSelectorGuard.EnsureNoEntity(db.Model, selector);

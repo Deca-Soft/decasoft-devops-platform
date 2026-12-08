@@ -12,6 +12,8 @@ public static class AgentAuditEntries
 
     public const string ModelRefusedAction = "agent.model_refused";
 
+    public const string AppendRefusedAction = "agent.append_refused";
+
     /// <summary>The category a refusal records when the API's is missing or not a stable code.</summary>
     public const string OtherCategory = "other";
 
@@ -28,6 +30,14 @@ public static class AgentAuditEntries
     /// <param name="limit">Which limit, a stable code such as <c>user_messages</c>.</param>
     public static AuditEntry LimitRefused(Guid creationKey, int actorUserId, int? conversationId, string limit, DateTimeOffset occurredAtUtc) =>
         Entry(creationKey, LimitRefusedAction, actorUserId, conversationId, limit, changeJson: null, occurredAtUtc);
+
+    /// <param name="reason">What was refused, a stable code such as <c>block_type</c>; never the content.</param>
+    public static AuditEntry AppendRefused(Guid creationKey, int actorUserId, int conversationId, int agentTurnId, string reason, DateTimeOffset occurredAtUtc)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(conversationId);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(agentTurnId);
+        return Entry(creationKey, AppendRefusedAction, actorUserId, conversationId, reason, changeJson: null, occurredAtUtc, agentTurnId);
+    }
 
     /// <param name="category">The API's <c>stop_details.category</c> when it is a stable code; <see cref="OtherCategory"/> otherwise.</param>
     /// <param name="counted">Whether the refusal counts toward closing the conversation (docs/23 §12).</param>

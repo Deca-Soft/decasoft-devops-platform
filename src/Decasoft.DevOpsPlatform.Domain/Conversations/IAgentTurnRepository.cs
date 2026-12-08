@@ -66,6 +66,28 @@ public interface IAgentTurnRepository
     /// <returns>Whether the lease was renewed.</returns>
     Task<bool> RenewLeaseAsync(int turnId, Guid leaseOwner, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// A reserve's renewal (docs/23 §6.2 step 3): one conditional UPDATE that extends a Running turn's still valid lease that
+    /// <paramref name="leaseOwner"/> holds, before its deadline, and counts the model call <paramref name="sequence"/> once, up to
+    /// <paramref name="maxModelCalls"/>; a repeat of a counted sequence counts nothing more.
+    /// </summary>
+    /// <returns>Whether the row changed; false changes nothing.</returns>
+    Task<bool> RenewForModelCallAsync(
+        int turnId, Guid leaseOwner, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, int sequence, int maxModelCalls, CancellationToken cancellationToken);
+
+    Task<TResult?> FindModelCallAsync<TResult>(int turnId, int sequence, byte attempt, Expression<Func<AgentModelCall, TResult>> selector, CancellationToken cancellationToken);
+
+    void AddModelCall(AgentModelCall modelCall);
+
+    /// <summary>The conversation's in-context messages after <paramref name="afterSequence"/>, in sequence order, at most <paramref name="maxCount"/>.</summary>
+    Task<IReadOnlyList<TResult>> ListContextAfterAsync<TResult>(
+        int conversationId, int afterSequence, int maxCount, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken);
+
+    /// <returns>The conversation's highest message sequence; 0 with none.</returns>
+    Task<int> LastSequenceAsync(int conversationId, CancellationToken cancellationToken);
+
+    Task<TResult?> FindMessageAsync<TResult>(Guid creationKey, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken);
+
     Task<TResult?> GetAsync<TResult>(int turnId, Expression<Func<AgentTurn, TResult>> selector, CancellationToken cancellationToken);
 
     Task<AgentTurn?> GetForUpdateAsync(int turnId, CancellationToken cancellationToken);

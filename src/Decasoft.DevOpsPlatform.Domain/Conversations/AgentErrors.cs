@@ -22,11 +22,18 @@ public static class AgentErrors
     public const string TicketRejected = "agent.ticket_rejected";
     public const string LeaseLost = "agent.lease_lost";
     public const string FinishInvalid = "agent.finish_invalid";
+    public const string LeaseExpired = "agent.lease_expired";
+    public const string AppendRefused = "agent.append_refused";
+    public const string OutputWithheld = "agent.output_withheld";
+    public const string OutputScanTooLong = "agent.output_scan_too_long";
+    public const string OutputScanOutOfTime = "agent.output_scan_out_of_time";
 
     /// <summary>The limit a <see cref="LimitRefused"/> names in the ledger.</summary>
     public const string MessageCharactersLimit = "message_characters";
 
     public const string UserMessagesLimit = "user_messages";
+
+    public const string ModelCallsLimit = "model_calls";
 
     public static DomainException DisabledError() =>
         new(Disabled, DomainErrorKind.Rule, "The assistant is turned off.");
@@ -55,6 +62,17 @@ public static class AgentErrors
 
     public static DomainException FinishInvalidError() =>
         new(FinishInvalid, DomainErrorKind.Validation, "A turn ends as Completed, Cancelled after Stop, Refused, Failed with a stable code, or TimedOut.");
+
+    /// <summary>The worker's lease ran out: a reserve or a tool call starts new work only under a valid lease (docs/23 §6.2 step 3).</summary>
+    public static DomainException LeaseExpiredError() =>
+        new(LeaseExpired, DomainErrorKind.Conflict, "The turn's lease expired.");
+
+    public static DomainException TurnTimedOutError() =>
+        new(TurnTimedOut, DomainErrorKind.Rule, "The turn is past its deadline.");
+
+    /// <param name="reason">A stable code for what was refused, such as <c>role</c>; never the content.</param>
+    public static DomainException AppendRefusedError(string reason) =>
+        new(AppendRefused, DomainErrorKind.Validation, $"The assistant message was refused: {reason}.");
 
     public static DomainException MessageEmptyError() =>
         new(MessageEmpty, DomainErrorKind.Validation, "Type a message first.");

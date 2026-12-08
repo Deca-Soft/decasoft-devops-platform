@@ -43,6 +43,7 @@ public sealed class LoneWriteTests
         ["AgentTurnRepository.cs:RetireConversationsAsync"] = "Called only inside the claim's operation; a repeat finds those conversations ReadOnly already.",
         ["AgentTurnRepository.cs:EndAsync"] = "Called only inside the claim's operation, to interrupt, abandon or fail turns; a repeat finds them ended already.",
         ["AgentTurnRepository.cs:TryTakeAsync"] = "Called only inside the claim's operation, whose re-run first finds the turn its claim key took.",
+        ["AgentTurnRepository.cs:RenewForModelCallAsync"] = "Called only inside reserve's operation; counts a model call by its sequence, so a repeat counts nothing more and renews to the same expiry.",
         ["AgentTurnRepository.cs:RenewLeaseAsync"] = "Heartbeat: conditional UPDATE of a Running turn whose lease the owner still holds, to the same expiry; a repeat raises Version once more, which only a finish prepared before it notices, and that finish reads the turn again.",
     };
 

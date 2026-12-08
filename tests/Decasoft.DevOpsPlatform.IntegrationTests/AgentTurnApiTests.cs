@@ -21,7 +21,7 @@ namespace Decasoft.DevOpsPlatform.IntegrationTests;
 [TestClass]
 [TestCategory("LocalOnly")]
 [CIOptInCondition(TestSqlServer.EnabledVariable)]
-public sealed class AgentTurnApiTests : IDisposable
+public sealed partial class AgentTurnApiTests : IDisposable
 {
     private const string PromptVersion = "3333333333333333333333333333333333333333333333333333333333333333";
     private const string ClaimPath = "/internal/v1/agent/turns/claim";
@@ -220,7 +220,9 @@ public sealed class AgentTurnApiTests : IDisposable
         Assert.AreEqual(HttpStatusCode.Forbidden, afterwards.StatusCode);
     }
 
-    private WebHostFactory Host(params (string Key, string Value)[] settings)
+    private WebHostFactory Host(params (string Key, string Value)[] settings) => Host(services: null, settings);
+
+    private WebHostFactory Host(Action<IServiceCollection>? services, params (string Key, string Value)[] settings)
     {
         var all = InternalAgentHost.ProductionSettings();
         foreach (var (key, value) in settings)
@@ -228,7 +230,7 @@ public sealed class AgentTurnApiTests : IDisposable
             all[key] = value;
         }
 
-        return new WebHostFactory(localEntra: _entra, internalAgentKeys: _entra, sqlConnectionString: _connectionString, timeProvider: _time, settings: all);
+        return new WebHostFactory(localEntra: _entra, internalAgentKeys: _entra, sqlConnectionString: _connectionString, timeProvider: _time, settings: all, configureServices: services);
     }
 
     private HttpClient AgentsClient(WebHostFactory factory)

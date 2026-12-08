@@ -7,6 +7,7 @@ using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
 using Decasoft.DevOpsPlatform.Domain.Users;
 using Decasoft.DevOpsPlatform.UnitTests.Inventory;
+using Decasoft.DevOpsPlatform.UnitTests.Secrets;
 using Microsoft.Extensions.Time.Testing;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Conversations;
@@ -175,7 +176,40 @@ public sealed class AgentTurnLifecycleTests
         Assert.AreEqual(AgentTurnStatus.Running, setup.Turn.Status);
     }
 
+    [TestMethod]
+    public async Task ABudgetThatRefusesMakesReserveRefuseWithLimitRefusedAndCountsNoModelCall()
+    {
+        var setup = new Setup();
+        var version = setup.Turn.Version;
+
+        var error = await Assert.ThrowsExactlyAsync<DomainException>(() =>
+            setup.Reserve(new RefusingBudget()).ReserveAsync(setup.Ticket(), sequence: 1, attempt: 1, afterSequence: 0, TestContext.CancellationToken));
+
+        Assert.AreEqual(AgentErrors.LimitRefused, error.Code);
+        Assert.AreEqual($"0|{version}|{Now.AddMinutes(3):O}", $"{setup.Turn.ModelCalls}|{setup.Turn.Version}|{setup.Turn.LeaseExpiresAtUtc:O}");
+    }
+
+    [TestMethod]
+    public async Task ABudgetThatGrantsMakesReserveCountTheModelCallAndRenewTheLease()
+    {
+        var setup = new Setup();
+
+        var reserved = await setup.Reserve(new UnmeteredModelCallBudget(new AgentLimits())).ReserveAsync(setup.Ticket(), sequence: 1, attempt: 1, afterSequence: 0, TestContext.CancellationToken);
+
+        Assert.AreEqual(8_000, reserved.MaxTokens);
+        Assert.AreEqual($"1|{Now.AddSeconds(210):O}", $"{setup.Turn.ModelCalls}|{setup.Turn.LeaseExpiresAtUtc:O}");
+    }
+
     private static void Set(object target, string property, object? value) => target.GetType().GetProperty(property)!.SetValue(target, value);
+
+    private sealed class RefusingBudget : IModelCallBudget
+    {
+        public Task<ModelCallBudget> ReserveAsync(ModelCallBudgetRequest request, CancellationToken cancellationToken) =>
+            throw AgentErrors.LimitRefusedError("budget");
+
+        public Task<long?> SettleAsync(ModelCallBudgetRequest request, string? usageJson, string? servedModel, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+    }
 
     private sealed class Setup
     {
@@ -210,6 +244,14 @@ public sealed class AgentTurnLifecycleTests
         public AgentTurnFinish Finish { get; }
 
         public AgentTurnLeases Leases { get; }
+
+        public AgentModelCallReserve Reserve(IModelCallBudget budget)
+        {
+            var time = new FakeTimeProvider(Now);
+            var gate = new AgentMessageGate(
+                ScanAnswers.Scanner(ScanAnswers.Finishing), Store, Store, new SessionUser(Owner, SessionIssued, AppRoles.Requester), new AgentLimits(), time, new RecordingLogger<AgentMessageGate>());
+            return new AgentModelCallReserve(Turns, Store, budget, gate, new AgentLimits(), time);
+        }
 
         public AgentTicket Ticket() =>
             new(Owner, Guid.NewGuid(), UserRoles.Requester, Turn.ConversationId, TurnId, Lease, SessionIssued, Turn.DeadlineUtc);
@@ -255,6 +297,39 @@ internal sealed class FakeAgentTurns : IAgentTurnRepository
     public Task<IReadOnlyList<TResult>> ListNewestContextAsync<TResult>(
         int conversationId, int maxCount, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
+
+    // The SQL statement's condition and effect, on the row in memory.
+    public Task<bool> RenewForModelCallAsync(
+        int turnId, Guid leaseOwner, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, int sequence, int maxModelCalls, CancellationToken cancellationToken)
+    {
+        var turn = Rows.FirstOrDefault(t => t.Id == turnId && t.Status == AgentTurnStatus.Running && t.LeaseOwner == leaseOwner && t.LeaseExpiresAtUtc > nowUtc
+            && t.DeadlineUtc > nowUtc && (sequence <= t.ModelCalls || sequence <= maxModelCalls));
+        if (turn is null)
+        {
+            return Task.FromResult(false);
+        }
+
+        Set(turn, nameof(AgentTurn.LeaseExpiresAtUtc), (DateTimeOffset?)leaseExpiresAtUtc);
+        Set(turn, nameof(AgentTurn.ModelCalls), Math.Max(turn.ModelCalls, sequence));
+        Set(turn, nameof(AgentTurn.Version), turn.Version + 1);
+        return Task.FromResult(true);
+    }
+
+    public Task<TResult?> FindModelCallAsync<TResult>(int turnId, int sequence, byte attempt, Expression<Func<AgentModelCall, TResult>> selector, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public void AddModelCall(AgentModelCall modelCall) => throw new NotSupportedException();
+
+    public Task<IReadOnlyList<TResult>> ListContextAfterAsync<TResult>(
+        int conversationId, int afterSequence, int maxCount, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>([]);
+
+    public Task<int> LastSequenceAsync(int conversationId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<TResult?> FindMessageAsync<TResult>(Guid creationKey, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    private static void Set(AgentTurn turn, string property, object? value) => typeof(AgentTurn).GetProperty(property)!.SetValue(turn, value);
 }
 
 /// <summary>Each user's row as far as their sessions go.</summary>
