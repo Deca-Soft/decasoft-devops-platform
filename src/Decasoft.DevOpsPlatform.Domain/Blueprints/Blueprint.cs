@@ -6,6 +6,12 @@ namespace Decasoft.DevOpsPlatform.Domain.Blueprints;
 
 public sealed record ResourceTypeVersion(string ResourceType, string ApiVersion);
 
+/// <summary>A kind of Azure resource whose name is unique across Azure, not only in its resource group.</summary>
+public enum GlobalNameKind
+{
+    StorageAccount = 1,
+}
+
 /// <summary>What the template gate lets one blueprint's template hold (docs/10, "Template guard allow-list").</summary>
 public sealed class TemplateAllowList(
     IReadOnlyList<ResourceTypeVersion> resources,
@@ -45,6 +51,9 @@ public sealed class Blueprint
 
     /// <summary>The <see cref="TextField"/> whose value names the instance: its stack is <c>stack-&lt;project&gt;.e&lt;environment ID&gt;.&lt;blueprint&gt;.&lt;value&gt;</c> (docs/06).</summary>
     public required string InstanceField { get; init; }
+
+    /// <summary>Set when the instance names a resource whose name is unique across Azure: it is checked before a request is created.</summary>
+    public GlobalNameKind? GlobalInstanceName { get; init; }
 
     public required TemplateAllowList AllowList { get; init; }
 

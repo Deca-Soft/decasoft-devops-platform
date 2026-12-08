@@ -133,7 +133,13 @@
     overflow-wrap: anywhere;
 }
 
-/* Under the header, so an error at the top and its next step show together (DOP-213), and in reach while the reader scrolls. */
+.request {
+    display: flex;
+    flex-direction: column;
+}
+
+/* From 640 px up, under the header, so an error at the top and its next step show together (DOP-213); on a phone, the
+   sticky bottom bar. In reach while the reader scrolls either way. */
 .action-bar {
     position: sticky;
     top: 0;
@@ -306,6 +312,9 @@
     }
 
     .action-bar {
+        order: 1;
+        top: auto;
+        bottom: 0;
         margin-inline: calc(-1 * var(--spacingHorizontalS));
         border-radius: 0;
     }

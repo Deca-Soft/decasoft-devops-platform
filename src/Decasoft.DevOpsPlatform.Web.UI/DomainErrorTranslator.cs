@@ -43,6 +43,8 @@ public static class DomainErrorTranslator
         [ChangeRequestErrorCodes.EnvironmentNotFound] = "That environment doesn't exist, or you can't make requests for it.",
         [ChangeRequestErrorCodes.NotRequester] = "Only the person who made the request can change it.",
         [ChangeRequestErrorCodes.StackHasOpenRequest] = "Another open request already changes this instance. Finish or cancel that request first.",
+        [ChangeRequestErrorCodes.NameInUse] = "This name is already in use in Azure. Choose a different one.",
+        [ChangeRequestErrorCodes.NameNotChecked] = "The name couldn't be checked in Azure, so the request wasn't created. Try again in a moment.",
         [ChangeRequestErrorCodes.PreviewRequired] = "The latest version needs a successful preview first. Preview it, then try again.",
         [ChangeRequestErrorCodes.CreationKeyInUse] = "The change couldn't be saved. Reload the page and try again.",
         [ChangeRequestErrorCodes.DeploymentMismatch] = "The environment changed since you opened the request. Reload and save the version again.",

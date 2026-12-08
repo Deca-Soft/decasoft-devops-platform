@@ -17,6 +17,7 @@ using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Previews;
+using Decasoft.DevOpsPlatform.Application.Azure.Names;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
@@ -41,6 +42,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
     private readonly FakeTimeProvider _time = new(At);
     private readonly Dictionary<int, Guid> _objectIds = [];
     private readonly LostCommitAnswer _commits = new();
+    private readonly ScriptedNameCheck _names = new();
     private ServiceProvider? _services;
     private int _requesterId;
     private int _approverId;
@@ -71,6 +73,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
         services.AddScoped<IJobActor>(sp => sp.GetRequiredService<ScopeUser>());
         services.AddSingleton<IPreviewQueueTrigger>(_wakes);
         services.AddSingleton<IRunVerificationReader>(new RefusedVerificationReader());
+        services.AddSingleton<IAzureNameCheck>(_names);
         services.AddSingleton<IEntraDirectory>(new WebTests.EntitledEntraDirectory());
         services.AddSingleton(new EntraCheckSettings(Application: null));
         services.AddSingleton<IInventorySyncTrigger>(new NoScans());

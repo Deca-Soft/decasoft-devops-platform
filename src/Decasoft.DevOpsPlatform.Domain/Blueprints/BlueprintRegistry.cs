@@ -22,6 +22,7 @@ public static class BlueprintRegistry
             new ChoiceField("sku", ["Standard_LRS", "Standard_ZRS"], isSecuritySensitive: false),
         ],
         InstanceField = "accountName",
+        GlobalInstanceName = GlobalNameKind.StorageAccount,
         AllowList = new([new("Microsoft.Storage/storageAccounts", "2025-06-01")], []),
         TemplateSha256 = "9dc6143041192587d5c13382f7f5f25293e33fa5f09c83a74bd8646fd5f956c3",
     };

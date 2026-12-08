@@ -37,13 +37,15 @@ public sealed class ChangeRequestDrafts(
     IVisibleScopeResolver visibility,
     ICurrentUser user,
     RequestDraftNotices notices,
+    RequestNameChecks names,
     TimeProvider time)
 {
     /// <returns>The request's id; the same id for a command repeated with its key.</returns>
     /// <exception cref="DomainException">
     /// <see cref="ChangeRequestErrorCodes.EnvironmentNotFound"/> also for an environment of a project the user isn't a member
     /// of; <see cref="DeploymentErrorCodes.BlueprintUnknown"/>; <see cref="ChangeRequestErrorCodes.StackHasOpenRequest"/>;
-    /// <see cref="ChangeRequestErrorCodes.CreationKeyInUse"/>; a stack name Azure would refuse.
+    /// <see cref="ChangeRequestErrorCodes.CreationKeyInUse"/>; a stack name Azure would refuse; <see cref="ChangeRequestErrorCodes.NameInUse"/>
+    /// or <see cref="ChangeRequestErrorCodes.NameNotChecked"/> before anything is written.
     /// </exception>
     public async Task<int> CreateAsync(CreateChangeRequestCommand command, CancellationToken cancellationToken)
     {
@@ -55,6 +57,7 @@ public sealed class ChangeRequestDrafts(
         }
 
         var scope = visibility.ResolveRequests(roles);
+        await names.DemandFreeAsync(command.EnvironmentId, command.BlueprintKey, command.InstanceName, scope, cancellationToken).ConfigureAwait(false);
         var actor = user.UserId;
         for (var attempt = 1; ; attempt++)
         {

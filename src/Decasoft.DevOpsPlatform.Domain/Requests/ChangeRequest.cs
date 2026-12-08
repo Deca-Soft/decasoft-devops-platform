@@ -36,6 +36,8 @@ public static class ChangeRequestErrorCodes
     public const string ApprovalsMissing = "change_requests.approvals_missing";
     public const string TooManyRuns = "change_requests.too_many_runs";
     public const string NewerRunOnStack = "change_requests.newer_run_on_stack";
+    public const string NameInUse = "change_requests.name_in_use";
+    public const string NameNotChecked = "change_requests.name_not_checked";
 }
 
 /// <summary>

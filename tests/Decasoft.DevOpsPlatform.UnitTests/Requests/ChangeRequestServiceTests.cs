@@ -677,6 +677,13 @@ public sealed partial class ChangeRequestServiceTests
 
         public RequestDraftNotices DraftNotices => new(Store, Notifications, Events);
 
+        public FakeNameCheck Names { get; } = new();
+
+        public RecordingLogger<RequestNameChecks> NameCheckLog { get; } = new();
+
+        public RequestNameChecks NameChecks(RequestUser user) =>
+            new(Store, Names, new RoleAuthorizer(user), new VisibleScopeResolver(user), Time, NameCheckLog);
+
         public ScriptDownloadTokens Tokens { get; }
 
         public ChangeRequest Request(int requestId) => Store.Requests.Single(r => r.Id == requestId);
@@ -688,7 +695,7 @@ public sealed partial class ChangeRequestServiceTests
         {
             var authorizer = new RoleAuthorizer(user);
             return new ChangeRequestDrafts(
-                Store, Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, new TokenRoleGuard(user), new VisibleScopeResolver(user), user, DraftNotices, Time);
+                Store, Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, new TokenRoleGuard(user), new VisibleScopeResolver(user), user, DraftNotices, NameChecks(user), Time);
         }
 
         /// <param name="entraRoles">The app roles Entra ID assigns the account now, whatever its token still holds.</param>
@@ -697,7 +704,7 @@ public sealed partial class ChangeRequestServiceTests
             var authorizer = new RoleAuthorizer(user);
             var guard = new EntraActionGuard(
                 authorizer, user, new ListedRoles(entraRoles), new UserSessions(new NoUsers(), Store, new SessionEndNotifier(NullLogger<SessionEndNotifier>.Instance), Time), new EntraCheckSettings(EntraApp), NullLogger<EntraActionGuard>.Instance);
-            return new ChangeRequestDrafts(Store, Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, guard, new VisibleScopeResolver(user), user, DraftNotices, Time);
+            return new ChangeRequestDrafts(Store, Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, guard, new VisibleScopeResolver(user), user, DraftNotices, NameChecks(user), Time);
         }
 
         public ChangeRequestApprovals Approvals(RequestUser user, ISecretScanner? secrets = null)

@@ -13,6 +13,7 @@
     <PackageReference Include="Azure.ResourceManager.ResourceGraph" />
     <PackageReference Include="Azure.ResourceManager.Resources.Deployments" />
     <PackageReference Include="Azure.ResourceManager.Resources.DeploymentStacks" />
+    <PackageReference Include="Azure.ResourceManager.Storage" />
     <PackageReference Include="Azure.Storage.Queues" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.Http" />

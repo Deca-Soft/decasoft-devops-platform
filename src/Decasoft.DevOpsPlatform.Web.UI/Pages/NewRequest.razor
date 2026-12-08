@@ -78,7 +78,7 @@ else
             @if (values is not null)
             {
                 <h3>Values</h3>
-                <RequestFields @key="values" Values="values" InstanceLocked="TargetLocked" Locked="ValuesLocked" Changed="StateHasChanged" />
+                <RequestFields @key="values" Values="values" InstanceLocked="TargetLocked" Locked="ValuesLocked" Changed="StateHasChanged" InstanceLeft="CheckNameAsync" />
             }
             <div class="row-buttons">
                 <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Primary" Disabled="@(busy || values is null)" OnClick="CreateAsync" data-testid="@TestIds.NewRequestCreate">@CreateLabel</FluentButton>

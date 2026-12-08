@@ -40,6 +40,7 @@ else
 {
     var request = page.Request.Summary;
     var view = View;
+    <div class="request">
     <section class="panel head" aria-label="@view.Code" data-testid="@TestIds.RequestHeader">
         <p class="caption">@view.Code · @(page.IsMine ? "requested by you" : "requested by another person")@(page.Target is { } target ? $" · {target.ProjectName} project (key {target.ProjectKey})" : string.Empty)</p>
         <div class="title-line">
@@ -249,7 +250,7 @@ else
             </div>
         </section>
     }
-
+    </div>
 }
 
 @code {

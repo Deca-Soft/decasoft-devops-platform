@@ -532,3 +532,21 @@ internal sealed class SignedInUsers : IUserRepository
 
     public void Add(User user) => throw new NotSupportedException();
 }
+
+/// <summary>Azure's name check: answers available unless told otherwise, and records every name it was asked about.</summary>
+internal sealed class FakeNameCheck : Application.Azure.Names.IAzureNameCheck
+{
+    public Application.Azure.Names.NameCheckResult Answer { get; set; } = Application.Azure.Names.NameCheckResult.Available;
+
+    /// <summary>When set, the check waits on it instead of answering, as an Azure that doesn't reply.</summary>
+    public TaskCompletionSource<Application.Azure.Names.NameCheckResult>? Held { get; set; }
+
+    public List<(Decasoft.DevOpsPlatform.Domain.Blueprints.GlobalNameKind Kind, Application.Azure.ResourceGroupScope Scope, string Name)> Calls { get; } = [];
+
+    public async Task<Application.Azure.Names.NameCheckResult> CheckAsync(
+        Decasoft.DevOpsPlatform.Domain.Blueprints.GlobalNameKind kind, Application.Azure.ResourceGroupScope scope, string name, CancellationToken cancellationToken)
+    {
+        Calls.Add((kind, scope, name));
+        return Held is { } held ? await held.Task.WaitAsync(cancellationToken).ConfigureAwait(false) : Answer;
+    }
+}

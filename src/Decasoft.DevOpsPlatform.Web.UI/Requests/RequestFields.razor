@@ -37,12 +37,15 @@
             }
         </div>
     }
+    else if (field.IsInstance && InstanceLeft.HasDelegate)
+    {
+        <div class="field" @onfocusout="InstanceLeft" data-testid="@TestIds.RequestInstanceField">
+            @TextInput(field, error)
+        </div>
+    }
     else
     {
-        <FluentTextInput Label="@RequestFieldValues.Label(field)" Value="@Values[field.Name]" ValueChanged="@((string? value) => SetAsync(field, value))"
-                         Immediate="true" MaxLength="@field.MaxLength" Message="@(error ?? RequestFieldValues.Hint(field))"
-                         MessageState="@(error is null ? null : MessageState.Error)" data-field="@field.Name"
-                         data-testid="@TestIds.RequestField(field.Name)" />
+        @TextInput(field, error)
     }
 }
 
@@ -62,6 +65,19 @@
 
     [Parameter]
     public EventCallback Changed { get; set; }
+
+    /// <summary>The instance's field lost focus: the new request form checks the name in Azure then, never on each keystroke.</summary>
+    [Parameter]
+    public EventCallback InstanceLeft { get; set; }
+
+    private RenderFragment TextInput(BlueprintFieldDto field, string? error)
+    {
+        var note = error is null ? Values.Note(field.Name) : null;
+        return @<FluentTextInput Label="@RequestFieldValues.Label(field)" Value="@Values[field.Name]" ValueChanged="@((string? value) => SetAsync(field, value))"
+                                 Immediate="true" MaxLength="@field.MaxLength" Message="@(error ?? note ?? RequestFieldValues.Hint(field))"
+                                 MessageState="@(error is not null ? MessageState.Error : note is not null ? MessageState.Warning : null)" data-field="@field.Name"
+                                 data-testid="@TestIds.RequestField(field.Name)" />;
+    }
 
     private string InputId(BlueprintFieldDto field) => $"{id}-{field.Name}";
 

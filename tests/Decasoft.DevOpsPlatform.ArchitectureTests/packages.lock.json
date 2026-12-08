@@ -917,6 +917,7 @@
           "Azure.ResourceManager.ResourceGraph": "[1.1.1, )",
           "Azure.ResourceManager.Resources.DeploymentStacks": "[1.0.1, )",
           "Azure.ResourceManager.Resources.Deployments": "[1.0.0, )",
+          "Azure.ResourceManager.Storage": "[1.8.0, )",
           "Azure.Storage.Queues": "[12.28.2, )",
           "Decasoft.DevOpsPlatform.Application": "[1.0.0, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
@@ -991,6 +992,16 @@
         "contentHash": "/rN4ioGmMAHXceWm5/FeLaiCwAwvBmpwlVEYRpmMMlgOv/uo90AZIEJ3nmJ0VDedew/6l32o13GXryzw87f1nw==",
         "dependencies": {
           "Azure.Core": "1.60.0",
+          "Azure.ResourceManager": "1.14.0"
+        }
+      },
+      "Azure.ResourceManager.Storage": {
+        "type": "CentralTransitive",
+        "requested": "[1.8.0, )",
+        "resolved": "1.8.0",
+        "contentHash": "ozOgUBcdTqKLkc081Fa/2FLk6/rbNbRcJnuD+uJhNDNe9E91q9Ofyf3zMFvOPpWJ0cJPgWZ3oBMNUK6ebEciLA==",
+        "dependencies": {
+          "Azure.Core": "1.62.0",
           "Azure.ResourceManager": "1.14.0"
         }
       },

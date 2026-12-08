@@ -60,6 +60,7 @@ public static class DependencyInjection
 
         services.AddScoped<Deployments.DeploymentScriptGenerator>();
         services.AddScoped<Requests.ChangeRequestDrafts>();
+        services.AddScoped<Requests.RequestNameChecks>();
         services.AddScoped<Requests.RequestDraftNotices>();
         services.AddScoped<Requests.ChangeRequestApprovals>();
         services.AddScoped<Requests.ChangeRequestViews>();
