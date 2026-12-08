@@ -29,10 +29,10 @@ internal static class CommandKeys
 
     /// <summary>
     /// For a re-run that found its command committed by an attempt whose answer was lost: that attempt published nothing, so the
-    /// caller publishes the request's current version and the people its notifications name, read here inside the re-run.
+    /// caller publishes the request as it is now and the people its notifications name, read here inside the re-run.
     /// </summary>
     /// <param name="alsoTold">Whom the command tells without notifying them, as its first commit would have.</param>
-    public static async Task<(int? Version, IReadOnlyList<int> Told)> ReadReplayAsync(
+    public static async Task<(ChangedRequest? Changed, IReadOnlyList<int> Told)> ReadReplayAsync(
         IChangeRequestRepository requests,
         RequestNotifications notifications,
         int changeRequestId,
@@ -41,8 +41,8 @@ internal static class CommandKeys
         IReadOnlyCollection<int> alsoTold,
         CancellationToken cancellationToken)
     {
-        var current = await requests.GetVisibleAsync(changeRequestId, scope, ChangeRequestProjections.RowVersion, cancellationToken).ConfigureAwait(false);
-        return (current?.Version, [.. await notifications.NotifiedByAsync(auditEntryId, cancellationToken).ConfigureAwait(false), .. alsoTold]);
+        var current = await requests.GetVisibleAsync(changeRequestId, scope, ChangeRequestProjections.Changed, cancellationToken).ConfigureAwait(false);
+        return (current, [.. await notifications.NotifiedByAsync(auditEntryId, cancellationToken).ConfigureAwait(false), .. alsoTold]);
     }
 
     public static DomainException InUse() =>

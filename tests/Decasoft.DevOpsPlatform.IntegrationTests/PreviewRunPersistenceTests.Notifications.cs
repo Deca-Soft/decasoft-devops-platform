@@ -73,7 +73,7 @@ public sealed partial class PreviewRunPersistenceTests
 
         Assert.AreEqual(1, _commits.Lost);
         Assert.AreEqual($"{_requesterId}|{NotificationType.PreviewFailed}|{_requestId}|{NotificationSource.PreviewRun}|{expired}", await OnlyNotificationAsync());
-        Assert.AreEqual(new RequestEvent(RequestEventKind.PreviewFinished, _requestId, Version: null), Assert.ContainsSingle(changes));
+        Assert.AreEqual(new RequestEvent(RequestEventKind.PreviewFinished, _requestId, Version: null, RequesterUserId: null), Assert.ContainsSingle(changes));
         CollectionAssert.AreEqual(new[] { _requesterId }, Assert.ContainsSingle(heard).ToArray());
     }
 
@@ -89,7 +89,7 @@ public sealed partial class PreviewRunPersistenceTests
 
         Assert.AreEqual(1, _commits.Lost);
         Assert.AreEqual($"{_requesterId}|{NotificationType.PreviewFailed}|{_requestId}|{NotificationSource.PreviewRun}|{expired}", await OnlyNotificationAsync());
-        Assert.AreEqual(new RequestEvent(RequestEventKind.PreviewFinished, _requestId, Version: null), Assert.ContainsSingle(changes));
+        Assert.AreEqual(new RequestEvent(RequestEventKind.PreviewFinished, _requestId, Version: null, RequesterUserId: null), Assert.ContainsSingle(changes));
         CollectionAssert.AreEqual(new[] { _requesterId }, Assert.ContainsSingle(heard).ToArray());
     }
 

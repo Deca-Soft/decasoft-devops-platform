@@ -51,7 +51,7 @@ public sealed partial class RequestPreviewTests
 
         Assert.AreEqual($"{Requester}|{NotificationType.PreviewFailed}|{DeploymentFixture.RequestId}|{NotificationSource.PreviewRun}|{expired}", Row(setup));
         Assert.AreEqual(
-            new Application.Requests.RequestEvent(Application.Requests.RequestEventKind.PreviewFinished, DeploymentFixture.RequestId, Version: null),
+            new Application.Requests.RequestEvent(Application.Requests.RequestEventKind.PreviewFinished, DeploymentFixture.RequestId, Version: null, RequesterUserId: null),
             Assert.ContainsSingle(setup.Events.Published));
         Assert.AreEqual(Requester, Assert.ContainsSingle(Assert.ContainsSingle(setup.Events.NotifiedRecipients)));
     }
@@ -67,7 +67,7 @@ public sealed partial class RequestPreviewTests
 
         Assert.AreEqual($"{Requester}|{NotificationType.PreviewFailed}|{DeploymentFixture.RequestId}|{NotificationSource.PreviewRun}|{expired}", Row(setup));
         Assert.AreEqual(
-            new Application.Requests.RequestEvent(Application.Requests.RequestEventKind.PreviewFinished, DeploymentFixture.RequestId, Version: null),
+            new Application.Requests.RequestEvent(Application.Requests.RequestEventKind.PreviewFinished, DeploymentFixture.RequestId, Version: null, RequesterUserId: null),
             Assert.ContainsSingle(setup.Events.Published));
         Assert.AreEqual(Requester, Assert.ContainsSingle(Assert.ContainsSingle(setup.Events.NotifiedRecipients)));
     }
@@ -120,7 +120,7 @@ public sealed partial class RequestPreviewTests
 
         Assert.AreEqual($"{Requester}|{NotificationType.PreviewFailed}|{DeploymentFixture.RequestId}|{NotificationSource.PreviewRun}|{expired}", Row(setup));
         Assert.AreEqual(
-            new Application.Requests.RequestEvent(Application.Requests.RequestEventKind.PreviewFinished, DeploymentFixture.RequestId, Version: null),
+            new Application.Requests.RequestEvent(Application.Requests.RequestEventKind.PreviewFinished, DeploymentFixture.RequestId, Version: null, RequesterUserId: null),
             Assert.ContainsSingle(setup.Events.Published));
         Assert.AreEqual(Requester, Assert.ContainsSingle(Assert.ContainsSingle(setup.Events.NotifiedRecipients)));
     }
@@ -140,7 +140,7 @@ public sealed partial class RequestPreviewTests
 
         Assert.AreEqual($"{Requester}|{NotificationType.PreviewFailed}|{DeploymentFixture.RequestId}|{NotificationSource.PreviewRun}|{expired}", Row(setup));
         Assert.AreEqual(
-            new Application.Requests.RequestEvent(Application.Requests.RequestEventKind.PreviewFinished, DeploymentFixture.RequestId, Version: null),
+            new Application.Requests.RequestEvent(Application.Requests.RequestEventKind.PreviewFinished, DeploymentFixture.RequestId, Version: null, RequesterUserId: null),
             Assert.ContainsSingle(setup.Events.Published));
         Assert.AreEqual(Requester, Assert.ContainsSingle(Assert.ContainsSingle(setup.Events.NotifiedRecipients)));
     }

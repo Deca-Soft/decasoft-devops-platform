@@ -1,0 +1,157 @@
+@implements IDisposable
+@using Decasoft.DevOpsPlatform.Application.Notifications
+@using Decasoft.DevOpsPlatform.Application.Operations
+@using Decasoft.DevOpsPlatform.Application.Requests
+@using Decasoft.DevOpsPlatform.Domain.Common
+@using Decasoft.DevOpsPlatform.Web.UI.Notifications
+@using Decasoft.DevOpsPlatform.Web.UI.Requests
+@using Microsoft.Extensions.Logging
+@inject IOperationRunner Runner
+@inject IRequestEvents RequestEvents
+@inject TimeProvider Time
+@inject ILogger<RecentActivity> Logger
+
+@if (error is not null)
+{
+    <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" role="alert" data-testid="@TestIds.HomeActivityError">@error</FluentMessageBar>
+}
+@if (list is null)
+{
+    @if (error is null)
+    {
+        <p class="quiet" role="status">Loading your notifications…</p>
+    }
+}
+else if (list.Items.Count == 0)
+{
+    <p class="quiet" role="status" data-testid="@TestIds.HomeActivityEmpty">You have no notifications yet.</p>
+}
+else
+{
+    <ul class="items" aria-label="Your newest notifications">
+        @foreach (var item in list.Items.Take(Shown))
+        {
+            <li @key="item.NotificationId">
+                <a class="item" href="@RequestText.Href(item.ChangeRequestId)" data-state="@StateName(item.State)" @onclick="() => NotificationOpening.MarkReadAsync(Runner, item, Logger)" data-testid="@TestIds.HomeActivityItem">
+                    <span class="item-line">
+                        <span class="item-type">@NotificationText.Type(item.Type)</span>
+                        <span class="item-state">@NotificationText.State(item.State)</span>
+                    </span>
+                    <span class="item-title">@RequestText.Code(item.ChangeRequestId) · @item.RequestTitle</span>
+                    @if (item.Reason is { } reason)
+                    {
+                        <span class="item-reason">@reason</span>
+                    }
+                    <span class="item-time"><LocalTime Value="@LocalTimeFormatter.Relative(item.CreatedAtUtc, Time.GetUtcNow(), TimeZoneId)" /></span>
+                </a>
+            </li>
+        }
+    </ul>
+    @if (list.Items.Count > Shown || list.MoreThanListed)
+    {
+        <p class="quiet" data-testid="@TestIds.HomeActivityMore">Showing your @Shown newest. The rest are under Notifications in the header.</p>
+    }
+}
+
+@code {
+    private const int Shown = 5;
+
+    private readonly CoalescedReads reads;
+    private NotificationListDto? list;
+    private string? error;
+    // 0 until a read names the reader; read on the publisher's thread, hence volatile.
+    private volatile int readerUserId;
+    // Recipients of the changes heard while the first read runs; null once it ended. Touched on the circuit only.
+    private HashSet<int>? heardBeforeReaderKnown = [];
+    private IDisposable? eventSubscription;
+    private bool disposed;
+
+    public RecentActivity() => reads = new CoalescedReads(ReadAndRenderAsync);
+
+    [Parameter]
+    public string? TimeZoneId { get; set; }
+
+    // Before the first read, so a change that names the reader while it runs is read once more after it.
+    protected override void OnInitialized() => eventSubscription = RequestEvents.SubscribeToNotifications(OnNotificationsChanged);
+
+    protected override Task OnInitializedAsync() => reads.ReadAsync();
+
+    public void Dispose()
+    {
+        disposed = true;
+        eventSubscription?.Dispose();
+        GC.SuppressFinalize(this);
+    }
+
+    // On the publisher's thread: never wait for the circuit or touch state here. A first read that failed never named the reader,
+    // so no change is matched to it: nothing is read again until the page opens again, rather than once for anyone's change.
+    private void OnNotificationsChanged(IReadOnlyList<int> recipientUserIds)
+    {
+        var reader = readerUserId;
+        if (reader != 0 && !recipientUserIds.Contains(reader))
+        {
+            return;
+        }
+
+        _ = InvokeAsync(() =>
+        {
+            if (disposed)
+            {
+                return;
+            }
+
+            if (readerUserId == 0)
+            {
+                heardBeforeReaderKnown?.UnionWith(recipientUserIds);
+            }
+            else if (recipientUserIds.Contains(readerUserId))
+            {
+                reads.Queue();
+            }
+        });
+    }
+
+    private async Task ReadAndRenderAsync()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            list = await Runner.RunAsync<NotificationInbox, NotificationListDto>((s, ct) => s.ListAsync(ct), CancellationToken.None);
+            readerUserId = list.UserId;
+            error = null;
+            if (heardBeforeReaderKnown?.Contains(list.UserId) == true)
+            {
+                reads.Queue();
+            }
+        }
+        catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
+        {
+            OverviewLog.Refused(Logger, OverviewLog.Activity, exception.Code);
+            error = message.Text;
+        }
+#pragma warning disable CA1031 // An exception escaping a lifecycle method or handler would end the user's circuit.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            OverviewLog.LoadFailed(Logger, OverviewLog.Activity, exception.GetType().Name);
+            error = "Your notifications couldn't be loaded. Try again in a moment.";
+        }
+
+        heardBeforeReaderKnown = null;
+        if (!disposed)
+        {
+            StateHasChanged();
+        }
+    }
+
+    private static string StateName(NotificationState state) => state switch
+    {
+        NotificationState.Unread => "unread",
+        NotificationState.NoLongerNeedsYou => "stale",
+        _ => "read",
+    };
+}

@@ -115,6 +115,13 @@ internal sealed class FakeRequestStore :
         Task.FromResult(Runs.Where(r => r.ChangeRequestId == changeRequestId && r.VersionNumber == versionNumber)
             .OrderByDescending(r => r.Id).AsQueryable().Select(selector).FirstOrDefault());
 
+    public Task<IReadOnlyList<TResult>> ListLatestForVersionsAsync<TResult>(
+        IReadOnlyDictionary<int, int> versionNumberByRequestId, Expression<Func<PreviewRun, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>([.. Runs
+            .Where(r => versionNumberByRequestId.TryGetValue(r.ChangeRequestId, out var number) && number == r.VersionNumber
+                && !Runs.Any(newer => newer.ChangeRequestId == r.ChangeRequestId && newer.VersionNumber == r.VersionNumber && newer.Id > r.Id))
+            .OrderBy(r => r.ChangeRequestId).Take(ChangeRequest.ListMaxCount).AsQueryable().Select(selector)]);
+
     public void AddRun(PreviewRun run)
     {
         typeof(PreviewRun).GetProperty(nameof(PreviewRun.Id))!.SetValue(run, Runs.Count + 1);
