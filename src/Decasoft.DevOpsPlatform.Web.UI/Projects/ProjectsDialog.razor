@@ -24,14 +24,10 @@
                 {
                     @Choice(field, choices)
                 }
-                else if (field.Follows is not null)
-                {
-                    @Follower(field)
-                }
                 else
                 {
                     <FluentTextInput Label="@field.Label" Value="@field.Value" ValueChanged="@((string? value) => Form.Change(field, value))"
-                                     Immediate="@Form.IsFollowed(field)" MaxLength="@field.MaxLength" Placeholder="@field.Placeholder"
+                                     Immediate="@Form.IsDerivedFrom(field)" MaxLength="@field.MaxLength" Placeholder="@Form.PlaceholderOf(field)"
                                      Message="@field.Message" MessageState="@(field.Error is null ? null : MessageState.Error)"
                                      AdditionalAttributes="@HostAttributes(field)" />
                 }
@@ -147,24 +143,6 @@
             else if (field.Note is not null)
             {
                 <span id="@MessageId(field)" class="note" data-testid="@TestIds.FieldNote">@field.Note</span>
-            }
-        </div>;
-    }
-
-    // A native input, as the boxes with a list: it is drawn anew whenever the dialog suggests its value, and a FluentTextInput
-    // reports at blur, or after a delay its replacement cancels, so text typed in a box already replaced would be lost (DOP-181).
-    private RenderFragment Follower(DialogField field)
-    {
-        var drawn = field.Drawn;
-        return @<div class="field">
-            <label for="@InputId(field)">@field.Label</label>
-            <input @key="drawn" id="@InputId(field)" data-keeps-focus class="text" type="text" autocomplete="off" spellcheck="false"
-                   aria-describedby="@(field.Message is null ? null : MessageId(field))" aria-invalid="@(field.Error is null ? null : "true")"
-                   maxlength="@field.MaxLength" placeholder="@field.Placeholder"
-                   @bind:event="oninput" @bind:get="field.Value" @bind:set="text => Form.Type(field, drawn, text)" data-field="@field.Name" />
-            @if (field.Message is not null)
-            {
-                <span id="@MessageId(field)" class="@(field.Error is null ? "note" : "error")">@field.Message</span>
             }
         </div>;
     }

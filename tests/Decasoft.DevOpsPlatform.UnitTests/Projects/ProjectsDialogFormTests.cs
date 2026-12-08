@@ -187,9 +187,10 @@ public sealed class ProjectsDialogFormTests
         Assert.AreEqual(caption, new ProjectViewModel(1, 0, key, name, [], []).KeyCaption);
 
     [TestMethod]
-    public void TheKeyFollowsTheNameAsItIsTyped()
+    public void AKeyLeftEmptyIsTheKeyTheNameMakesAndNothingIsWrittenInItsBox()
     {
         var form = NewProject();
+        var key = form.Field(ProjectField.Key);
 
         form.Change(form.Field(ProjectField.Name), "Ñandú Pagos");
         var first = form.Value(ProjectField.Key);
@@ -197,35 +198,33 @@ public sealed class ProjectsDialogFormTests
 
         Assert.AreEqual("nandu-pagos", first);
         Assert.AreEqual("nandu-pagos-europa", form.Value(ProjectField.Key));
+        Assert.IsNull(key.Value, "The box holds only what the person typed.");
     }
 
     [TestMethod]
-    public void EachKeyTheNameSuggestsDrawsTheKeysBoxAnewAndAnUnchangedSuggestionDoesNot()
+    public void TypingTheNameNeverDrawsTheKeysBoxAnew()
     {
         var form = NewProject();
         var name = form.Field(ProjectField.Name);
         var key = form.Field(ProjectField.Key);
 
-        form.Type(name, name.Drawn, "Pagos");
-        var suggested = key.Drawn;
-        form.Type(name, name.Drawn, "Pagos ");
+        form.Change(name, "Pagos");
+        form.Change(name, "Pagos Europa");
 
-        Assert.AreEqual("1|1|0", $"{suggested}|{key.Drawn}|{name.Drawn}");
+        Assert.AreEqual(0, key.Drawn);
     }
 
     [TestMethod]
-    public void KeyTextFromABoxDrawnBeforeTheLastSuggestionIsKeptAndStopsTheFollowing()
+    public void TheKeysPlaceholderIsTheKeyTheNameMakesOrTheNamesExampleMadeIntoOne()
     {
         var form = NewProject();
-        var name = form.Field(ProjectField.Name);
         var key = form.Field(ProjectField.Key);
-        var typedIn = key.Drawn;
-        form.Type(name, name.Drawn, "Pagos");
+        var blank = form.PlaceholderOf(key);
 
-        form.Type(key, typedIn, "core");
-        form.Type(name, name.Drawn, "Pagos Europa");
+        form.Change(form.Field(ProjectField.Name), "Ñandú Pagos");
 
-        Assert.AreEqual("core|2", $"{form.Value(ProjectField.Key)}|{key.Drawn}");
+        Assert.AreEqual("payments", blank);
+        Assert.AreEqual("nandu-pagos", form.PlaceholderOf(key));
     }
 
     [TestMethod]
@@ -241,7 +240,22 @@ public sealed class ProjectsDialogFormTests
     }
 
     [TestMethod]
-    public void ANameWithNoLatinLettersEmptiesTheKeyItHadFilledIn()
+    [DataRow("")]
+    [DataRow("  ")]
+    [DataRow(null)]
+    public void AKeyClearedIsTheKeyTheNameMakesAgain(string? cleared)
+    {
+        var form = NewProject();
+        form.Change(form.Field(ProjectField.Name), "Pagos");
+        form.Change(form.Field(ProjectField.Key), "core");
+
+        form.Change(form.Field(ProjectField.Key), cleared);
+
+        Assert.AreEqual("pagos", form.Value(ProjectField.Key));
+    }
+
+    [TestMethod]
+    public void ANameWithNoLatinLettersMakesNoKeyAndNoPlaceholder()
     {
         var form = NewProject();
         form.Change(form.Field(ProjectField.Name), "Payments");
@@ -249,6 +263,41 @@ public sealed class ProjectsDialogFormTests
         form.Change(form.Field(ProjectField.Name), "Платежи");
 
         Assert.AreEqual(string.Empty, form.Value(ProjectField.Key));
+        Assert.IsNull(form.PlaceholderOf(form.Field(ProjectField.Key)), "A placeholder would show a key that is not the one saved.");
+    }
+
+    [TestMethod]
+    public void AnEmptyKeyWithANameThatMakesOneIsValid()
+    {
+        var form = NewProject();
+        form.Change(form.Field(ProjectField.Name), "Pagos");
+
+        Assert.IsTrue(form.Validate());
+        Assert.IsNull(form.Field(ProjectField.Key).Value);
+    }
+
+    [TestMethod]
+    public void AnEmptyKeyWithANameThatMakesNoKeyIsAnErrorOnTheKeyThatSaysWhy()
+    {
+        var form = NewProject();
+        form.Change(form.Field(ProjectField.Name), "Платежи");
+
+        var valid = form.Validate();
+
+        Assert.IsFalse(valid);
+        Assert.AreEqual(ProjectsViewModelMapper.KeyNotFromName, form.Field(ProjectField.Key).Error);
+        Assert.IsNull(form.Field(ProjectField.Name).Error, "The name itself is a valid one.");
+    }
+
+    [TestMethod]
+    public void WithBothBoxesEmptyOnlyTheNameIsMarkedBecauseTheKeyComesFromIt()
+    {
+        var form = NewProject();
+
+        var valid = form.Validate();
+
+        Assert.IsFalse(valid);
+        Assert.AreEqual($"{ProjectsViewModelMapper.NameInvalid}|", $"{form.Field(ProjectField.Name).Error}|{form.Field(ProjectField.Key).Error}");
     }
 
     [TestMethod]
@@ -264,8 +313,8 @@ public sealed class ProjectsDialogFormTests
         form.Change(key, "payments");
         form.Validate();
 
-        Assert.AreEqual("A short id used in URLs and scripts. It can't be changed later.", hint);
-        Assert.AreEqual(ProjectsViewModelMapper.KeyInvalid, error);
+        Assert.AreEqual("A short id used in URLs and scripts. Leave it empty to use the one made from the name. It can't be changed later.", hint);
+        Assert.AreEqual(ProjectsViewModelMapper.KeyNotFromName, error);
         Assert.AreEqual(hint, key.Message);
     }
 
@@ -519,7 +568,7 @@ public sealed class ProjectsDialogFormTests
     }
 
     [TestMethod]
-    public void WhenTheNameRewritesTheKeyTheOldKeysErrorGoes()
+    public void WhenTheNameMakesAnotherKeyTheOldKeysErrorGoes()
     {
         var form = NewProject();
         var key = form.Field(ProjectField.Key);
@@ -534,7 +583,20 @@ public sealed class ProjectsDialogFormTests
     }
 
     [TestMethod]
-    public void ANameEditThatLeavesTheSuggestedKeyAsItWasKeepsTheKeysError()
+    public void ANameEditKeepsTheErrorOfAKeyTheAdminTyped()
+    {
+        var form = NewProject();
+        form.Change(form.Field(ProjectField.Name), "Payments");
+        form.Change(form.Field(ProjectField.Key), "payments");
+        form.Apply(DialogOutcome.Refused(ProjectField.Key, "A project with this key already exists."));
+
+        form.Change(form.Field(ProjectField.Name), "Payments Europe");
+
+        Assert.AreEqual("A project with this key already exists.", form.Field(ProjectField.Key).Error, "The key saved is still the one refused.");
+    }
+
+    [TestMethod]
+    public void ANameEditThatMakesTheSameKeyKeepsTheKeysError()
     {
         var form = NewProject();
         form.Change(form.Field(ProjectField.Name), "Payments");

@@ -18,7 +18,7 @@ public sealed class ProjectPickerTests : BrowserTest
     [TestMethod]
     [DataRow(DesktopWidth)]
     [DataRow(PhoneWidth)]
-    public async Task TheKeyFollowsTheNameAsItIsTypedUntilTheAdminEditsIt(int width)
+    public async Task AKeyLeftEmptyShowsTheKeyTheNameMakesAndThatKeyIsSaved(int width)
     {
         var page = await OpenScreenAsync(Screen.Projects, width);
         await page.GetByTestId(TestIds.ProjectsNew).ClickAsync();
@@ -27,21 +27,43 @@ public sealed class ProjectPickerTests : BrowserTest
         var key = FieldInput(dialog, ProjectField.Key);
         await Expect(dialog).ToContainTextAsync(ProjectKeys.Hint);
         await Expect(name).ToBeFocusedAsync();
-        var problems = await ScreenChecks.AccessibilityProblemsAsync(page);
+        var opened = await ScreenChecks.AccessibilityProblemsAsync(page);
 
         await name.PressSequentiallyAsync("Ñandú Pagos");
-        await Expect(key).ToHaveValueAsync("nandu-pagos");
+        await Expect(key).ToHaveAttributeAsync("placeholder", "nandu-pagos");
+        await Expect(key).ToHaveValueAsync(string.Empty);
+        var named = await ScreenChecks.AccessibilityProblemsAsync(page);
+        await FooterButton(dialog, "Create project").ClickAsync();
+
+        await Expect(dialog).ToHaveCountAsync(0);
+        var created = Assert.ContainsSingle(Inventory.Projects.Projects.Where(p => p.Name == "Ñandú Pagos"));
+        Assert.AreEqual("nandu-pagos", created.Key);
+        Assert.IsEmpty([.. opened, .. named], string.Join(Environment.NewLine, [.. opened, .. named]));
+    }
+
+    [TestMethod]
+    public async Task AKeyTheAdminTypesIsKeptAndSavedWhateverTheNameBecomes()
+    {
+        var page = await OpenScreenAsync(Screen.Projects, DesktopWidth);
+        await page.GetByTestId(TestIds.ProjectsNew).ClickAsync();
+        var dialog = ProjectsDialog(page);
+        var name = FieldInput(dialog, ProjectField.Name);
+        var key = FieldInput(dialog, ProjectField.Key);
+        await Expect(name).ToBeFocusedAsync();
+
+        await name.PressSequentiallyAsync("Ñandú Pagos");
+        await Expect(key).ToHaveAttributeAsync("placeholder", "nandu-pagos");
         await key.FillAsync("nandu");
         await key.BlurAsync();
         await name.FillAsync("Ñandú Pagos Europa");
         await name.BlurAsync();
+        await Expect(key).ToHaveAttributeAsync("placeholder", "nandu-pagos-europa");
         await Expect(key).ToHaveValueAsync("nandu");
         await FooterButton(dialog, "Create project").ClickAsync();
 
         await Expect(dialog).ToHaveCountAsync(0);
         var created = Assert.ContainsSingle(Inventory.Projects.Projects.Where(p => p.Key == "nandu"));
         Assert.AreEqual("Ñandú Pagos Europa", created.Name);
-        Assert.IsEmpty(problems, string.Join(Environment.NewLine, problems));
     }
 
     [TestMethod]
@@ -56,7 +78,8 @@ public sealed class ProjectPickerTests : BrowserTest
         await Expect(name).ToBeFocusedAsync();
 
         await name.PressSequentiallyAsync("Platform!");
-        await Expect(FieldInput(dialog, ProjectField.Key)).ToHaveValueAsync("platform");
+        await Expect(FieldInput(dialog, ProjectField.Key)).ToHaveAttributeAsync("placeholder", "platform");
+        await Expect(FieldInput(dialog, ProjectField.Key)).ToHaveValueAsync(string.Empty);
         await FooterButton(dialog, "Create project").ClickAsync();
 
         await Expect(dialog).ToContainTextAsync("A project with this key already exists.");
@@ -618,6 +641,40 @@ public sealed class ProjectPickerTests : BrowserTest
         circuit.ReleaseAll();
         await circuit.QuietAsync();
         await page.Keyboard.TypeAsync("s");
+        await circuit.QuietAsync();
+        var shown = await key.InputValueAsync();
+        await FooterButton(dialog, "Create project").ClickAsync();
+
+        await Expect(dialog).ToHaveCountAsync(0);
+        Assert.AreEqual("cores", shown);
+        var created = Assert.ContainsSingle(Inventory.Projects.Projects.Where(p => p.Name == "Pagos"));
+        Assert.AreEqual("cores", created.Key);
+    }
+
+    [TestMethod]
+    public async Task KeysTypedInTheKeyWhileOnlyTheNamesRendersHaveArrivedAreAllShownAndSaved()
+    {
+        var (page, circuit) = await OpenProjectsOverASlowCircuitAsync();
+        await page.GetByTestId(TestIds.ProjectsNew).ClickAsync();
+        var dialog = ProjectsDialog(page);
+        var name = FieldInput(dialog, ProjectField.Name);
+        var key = FieldInput(dialog, ProjectField.Key);
+        await Expect(name).ToBeFocusedAsync();
+        // With every frame held, the name reached the form only after the typing in the key, so no key was made from it;
+        // frames pass until the key the name makes is drawn.
+        await circuit.QuietAsync();
+        circuit.HoldFrom("pagos");
+        var settled = circuit.RenderBatchesSent;
+
+        await page.Keyboard.TypeAsync("Pagos");
+        await WaitForAsync(() => circuit.HeldFromMarker, "the render of the key the name makes");
+        var named = await circuit.RendersAfterAsync(settled);
+        await key.ClickAsync();
+        await page.Keyboard.TypeAsync("core");
+        circuit.ReleaseThroughBatch(named);
+        await WaitForAsync(() => circuit.RenderBatchesApplied >= named, "the browser to apply the name's renders");
+        await page.Keyboard.TypeAsync("s");
+        circuit.ReleaseAll();
         await circuit.QuietAsync();
         var shown = await key.InputValueAsync();
         await FooterButton(dialog, "Create project").ClickAsync();
