@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Blueprints;
+using Decasoft.DevOpsPlatform.Application.Secrets;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Deployments;
@@ -35,6 +36,9 @@ public sealed class PreparedDeployment
 
     private static readonly JsonWriterOptions FileFormat = new() { Indented = true, NewLine = "\n" };
 
+    private static readonly SecretScanRefusal SecretRefusal =
+        new(DeploymentErrorCodes.SecretInParameters, DeploymentErrorCodes.ParametersScanTooLong, DeploymentErrorCodes.ParametersScanOutOfTime);
+
     private PreparedDeployment(Blueprint blueprint, int environmentId, ResourceGroupScope scope, string templateJson, string parametersFile, string parametersJson, StackName stackName)
     {
         Blueprint = blueprint;
@@ -63,7 +67,9 @@ public sealed class PreparedDeployment
 
     /// <exception cref="DomainException">
     /// The first refusal's code: an unknown blueprint, a field the validator refuses, a platform value out of its range, a stack
-    /// name Azure would refuse, the gate's first finding, or <see cref="DeploymentErrorCodes.SecretInParameters"/>.
+    /// name Azure would refuse, the gate's first finding, <see cref="DeploymentErrorCodes.SecretInParameters"/>, or
+    /// <see cref="DeploymentErrorCodes.ParametersScanTooLong"/> or <see cref="DeploymentErrorCodes.ParametersScanOutOfTime"/> when
+    /// the secret scan of the parameters could not finish.
     /// </exception>
     public static PreparedDeployment Prepare(TemplateGate gate, DeploymentInputs inputs)
     {
@@ -114,13 +120,7 @@ public sealed class PreparedDeployment
         // A preview already sends params.json to Azure, so the scan runs here and not only when a bundle is made.
         using (var parameters = JsonDocument.Parse(parametersFile))
         {
-            if (gate.HoldsSecret(parameters.RootElement))
-            {
-                throw new DomainException(
-                    DeploymentErrorCodes.SecretInParameters,
-                    DomainErrorKind.Rule,
-                    "The parameters file holds text that looks like a secret; secrets never go into a parameters file.");
-            }
+            SecretRefusal.Demand(gate.ScanForSecrets(parameters.RootElement), "the parameters file");
         }
 
         return new PreparedDeployment(blueprint, inputs.EnvironmentId, inputs.Scope, templateJson, parametersFile, parametersJson, stackName);

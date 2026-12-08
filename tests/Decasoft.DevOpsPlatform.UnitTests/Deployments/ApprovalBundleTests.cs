@@ -7,6 +7,7 @@ using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Deployments;
+using Decasoft.DevOpsPlatform.UnitTests.Secrets;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Deployments;
 
@@ -139,14 +140,20 @@ public sealed class ApprovalBundleTests
         Assert.HasCount(3, hashes.Distinct());
     }
 
+    // Prepare refuses parameters too long for the scan before the generator sees them, so the too-long row proves only which
+    // code the generator gives for that answer.
     [TestMethod]
-    public void TheGeneratorScansTheParametersAgainBeforeABundleExists()
+    [DataRow(ScanAnswers.Secret, DeploymentErrorCodes.SecretInParameters)]
+    [DataRow(ScanAnswers.OutOfTime, DeploymentErrorCodes.ScriptScanOutOfTime)]
+    [DataRow(ScanAnswers.TooLong, DeploymentErrorCodes.ScriptScanTooLong)]
+    public void TheGeneratorScansTheParametersAgainBeforeABundleExistsAndRefusesWithItsCodeForWhatTheScanAnswered(string answer, string code)
     {
-        var generator = DeploymentFixture.Generator(new SecretEverywhere());
+        var generator = DeploymentFixture.Generator(ScanAnswers.Scanner(answer));
 
         var error = Assert.ThrowsExactly<DomainException>(() => generator.Generate(DeploymentFixture.Prepare(), StackSettings.Default));
 
-        Assert.AreEqual(DeploymentErrorCodes.SecretInParameters, error.Code);
+        Assert.AreEqual(code, error.Code);
+        Assert.DoesNotContain(DeploymentFixture.AccountName, error.Message);
     }
 
     private static string Sha256Of(string content) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(content)));

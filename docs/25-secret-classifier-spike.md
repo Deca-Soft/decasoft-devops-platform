@@ -380,7 +380,7 @@ those paths.
 | Rules hit | Withhold, unchanged |
 | Highest line score below the threshold | Send |
 | Highest line score at or above it | Ask |
-| Classifier error, cancellation past its time budget, or text over the size the host scores | Ask: the layer fails towards the person, as a scanner timeout counts as a hit (and says the scan could not finish, DOP-140) |
+| Classifier error, cancellation past its time budget, or text over the size the host scores | Ask: the layer fails towards the person, as a scanner timeout counts as a hit (and its refusal says the scan ran out of time, `ScanLimit.OutOfTime`, DOP-140) |
 
 The classifier never withholds on its own. A false withhold would block ordinary text on a reason nobody can read; a
 false ask costs one click, and the person is the only one who knows whether "el nombre de mi perro + 2023" is a

@@ -71,7 +71,9 @@ public sealed class ChangeRequestApprovals(
     /// <summary>The reason is kept in the decision's audit entry, so the requester reads it in the request's history.</summary>
     /// <exception cref="DomainException">
     /// As <see cref="ApproveAsync"/>, without the preview and script checks; <see cref="ChangeRequestErrorCodes.ReasonRequired"/>,
-    /// <see cref="ChangeRequestErrorCodes.ReasonTooLong"/> or <see cref="ChangeRequestErrorCodes.ReasonHoldsSecret"/>.
+    /// <see cref="ChangeRequestErrorCodes.ReasonTooLong"/>, <see cref="ChangeRequestErrorCodes.ReasonHoldsSecret"/>, or
+    /// <see cref="ChangeRequestErrorCodes.ReasonScanTooLong"/> or <see cref="ChangeRequestErrorCodes.ReasonScanOutOfTime"/> when the
+    /// secret scan of the reason could not finish.
     /// </exception>
     public async Task RejectAsync(DecideRequestCommand command, CancellationToken cancellationToken)
     {
@@ -207,10 +209,8 @@ public sealed class ChangeRequestApprovals(
             throw new DomainException(ChangeRequestErrorCodes.ReasonTooLong, DomainErrorKind.Validation, $"A reason is at most {ReasonMaxLength} characters.");
         }
 
-        if (secrets.Scan(trimmed).Found)
-        {
-            throw new DomainException(ChangeRequestErrorCodes.ReasonHoldsSecret, DomainErrorKind.Rule, "The reason holds text that looks like a secret.");
-        }
+        new SecretScanRefusal(ChangeRequestErrorCodes.ReasonHoldsSecret, ChangeRequestErrorCodes.ReasonScanTooLong, ChangeRequestErrorCodes.ReasonScanOutOfTime)
+            .Demand(secrets.Scan(trimmed), "the reason");
 
         return RejectionReason.ToJson(trimmed);
     }

@@ -3,10 +3,13 @@ using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using Decasoft.DevOpsPlatform.Application.Blueprints;
 using Decasoft.DevOpsPlatform.Application.Deployments;
+using Decasoft.DevOpsPlatform.Application.Secrets;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.UnitTests.Blueprints;
+using Decasoft.DevOpsPlatform.UnitTests.Secrets;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Deployments;
 
@@ -187,6 +190,20 @@ public sealed class PreparedDeploymentTests
         Assert.DoesNotContain("AKIAIOSFODNN7EXAMPLE", error.Message);
     }
 
+    [TestMethod]
+    [DataRow(ScanAnswers.Secret, DeploymentErrorCodes.SecretInParameters)]
+    [DataRow(ScanAnswers.OutOfTime, DeploymentErrorCodes.ParametersScanOutOfTime)]
+    [DataRow(ScanAnswers.TooLong, DeploymentErrorCodes.ParametersScanTooLong)]
+    public void AParametersFileIsRefusedWithTheCodeForWhatItsSecretScanAnswered(string answer, string code)
+    {
+        var gate = new TemplateGate(new ParametersOnly(ScanAnswers.Scanner(answer)));
+
+        var error = Assert.ThrowsExactly<DomainException>(() => PreparedDeployment.Prepare(gate, DeploymentFixture.Inputs()));
+
+        Assert.AreEqual(code, error.Code);
+        Assert.DoesNotContain(DeploymentFixture.AccountName, error.Message);
+    }
+
     // Validating one reading of the caller's values and writing another would put unchecked text in params.json.
     [TestMethod]
     public void TheValuesValidatedAreTheValuesWritten()
@@ -221,6 +238,19 @@ public sealed class PreparedDeploymentTests
 
     private static string Refused(DeploymentInputs inputs) =>
         Assert.ThrowsExactly<DomainException>(() => PreparedDeployment.Prepare(BlueprintFiles.Gate(), inputs)).Code;
+
+    /// <summary>Hands the parameters file to <paramref name="parameters"/>, and the template to a scanner that finishes, so the gate passes it.</summary>
+    private sealed class ParametersOnly(ISecretScanner parameters) : ISecretScanner
+    {
+        private readonly SecretScanner _finishing = new(CanarySet.None, new FakeTimeProvider());
+
+        public SecretScan Scan(string text) => _finishing.Scan(text);
+
+        public JsonSecretScan ScanJson(JsonElement json) =>
+            json.TryGetProperty("$schema", out var schema) && schema.GetString()!.Contains("deploymentParameters", StringComparison.Ordinal)
+                ? parameters.ScanJson(json)
+                : _finishing.ScanJson(json);
+    }
 
     /// <summary>Answers with the first values on the first enumeration and with the second ones on every later read.</summary>
     private sealed class ShiftingValues(IEnumerable<KeyValuePair<string, string?>> first, Dictionary<string, string?> later) : IReadOnlyDictionary<string, string?>

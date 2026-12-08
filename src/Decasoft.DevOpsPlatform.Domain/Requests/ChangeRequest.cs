@@ -28,6 +28,8 @@ public static class ChangeRequestErrorCodes
     public const string ReasonRequired = "change_requests.reason_required";
     public const string ReasonTooLong = "change_requests.reason_too_long";
     public const string ReasonHoldsSecret = "change_requests.reason_holds_secret";
+    public const string ReasonScanTooLong = "change_requests.reason_scan_too_long";
+    public const string ReasonScanOutOfTime = "change_requests.reason_scan_out_of_time";
     public const string ScriptUnavailable = "change_requests.script_unavailable";
     public const string ScriptsNotApproved = "change_requests.scripts_not_approved";
     public const string DownloadTokenInvalid = "change_requests.download_token_invalid";

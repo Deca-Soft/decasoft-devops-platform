@@ -44,7 +44,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         {
             hits.Add(new SecretHit(SecretKind.CanarySearchIncomplete, 0, text.Length));
             hits.Add(new SecretHit(SecretKind.ScanIncomplete, 0, text.Length));
-            return new SecretScan(hits);
+            return new SecretScan(hits) { Incomplete = ScanLimit.TextTooLong };
         }
 
         // The wall clock also counts pauses the scan did not cause (a GC, a busy machine): the retry gets a fresh budget, as one
@@ -60,15 +60,18 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             copies = Copies(text, clock);
         }
 
-        SearchCanaries(text, copies, hits);
+        ScanLimit? incomplete = null;
+        var copyTooLongForCanaries = SearchCanaries(text, copies, hits);
         if (clock.Stopped)
         {
             hits.Add(new SecretHit(SecretKind.CanarySearchIncomplete, 0, text.Length));
             hits.Add(new SecretHit(SecretKind.ScanIncomplete, 0, text.Length));
+            incomplete = text.Length > MaxTextLength ? ScanLimit.TextTooLong : ScanLimit.OutOfTime;
         }
         else if (text.Length > MaxTextLength)
         {
             hits.Add(new SecretHit(SecretKind.ScanIncomplete, 0, text.Length));
+            incomplete = ScanLimit.TextTooLong;
         }
         else
         {
@@ -76,22 +79,32 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             if (!RunDetectors(copies, found, started) && (retried || !RunDetectors(copies, found = [], timeProvider.GetTimestamp())))
             {
                 found.Add(new SecretHit(SecretKind.ScanIncomplete, 0, text.Length));
+                incomplete = ScanLimit.OutOfTime;
             }
 
             hits.AddRange(found);
         }
 
-        return new SecretScan([.. hits.Distinct().Order(HitOrder.Instance)]);
+        // NFKC can make a copy longer than the text, and past the canary search's limit: trying again would stop the same way,
+        // whatever the clock did.
+        if (copyTooLongForCanaries)
+        {
+            incomplete = ScanLimit.TextTooLong;
+        }
+
+        return new SecretScan([.. hits.Distinct().Order(HitOrder.Instance)]) { Incomplete = incomplete };
     }
 
     public JsonSecretScan ScanJson(JsonElement json)
     {
         var hits = new List<JsonSecretHit>();
-        hits.AddRange(Scan(json.GetRawText()).Hits.Select(hit => new JsonSecretHit(JsonSecretHit.RawText, false, hit.Kind, hit.Start, hit.Length)));
+        var raw = Scan(json.GetRawText());
+        var incomplete = raw.Incomplete;
+        hits.AddRange(raw.Hits.Select(hit => new JsonSecretHit(JsonSecretHit.RawText, false, hit.Kind, hit.Start, hit.Length)));
 
         var index = 0;
         Walk(json, inherited: null, direct: false);
-        return new JsonSecretScan([.. hits.Distinct()]);
+        return new JsonSecretScan([.. hits.Distinct()]) { Incomplete = incomplete };
 
         // A string with no name of its own ("value", "default", an array item) takes the keyword of the nearest parent that
         // names a secret: {"passwords": ["X"]}, {"credentials": {"prod": {"value": "X"}}}, {"functionKeys": {"default": "X"}}.
@@ -174,7 +187,9 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         // A single word counts after a password name or right under it ({"passwords": ["sunshine"]}), never past another name.
         void Add(string text, bool inPropertyName, Keyword? keyword, bool fromParent = false)
         {
-            hits.AddRange(Scan(text).Hits.Select(hit => new JsonSecretHit(index, inPropertyName, hit.Kind, hit.Start, hit.Length)));
+            var scan = Scan(text);
+            hits.AddRange(scan.Hits.Select(hit => new JsonSecretHit(index, inPropertyName, hit.Kind, hit.Start, hit.Length)));
+            incomplete = incomplete == ScanLimit.TextTooLong ? incomplete : scan.Incomplete ?? incomplete;
             if (keyword is not null && (keyword.Accepts(text) || (!fromParent && keyword.AcceptsWord(text))))
             {
                 hits.Add(new JsonSecretHit(index, inPropertyName, SecretKind.KeywordToken, 0, text.Length));
@@ -220,12 +235,15 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
         return null;
     }
 
-    private void SearchCanaries(string text, List<Copy> copies, List<SecretHit> hits)
+    /// <returns>True when a copy was longer than <see cref="MaxCanarySearchLength"/> and went unsearched.</returns>
+    private bool SearchCanaries(string text, List<Copy> copies, List<SecretHit> hits)
     {
         if (!canaries.HasCanaries)
         {
-            return;
+            return false;
         }
+
+        var copyTooLong = false;
 
         // A readable copy that is the text itself (nothing to make readable) is the same search, so it is not run twice; nor is a
         // skeleton equal to one already searched (joining lines drops no letter or digit).
@@ -235,6 +253,7 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
             if (copy.Text.Length > MaxCanarySearchLength)
             {
                 hits.Add(new SecretHit(SecretKind.CanarySearchIncomplete, 0, text.Length));
+                copyTooLong = true;
                 continue;
             }
 
@@ -284,6 +303,8 @@ public sealed partial class SecretScanner(CanarySet canaries, TimeProvider timeP
                 ArrayPool<int>.Shared.Return(origins);
             }
         }
+
+        return copyTooLong;
     }
 
     /// <summary>The readings of the text the detectors and the canary search read, each knowing how to place a hit in the text.</summary>

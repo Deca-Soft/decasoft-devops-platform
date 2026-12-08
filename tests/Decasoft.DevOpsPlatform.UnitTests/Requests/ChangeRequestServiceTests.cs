@@ -683,11 +683,11 @@ public sealed partial class ChangeRequestServiceTests
             return new ChangeRequestDrafts(Store, Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, guard, new VisibleScopeResolver(user), user, DraftNotices, Time);
         }
 
-        public ChangeRequestApprovals Approvals(RequestUser user)
+        public ChangeRequestApprovals Approvals(RequestUser user, ISecretScanner? secrets = null)
         {
             var authorizer = new RoleAuthorizer(user);
             return new ChangeRequestApprovals(
-                Store, Store, Store, Store, Store, BlueprintFiles.Gate(), new SecretScanner(CanarySet.None, new FakeTimeProvider()), authorizer, new TokenRoleGuard(user),
+                Store, Store, Store, Store, Store, BlueprintFiles.Gate(), secrets ?? new SecretScanner(CanarySet.None, new FakeTimeProvider()), authorizer, new TokenRoleGuard(user),
                 new VisibleScopeResolver(user), user, Notifications, Events, Time);
         }
 
