@@ -194,6 +194,24 @@ internal sealed class AgentTurnRepository(PlatformDbContext db) : IAgentTurnRepo
             .ConfigureAwait(false) == 1;
     }
 
+    public async Task<bool> FenceAsync(int turnId, Guid leaseOwner, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+    {
+        var now = nowUtc.ToUniversalTime();
+        return await db.Set<AgentTurn>()
+            .Where(t => t.Id == turnId && t.Status == AgentTurnStatus.Running && t.LeaseOwner == leaseOwner && t.LeaseExpiresAtUtc > now)
+            .ExecuteUpdateAsync(set => set.SetProperty(t => t.Version, t => t.Version + 1), cancellationToken)
+            .ConfigureAwait(false) == 1;
+    }
+
+    public async Task<bool> CountToolCallAsync(int turnId, Guid leaseOwner, DateTimeOffset nowUtc, int maxToolCalls, CancellationToken cancellationToken)
+    {
+        var now = nowUtc.ToUniversalTime();
+        return await db.Set<AgentTurn>()
+            .Where(t => t.Id == turnId && t.Status == AgentTurnStatus.Running && t.LeaseOwner == leaseOwner && t.LeaseExpiresAtUtc > now && t.ToolCalls < maxToolCalls)
+            .ExecuteUpdateAsync(set => set.SetProperty(t => t.ToolCalls, t => t.ToolCalls + 1).SetProperty(t => t.Version, t => t.Version + 1), cancellationToken)
+            .ConfigureAwait(false) == 1;
+    }
+
     public Task<TResult?> FindModelCallAsync<TResult>(int turnId, int sequence, byte attempt, Expression<Func<AgentModelCall, TResult>> selector, CancellationToken cancellationToken)
     {
         ReadSelectorGuard.EnsureNoEntity(db.Model, selector);

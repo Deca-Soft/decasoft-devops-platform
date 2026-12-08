@@ -52,24 +52,7 @@ internal sealed class AgentToolCallRepository(PlatformDbContext db) : IAgentTool
 
     public void AddResult(AgentToolCallResult result) => db.Set<AgentToolCallResult>().Add(result);
 
-    public async Task<bool> FenceAsync(int turnId, Guid leaseOwner, DateTimeOffset nowUtc, CancellationToken cancellationToken)
-    {
-        var now = nowUtc.ToUniversalTime();
-        return await db.Set<AgentTurn>()
-            .Where(t => t.Id == turnId && t.Status == AgentTurnStatus.Running && t.LeaseOwner == leaseOwner && t.LeaseExpiresAtUtc > now)
-            .ExecuteUpdateAsync(set => set.SetProperty(t => t.Version, t => t.Version + 1), cancellationToken)
-            .ConfigureAwait(false) == 1;
-    }
-
-    public async Task<bool> CountToolCallAsync(int turnId, Guid leaseOwner, DateTimeOffset nowUtc, int maxToolCalls, CancellationToken cancellationToken)
-    {
-        var now = nowUtc.ToUniversalTime();
-        return await db.Set<AgentTurn>()
-            .Where(t => t.Id == turnId && t.Status == AgentTurnStatus.Running && t.LeaseOwner == leaseOwner && t.LeaseExpiresAtUtc > now && t.ToolCalls < maxToolCalls)
-            .ExecuteUpdateAsync(set => set.SetProperty(t => t.ToolCalls, t => t.ToolCalls + 1).SetProperty(t => t.Version, t => t.Version + 1), cancellationToken)
-            .ConfigureAwait(false) == 1;
-    }
-
-    // A message holds at most as many tool_use blocks as fit its size; far fewer in practice.
+    // Invariant 3's cap, not a bound the model's output keeps: only its size limits a message's tool_use blocks, and one with
+    // more results than this never gets its ToolResults message.
     private const int MaxToolUsesPerMessage = 256;
 }

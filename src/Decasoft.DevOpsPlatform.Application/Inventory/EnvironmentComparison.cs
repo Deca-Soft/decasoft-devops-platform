@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 
@@ -32,6 +33,9 @@ public static class EnvironmentComparison
     public const string NoPair = "no_pair";
     public const string Ambiguous = "ambiguous";
     public const string LogicalNameTag = "logicalName";
+
+    /// <summary>The fields a pair's differences look at, and the only ones.</summary>
+    public static readonly IReadOnlyList<string> ComparedFields = ["type", "location"];
 
     private static readonly char[] Separators = ['-', '_'];
 
@@ -94,14 +98,45 @@ public static class EnvironmentComparison
         }
     }
 
-    /// <summary>The name without every whole token equal to the environment's name or kind, tokens split at <c>-</c> and <c>_</c>.</summary>
+    /// <summary>
+    /// The name without every whole token equal to the environment's name or kind, tokens split at <c>-</c> and <c>_</c>. Each
+    /// token removed takes one separator with it; the separators left keep their characters, so <c>a_b-dev</c> is <c>A_B</c>.
+    /// </summary>
     public static string LogicalName(string name, ComparedEnvironment environment)
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(environment);
-        var tokens = name.Split(Separators);
-        var kept = tokens.Where(t => !string.Equals(t, environment.Name, StringComparison.OrdinalIgnoreCase) && !string.Equals(t, environment.Kind, StringComparison.OrdinalIgnoreCase)).ToList();
-        return kept.Count == tokens.Length || kept.Count == 0 ? name.ToUpperInvariant() : string.Join('-', kept).ToUpperInvariant();
+        var kept = new StringBuilder(name.Length);
+        var keptAny = false;
+        var removed = false;
+        var start = 0;
+        for (var end = 0; end <= name.Length; end++)
+        {
+            if (end < name.Length && Array.IndexOf(Separators, name[end]) < 0)
+            {
+                continue;
+            }
+
+            var token = name[start..end];
+            if (string.Equals(token, environment.Name, StringComparison.OrdinalIgnoreCase) || string.Equals(token, environment.Kind, StringComparison.OrdinalIgnoreCase))
+            {
+                removed = true;
+            }
+            else
+            {
+                if (keptAny)
+                {
+                    kept.Append(name[start - 1]);
+                }
+
+                kept.Append(token);
+                keptAny = true;
+            }
+
+            start = end + 1;
+        }
+
+        return removed && keptAny ? kept.ToString().ToUpperInvariant() : name.ToUpperInvariant();
     }
 
     /// <returns>The <c>logicalName</c> tag's value in the stored tags, matched by key ignoring case; null without one.</returns>

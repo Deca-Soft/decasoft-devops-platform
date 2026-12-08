@@ -84,16 +84,16 @@ public sealed class AgentToolResults(
                         var now = time.GetUtcNow();
                         if (!await calls.StartExistsAsync(ticket.ConversationId, use.Id, ct).ConfigureAwait(false))
                         {
-                            if (!await calls.CountToolCallAsync(ticket.TurnId, ticket.LeaseOwner, now, maxToolCalls, ct).ConfigureAwait(false))
+                            if (!await turns.CountToolCallAsync(ticket.TurnId, ticket.LeaseOwner, now, maxToolCalls, ct).ConfigureAwait(false))
                             {
-                                throw await calls.FenceAsync(ticket.TurnId, ticket.LeaseOwner, now, ct).ConfigureAwait(false)
+                                throw await turns.FenceAsync(ticket.TurnId, ticket.LeaseOwner, now, ct).ConfigureAwait(false)
                                     ? AgentErrors.LimitRefusedError(AgentErrors.ToolCallsLimit)
                                     : AgentErrors.LeaseLostError();
                             }
 
                             calls.AddStart(AgentToolCallStart.Record(ticket.ConversationId, use.Id, ticket.TurnId, use.Name, use.InputJson, now));
                         }
-                        else if (!await calls.FenceAsync(ticket.TurnId, ticket.LeaseOwner, now, ct).ConfigureAwait(false))
+                        else if (!await turns.FenceAsync(ticket.TurnId, ticket.LeaseOwner, now, ct).ConfigureAwait(false))
                         {
                             throw AgentErrors.LeaseLostError();
                         }
@@ -160,7 +160,7 @@ public sealed class AgentToolResults(
                     async ct =>
                     {
                         var now = time.GetUtcNow();
-                        if (!await calls.FenceAsync(ticket.TurnId, ticket.LeaseOwner, now, ct).ConfigureAwait(false))
+                        if (!await turns.FenceAsync(ticket.TurnId, ticket.LeaseOwner, now, ct).ConfigureAwait(false))
                         {
                             throw AgentErrors.LeaseLostError();
                         }

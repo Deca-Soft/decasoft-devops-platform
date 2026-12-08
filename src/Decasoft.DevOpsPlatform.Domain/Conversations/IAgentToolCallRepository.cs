@@ -3,8 +3,8 @@ using System.Linq.Expressions;
 namespace Decasoft.DevOpsPlatform.Domain.Conversations;
 
 /// <summary>
-/// A conversation's tool calls (docs/23 §4.1): their start and result rows, the assistant message that asked for them, and
-/// the turn's fence. Every write but the fence's UPDATE runs inside the caller's operation.
+/// A conversation's tool calls (docs/23 §4.1): their start and result rows and the assistant message that asked for them. The
+/// turn's fence is <see cref="IAgentTurnRepository.FenceAsync"/>.
 /// </summary>
 public interface IAgentToolCallRepository
 {
@@ -28,14 +28,4 @@ public interface IAgentToolCallRepository
     void AddStart(AgentToolCallStart start);
 
     void AddResult(AgentToolCallResult result);
-
-    /// <summary>
-    /// Step 10's fence (docs/23 §4.1): raises the Version of a Running turn whose still valid lease <paramref name="leaseOwner"/>
-    /// holds, taking its row for the rest of the transaction.
-    /// </summary>
-    /// <returns>False when the turn ended, another worker holds it or the lease expired; nothing changed.</returns>
-    Task<bool> FenceAsync(int turnId, Guid leaseOwner, DateTimeOffset nowUtc, CancellationToken cancellationToken);
-
-    /// <summary>As <see cref="FenceAsync"/>, and counts one tool call of the message while fewer than <paramref name="maxToolCalls"/> were.</summary>
-    Task<bool> CountToolCallAsync(int turnId, Guid leaseOwner, DateTimeOffset nowUtc, int maxToolCalls, CancellationToken cancellationToken);
 }

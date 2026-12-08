@@ -42,7 +42,7 @@ public enum AppAction
     /// <summary>The agent's <c>blueprints_list_v1</c>: the blueprints a requester may draft.</summary>
     ListBlueprints = 19,
 
-    /// <summary>The agent's inventory tools: list, get and resolve the resources the person sees.</summary>
+    /// <summary>The agent's inventory tools: list, get, resolve names of and compare the resources the person sees.</summary>
     ListInventoryResources = 20,
 }
 

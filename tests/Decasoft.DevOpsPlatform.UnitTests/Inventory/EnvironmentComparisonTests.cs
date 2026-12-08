@@ -1,3 +1,4 @@
+using Decasoft.DevOpsPlatform.Application.Conversations;
 using Decasoft.DevOpsPlatform.Application.Conversations.Tools;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Security;
@@ -17,7 +18,9 @@ public sealed class EnvironmentComparisonTests
     [TestMethod]
     [DataRow("dev-billing", "prod-billing", DisplayName = "token at the start")]
     [DataRow("billing-dev", "billing-prod", DisplayName = "token at the end")]
-    [DataRow("billing-dev-api", "billing_prod_api", DisplayName = "token in the middle, either separator")]
+    [DataRow("billing-dev-api", "billing-prod-api", DisplayName = "token in the middle")]
+    [DataRow("billing_dev_api", "billing_prod_api", DisplayName = "token in the middle, underscores")]
+    [DataRow("vnet_core-dev", "vnet_core", DisplayName = "the separators left keep their characters")]
     [DataRow("billing-Dev", "billing-PROD", DisplayName = "token in another case")]
     [DataRow("billing-dev", "billing-production", DisplayName = "the kind's name as the token")]
     public void ResourcesWhoseNamesDifferOnlyByTheEnvironmentTokenPairByName(string sourceName, string targetName)
@@ -36,6 +39,15 @@ public sealed class EnvironmentComparisonTests
 
         Assert.IsEmpty(result.Pairs);
         Assert.HasCount(2, result.NotCompared);
+    }
+
+    [TestMethod]
+    public void NamesWhoseSeparatorsDifferOnceTheTokenIsRemovedDoNotPair()
+    {
+        var result = EnvironmentComparison.Compare(Env("dev", "Dev", R(1, "a_b-dev", Sites)), Env("prod", "Prod", R(2, "a-b_prod", Sites)));
+
+        Assert.IsEmpty(result.Pairs);
+        Assert.AreEqual("1:no_pair,2:no_pair", Describe(result));
     }
 
     [TestMethod]
@@ -127,6 +139,42 @@ public sealed class EnvironmentComparisonTests
 
         Assert.AreEqual($"1|{InventoryCompareEnvironmentsTool.MaxListed}|True", $"{result.Pairs.Count}|{result.NotCompared.Count}|{result.Truncated}");
         Assert.AreEqual(EnvironmentComparison.NameRule, result.Pairs[0].Rule);
+    }
+
+    [TestMethod]
+    public async Task TheResultNamesTheFieldsItComparedSoNoDifferencesNeverReadsAsIdentical()
+    {
+        var json = await CompareJsonAsync(1, new AgentLimits());
+
+        Assert.AreEqual("type,location", string.Join(',', json["comparedFields"]?.AsArray().Select(f => f!.GetValue<string>()) ?? []));
+        Assert.IsEmpty(Assert.ContainsSingle(json["pairs"]!.AsArray())!["differences"]!.AsArray());
+    }
+
+    [TestMethod]
+    public async Task AResultTheByteLimitCutSaysItsOwnListsWereCutToo()
+    {
+        var json = await CompareJsonAsync(30, new AgentLimits { MaxToolResultBytes = 2048 });
+
+        Assert.IsTrue(json[ToolResultCurator.TruncatedProperty]!.GetValue<bool>());
+        Assert.IsTrue(json["truncated"]!.GetValue<bool>());
+    }
+
+    private async Task<System.Text.Json.Nodes.JsonObject> CompareJsonAsync(int pairs, AgentLimits limits)
+    {
+        var reads = new InventoryToolTests.FakeInventoryReads();
+        reads.Environments.Add(new("billing", "dev", InventoryToolTests.SubscriptionId, "rg-billing-dev", []));
+        reads.Environments.Add(new("billing", "prod", InventoryToolTests.SubscriptionId, "rg-billing-prod", []));
+        for (var i = 0; i < pairs; i++)
+        {
+            reads.AddItem($"app{i:00}-dev", "rg-billing-dev", type: Sites);
+            reads.AddItem($"app{i:00}-prod", "rg-billing-prod", type: Sites);
+        }
+
+        var tool = new InventoryCompareEnvironmentsTool(reads, new VisibleScopeResolver(new Requests.RequestUser(7, AppRoles.Approver)));
+        var input = new CompareEnvironmentsInput("billing", "dev", "prod");
+        Assert.IsNull(await tool.CheckAsync(input, TestContext.CancellationToken));
+        var curated = new ToolResultCurator(Secrets.ScanAnswers.Scanner(Secrets.ScanAnswers.Finishing), limits).Curate(await tool.RunAsync(input, TestContext.CancellationToken));
+        return System.Text.Json.Nodes.JsonNode.Parse(curated)!.AsObject();
     }
 
     private static ComparedEnvironment Env(string name, string kind, params ComparedResource[] resources) => new(name, kind, resources);

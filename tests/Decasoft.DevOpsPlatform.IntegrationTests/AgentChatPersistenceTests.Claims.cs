@@ -336,6 +336,11 @@ public sealed partial class AgentChatPersistenceTests
 
         public Task<bool> HasUntrustedToolResultAsync(int turnId, CancellationToken cancellationToken) => inner.HasUntrustedToolResultAsync(turnId, cancellationToken);
 
+        public Task<bool> FenceAsync(int turnId, Guid leaseOwner, DateTimeOffset nowUtc, CancellationToken cancellationToken) => inner.FenceAsync(turnId, leaseOwner, nowUtc, cancellationToken);
+
+        public Task<bool> CountToolCallAsync(int turnId, Guid leaseOwner, DateTimeOffset nowUtc, int maxToolCalls, CancellationToken cancellationToken) =>
+            inner.CountToolCallAsync(turnId, leaseOwner, nowUtc, maxToolCalls, cancellationToken);
+
         public Task<bool> RenewForModelCallAsync(
             int turnId, Guid leaseOwner, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, int sequence, int maxModelCalls, CancellationToken cancellationToken) =>
             inner.RenewForModelCallAsync(turnId, leaseOwner, nowUtc, leaseExpiresAtUtc, sequence, maxModelCalls, cancellationToken);

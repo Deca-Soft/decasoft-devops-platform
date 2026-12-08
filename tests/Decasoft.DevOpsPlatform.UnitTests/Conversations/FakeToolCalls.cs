@@ -3,7 +3,7 @@ using Decasoft.DevOpsPlatform.Domain.Conversations;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Conversations;
 
-/// <summary>Tool call rows in memory, as one conversation's; the fence holds while <see cref="LeaseHeld"/> is true.</summary>
+/// <summary>Tool call rows in memory, as one conversation's.</summary>
 internal sealed class FakeToolCalls : IAgentToolCallRepository
 {
     public List<AgentToolCallStart> Starts { get; } = [];
@@ -13,10 +13,6 @@ internal sealed class FakeToolCalls : IAgentToolCallRepository
     public List<(string ToolUseId, string Action, byte Attempt)> Audited { get; } = [];
 
     public (int Sequence, string ContentJson)? LatestAssistant { get; set; }
-
-    public bool LeaseHeld { get; set; } = true;
-
-    public int ToolCalls { get; private set; }
 
     public Task<TResult?> LatestAssistantMessageAsync<TResult>(int conversationId, Expression<Func<ConversationMessage, TResult>> selector, CancellationToken cancellationToken) =>
         LatestAssistant is { } latest
@@ -40,17 +36,4 @@ internal sealed class FakeToolCalls : IAgentToolCallRepository
     public void AddStart(AgentToolCallStart start) => Starts.Add(start);
 
     public void AddResult(AgentToolCallResult result) => Results.Add(result);
-
-    public Task<bool> FenceAsync(int turnId, Guid leaseOwner, DateTimeOffset nowUtc, CancellationToken cancellationToken) => Task.FromResult(LeaseHeld);
-
-    public Task<bool> CountToolCallAsync(int turnId, Guid leaseOwner, DateTimeOffset nowUtc, int maxToolCalls, CancellationToken cancellationToken)
-    {
-        if (!LeaseHeld || ToolCalls >= maxToolCalls)
-        {
-            return Task.FromResult(false);
-        }
-
-        ToolCalls++;
-        return Task.FromResult(true);
-    }
 }

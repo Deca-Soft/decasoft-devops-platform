@@ -49,15 +49,18 @@ public sealed partial class AgentTurnApiTests
     }
 
     [TestMethod]
-    public async Task AToolUseIdAlreadyAnsweredByAStoredToolResultsMessageIsRefusedTheSameWay()
+    public async Task AToolUseIdAlreadyAnsweredByAStoredToolResultsMessageReturnsTheStoredResult()
     {
         await using var run = await StartTurnAsync();
         using var asked = await run.CompleteAsync(1, Assistant(ToolUse("toolu_01", Projects, new { })));
         using var answered = await run.ToolCallAsync("toolu_01");
+        Assert.AreEqual("1|User|UserTyped,2|Assistant|ModelResponse,3|User|ToolResults", string.Join(',', await OriginsAsync()));
 
         using var again = await run.ToolCallAsync("toolu_01");
+        using var never = await run.ToolCallAsync("toolu_99");
 
-        Assert.AreEqual($"{HttpStatusCode.NotFound}|{AgentErrors.UnknownToolUse}", await CodeAsync(again));
+        Assert.AreEqual($"{HttpStatusCode.OK}|{await BodyAsync(answered)}", $"{again.StatusCode}|{await BodyAsync(again)}");
+        Assert.AreEqual($"{HttpStatusCode.NotFound}|{AgentErrors.UnknownToolUse}", await CodeAsync(never));
         Assert.AreEqual("1|1", await ToolRowsAsync());
     }
 
@@ -285,6 +288,8 @@ public sealed partial class AgentTurnApiTests
 
         public static AppAction ToolAction => AppAction.ListBlueprints;
 
+        public static string ToolDescription => "A test tool.";
+
         public static DateTimeOffset? LeaseSeen { get; private set; }
 
         public override string Name => ToolName;
@@ -308,6 +313,8 @@ public sealed partial class AgentTurnApiTests
 
         public static AppAction ToolAction => AppAction.ListBlueprints;
 
+        public static string ToolDescription => "A test tool.";
+
         public override string Name => ToolName;
 
         public override AppAction Action => ToolAction;
@@ -324,6 +331,8 @@ public sealed partial class AgentTurnApiTests
         public static string ToolName => "hanging_probe_v1";
 
         public static AppAction ToolAction => AppAction.ListBlueprints;
+
+        public static string ToolDescription => "A test tool.";
 
         public override string Name => ToolName;
 

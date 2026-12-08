@@ -259,12 +259,32 @@ public sealed class AgentTurnLifecycleTests
     }
 }
 
-/// <summary>The turn rows a lease check, a heartbeat and a finish read; a claim's statements are SQL's and the SQL tests run them.</summary>
+/// <summary>
+/// The turn rows a lease check, a heartbeat and a finish read; a claim's statements are SQL's and the SQL tests run them. A tool
+/// call's fence holds while <see cref="LeaseHeld"/> is true.
+/// </summary>
 internal sealed class FakeAgentTurns : IAgentTurnRepository
 {
     public List<AgentTurn> Rows { get; } = [];
 
     public HashSet<int> Untrusted { get; } = [];
+
+    public bool LeaseHeld { get; set; } = true;
+
+    public int ToolCalls { get; private set; }
+
+    public Task<bool> FenceAsync(int turnId, Guid leaseOwner, DateTimeOffset nowUtc, CancellationToken cancellationToken) => Task.FromResult(LeaseHeld);
+
+    public Task<bool> CountToolCallAsync(int turnId, Guid leaseOwner, DateTimeOffset nowUtc, int maxToolCalls, CancellationToken cancellationToken)
+    {
+        if (!LeaseHeld || ToolCalls >= maxToolCalls)
+        {
+            return Task.FromResult(false);
+        }
+
+        ToolCalls++;
+        return Task.FromResult(true);
+    }
 
     public Task<TResult?> GetAsync<TResult>(int turnId, Expression<Func<AgentTurn, TResult>> selector, CancellationToken cancellationToken) =>
         Task.FromResult(Rows.Where(t => t.Id == turnId).Select(selector.Compile()).FirstOrDefault());

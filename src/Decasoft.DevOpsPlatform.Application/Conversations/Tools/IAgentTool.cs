@@ -10,7 +10,7 @@ public sealed record ToolDenial(string ResultCode, string LedgerOutcome);
 
 /// <summary>
 /// One tool of the catalog (docs/23 §4): a C# record input whose strict schema is generated, one authorizer row, and a read
-/// through the Application services the pages use, with the scope from the current user, never from the input.
+/// through the repositories and read ports of docs/23 §4.1 step 8, with the scope from the current user, never from the input.
 /// </summary>
 public interface IAgentTool
 {
@@ -35,10 +35,13 @@ public interface IAgentToolDescription
     static abstract string ToolName { get; }
 
     static abstract AppAction ToolAction { get; }
+
+    /// <summary>What the model reads about the tool: what it returns, and what its result does not say.</summary>
+    static abstract string ToolDescription { get; }
 }
 
 /// <summary>A tool as the catalog lists it, registered with the tool by <see cref="AgentToolServices.AddAgentTool{TTool, TInput}"/>.</summary>
-public sealed record AgentToolRegistration(string Name, AppAction Action, Type InputType);
+public sealed record AgentToolRegistration(string Name, AppAction Action, Type InputType, string Description);
 
 public static class AgentToolServices
 {
@@ -48,8 +51,13 @@ public static class AgentToolServices
         where TInput : class
     {
         services.AddScoped<IAgentTool, TTool>();
-        return services.AddSingleton(new AgentToolRegistration(TTool.ToolName, TTool.ToolAction, typeof(TInput)));
+        return services.AddSingleton(Registration<TTool, TInput>());
     }
+
+    public static AgentToolRegistration Registration<TTool, TInput>()
+        where TTool : AgentTool<TInput>, IAgentToolDescription
+        where TInput : class =>
+        new(TTool.ToolName, TTool.ToolAction, typeof(TInput), TTool.ToolDescription);
 }
 
 /// <summary>An input with no fields.</summary>

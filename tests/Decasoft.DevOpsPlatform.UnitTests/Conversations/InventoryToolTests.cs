@@ -1,9 +1,12 @@
 using System.Linq.Expressions;
+using System.Text.Json.Nodes;
+using Decasoft.DevOpsPlatform.Application.Conversations;
 using Decasoft.DevOpsPlatform.Application.Conversations.Tools;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.UnitTests.Requests;
+using Decasoft.DevOpsPlatform.UnitTests.Secrets;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Conversations;
 
@@ -146,6 +149,87 @@ public sealed class InventoryToolTests
     }
 
     [TestMethod]
+    public async Task PagingThroughSixtyResourcesWithTenTagsEachReturnsAllSixtyWhenTheByteLimitCutsAPage()
+    {
+        var reads = Estate();
+        var tags = System.Text.Json.JsonSerializer.Serialize(Enumerable.Range(1, 10).ToDictionary(t => $"tag{t:00}", t => new string('v', 40)));
+        for (var i = 0; i < 60; i++)
+        {
+            reads.AddItem($"stbulk{i:00}", "rg-billing-dev", tags);
+        }
+
+        var expected = reads.Items.Where(i => i.ResourceGroup == "rg-billing-dev").Select(i => i.Id).ToList();
+        var curator = Curator(new AgentLimits());
+        var pages = new List<List<int>>();
+        string? token = null;
+        do
+        {
+            var tool = new InventoryListResourcesTool(reads, Scope(AppRoles.Requester));
+            var input = new ListResourcesInput("billing", "dev", null, null, token);
+            Assert.IsNull(await CheckAsync(tool, input));
+            var page = JsonNode.Parse(curator.Curate(await tool.RunAsync(input, TestContext.CancellationToken)))!.AsObject();
+            pages.Add([.. page["rows"]!.AsArray().Select(r => r!["resourceRef"]!.GetValue<int>())]);
+            token = page["nextPageToken"]?.GetValue<string>();
+        }
+        while (token is not null && pages.Count < 10);
+
+        CollectionAssert.AreEqual(expected, pages.SelectMany(p => p).ToList());
+        Assert.IsLessThan(InventoryListResourcesTool.PageSize, pages[0].Count, "The byte limit cut the first page.");
+    }
+
+    [TestMethod]
+    public async Task ResolveNamesMatchesTheProjectKeyAndEnvironmentIgnoringCaseAsSqlDoes()
+    {
+        var result = await ResolveAsync(Estate(), AppRoles.Requester, new ResolveNamesInput(["stbilling01"], "Billing", "Dev"));
+
+        Assert.AreEqual("stbilling01:exact:1", Describe(result));
+    }
+
+    [TestMethod]
+    public async Task ANameTheSharedReadCapCutOffIsNamedAsNotCheckedNeverAsNoneVisible()
+    {
+        var reads = Estate();
+        for (var i = 0; i < 61; i++)
+        {
+            reads.AddItem("stmany", "rg-billing-dev");
+        }
+
+        reads.AddItem("zzlast", "rg-billing-dev");
+        var tool = new InventoryResolveNamesTool(reads, Scope(AppRoles.Requester));
+        var input = new ResolveNamesInput(["stmany", "zzlast"], null, null);
+        Assert.IsNull(await CheckAsync(tool, input));
+
+        var json = JsonNode.Parse(Curator(new AgentLimits()).Curate(await tool.RunAsync(input, TestContext.CancellationToken)))!.AsObject();
+
+        Assert.AreEqual("stmany:several", string.Join(',', json["names"]!.AsArray().Select(n => $"{n!["name"]}:{n["match"]}")));
+        Assert.AreEqual("zzlast", string.Join(',', json["notChecked"]?.AsArray().Select(n => n!.GetValue<string>()) ?? []));
+        Assert.IsTrue(json["truncated"]?.GetValue<bool>());
+    }
+
+    [TestMethod]
+    public async Task ResolveNamesCutToTheByteLimitNamesEveryNameItLeftOut()
+    {
+        var reads = Estate();
+        var names = Enumerable.Range(0, 10).Select(i => $"stname{i}").ToList();
+        foreach (var name in names)
+        {
+            reads.AddItem(name, "rg-billing-dev");
+        }
+
+        var tool = new InventoryResolveNamesTool(reads, Scope(AppRoles.Requester));
+        var input = new ResolveNamesInput(names, null, null);
+        Assert.IsNull(await CheckAsync(tool, input));
+
+        var json = JsonNode.Parse(Curator(new AgentLimits { MaxToolResultBytes = 700 }).Curate(await tool.RunAsync(input, TestContext.CancellationToken)))!.AsObject();
+
+        var answered = json["names"]!.AsArray().Select(n => n!["name"]!.GetValue<string>()).ToList();
+        var left = json["notChecked"]?.AsArray().Select(n => n!.GetValue<string>()).ToList() ?? [];
+        Assert.IsNotEmpty(left);
+        CollectionAssert.AreEqual(names, answered.Concat(left).ToList());
+        Assert.IsTrue(json["truncated"]?.GetValue<bool>());
+    }
+
+    [TestMethod]
     public void TagsAreUntrustedAtMostFifteenEachKeyCutAt64AndValueAt128()
     {
         var tags = Enumerable.Range(1, 17).ToDictionary(i => i == 1 ? new string('k', 70) : $"tag{i:00}", i => i == 1 ? new string('v', 130) : "x");
@@ -165,6 +249,8 @@ public sealed class InventoryToolTests
         Assert.IsNull(await tool.CheckAsync(input, TestContext.CancellationToken));
         return (ResolveNamesResult)await tool.RunAsync(input, TestContext.CancellationToken);
     }
+
+    private static ToolResultCurator Curator(AgentLimits limits) => new(ScanAnswers.Scanner(ScanAnswers.Finishing), limits);
 
     private static string Describe(ResolveNamesResult result) => string.Join(',', result.Names.Select(n => $"{n.Name}:{n.Match}:{n.Candidates.Count}"));
 
@@ -213,7 +299,7 @@ public sealed class InventoryToolTests
         }
 
         public Task<ScopedEnvironment?> FindEnvironmentAsync(string projectKey, string environment, InventoryScope scope, CancellationToken cancellationToken) =>
-            Task.FromResult(Environments.Where(e => e.ProjectKey == projectKey && e.Name == environment)
+            Task.FromResult(Environments.Where(e => string.Equals(e.ProjectKey, projectKey, StringComparison.OrdinalIgnoreCase) && string.Equals(e.Name, environment, StringComparison.OrdinalIgnoreCase))
                 .Select(e => new ScopedEnvironment(e.ProjectKey, e.Name, e.Kind, e.SubscriptionId, ResourceGroupNames.KeyOf(e.ResourceGroup), Sees(scope, e)))
                 .FirstOrDefault());
 

@@ -10,7 +10,7 @@ internal sealed class InventoryToolReads(PlatformDbContext db) : IInventoryToolR
 {
     private const int PlacementsMaxCount = 1000;
 
-    // The tools ask for at most 51 rows a page and 60 candidates; more than this is a bug of the caller, not a bigger page.
+    // The tools ask for at most 201 rows (a compare side; a page asks 51) and 61 named rows; more is a bug of the caller.
     private const int ReadMaxCount = 201;
 
     public async Task<ScopedEnvironment?> FindEnvironmentAsync(string projectKey, string environment, InventoryScope scope, CancellationToken cancellationToken)

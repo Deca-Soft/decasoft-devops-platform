@@ -23,6 +23,8 @@ public sealed class ProjectsListMineTool(IProjectRepository projects, IProjectEn
 
     public static AppAction ToolAction => AppAction.ListOwnProjects;
 
+    public static string ToolDescription => "Lists the projects the person can see, with each project's environments: name, kind and production flag.";
+
     public override string Name => ToolName;
 
     public override AppAction Action => ToolAction;
@@ -60,6 +62,8 @@ public sealed class BlueprintsListTool : AgentTool<NoInput>, IAgentToolDescripti
     public static string ToolName => "blueprints_list_v1";
 
     public static AppAction ToolAction => AppAction.ListBlueprints;
+
+    public static string ToolDescription => "Lists the golden-path blueprints the person may draft, with the environment kinds each allows and a summary of each parameter.";
 
     public override string Name => ToolName;
 

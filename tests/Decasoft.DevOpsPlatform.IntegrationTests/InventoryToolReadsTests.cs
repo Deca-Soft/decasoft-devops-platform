@@ -1,4 +1,6 @@
 using Decasoft.DevOpsPlatform.Application;
+using Decasoft.DevOpsPlatform.Application.Conversations.Tools;
+using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Projects;
@@ -107,6 +109,22 @@ public sealed class InventoryToolReadsTests
 
         CollectionAssert.AreEqual(first.ToList(), second.ToList());
         Assert.HasCount(2, first);
+    }
+
+    [TestMethod]
+    public async Task ResolveNamesFindsTheResourceWhenTheProjectKeyAndEnvironmentDifferFromTheStoredOnesOnlyInCase()
+    {
+        _user.ObjectId = Member;
+        _user.Roles = [AppRoles.Requester];
+        await using var services = _services!.CreateAsyncScope();
+        var tool = services.ServiceProvider.GetServices<IAgentTool>().Single(t => t.Name == InventoryResolveNamesTool.ToolName);
+        var input = new ResolveNamesInput(["STBILLING01"], "Billing", "Dev");
+        Assert.IsNull(await tool.CheckAsync(input, TestContext.CancellationToken));
+
+        var result = (ResolveNamesResult)await tool.RunAsync(input, TestContext.CancellationToken);
+
+        var resolved = Assert.ContainsSingle(result.Names);
+        Assert.AreEqual($"{InventoryResolveNamesTool.Exact}|billing/dev", $"{resolved.Match}|{string.Join(',', resolved.Candidates.Select(c => $"{c.ProjectKey}/{c.Environment}"))}");
     }
 
     private async Task InScopeAsync(Func<PlatformDbContext, Task> act)

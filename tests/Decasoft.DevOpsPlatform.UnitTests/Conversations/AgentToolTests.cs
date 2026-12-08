@@ -24,25 +24,60 @@ public sealed class AgentToolTests
 
     public TestContext TestContext { get; set; } = null!;
 
-    private static AgentToolRegistration[] RealTools => [Registration(new ProjectsListMineTool(null!, null!, null!)), Registration(new BlueprintsListTool())];
+    private static AgentToolRegistration[] RealTools =>
+    [
+        AgentToolServices.Registration<ProjectsListMineTool, NoInput>(),
+        AgentToolServices.Registration<BlueprintsListTool, NoInput>(),
+        AgentToolServices.Registration<InventoryListResourcesTool, ListResourcesInput>(),
+        AgentToolServices.Registration<InventoryGetResourceTool, GetResourceInput>(),
+        AgentToolServices.Registration<InventoryResolveNamesTool, ResolveNamesInput>(),
+        AgentToolServices.Registration<InventoryCompareEnvironmentsTool, CompareEnvironmentsInput>(),
+    ];
 
     [TestMethod]
     public void TheCatalogRefusesToStartWhenAToolHasNoAuthorizerRow()
     {
-        var error = Assert.ThrowsExactly<InvalidOperationException>(() => new AgentToolCatalog([.. RealTools, new AgentToolRegistration("inventory_peek_v1", (AppAction)999, typeof(NoInput))]));
+        var error = Assert.ThrowsExactly<InvalidOperationException>(() => new AgentToolCatalog([.. RealTools, Peek("inventory_peek_v1", (AppAction)999, typeof(NoInput))]));
 
         Assert.Contains("no authorizer row", error.Message, StringComparison.Ordinal);
     }
 
     [TestMethod]
-    [DataRow("projects_list_mine_v1")]
-    [DataRow("blueprints_list_v1")]
-    public void EachToolsSchemaIsStrictClosedAndRequiresEveryProperty(string name)
+    [DataRow("projects_list_mine_v1", "")]
+    [DataRow("blueprints_list_v1", "")]
+    [DataRow("inventory_list_resources_v1", "environment,nameContains,pageToken,projectKey,typeFilter")]
+    [DataRow("inventory_get_resource_v1", "resourceRef")]
+    [DataRow("inventory_resolve_names_v1", "environment,names,projectKey")]
+    [DataRow("inventory_compare_environments_v1", "projectKey,sourceEnvironment,targetEnvironment")]
+    public void EachToolsSchemaIsStrictClosedAndRequiresEveryProperty(string name, string properties)
     {
         var definition = new AgentToolCatalog(RealTools).Definitions.Single(d => d.Name == name);
 
         AssertStrict(definition.InputSchema);
         Assert.IsTrue(definition.Strict);
+        Assert.AreEqual(properties, string.Join(',', (definition.InputSchema["properties"]?.AsObject().Select(p => p.Key) ?? []).Order(StringComparer.Ordinal)));
+    }
+
+    [TestMethod]
+    public void TheCatalogHasSixToolsEachWithADescriptionAndCompareSaysWhatItDoesNotCompare()
+    {
+        var definitions = new AgentToolCatalog(RealTools).Definitions;
+
+        Assert.HasCount(6, definitions);
+        Assert.IsTrue(definitions.All(d => !string.IsNullOrWhiteSpace(d.Description)));
+        Assert.Contains("not that the resources are identical", definitions.Single(d => d.Name == InventoryCompareEnvironmentsTool.ToolName).Description, StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void TheRunnerAsksTheAuthorizerNotItsOwnCopyOfTheTable()
+    {
+        var limits = new AgentLimits();
+        var store = new FakeConversationStore();
+        var time = new FakeTimeProvider(Now);
+        var runner = new AgentToolRunner(
+            new AgentToolResults(new FakeToolCalls(), new FakeAgentTurns(), store, store, store, time), new ToolResultCurator(ScanAnswers.Scanner(ScanAnswers.Finishing), limits), store, store, new RefusingAuthorizer(), limits, time);
+
+        Assert.IsFalse(runner.IsAllowed(AppAction.ListBlueprints));
     }
 
     [TestMethod]
@@ -66,7 +101,7 @@ public sealed class AgentToolTests
 
         foreach (var word in AgentToolCatalog.ForbiddenWords)
         {
-            Assert.ThrowsExactly<InvalidOperationException>(() => new AgentToolCatalog([new AgentToolRegistration($"requests_{word}_v1", AppAction.ListBlueprints, typeof(NoInput))]), word);
+            Assert.ThrowsExactly<InvalidOperationException>(() => new AgentToolCatalog([Peek($"requests_{word}_v1", AppAction.ListBlueprints, typeof(NoInput))]), word);
         }
     }
 
@@ -78,8 +113,8 @@ public sealed class AgentToolTests
             Assert.IsFalse(tool.InputType.GetProperties().Any(p => p.Name.Contains("script", StringComparison.OrdinalIgnoreCase) || p.Name.Contains("template", StringComparison.OrdinalIgnoreCase)), tool.Name);
         }
 
-        Assert.ThrowsExactly<InvalidOperationException>(() => new AgentToolCatalog([new AgentToolRegistration("drafts_peek_v1", AppAction.ListBlueprints, typeof(WithScript))]));
-        Assert.ThrowsExactly<InvalidOperationException>(() => new AgentToolCatalog([new AgentToolRegistration("drafts_peek_v1", AppAction.ListBlueprints, typeof(WithTemplate))]));
+        Assert.ThrowsExactly<InvalidOperationException>(() => new AgentToolCatalog([Peek("drafts_peek_v1", AppAction.ListBlueprints, typeof(WithScript))]));
+        Assert.ThrowsExactly<InvalidOperationException>(() => new AgentToolCatalog([Peek("drafts_peek_v1", AppAction.ListBlueprints, typeof(WithTemplate))]));
     }
 
     [TestMethod]
@@ -187,7 +222,7 @@ public sealed class AgentToolTests
         var store = new FakeConversationStore();
         var time = new FakeTimeProvider(Now);
         var results = new AgentToolResults(calls, new FakeAgentTurns(), store, store, store, time);
-        return new AgentToolRunner(results, new ToolResultCurator(ScanAnswers.Scanner(ScanAnswers.Finishing), limits), store, store, new SessionUserWithObjectId(Member, AppRoles.Requester), limits, time);
+        return new AgentToolRunner(results, new ToolResultCurator(ScanAnswers.Scanner(ScanAnswers.Finishing), limits), store, store, new RoleAuthorizer(new SessionUserWithObjectId(Member, AppRoles.Requester)), limits, time);
     }
 
     private static ToolCallContext Call(StoredToolUse use) =>
@@ -213,7 +248,7 @@ public sealed class AgentToolTests
     private static ProjectsListMineTool Tool(FakeRequestStore store, string role) =>
         new(store, store, new VisibleScopeResolver(new SessionUserWithObjectId(Member, role)));
 
-    private static AgentToolRegistration Registration(IAgentTool tool) => new(tool.Name, tool.Action, tool.InputType);
+    private static AgentToolRegistration Peek(string name, AppAction action, Type inputType) => new(name, action, inputType, "A tool the catalog must refuse.");
 
     private static string Describe(ProjectsResult result) =>
         string.Join(',', result.Projects.Select(p => $"{p.Key}:{p.Name}:{string.Join(';', p.Environments.Select(e => $"{e.Name}/{e.Kind}/{e.IsProduction}"))}"));
@@ -236,6 +271,13 @@ public sealed class AgentToolTests
 
         public Task<object> RunAsync(object input, CancellationToken cancellationToken) =>
             throw new DomainException("inventory.azure_refused", DomainErrorKind.Rule, "Azure said: storage account stdata01 key AccountKey=abc is invalid.");
+    }
+
+    private sealed class RefusingAuthorizer : IAuthorizer
+    {
+        public bool IsAllowed(AppAction action) => false;
+
+        public void Demand(AppAction action) => throw new NotSupportedException();
     }
 
     private sealed class SessionUserWithObjectId(Guid objectId, string role) : Decasoft.DevOpsPlatform.Domain.Abstractions.ICurrentUser

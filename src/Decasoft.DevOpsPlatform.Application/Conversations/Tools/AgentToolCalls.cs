@@ -17,7 +17,8 @@ public sealed class AgentToolCalls(
 {
     /// <exception cref="DomainException">
     /// <see cref="AgentErrors.LeaseExpired"/> or <see cref="AgentErrors.LeaseLost"/>, changing nothing;
-    /// <see cref="AgentErrors.UnknownToolUse"/> for an id the latest assistant message doesn't hold unanswered.
+    /// <see cref="AgentErrors.UnknownToolUse"/> for an id the latest assistant message doesn't hold. An id it holds that has a
+    /// result returns that result, also once the <see cref="MessageOrigin.ToolResults"/> message is stored.
     /// </exception>
     public async Task<ToolCallAnswer> CallAsync(AgentTicket ticket, string toolUseId, CancellationToken cancellationToken)
     {
@@ -26,17 +27,19 @@ public sealed class AgentToolCalls(
         var latest = await calls.LatestAssistantMessageAsync(ticket.ConversationId, m => new { m.Sequence, m.ContentJson }, cancellationToken).ConfigureAwait(false);
         var uses = latest is null ? [] : AgentToolResults.Parse(latest.ContentJson);
         var use = uses.FirstOrDefault(u => string.Equals(u.Id, toolUseId, StringComparison.Ordinal));
-        if (use is null || await calls.ToolResultsStoredAsync(ticket.ConversationId, latest!.Sequence, cancellationToken).ConfigureAwait(false))
+        if (use is null)
         {
             await runner.RecordUnknownToolUseAsync(ticket, turn.Attempt, turn.CreationKey, toolUseId, cancellationToken).ConfigureAwait(false);
             throw AgentErrors.UnknownToolUseError();
         }
 
-        var call = new ToolCallContext(ticket, turn.Attempt, turn.CreationKey, latest.Sequence, uses);
+        // No check for the ToolResults message: it is stored only once every call of the message has its result.
         if (await calls.FindResultAsync(ticket.ConversationId, use.Id, r => new ToolCallAnswer(r.ResultJson, r.IsError, r.Code), cancellationToken).ConfigureAwait(false) is { } first)
         {
             return first;
         }
+
+        var call = new ToolCallContext(ticket, turn.Attempt, turn.CreationKey, latest!.Sequence, uses);
 
         if (catalog.Find(use.Name) is not { } registered || tools.FirstOrDefault(t => t.Name == registered.Name && t.Action == registered.Action) is not { } tool)
         {
@@ -88,14 +91,13 @@ public sealed class AgentToolCalls(
 
 /// <summary>Steps 7 to 11 of a call that passed every check: started, run within <see cref="AgentLimits.ToolTimeout"/>, curated, stored.</summary>
 public sealed class AgentToolRunner(
-    AgentToolResults results, ToolResultCurator curator, IAuditEntryRepository audit, IUnitOfWork unitOfWork, ICurrentUser user, AgentLimits limits, TimeProvider time)
+    AgentToolResults results, ToolResultCurator curator, IAuditEntryRepository audit, IUnitOfWork unitOfWork, IAuthorizer authorizer, AgentLimits limits, TimeProvider time)
 {
     /// <summary>
-    /// The authorizer's own table, deny by default, for the roles the ticket carries. Not <see cref="IAuthorizer"/>: a denial
-    /// here is a tool result the model reads, never an exception, and no page runs this.
+    /// <see cref="IAuthorizer.IsAllowed"/> for the roles the ticket carries: on the internal API the current user is the
+    /// ticket's. A refusal is a tool result the model reads, never an exception.
     /// </summary>
-    internal bool IsAllowed(AppAction action) =>
-        AuthorizationTable.Rows.TryGetValue(action, out var roles) && user.Roles.Any(roles.Contains);
+    internal bool IsAllowed(AppAction action) => authorizer.IsAllowed(action);
 
     internal DateTimeOffset Now => time.GetUtcNow();
 

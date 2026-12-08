@@ -8,7 +8,7 @@ using Decasoft.DevOpsPlatform.Domain.Conversations;
 namespace Decasoft.DevOpsPlatform.Application.Conversations.Tools;
 
 /// <param name="InputSchema">Generated from the input record: every object closed and every property required.</param>
-public sealed record ToolDefinition(string Name, JsonObject InputSchema, bool Strict);
+public sealed record ToolDefinition(string Name, string Description, JsonObject InputSchema, bool Strict);
 
 /// <summary>
 /// The tools the agent may call, fixed when the host starts (docs/23 §4.2): the host refuses to start when a tool has no
@@ -40,7 +40,7 @@ public sealed class AgentToolCatalog
         }
 
         _tools = all.ToFrozenDictionary(t => t.Name, StringComparer.Ordinal);
-        Definitions = [.. all.OrderBy(t => t.Name, StringComparer.Ordinal).Select(t => new ToolDefinition(t.Name, Schema(t.InputType), Strict: true))];
+        Definitions = [.. all.OrderBy(t => t.Name, StringComparer.Ordinal).Select(t => new ToolDefinition(t.Name, t.Description, Schema(t.InputType), Strict: true))];
     }
 
     public IReadOnlyList<ToolDefinition> Definitions { get; }

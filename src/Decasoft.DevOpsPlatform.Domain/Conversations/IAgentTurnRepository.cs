@@ -16,12 +16,12 @@ public sealed record LeasedTurn(
     DateTimeOffset DeadlineUtc,
     byte Attempt);
 
+public sealed record EndedTurn(int TurnId, int ConversationId);
+
 /// <summary>
 /// The turn as a job row (docs/23 §6): every write but a lifecycle save is one conditional UPDATE that also raises
 /// <see cref="AgentTurn.Version"/>. The claim's statements run only inside the claim's transaction.
 /// </summary>
-public sealed record EndedTurn(int TurnId, int ConversationId);
-
 public interface IAgentTurnRepository
 {
     /// <returns>The Running turn whose lease <paramref name="claimKey"/> holds and is still valid at <paramref name="nowUtc"/>.</returns>
@@ -78,6 +78,16 @@ public interface IAgentTurnRepository
     /// <returns>Whether the row changed; false changes nothing.</returns>
     Task<bool> RenewForModelCallAsync(
         int turnId, Guid leaseOwner, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, int sequence, int maxModelCalls, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Step 10's fence (docs/23 §4.1): raises the Version of a Running turn whose still valid lease <paramref name="leaseOwner"/>
+    /// holds, taking its row for the rest of the transaction.
+    /// </summary>
+    /// <returns>False when the turn ended, another worker holds it or the lease expired; nothing changed.</returns>
+    Task<bool> FenceAsync(int turnId, Guid leaseOwner, DateTimeOffset nowUtc, CancellationToken cancellationToken);
+
+    /// <summary>As <see cref="FenceAsync"/>, and counts one tool call of the message while fewer than <paramref name="maxToolCalls"/> were.</summary>
+    Task<bool> CountToolCallAsync(int turnId, Guid leaseOwner, DateTimeOffset nowUtc, int maxToolCalls, CancellationToken cancellationToken);
 
     Task<TResult?> FindModelCallAsync<TResult>(int turnId, int sequence, byte attempt, Expression<Func<AgentModelCall, TResult>> selector, CancellationToken cancellationToken);
 
