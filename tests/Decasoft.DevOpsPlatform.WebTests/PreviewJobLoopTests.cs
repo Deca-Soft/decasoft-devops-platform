@@ -3,6 +3,7 @@ using System.Globalization;
 using Decasoft.DevOpsPlatform.Application.Jobs;
 using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Application.Previews;
+using Decasoft.DevOpsPlatform.Application.Verifications;
 using Decasoft.DevOpsPlatform.UnitTests.Inventory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -161,7 +162,7 @@ public sealed class PreviewJobLoopTests
         }
     }
 
-    // Counts each pass's attempt at the lease, where a test can make it fail; a claim finds no run queued, and only the first
+    // Counts each pass's attempt at the lease, where a test can make it fail; a claim finds no run or verification queued, and only the first
     // pass finds a run left open when FirstOpenExpiry is set.
     private sealed class PassRunner(TimeProvider time, JobLeases leases) : IBackgroundOperationRunner
     {
@@ -184,6 +185,12 @@ public sealed class PreviewJobLoopTests
             where TService : notnull
         {
             ArgumentNullException.ThrowIfNull(operation);
+            // The pass then claims verifications under the same lease: none is queued here.
+            if (typeof(TService) == typeof(VerificationRuns))
+            {
+                return default!;
+            }
+
             if (typeof(TService) == typeof(PreviewRuns) && typeof(TResult) == typeof(DateTimeOffset?))
             {
                 lock (_lock)

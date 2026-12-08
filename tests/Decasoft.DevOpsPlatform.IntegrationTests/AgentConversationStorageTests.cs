@@ -118,22 +118,7 @@ public sealed partial class AgentConversationStorageTests
         var before = await LedgerAsync();
         var script = await InScopeAsync<PlatformDbContext, string>(db => Task.FromResult(db.GetService<IMigrator>().GenerateScript(PreviousMigration, ThisMigration)));
 
-        await InScopeAsync<PlatformDbContext>(async db =>
-        {
-            await using var connection = new SqlConnection(db.Database.GetConnectionString());
-            await connection.OpenAsync(TestContext.CancellationToken);
-            // As sqlcmd runs a script without -I; SqlClient alone would hide a procedure created with it off.
-            await using (var sqlcmdDefault = new SqlCommand("SET QUOTED_IDENTIFIER OFF;", connection))
-            {
-                await sqlcmdDefault.ExecuteNonQueryAsync(TestContext.CancellationToken);
-            }
-
-            foreach (var batch in Regex.Split(script, @"^\s*GO\s*$", RegexOptions.Multiline).Where(b => !string.IsNullOrWhiteSpace(b)))
-            {
-                await using var command = new SqlCommand(batch, connection);
-                await command.ExecuteNonQueryAsync(TestContext.CancellationToken);
-            }
-        });
+        await InScopeAsync<PlatformDbContext>(db => MigrationScript.ApplyWithQuotedIdentifierOffAsync(db.Database.GetConnectionString()!, script, TestContext.CancellationToken));
 
         Assert.AreEqual(before, await LedgerAsync());
         Assert.IsTrue(

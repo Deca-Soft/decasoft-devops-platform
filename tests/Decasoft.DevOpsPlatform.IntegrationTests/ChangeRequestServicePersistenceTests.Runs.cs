@@ -165,6 +165,8 @@ public sealed partial class ChangeRequestServicePersistenceTests
             "The script recorded the migration as applied.");
         Assert.AreEqual($"{ChangeRequestStatus.Run}|0", await InScopeAsync<PlatformDbContext, string>(db => db.Set<ChangeRequest>()
             .Where(r => r.Id == requestId).Select(r => $"{r.Status}|{r.LatestVersionRuns}").SingleAsync(TestContext.CancellationToken)));
+        // Later migrations (RunVerifications, DOP-191) are what Mark as run writes to now.
+        await InScopeAsync<PlatformDbContext>(db => db.Database.MigrateAsync(TestContext.CancellationToken));
         var next = await ApprovedAsync();
         await MarkRunAsync(_requesterId, next, Guid.NewGuid());
         Assert.AreEqual(next, Assert.ContainsSingle(await InScopeAsync<PlatformDbContext, List<int>>(db => db.Set<ChangeRequestRun>().Select(r => r.ChangeRequestId).ToListAsync(TestContext.CancellationToken))));
