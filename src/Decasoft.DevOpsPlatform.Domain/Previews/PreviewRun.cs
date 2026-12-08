@@ -96,9 +96,16 @@ public sealed partial class PreviewRun
     /// <summary>From queueing, and never extended by a pass taking the run again: a run still open by then is not finished, so one no pass can finish doesn't wait forever.</summary>
     public static readonly TimeSpan Timeout = TimeSpan.FromMinutes(15);
 
-    // A call given less would mostly be cut off and stored as "took too long", though the wait or a restart used the time up.
-    // A minute is a fifth of the default half-lease a call gets, and leaves 14 of the 15 minutes to take the run.
-    public static readonly TimeSpan MinimumTimeToStart = TimeSpan.FromMinutes(1);
+    public static readonly TimeSpan MinimumTimeToStart = ExpiringRun<PreviewRunStatus>.MinimumTimeToStart;
+
+    public static readonly ExpiringRun<PreviewRunStatus> Expiry = new(
+        PreviewRunStatus.Queued,
+        PreviewRunStatus.Running,
+        PreviewRunStatus.NotFinished,
+        PreviewNotFinishedReasons.NotStarted,
+        PreviewNotFinishedReasons.Interrupted,
+        PreviewErrorCodes.NotAllowedInStatus,
+        "preview");
 
     public const int MaxStoredChanges = 500;
 
@@ -212,12 +219,9 @@ public sealed partial class PreviewRun
         };
     }
 
-    /// <summary>What a reader sees: a run still queued or running at its expiry has not finished, whatever its row says.</summary>
-    public static PreviewRunStatus StatusAt(PreviewRunStatus stored, DateTimeOffset expiresAtUtc, DateTimeOffset nowUtc) =>
-        stored is PreviewRunStatus.Queued or PreviewRunStatus.Running && nowUtc >= expiresAtUtc ? PreviewRunStatus.NotFinished : stored;
+    public static PreviewRunStatus StatusAt(PreviewRunStatus stored, DateTimeOffset expiresAtUtc, DateTimeOffset nowUtc) => Expiry.StatusAt(stored, expiresAtUtc, nowUtc);
 
-    public static string NotFinishedReason(DateTimeOffset? startedAtUtc) =>
-        startedAtUtc is null ? PreviewNotFinishedReasons.NotStarted : PreviewNotFinishedReasons.Interrupted;
+    public static string NotFinishedReason(DateTimeOffset? startedAtUtc) => Expiry.NotFinishedReason(startedAtUtc);
 
     /// <returns><paramref name="code"/> when it reads as an Azure error code; null for anything else, such as message text.</returns>
     public static string? AzureErrorCodeOrNull(string? code) =>
@@ -237,11 +241,7 @@ public sealed partial class PreviewRun
             throw new DomainException(PreviewErrorCodes.CreationKeyRequired, DomainErrorKind.Validation, "Taking a preview needs a claim key.");
         }
 
-        if (ExpiresAtUtc - nowUtc < MinimumTimeToStart)
-        {
-            throw new DomainException(PreviewErrorCodes.NotAllowedInStatus, DomainErrorKind.Rule, "The preview has too little time left before it expires to start.");
-        }
-
+        Expiry.RequireTimeToStart(ExpiresAtUtc, nowUtc);
         Status = PreviewRunStatus.Running;
         ClaimKey = claimKey;
         StartedAtUtc = nowUtc.ToUniversalTime();
@@ -296,12 +296,7 @@ public sealed partial class PreviewRun
     {
         RequireVersion(expectedVersion);
         RequireStatus(PreviewRunStatus.Queued, PreviewRunStatus.Running);
-        if (nowUtc < ExpiresAtUtc)
-        {
-            throw new DomainException(PreviewErrorCodes.NotAllowedInStatus, DomainErrorKind.Rule, "The preview hasn't expired.");
-        }
-
-        Finish(PreviewRunStatus.NotFinished, NotFinishedReason(StartedAtUtc), azureErrorCode: null, nowUtc);
+        Finish(PreviewRunStatus.NotFinished, Expiry.ExpiredReason(StartedAtUtc, ExpiresAtUtc, nowUtc), azureErrorCode: null, nowUtc);
     }
 
     /// <summary>Only the worker that ran the call fails a run, so a run no pass started never fails.</summary>

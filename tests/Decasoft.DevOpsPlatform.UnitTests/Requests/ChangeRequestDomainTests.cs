@@ -189,10 +189,16 @@ public sealed class ChangeRequestDomainTests
             Code(() => request.MarkRun(version, Guid.NewGuid(), Requester, approvals: 1, isProduction: false, At)),
         };
 
-        // A run request is closed to the request's own changes; only its check, verified or failed, follows (DOP-100).
+        // A run request is closed to the request's own changes; only its check, verified or failed, follows (DOP-100). Verify again
+        // may still turn a failed request verified (DOP-191).
         if (closed != ChangeRequestStatus.Run)
         {
-            codes = [.. codes, Code(() => request.MarkVerified(version)), Code(() => request.MarkFailed(version))];
+            codes = [.. codes, Code(() => request.MarkFailed(version))];
+        }
+
+        if (closed is not (ChangeRequestStatus.Run or ChangeRequestStatus.Failed))
+        {
+            codes = [.. codes, Code(() => request.MarkVerified(version))];
         }
 
         Assert.IsTrue(codes.All(code => code == ChangeRequestErrorCodes.NotAllowedInStatus), string.Join(", ", codes));
