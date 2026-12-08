@@ -1,0 +1,80 @@
+using System.Security.Cryptography;
+using System.Text;
+using Decasoft.DevOpsPlatform.Domain.Common;
+
+namespace Decasoft.DevOpsPlatform.Domain.Conversations;
+
+public enum MessageRole
+{
+    User = 1,
+    Assistant = 2,
+    System = 3,
+}
+
+public enum MessageOrigin
+{
+    UserTyped = 1,
+    Notice = 2,
+    ToolResults = 3,
+    ModelResponse = 4,
+    SystemNotice = 5,
+}
+
+/// <summary>
+/// Insert-only: no method changes or removes a message, and the runtime role can't either; only retention deletes it, with its
+/// whole conversation (docs/23 §6, §11). <see cref="ContentJson"/> is the API's <c>content</c> array exactly as sent or received.
+/// </summary>
+public sealed class ConversationMessage
+{
+    public const int ContentMaxLength = 1_048_576;
+
+    public const int ReadMaxCount = 200;
+
+    private ConversationMessage()
+    {
+    }
+
+    public int Id { get; private set; }
+
+    public Guid CreationKey { get; private set; }
+
+    public int ConversationId { get; private set; }
+
+    public int Sequence { get; private set; }
+
+    public MessageRole Role { get; private set; }
+
+    public MessageOrigin Origin { get; private set; }
+
+    public string ContentJson { get; private set; } = string.Empty;
+
+    public byte[] ContentSha256 { get; private set; } = [];
+
+    /// <summary>Fixed at insert: a request built later never contained a row excluded here, so excluding it is not an edit (docs/23 §6.1).</summary>
+    public bool InContext { get; private set; }
+
+    public DateTimeOffset CreatedAtUtc { get; private set; }
+
+    public static ConversationMessage Record(
+        Guid creationKey, int conversationId, int sequence, MessageRole role, MessageOrigin origin, string contentJson, bool inContext, DateTimeOffset nowUtc)
+    {
+        if (creationKey == Guid.Empty || conversationId < 1 || sequence < 1 || !Enum.IsDefined(role) || !Enum.IsDefined(origin)
+            || string.IsNullOrEmpty(contentJson) || contentJson.Length > ContentMaxLength)
+        {
+            throw new DomainException(ConversationErrorCodes.ReferenceInvalid, DomainErrorKind.Validation, "A message needs its key, its conversation, a sequence and its content.");
+        }
+
+        return new ConversationMessage
+        {
+            CreationKey = creationKey,
+            ConversationId = conversationId,
+            Sequence = sequence,
+            Role = role,
+            Origin = origin,
+            ContentJson = contentJson,
+            ContentSha256 = SHA256.HashData(Encoding.UTF8.GetBytes(contentJson)),
+            InContext = inContext,
+            CreatedAtUtc = nowUtc.ToUniversalTime(),
+        };
+    }
+}

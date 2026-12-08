@@ -51,6 +51,16 @@ A sign-out or an Entra refusal is pushed only to the circuits of the instance th
 | --- | --- |
 | One instance only: no scale-out (instance count 1, no autoscale rule) and no deployment slot that uses the same database, until a backplane carries the push between instances | A tab on another instance hears nothing; it stays on screen as signed in until its next operation, reconnect or session end, up to the 8-hour session lifetime |
 
+## Database user (DOP-187)
+
+The `AgentConversations` migration creates the runtime role `devopsapp_runtime`: it reads and writes every table of the `dbo` schema and runs the retention procedure `DeleteExpiredConversation`, and it is denied UPDATE and DELETE on the agent chat's insert-only tables (`ConversationMessages`, `AgentToolCallStarts`, `AgentToolCallResults`, `AgentModelCalls`; `docs/23-agent-chat-design.md` §6). Only the procedure deletes from them, with a whole conversation. A DENY holds only for an identity with no more rights than the role, so the Web host's database user must be in this role and nothing above it.
+
+| Check | Why |
+| --- | --- |
+| The Web host's managed identity is a contained database user (`CREATE USER [<identity name>] FROM EXTERNAL PROVIDER`, [CREATE USER](https://learn.microsoft.com/sql/t-sql/statements/create-user-transact-sql)) and a member of `devopsapp_runtime` (`ALTER ROLE [devopsapp_runtime] ADD MEMBER [<identity name>]`), both run by the deploy identity after the migrations | Without the membership the host can't read or write; the role exists only once the migrations ran |
+| The Web host's user is in no other role and is not the server's Entra admin: `SELECT r.[name] FROM sys.database_role_members m JOIN sys.database_principals r ON r.[principal_id] = m.[role_principal_id] JOIN sys.database_principals u ON u.[principal_id] = m.[member_principal_id] WHERE u.[name] = N'<identity name>'` returns `devopsapp_runtime` alone | A member of `db_owner` or `db_securityadmin` can revoke the DENY ([database-level roles](https://learn.microsoft.com/sql/relational-databases/security/authentication-access/database-level-roles)); a DENY does not apply to object owners, so an identity that maps to `dbo`, such as the server's Entra admin, is never denied ([DENY](https://learn.microsoft.com/sql/t-sql/statements/deny-transact-sql)). Either way the transcript tables stop being insert-only in Azure, whatever the SQL tests prove locally |
+| The migrations run as the deploy identity, never as the Web host's | The runtime role can't create tables, roles or procedures |
+
 ## Review history
 
 - 2026-12-07, general documentation review: "Session cookie" said the first deploy with DOP-125 signs everyone out. Nothing was deployed before DOP-125, so nobody holds the old cookie; the section says so.

@@ -1,6 +1,7 @@
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Changes;
+using Decasoft.DevOpsPlatform.Domain.Conversations;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Jobs;
 using Decasoft.DevOpsPlatform.Domain.Notifications;
@@ -42,6 +43,7 @@ public static class DependencyInjection
         services.AddScoped<IChangeRequestRepository, Requests.ChangeRequestRepository>();
         services.AddScoped<IPreviewRunRepository, Previews.PreviewRunRepository>();
         services.AddScoped<INotificationRepository, Notifications.NotificationRepository>();
+        services.AddScoped<IConversationRepository, Conversations.ConversationRepository>();
         return services;
     }
 }

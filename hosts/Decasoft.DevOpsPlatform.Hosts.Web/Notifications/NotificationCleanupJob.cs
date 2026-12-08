@@ -1,5 +1,6 @@
 using Decasoft.DevOpsPlatform.Application.Jobs;
 using Decasoft.DevOpsPlatform.Application.Notifications;
+using Decasoft.DevOpsPlatform.Hosts.Web.Jobs;
 using Microsoft.Extensions.Options;
 
 namespace Decasoft.DevOpsPlatform.Hosts.Web.Notifications;
@@ -45,55 +46,18 @@ internal sealed class NotificationCleanupOptionsValidator : IValidateOptions<Not
     }
 }
 
-// A pass at start as well as each interval: a free-tier host unloaded when idle may never live a whole day, and it starts only
-// when someone uses it, so the database is awake anyway.
-internal sealed partial class NotificationCleanupJob(
+internal sealed class NotificationCleanupJob(
     NotificationCleanupWorker worker,
     IOptions<NotificationCleanupOptions> options,
     TimeProvider time,
-    ILogger<NotificationCleanupJob> logger) : BackgroundService
+    ILogger<NotificationCleanupJob> logger) : PeriodicJob(time, logger)
 {
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        var settings = options.Value;
-        var leaseTiming = new JobLeaseTiming(settings.LeaseDuration, settings.LeaseRenewAfter);
-        using var timer = new PeriodicTimer(settings.Interval, time);
-        do
-        {
-            await RunOnceAsync(leaseTiming, stoppingToken).ConfigureAwait(false);
-        }
-        while (await WaitAsync(timer, stoppingToken).ConfigureAwait(false));
-    }
+    private readonly NotificationCleanupOptions _settings = options.Value;
 
-    private static async Task<bool> WaitAsync(PeriodicTimer timer, CancellationToken stoppingToken)
-    {
-        try
-        {
-            return await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-        {
-            return false;
-        }
-    }
+    protected override string JobName => NotificationCleanupWorker.LeaseName;
 
-    private async Task RunOnceAsync(JobLeaseTiming leaseTiming, CancellationToken stoppingToken)
-    {
-        try
-        {
-            await worker.RunAsync(leaseTiming, stoppingToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-        {
-        }
-#pragma warning disable CA1031 // A background job must survive any failure; the next interval runs the pass again.
-        catch (Exception error)
-#pragma warning restore CA1031
-        {
-            LogPassCrashed(logger, error.GetType().Name);
-        }
-    }
+    protected override TimeSpan Interval => _settings.Interval;
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Notification cleanup stopped with {ErrorType}; the next interval runs it again.")]
-    private static partial void LogPassCrashed(ILogger logger, string errorType);
+    protected override Task RunPassAsync(CancellationToken stoppingToken) =>
+        worker.RunAsync(new JobLeaseTiming(_settings.LeaseDuration, _settings.LeaseRenewAfter), stoppingToken);
 }

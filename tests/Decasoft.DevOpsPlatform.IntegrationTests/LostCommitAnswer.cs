@@ -38,8 +38,11 @@ internal sealed class LostCommitAnswer : IDbTransactionInterceptor, IDbCommandIn
     public ValueTask<int> NonQueryExecutedAsync(DbCommand command, CommandExecutedEventData eventData, int result, CancellationToken cancellationToken = default) =>
         CommitsAlone(command, eventData) && TakeArmed(eventData.CommandSource) ? throw Lose() : ValueTask.FromResult(result);
 
-    private static bool CommitsAlone(DbCommand command, CommandExecutedEventData eventData) =>
-        command.Transaction is null && eventData.CommandSource is CommandSource.SaveChanges or CommandSource.ExecuteUpdate or CommandSource.ExecuteDelete;
+    // Raw SQL only when asked for by name: a test's own setup statements also run as raw SQL outside a transaction.
+    private bool CommitsAlone(DbCommand command, CommandExecutedEventData eventData) =>
+        command.Transaction is null
+        && (eventData.CommandSource is CommandSource.SaveChanges or CommandSource.ExecuteUpdate or CommandSource.ExecuteDelete
+            || (eventData.CommandSource == CommandSource.ExecuteSqlRaw && Volatile.Read(ref _armed) == Armed(CommandSource.ExecuteSqlRaw)));
 
     private static int Armed(CommandSource source) => (int)source + 1;
 

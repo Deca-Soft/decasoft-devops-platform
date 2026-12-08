@@ -172,7 +172,10 @@ internal sealed class WebHostFactory(
                 && descriptor.ImplementationFactory?.Method.ReturnType.Name == name));
         }
 
-        services.Remove(services.Single(descriptor => descriptor.ServiceType == typeof(IHostedService) && descriptor.ImplementationType?.Name == "NotificationCleanupJob"));
+        foreach (var name in new[] { "NotificationCleanupJob", "TranscriptRetentionJob" })
+        {
+            services.Remove(services.Single(descriptor => descriptor.ServiceType == typeof(IHostedService) && descriptor.ImplementationType?.Name == name));
+        }
     }
 
     private void UseStaticEntraMetadata(OpenIdConnectOptions options)

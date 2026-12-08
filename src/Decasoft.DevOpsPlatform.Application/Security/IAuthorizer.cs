@@ -26,6 +26,9 @@ public enum AppAction
 
     /// <summary>Download an approved request's scripts: written to the audit ledger before a byte leaves.</summary>
     DownloadRequestScripts = 14,
+
+    /// <summary>Read one's own agent conversations; no action reads another person's, approvers and Admin included (docs/23 D10).</summary>
+    ReadOwnConversations = 15,
 }
 
 /// <summary>Decides for the operation's current user. Deny by default: an action with no row, or a user with no listed role, is refused.</summary>

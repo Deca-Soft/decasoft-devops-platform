@@ -38,6 +38,13 @@ internal sealed class PlatformDbContext(
         modelBuilder.ApplyConfiguration(new Previews.PreviewRunChangeConfiguration());
         modelBuilder.ApplyConfiguration(new Requests.ChangeRequestDecisionConfiguration());
         modelBuilder.ApplyConfiguration(new Notifications.NotificationConfiguration());
+        modelBuilder.ApplyConfiguration(new Conversations.ConversationConfiguration());
+        modelBuilder.ApplyConfiguration(new Conversations.ConversationMessageConfiguration());
+        modelBuilder.ApplyConfiguration(new Conversations.AgentTurnConfiguration());
+        modelBuilder.ApplyConfiguration(new Conversations.AgentModelCallConfiguration());
+        modelBuilder.ApplyConfiguration(new Conversations.AgentToolCallStartConfiguration());
+        modelBuilder.ApplyConfiguration(new Conversations.AgentToolCallResultConfiguration());
+        modelBuilder.ApplyConfiguration(new Conversations.AgentPromptVersionConfiguration());
         base.OnModelCreating(modelBuilder);
     }
 

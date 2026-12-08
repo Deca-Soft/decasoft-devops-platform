@@ -68,6 +68,11 @@ public static class DependencyInjection
         // Singleton: stateless; it opens a scope per step through the IBackgroundOperationRunner (itself a Singleton).
         services.AddSingleton<Notifications.NotificationCleanupWorker>();
 
+        services.AddScoped<Conversations.ConversationReads>();
+        services.AddScoped<Conversations.TranscriptRetention>();
+        // Singleton: stateless; it opens a scope per step through the IBackgroundOperationRunner (itself a Singleton).
+        services.AddSingleton<Conversations.TranscriptRetentionWorker>();
+
         // Singleton: the request and notification services, the preview job and every open request page, list and bell of this
         // process must share it; it holds those pages' handlers (docs/17 "Dependency injection").
         services.AddSingleton<Requests.RequestEventNotifier>();

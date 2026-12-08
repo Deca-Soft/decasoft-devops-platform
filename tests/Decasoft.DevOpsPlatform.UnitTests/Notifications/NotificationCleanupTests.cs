@@ -45,7 +45,7 @@ public sealed class NotificationCleanupTests
         var leases = new FakeJobLeaseStore();
         var result = await Worker(time, store, leases).RunAsync(TestLeases.Timing, TestContext.CancellationToken);
 
-        Assert.AreEqual($"{NotificationCleanupEnd.Ran}|{(2 * NotificationCleanupWorker.BatchSize) + 500}", $"{result.End}|{result.Deleted}");
+        Assert.AreEqual($"{LeasedPassEnd.Ran}|{(2 * NotificationCleanupWorker.BatchSize) + 500}", $"{result.End}|{result.Deleted}");
         Assert.AreEqual("1000,1000,500", string.Join(',', store.Batches));
         Assert.AreEqual(Now, leases.Row(NotificationCleanupWorker.LeaseName)!.Value.ExpiresAtUtc, "Released at the end of the pass.");
     }
@@ -76,8 +76,8 @@ public sealed class NotificationCleanupTests
 
         var skipped = await Worker(time, store, leases).RunAsync(TestLeases.Timing, TestContext.CancellationToken);
 
-        Assert.AreEqual($"{NotificationCleanupEnd.Ran}|1", $"{withInventoryHeld.End}|{withInventoryHeld.Deleted}");
-        Assert.AreEqual($"{NotificationCleanupEnd.LeaseHeldElsewhere}|0", $"{skipped.End}|{skipped.Deleted}");
+        Assert.AreEqual($"{LeasedPassEnd.Ran}|1", $"{withInventoryHeld.End}|{withInventoryHeld.Deleted}");
+        Assert.AreEqual($"{LeasedPassEnd.LeaseHeldElsewhere}|0", $"{skipped.End}|{skipped.Deleted}");
         Assert.ContainsSingle(store.Ids, "The held lease kept the pass from deleting.");
     }
 
@@ -95,7 +95,7 @@ public sealed class NotificationCleanupTests
 
         var result = await Worker(time, store, leases).RunAsync(TestLeases.Timing, TestContext.CancellationToken);
 
-        Assert.AreEqual($"{NotificationCleanupEnd.LeaseLost}|{NotificationCleanupWorker.BatchSize}", $"{result.End}|{result.Deleted}");
+        Assert.AreEqual($"{LeasedPassEnd.LeaseLost}|{NotificationCleanupWorker.BatchSize}", $"{result.End}|{result.Deleted}");
         Assert.ContainsSingle(store.Batches);
     }
 
