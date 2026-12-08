@@ -1,6 +1,8 @@
 using Decasoft.DevOpsPlatform.Application.Conversations;
+using Decasoft.DevOpsPlatform.Application.Conversations.Tools;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
+using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Decasoft.DevOpsPlatform.Hosts.Web.InternalAgent;
@@ -19,6 +21,16 @@ internal sealed record FinishAnswer(string Status, string? ErrorCode);
 
 internal sealed record RefusalAnswer(string Code);
 
+internal sealed record ReserveBody(int AfterSequence);
+
+internal sealed record ReserveAnswer(int MaxTokens, string? SystemNoticeCode, IReadOnlyList<ContextMessage> Messages, bool MoreMessages);
+
+internal sealed record CompleteBody(string? Role, JsonElement Content, JsonElement? Usage, string? StopReason, string? ServedModel);
+
+internal sealed record CompleteAnswer(int Sequence, bool Withheld, string? Code);
+
+internal sealed record ToolCallResponse(string Content, bool IsError);
+
 /// <summary>
 /// The turn lifecycle of the Internal Agent API (docs/23 §6.2): claim, then heartbeat and finish, each of these with the
 /// ticket the claim gave, in the <see cref="TicketHeader"/> header.
@@ -35,7 +47,64 @@ internal static class AgentTurnEndpoints
         agent.MapPost("/turns/claim", ClaimAsync);
         agent.MapPost("/turns/{turnId:int}/heartbeat", HeartbeatAsync);
         agent.MapPost("/turns/{turnId:int}/finish", FinishAsync);
+        agent.MapPost("/turns/{turnId:int}/model-calls/{sequence:int}/{attempt:int}/reserve", ReserveAsync);
+        agent.MapPost("/turns/{turnId:int}/model-calls/{sequence:int}/{attempt:int}/complete", CompleteAsync);
+        agent.MapPost("/turns/{turnId:int}/tool-calls/{toolUseId}", ToolCallAsync);
     }
+
+    private static Task<IResult> ToolCallAsync(
+        int turnId,
+        string toolUseId,
+        [FromHeader(Name = TicketHeader)] string? ticket,
+        AgentTickets tickets,
+        AgentTurnLeases leases,
+        AgentToolCalls toolCalls,
+        OperationUser user,
+        CancellationToken cancellationToken) =>
+        WithTicketAsync(turnId, ticket, tickets, leases.VerifyAsync, user, async verified =>
+        {
+            var answer = await toolCalls.CallAsync(verified, toolUseId, cancellationToken);
+            return Results.Ok(new ToolCallResponse(answer.Content, answer.IsError));
+        }, cancellationToken);
+
+    private static Task<IResult> ReserveAsync(
+        int turnId,
+        int sequence,
+        int attempt,
+        [FromHeader(Name = TicketHeader)] string? ticket,
+        ReserveBody body,
+        AgentTickets tickets,
+        AgentTurnLeases leases,
+        AgentModelCallReserve reserve,
+        OperationUser user,
+        CancellationToken cancellationToken) =>
+        WithTicketAsync(turnId, ticket, tickets, leases.VerifyAsync, user, async verified =>
+        {
+            var reserved = await reserve.ReserveAsync(verified, sequence, Attempt(attempt), body.AfterSequence, cancellationToken);
+            return Results.Ok(new ReserveAnswer(reserved.MaxTokens, reserved.SystemNoticeCode, [.. reserved.Messages.Select(Context)], reserved.MoreMessages));
+        }, cancellationToken);
+
+    private static Task<IResult> CompleteAsync(
+        int turnId,
+        int sequence,
+        int attempt,
+        [FromHeader(Name = TicketHeader)] string? ticket,
+        CompleteBody body,
+        AgentTickets tickets,
+        AgentTurnLeases leases,
+        AgentModelCallComplete complete,
+        OperationUser user,
+        CancellationToken cancellationToken) =>
+        WithTicketAsync(turnId, ticket, tickets, leases.VerifyAsync, user, async verified =>
+        {
+            var completed = await complete.CompleteAsync(verified, sequence, Attempt(attempt), new CompleteModelCall(body.Role, body.Content, body.Usage, body.StopReason, body.ServedModel), cancellationToken);
+            return Results.Ok(new CompleteAnswer(completed.Sequence, completed.Withheld, completed.Code));
+        }, cancellationToken);
+
+    // Out of range reads as 0, which the service refuses as invalid.
+    private static byte Attempt(int attempt) => attempt is >= 1 and <= byte.MaxValue ? (byte)attempt : (byte)0;
+
+    private static ContextMessage Context(ConversationMessageDto message) => new(message.Sequence, message.Role.ToString(), message.Origin.ToString(), message.ContentJson);
 
     private static async Task<IResult> ClaimAsync(ClaimBody body, AgentTurnClaims claims, AgentTickets tickets, CancellationToken cancellationToken)
     {
@@ -56,7 +125,7 @@ internal static class AgentTurnEndpoints
                 turn.DeadlineUtc,
                 turn.Attempt,
                 tickets.Protect(claimed.Ticket),
-                [.. claimed.Messages.Select(m => new ContextMessage(m.Sequence, m.Role.ToString(), m.Origin.ToString(), m.ContentJson))],
+                [.. claimed.Messages.Select(Context)],
                 claimed.OlderMessages));
         }
         catch (DomainException error)

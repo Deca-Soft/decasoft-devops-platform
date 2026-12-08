@@ -168,7 +168,7 @@ public sealed class AgentToolCallResult
     }
 }
 
-internal static class ToolIdentifiers
+public static class ToolIdentifiers
 {
     // The Messages API's pattern for tool_use.id and tool names, the same as the ledger's checks: ^[a-zA-Z0-9_-]+$.
     public static bool IsToolUseId(string? value) => IsApiIdentifier(value, AuditEntry.ToolUseIdMaxLength);

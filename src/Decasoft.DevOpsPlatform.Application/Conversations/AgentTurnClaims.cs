@@ -28,7 +28,10 @@ public sealed record AgentTicket(
 /// <param name="PromptVersion">The SHA-256 the Agents host computes over its prompt, tools and model settings (docs/23 §6.1).</param>
 public sealed record ClaimRequest(Guid ClaimKey, string PromptVersion, int PromptBytes, string? FallbackModels);
 
-/// <param name="Messages">The conversation's newest in-context messages, the ones the turn answers, in order: at most <see cref="ConversationMessage.ReadMaxCount"/>.</param>
+/// <param name="Messages">
+/// The conversation's newest in-context messages, the ones the turn answers, in order: at most <see cref="ConversationMessage.ReadMaxCount"/>.
+/// When older ones exist, the first is a user message that holds no tool results.
+/// </param>
 /// <param name="OlderMessages">Whether in-context messages older than the first returned exist.</param>
 public sealed record ClaimedTurn(LeasedTurn Turn, AgentTicket Ticket, IReadOnlyList<ConversationMessageDto> Messages, bool OlderMessages);
 
@@ -36,7 +39,8 @@ public sealed record ClaimedTurn(LeasedTurn Turn, AgentTicket Ticket, IReadOnlyL
 /// The Agents host's claim (docs/23 §6.2 step 2): one transaction ends what no worker runs any more, registers the caller's
 /// prompt version, retires conversations of a version no longer claiming, and takes one turn. Job-only: no page runs it.
 /// </summary>
-public sealed class AgentTurnClaims(IAgentTurnRepository turns, IUnitOfWork unitOfWork, AgentNewTurnCheck newTurn, AgentTurnSignal signal, AgentLimits limits, TimeProvider time)
+public sealed class AgentTurnClaims(
+    IAgentTurnRepository turns, IUnitOfWork unitOfWork, AgentNewTurnCheck newTurn, AgentTurnSignal signal, Tools.AgentToolResults toolResults, AgentLimits limits, TimeProvider time)
 {
     /// <summary>Turns, and conversations, one claim ends at most for each reason; the next claim goes on.</summary>
     public const int MaxEndedPerClaim = 20;
@@ -107,8 +111,13 @@ public sealed class AgentTurnClaims(IAgentTurnRepository turns, IUnitOfWork unit
         var messages = await turns.ListNewestContextAsync(leased.ConversationId, ConversationMessage.ReadMaxCount + 1, ConversationProjections.Message, cancellationToken)
             .ConfigureAwait(false);
         var older = messages.Count > ConversationMessage.ReadMaxCount;
-        return new ClaimedTurn(leased, AgentTicket.For(leased, limits.LeaseDuration), [.. older ? messages.Skip(1) : messages], older);
+        return new ClaimedTurn(leased, AgentTicket.For(leased, limits.LeaseDuration), older ? FromFirstUserMessage(messages.Skip(1)) : messages, older);
     }
+
+    // A cut window may start inside a tool exchange, and the Messages API refuses a tool_result whose tool_use it lacks
+    // (DOP-208): it starts at the first user message that holds no tool results.
+    private static List<ConversationMessageDto> FromFirstUserMessage(IEnumerable<ConversationMessageDto> window) =>
+        [.. window.SkipWhile(m => m.Role != MessageRole.User || m.Origin == MessageOrigin.ToolResults)];
 
     // Each step re-runs whole after a lost commit, and the first finds the turn the lost attempt took.
     private async Task<LeasedTurn?> ClaimInTransactionAsync(ClaimRequest request, CancellationToken cancellationToken)
@@ -128,8 +137,16 @@ public sealed class AgentTurnClaims(IAgentTurnRepository turns, IUnitOfWork unit
         await turns.MarkPromptVersionClaimedAsync(request.PromptVersion, now, cancellationToken).ConfigureAwait(false);
         await turns.RetireConversationsAsync(ChatRole, now - AgentNewTurnCheck.RetiredAfter, MaxEndedPerClaim, cancellationToken).ConfigureAwait(false);
         await turns.FailQueuedOfRetiredAsync(MaxEndedPerClaim, cancellationToken).ConfigureAwait(false);
-        await turns.InterruptExpiredAsync(now, MaxEndedPerClaim, cancellationToken).ConfigureAwait(false);
-        await turns.AbandonExpiredAsync(now, MaxEndedPerClaim, cancellationToken).ConfigureAwait(false);
+        List<EndedTurn> ended =
+        [
+            .. await turns.InterruptExpiredAsync(now, MaxEndedPerClaim, cancellationToken).ConfigureAwait(false),
+            .. await turns.AbandonExpiredAsync(now, MaxEndedPerClaim, cancellationToken).ConfigureAwait(false),
+        ];
+        foreach (var turn in ended)
+        {
+            await toolResults.ClosePendingAsync(turn.ConversationId, turn.TurnId, cancellationToken).ConfigureAwait(false);
+        }
+
         return await turns.TryTakeAsync(request.ClaimKey, request.PromptVersion, now, now + limits.LeaseDuration, cancellationToken).ConfigureAwait(false)
             ? await turns.FindLeasedAsync(request.ClaimKey, now, cancellationToken).ConfigureAwait(false)
             : null;

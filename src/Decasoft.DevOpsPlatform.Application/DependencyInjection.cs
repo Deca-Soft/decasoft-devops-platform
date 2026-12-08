@@ -1,3 +1,4 @@
+using Decasoft.DevOpsPlatform.Application.Conversations.Tools;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Decasoft.DevOpsPlatform.Application;
@@ -86,6 +87,23 @@ public static class DependencyInjection
         services.AddScoped<Conversations.AgentTurnClaims>();
         services.AddScoped<Conversations.AgentTurnLeases>();
         services.AddScoped<Conversations.AgentTurnFinish>();
+        services.AddScoped<Conversations.IModelCallBudget, Conversations.UnmeteredModelCallBudget>();
+        services.AddScoped<Conversations.AgentOutputCheck>();
+        services.AddScoped<Conversations.AgentModelCallReserve>();
+        services.AddScoped<Conversations.AgentModelCallComplete>();
+        services.AddAgentTool<Conversations.Tools.ProjectsListMineTool, Conversations.Tools.NoInput>();
+        services.AddAgentTool<Conversations.Tools.BlueprintsListTool, Conversations.Tools.NoInput>();
+        services.AddAgentTool<Conversations.Tools.InventoryListResourcesTool, Conversations.Tools.ListResourcesInput>();
+        services.AddAgentTool<Conversations.Tools.InventoryGetResourceTool, Conversations.Tools.GetResourceInput>();
+        services.AddAgentTool<Conversations.Tools.InventoryResolveNamesTool, Conversations.Tools.ResolveNamesInput>();
+        services.AddAgentTool<Conversations.Tools.InventoryCompareEnvironmentsTool, Conversations.Tools.CompareEnvironmentsInput>();
+
+        // Singleton: built once from the tools' registrations, so the host checks the catalog before it serves anything.
+        services.AddSingleton<Conversations.Tools.AgentToolCatalog>();
+        services.AddScoped<Conversations.Tools.ToolResultCurator>();
+        services.AddScoped<Conversations.Tools.AgentToolResults>();
+        services.AddScoped<Conversations.Tools.AgentToolRunner>();
+        services.AddScoped<Conversations.Tools.AgentToolCalls>();
         // Singleton: every Send and every waiting claim of this process must share it.
         services.AddSingleton<Conversations.AgentTurnSignal>();
         // Singleton: stateless; it opens a scope per step through the IBackgroundOperationRunner (itself a Singleton).

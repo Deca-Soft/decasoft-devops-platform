@@ -6,6 +6,7 @@ using Decasoft.DevOpsPlatform.Application;
 using Decasoft.DevOpsPlatform.Application.Conversations;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
+using Decasoft.DevOpsPlatform.Domain.Users;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
 using Decasoft.DevOpsPlatform.WebTests;
 using Microsoft.EntityFrameworkCore;
@@ -21,7 +22,7 @@ namespace Decasoft.DevOpsPlatform.IntegrationTests;
 [TestClass]
 [TestCategory("LocalOnly")]
 [CIOptInCondition(TestSqlServer.EnabledVariable)]
-public sealed class AgentTurnApiTests : IDisposable
+public sealed partial class AgentTurnApiTests : IDisposable
 {
     private const string PromptVersion = "3333333333333333333333333333333333333333333333333333333333333333";
     private const string ClaimPath = "/internal/v1/agent/turns/claim";
@@ -220,7 +221,9 @@ public sealed class AgentTurnApiTests : IDisposable
         Assert.AreEqual(HttpStatusCode.Forbidden, afterwards.StatusCode);
     }
 
-    private WebHostFactory Host(params (string Key, string Value)[] settings)
+    private WebHostFactory Host(params (string Key, string Value)[] settings) => Host(services: null, settings);
+
+    private WebHostFactory Host(Action<IServiceCollection>? services, params (string Key, string Value)[] settings)
     {
         var all = InternalAgentHost.ProductionSettings();
         foreach (var (key, value) in settings)
@@ -228,7 +231,7 @@ public sealed class AgentTurnApiTests : IDisposable
             all[key] = value;
         }
 
-        return new WebHostFactory(localEntra: _entra, internalAgentKeys: _entra, sqlConnectionString: _connectionString, timeProvider: _time, settings: all);
+        return new WebHostFactory(localEntra: _entra, internalAgentKeys: _entra, sqlConnectionString: _connectionString, timeProvider: _time, settings: all, configureServices: services);
     }
 
     private HttpClient AgentsClient(WebHostFactory factory)
@@ -263,7 +266,7 @@ public sealed class AgentTurnApiTests : IDisposable
     private Task<MessageSent> SendAsync(TestCircuit circuit, string text) =>
         circuit.Runner.RunAsync<AgentChat, MessageSent>((chat, ct) => chat.SendAsync(new SendMessage(null, Guid.NewGuid(), text), ct), TestContext.CancellationToken);
 
-    private async Task<int> QueueWithoutSendAsync(WebHostFactory factory, int ownerUserId)
+    private async Task<int> QueueWithoutSendAsync(WebHostFactory factory, int ownerUserId, UserRoles senderRoles = UserRoles.None)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var conversations = scope.ServiceProvider.GetRequiredService<IConversationRepository>();
@@ -271,7 +274,7 @@ public sealed class AgentTurnApiTests : IDisposable
         var conversation = Conversation.Start(Guid.NewGuid(), ownerUserId, _time.GetUtcNow());
         conversations.Add(conversation);
         await unitOfWork.SaveAsync(TestContext.CancellationToken);
-        var turn = AgentTurn.QueueChat(Guid.NewGuid(), conversation.Id, _time.GetUtcNow().AddMinutes(5), _time.GetUtcNow());
+        var turn = AgentTurn.QueueChat(Guid.NewGuid(), conversation.Id, _time.GetUtcNow().AddMinutes(5), _time.GetUtcNow(), senderRoles, _time.GetUtcNow().AddMinutes(-1));
         conversations.AddTurn(turn);
         await unitOfWork.SaveAsync(TestContext.CancellationToken);
         return turn.Id;
