@@ -622,7 +622,7 @@ public sealed class ProjectPickerTests : BrowserTest
     }
 
     [TestMethod]
-    public async Task AKeyTypedBeforeTheNamesSuggestionsArriveIsTheKeyShownAndSaved()
+    public async Task AKeyTypedBeforeTheNamesRendersArriveIsTheKeyShownAndSaved()
     {
         var (page, circuit) = await OpenProjectsOverASlowCircuitAsync();
         await page.GetByTestId(TestIds.ProjectsNew).ClickAsync();
@@ -660,8 +660,8 @@ public sealed class ProjectPickerTests : BrowserTest
         var name = FieldInput(dialog, ProjectField.Name);
         var key = FieldInput(dialog, ProjectField.Key);
         await Expect(name).ToBeFocusedAsync();
-        // With every frame held, the name reached the form only after the typing in the key, so no key was made from it;
-        // frames pass until the key the name makes is drawn.
+        // Frames pass until the render that puts the name's key in Key's placeholder, so that render reaches the browser
+        // while the person is typing in Key.
         await circuit.QuietAsync();
         circuit.HoldFrom("pagos");
         var settled = circuit.RenderBatchesSent;

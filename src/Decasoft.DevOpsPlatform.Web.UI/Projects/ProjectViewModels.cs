@@ -370,7 +370,7 @@ public sealed class DialogForm
 public static class ProjectsViewModelMapper
 {
     public const string KeyInvalid = "Enter a key of 2 to 32 lower-case letters, digits or hyphens, starting and ending with a letter or digit.";
-    public const string KeyNotFromName = "The name has too few Latin letters or digits to make a key from. Enter a key of 2 to 32 lower-case letters, digits or hyphens, starting and ending with a letter or digit.";
+    public const string KeyNotFromName = "The name has too few letters a to z or digits to make a key from (é counts as e). Type a key yourself: 2 to 32 characters of lower-case a to z, 0 to 9 or hyphens, with a letter or digit at each end.";
     public const string NameInvalid = "Enter a project name of 1 to 100 characters, with no control or formatting characters and letters of one script (not Latin mixed with Cyrillic, for example).";
     public const string EnvironmentNameInvalid = "Enter an environment name of 1 to 64 characters, with no control or formatting characters and letters of one script (not Latin mixed with Cyrillic, for example).";
     public const string EnvironmentKindInvalid = "Choose the environment's kind. A production environment is always treated as production.";

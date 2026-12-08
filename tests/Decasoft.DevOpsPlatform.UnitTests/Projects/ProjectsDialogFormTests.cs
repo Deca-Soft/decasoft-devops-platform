@@ -277,15 +277,19 @@ public sealed class ProjectsDialogFormTests
     }
 
     [TestMethod]
-    public void AnEmptyKeyWithANameThatMakesNoKeyIsAnErrorOnTheKeyThatSaysWhy()
+    [DataRow("Платежи")]
+    [DataRow("Ø Æ ß Ł")]
+    public void AnEmptyKeyWithANameThatMakesNoKeyIsAnErrorOnTheKeyThatSaysWhy(string name)
     {
         var form = NewProject();
-        form.Change(form.Field(ProjectField.Name), "Платежи");
+        form.Change(form.Field(ProjectField.Name), name);
 
         var valid = form.Validate();
 
         Assert.IsFalse(valid);
-        Assert.AreEqual(ProjectsViewModelMapper.KeyNotFromName, form.Field(ProjectField.Key).Error);
+        Assert.AreEqual(
+            "The name has too few letters a to z or digits to make a key from (é counts as e). Type a key yourself: 2 to 32 characters of lower-case a to z, 0 to 9 or hyphens, with a letter or digit at each end.",
+            form.Field(ProjectField.Key).Error);
         Assert.IsNull(form.Field(ProjectField.Name).Error, "The name itself is a valid one.");
     }
 
