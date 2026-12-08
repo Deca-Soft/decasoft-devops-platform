@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Time.Testing;
 
@@ -54,9 +55,17 @@ internal sealed class ClassFixture : IAsyncDisposable
                 ? fixture
                 : throw new InvalidOperationException("The functional test host tried to leave this machine while it started:" + Environment.NewLine + startLeaks);
         }
-        catch
+        catch (Exception failure)
         {
-            await StopAsync(host, provider, database);
+            try
+            {
+                await StopAsync(host, provider, database);
+            }
+            catch (Exception stopFailure)
+            {
+                throw new AggregateException(failure, stopFailure);
+            }
+
             throw;
         }
     }
@@ -79,28 +88,49 @@ internal sealed class ClassFixture : IAsyncDisposable
         }
     }
 
-    private static async Task StopAsync(FunctionalHost? host, LocalOidcServer? provider, FunctionalDatabase database)
+    /// <summary>Runs every step even after one fails, so a later failure never hides an earlier one.</summary>
+    /// <exception cref="AggregateException">More than one step failed: each failure, in the order the steps ran.</exception>
+    internal static async Task RunEveryStepAsync(params IReadOnlyList<Func<Task>> steps)
     {
-        try
-        {
-            if (host is not null)
-            {
-                await host.DisposeAsync();
-            }
-        }
-        finally
+        List<Exception> failures = [];
+        foreach (var step in steps)
         {
             try
+            {
+                await step();
+            }
+            catch (Exception failure)
+            {
+                failures.Add(failure);
+            }
+        }
+
+        if (failures.Count == 1)
+        {
+            ExceptionDispatchInfo.Throw(failures[0]);
+        }
+
+        if (failures.Count > 1)
+        {
+            throw new AggregateException(failures);
+        }
+    }
+
+    private static Task StopAsync(FunctionalHost? host, LocalOidcServer? provider, FunctionalDatabase database) =>
+        RunEveryStepAsync(
+            async () =>
+            {
+                if (host is not null)
+                {
+                    await host.DisposeAsync();
+                }
+            },
+            async () =>
             {
                 if (provider is not null)
                 {
                     await provider.DisposeAsync();
                 }
-            }
-            finally
-            {
-                await FunctionalDatabase.DropAsync(database.ConnectionString);
-            }
-        }
-    }
+            },
+            () => FunctionalDatabase.DropAsync(database.ConnectionString));
 }

@@ -41,6 +41,38 @@ public sealed class FixtureTests
         Assert.Contains("DecasoftDevOpsPlatformDb", refusal.Message);
     }
 
+    [TestMethod]
+    public async Task TheClassCleanupRunsEveryStepAndKeepsEachFailureInOrder()
+    {
+        var hostStopFailure = new InvalidOperationException("host stop");
+        var dropFailure = new TimeoutException("drop");
+        var providerStopped = false;
+
+        var failure = await Assert.ThrowsExactlyAsync<AggregateException>(() => ClassFixture.RunEveryStepAsync(
+            () => throw hostStopFailure,
+            () =>
+            {
+                providerStopped = true;
+                return Task.CompletedTask;
+            },
+            () => throw dropFailure));
+
+        Assert.IsTrue(providerStopped);
+        CollectionAssert.AreEqual(new Exception[] { hostStopFailure, dropFailure }, failure.InnerExceptions.ToArray());
+    }
+
+    [TestMethod]
+    public async Task TheClassCleanupThrowsALoneFailureAsItself()
+    {
+        var dropFailure = new TimeoutException("drop");
+
+        var failure = await Assert.ThrowsExactlyAsync<TimeoutException>(() => ClassFixture.RunEveryStepAsync(
+            () => Task.CompletedTask,
+            () => throw dropFailure));
+
+        Assert.AreSame(dropFailure, failure);
+    }
+
     private static int FromTheSystem()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);

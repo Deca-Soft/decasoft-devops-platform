@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
 using Decasoft.DevOpsPlatform.Web.UI;
 using Decasoft.DevOpsPlatform.Web.UI.Projects;
@@ -25,10 +27,18 @@ public abstract partial class FunctionalTest
 {
     private static readonly string AccountNameField = BlueprintRegistry.StoragePrivate.InstanceField;
 
-    // A retry waits at most Previews:LeaseRenewAfter, a minute by default (PreviewJob.RetryAt); twice that is the bound.
-    private static readonly TimeSpan PreviewRetryBound = TimeSpan.FromMinutes(2);
-    private static readonly TimeSpan PreviewRetryStep = TimeSpan.FromSeconds(5);
+    private const int FillAttempts = 3;
+    private const float FieldCheckMilliseconds = 1_000;
+
+    // A pass that crashed, or met a held lease, retries within Previews:LeaseRenewAfter, a minute by default (PreviewJob.RetryAt);
+    // twice that is the bound. One that lost its lease without a confirmed renewal retries only after Previews:LeaseDuration, 10 minutes.
+    private static readonly TimeSpan PreviewClockBound = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan PreviewClockStep = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan PreviewPoll = TimeSpan.FromSeconds(2);
+
+    // A job asked to run looks idle until it takes the lease; one idle this long is waiting on its retry timer.
+    private static readonly TimeSpan PreviewIdleBeforeMoving = TimeSpan.FromSeconds(6);
+    private static readonly TimeSpan PreviewWallBound = TimeSpan.FromMinutes(2);
 
     /// <summary>
     /// Flow a: the Admin creates a project named after the test, adds a non-production and a production environment, and adds
@@ -44,8 +54,7 @@ public abstract partial class FunctionalTest
         var dialog = ProjectsDialog(page);
         // The dialog is in the page before it opens, and until then keys go to New project and are lost.
         await Expect(FieldInput(dialog, ProjectField.Name)).ToBeFocusedAsync();
-        await FillAsync(dialog, ProjectField.Name, project.Name);
-        await FillAsync(dialog, ProjectField.Key, project.Key);
+        await FillNameAndKeyAsync(dialog, project);
         await FooterButton(dialog, "Create project").ClickAsync();
         await Expect(dialog).ToHaveCountAsync(0);
         var card = ProjectCard(page, project.Name);
@@ -96,13 +105,17 @@ public abstract partial class FunctionalTest
     }
 
     /// <summary>
-    /// The host's clock stands still, so the page's own 30-second check never runs: only the preview job's event brings the
-    /// outcome in. A pass that crashed or met a held lease retries on a timer of that clock, so while SQL shows the preview
-    /// unfinished the clock moves on, a step at a time up to a bound; once SQL shows it finished, only the event may show it.
+    /// The host's clock stands still, so while no pass is stuck the page's own 30-second check never runs, however slow the
+    /// pass: only the preview job's event brings the outcome in. The clock moves only once SQL has shown the preview unfinished
+    /// and no pass holding the job lease for a while: the job then waits on a retry timer of that clock. Past 30 seconds of
+    /// such moves the page's check can bring the outcome in too. Once SQL shows it finished, the clock stays where it is.
     /// </summary>
     private async Task WaitForPreviewAsync(int changeRequestId, ILocator outcome)
     {
         var moved = TimeSpan.Zero;
+        var waited = Stopwatch.StartNew();
+        PreviewProgress? seen = null;
+        var seenSince = TimeSpan.Zero;
         while (true)
         {
             try
@@ -114,23 +127,61 @@ public abstract partial class FunctionalTest
             {
             }
 
-            var finished = await Database.ScalarAsync<int>(
-                "SELECT COUNT(*) FROM dbo.PreviewRuns WHERE ChangeRequestId = @id AND Status IN ('Succeeded', 'Failed')", ("@id", changeRequestId));
-            if (finished > 0)
+            var progress = await PreviewProgressAsync(changeRequestId);
+            if (progress.RunStatus is "Succeeded" or "Failed")
             {
                 await Expect(outcome).ToBeVisibleAsync();
                 return;
             }
 
-            if (moved >= PreviewRetryBound)
+            if (progress != seen)
             {
-                Assert.Fail($"CR-{changeRequestId}'s preview is still unfinished in SQL after the host's clock moved {moved.TotalSeconds} s: no pass retried it.");
+                seen = progress;
+                seenSince = waited.Elapsed;
             }
 
-            Fixture.Clock.Advance(PreviewRetryStep);
-            moved += PreviewRetryStep;
+            if (waited.Elapsed >= PreviewWallBound)
+            {
+                Assert.Fail(progress.LeaseHeld
+                    ? $"CR-{changeRequestId}'s preview is still {progress.RunStatus ?? "missing"} in SQL after {waited.Elapsed.TotalSeconds:F0} s, and the preview lease is held until {progress.LeaseExpiresAt:O} on the host's clock by a pass that has not finished it or did not release the lease."
+                    : $"CR-{changeRequestId}'s preview is still {progress.RunStatus ?? "missing"} in SQL after {waited.Elapsed.TotalSeconds:F0} s, and no pass holds the preview lease; the host's clock moved {moved.TotalSeconds} s.");
+            }
+
+            if (progress.LeaseHeld || waited.Elapsed - seenSince < PreviewIdleBeforeMoving)
+            {
+                continue;
+            }
+
+            if (moved >= PreviewClockBound)
+            {
+                Assert.Fail(
+                    $"CR-{changeRequestId}'s preview is still {progress.RunStatus ?? "missing"} in SQL after the host's clock moved {moved.TotalSeconds} s with no pass holding the preview lease: "
+                    + "no retry within twice Previews:LeaseRenewAfter took it. A pass that lost its lease without a confirmed renewal retries only after Previews:LeaseDuration, and a retry that crashed again is the last.");
+            }
+
+            Fixture.Clock.Advance(PreviewClockStep);
+            moved += PreviewClockStep;
         }
     }
+
+    private async Task<PreviewProgress> PreviewProgressAsync(int changeRequestId)
+    {
+        var row = (await Database.RowsAsync(
+            """
+            SELECT
+                (SELECT TOP (1) Status FROM dbo.PreviewRuns WHERE ChangeRequestId = @id ORDER BY Id DESC),
+                (SELECT TOP (1) Version FROM dbo.PreviewRuns WHERE ChangeRequestId = @id ORDER BY Id DESC),
+                (SELECT ExpiresAtUtc FROM dbo.JobLeases WHERE Name = @lease),
+                (SELECT Version FROM dbo.JobLeases WHERE Name = @lease)
+            """,
+            ("@id", changeRequestId),
+            ("@lease", PreviewWorker.LeaseName)))[0];
+        var leaseExpiresAt = row[2] as DateTimeOffset?;
+        return new PreviewProgress(row[0] as string, row[1] as int?, leaseExpiresAt, row[3] as int?, leaseExpiresAt > Fixture.Clock.GetUtcNow());
+    }
+
+    /// <param name="LeaseHeld">Whether the job lease is held at the host's clock: a released lease expires at its release.</param>
+    private sealed record PreviewProgress(string? RunStatus, int? RunVersion, DateTimeOffset? LeaseExpiresAt, int? LeaseVersion, bool LeaseHeld);
 
     internal async Task SubmitAsync(Person person, int changeRequestId)
     {
@@ -234,6 +285,25 @@ public abstract partial class FunctionalTest
         var input = FieldInput(dialog, field);
         await input.FillAsync(value);
         await input.BlurAsync();
+    }
+
+    // Fluent focuses Name from script some renders after the dialog opens; landing inside the fill of Key, it puts Key's text in Name.
+    private static async Task FillNameAndKeyAsync(ILocator dialog, TestProject project)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            await FillAsync(dialog, ProjectField.Name, project.Name);
+            await FillAsync(dialog, ProjectField.Key, project.Key);
+            try
+            {
+                await Expect(FieldInput(dialog, ProjectField.Name)).ToHaveValueAsync(project.Name, new() { Timeout = FieldCheckMilliseconds });
+                await Expect(FieldInput(dialog, ProjectField.Key)).ToHaveValueAsync(project.Key, new() { Timeout = FieldCheckMilliseconds });
+                return;
+            }
+            catch (PlaywrightAssertionException) when (attempt < FillAttempts)
+            {
+            }
+        }
     }
 
     /// <param name="kind">The Kind to pick; null keeps the dialog's Production.</param>

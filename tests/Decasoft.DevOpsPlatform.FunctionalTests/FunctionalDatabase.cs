@@ -41,7 +41,7 @@ internal sealed class FunctionalDatabase
             {
                 await DropAsync(database.ConnectionString);
             }
-            catch (SqlException dropFailure)
+            catch (Exception dropFailure)
             {
                 throw new AggregateException(failure, dropFailure);
             }
