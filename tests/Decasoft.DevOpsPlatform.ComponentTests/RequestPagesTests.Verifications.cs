@@ -22,7 +22,7 @@ public sealed partial class RequestPagesTests
     [DataRow(VerificationStatus.Running, null, null, "Checking Azure against what v1 deploys")]
     [DataRow(VerificationStatus.NotFinished, VerificationNotFinishedReasons.NotStarted, null, "didn't start before it expired, so nothing was checked")]
     [DataRow(VerificationStatus.NotFinished, VerificationNotFinishedReasons.Interrupted, null, "was stopped before it finished, so nothing was checked")]
-    [DataRow(VerificationStatus.CouldNotVerify, VerificationFailureCodes.AzureError, "AuthorizationFailed", "couldn't be checked: Azure refused the check (AuthorizationFailed). Nothing was marked failed.")]
+    [DataRow(VerificationStatus.CouldNotVerify, VerificationFailureCodes.AzureError, "InvalidTemplateDeployment", "couldn't be checked: Azure refused the check (InvalidTemplateDeployment). Nothing was marked failed.")]
     [DataRow(VerificationStatus.CouldNotVerify, VerificationFailureCodes.IdentityUnavailable, null, "couldn't sign in to Azure")]
     [DataRow(VerificationStatus.CouldNotVerify, VerificationFailureCodes.NotComparable, null, "Azure couldn't compare 1 resource of the template")]
     [DataRow(VerificationStatus.Verified, null, null, "Verified: Azure holds what v1 deploys.")]

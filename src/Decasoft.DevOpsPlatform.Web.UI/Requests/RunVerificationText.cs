@@ -35,6 +35,8 @@ public static class RunVerificationText
         ArgumentNullException.ThrowIfNull(verification);
         return verification.FailureCode switch
         {
+            VerificationFailureCodes.AzureError when AzureRefusalText.IsMissingPermission(verification.AzureErrorCode) =>
+                AzureRefusalText.MissingPermission(verification.AzureErrorCode!),
             VerificationFailureCodes.AzureError => verification.AzureErrorCode is { } code ? $"Azure refused the check ({code})." : "Azure refused the check.",
             VerificationFailureCodes.IdentityUnavailable => "the platform couldn't sign in to Azure. An Admin may need to check the preview identity.",
             VerificationFailureCodes.TimedOut => "Azure took too long to answer.",

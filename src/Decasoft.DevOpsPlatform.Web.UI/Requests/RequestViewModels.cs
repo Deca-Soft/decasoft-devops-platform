@@ -156,6 +156,7 @@ public static class RequestText
 
     public static string PreviewFailure(string? failureCode, string? azureErrorCode) => failureCode switch
     {
+        PreviewFailureCodes.AzureError when AzureRefusalText.IsMissingPermission(azureErrorCode) => AzureRefusalText.Sentence(azureErrorCode!),
         PreviewFailureCodes.AzureError when azureErrorCode is not null => $"Azure refused the preview ({azureErrorCode}). Change the parameters and preview again.",
         PreviewFailureCodes.AzureError => "Azure refused the preview. Change the parameters and preview again.",
         PreviewFailureCodes.IdentityUnavailable => "The preview couldn't sign in to Azure. Try again later; an Admin may need to check the preview identity.",
