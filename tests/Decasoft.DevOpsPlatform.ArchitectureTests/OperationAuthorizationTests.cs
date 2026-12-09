@@ -39,6 +39,18 @@ public sealed partial class OperationAuthorizationTests
 
     private const string UnnamedService = "RunAsync without a named service";
 
+    // Closed list (docs/17 "Security patterns in code"): they take IAuthorizer for the internal API ticket's roles, and
+    // ServiceRoleCheckTests leaves them out, so a page may never run them.
+    private static readonly HashSet<string> JobOnlyServices = new(StringComparer.Ordinal) { "AgentToolRunner" };
+
+    [TestMethod]
+    public void APageRunningAJobOnlyServiceThatTakesTheAuthorizerIsFound()
+    {
+        var offenders = ServicesWithoutAuthorizer(["var answer = await Runner.RunAsync<AgentToolRunner, ToolCallAnswer>((r, ct) => r.StartAsync(call, ct), ct);"]);
+
+        Assert.AreEqual("AgentToolRunner", Assert.ContainsSingle(offenders));
+    }
+
     private static IReadOnlyList<string> ServicesWithoutAuthorizer(IEnumerable<string> sources)
     {
         var all = sources.ToList();
@@ -54,6 +66,11 @@ public sealed partial class OperationAuthorizationTests
     private static bool TakesTheAuthorizer(string typeName)
     {
         var simpleName = typeName[(typeName.LastIndexOf('.') + 1)..];
+        if (JobOnlyServices.Contains(simpleName))
+        {
+            return false;
+        }
+
         var type = typeof(IAuthorizer).Assembly.GetExportedTypes().SingleOrDefault(t => t.Name == simpleName);
         return type is { IsClass: true, IsAbstract: false }
             && type.GetConstructors() is { Length: > 0 } constructors
