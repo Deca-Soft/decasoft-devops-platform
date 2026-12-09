@@ -49,6 +49,9 @@ public enum AppAction
 
     /// <summary>Change a platform setting, with a reason the audit ledger keeps (docs/10 "Rules for settings").</summary>
     ChangePlatformSettings = 22,
+
+    /// <summary>Run an approved request by the platform (DOP-170): an Admin who approved its version, with a step-up verification.</summary>
+    RunRequest = 23,
 }
 
 /// <summary>Decides for the operation's current user. Deny by default: an action with no row, or a user with no listed role, is refused.</summary>

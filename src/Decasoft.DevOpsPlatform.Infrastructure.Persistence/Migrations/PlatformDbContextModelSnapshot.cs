@@ -1812,6 +1812,11 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("CreationKey")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<int>("Kind")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(1);
+
                     b.Property<DateTimeOffset>("MarkedAtUtc")
                         .HasColumnType("datetimeoffset");
 
@@ -1840,6 +1845,8 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("CK_ChangeRequestRuns_Attempt", "[Attempt] BETWEEN 1 AND 20");
 
                             t.HasCheckConstraint("CK_ChangeRequestRuns_BundleHash", "[BundleHash] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
+
+                            t.HasCheckConstraint("CK_ChangeRequestRuns_Kind", "[Kind] IN (1, 2)");
                         });
                 });
 

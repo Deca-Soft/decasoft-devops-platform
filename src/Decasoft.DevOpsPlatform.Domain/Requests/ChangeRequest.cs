@@ -35,6 +35,7 @@ public static class ChangeRequestErrorCodes
     public const string ScriptsNotApproved = "change_requests.scripts_not_approved";
     public const string DownloadTokenInvalid = "change_requests.download_token_invalid";
     public const string ApprovalsMissing = "change_requests.approvals_missing";
+    public const string NotAnApprover = "change_requests.not_an_approver";
 }
 
 /// <summary>
@@ -225,7 +226,20 @@ public sealed class ChangeRequest : AuditableEntity
     /// <param name="isProduction">
     /// Whether the environment is production now, at the run: then the version needs two approvals, otherwise one (docs/18 #12).
     /// </param>
-    public ChangeRequestRun MarkRun(int expectedVersion, Guid creationKey, int markedByUserId, int approvals, bool isProduction, DateTimeOffset markedAtUtc)
+    public ChangeRequestRun MarkRun(int expectedVersion, Guid creationKey, int markedByUserId, int approvals, bool isProduction, DateTimeOffset markedAtUtc) =>
+        Run(ChangeRequestRunKind.Manual, expectedVersion, creationKey, markedByUserId, approvals, isProduction, markedAtUtc);
+
+    /// <summary>
+    /// Phase 3 (DOP-170): an Admin who approved the version pressed Run, and the platform is about to deploy it. The request is in
+    /// Run before Azure is called, so a second press is refused while the first deploys; the verification after the run decides
+    /// Verified or Failed, as for a run by hand.
+    /// </summary>
+    /// <param name="approvals">How many approvers approved the latest version.</param>
+    /// <param name="isProduction">Whether the environment is production now, at the run (docs/18 #12).</param>
+    public ChangeRequestRun StartPlatformRun(int expectedVersion, Guid creationKey, int runByUserId, int approvals, bool isProduction, DateTimeOffset startedAtUtc) =>
+        Run(ChangeRequestRunKind.Platform, expectedVersion, creationKey, runByUserId, approvals, isProduction, startedAtUtc);
+
+    private ChangeRequestRun Run(ChangeRequestRunKind kind, int expectedVersion, Guid creationKey, int markedByUserId, int approvals, bool isProduction, DateTimeOffset markedAtUtc)
     {
         RequireVersion(expectedVersion);
         RequireStatus(ChangeRequestStatus.Approved);
@@ -241,7 +255,7 @@ public sealed class ChangeRequest : AuditableEntity
                 ChangeRequestErrorCodes.ApprovalsMissing, DomainErrorKind.Rule, "The approved version has fewer approvals than its environment needs now.");
         }
 
-        var run = ChangeRequestRun.Create(this, creationKey, LatestVersionRuns + 1, markedByUserId, markedAtUtc);
+        var run = ChangeRequestRun.Create(this, kind, creationKey, LatestVersionRuns + 1, markedByUserId, markedAtUtc);
         _runs.Add(run);
         LatestVersionRuns = run.Attempt;
         Status = ChangeRequestStatus.Run;

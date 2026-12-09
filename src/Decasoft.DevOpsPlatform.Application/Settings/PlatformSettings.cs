@@ -30,15 +30,23 @@ public sealed class PlatformSettings(SettingStore store, IAuthorizer authorizer,
         return new SettingDto<T>(state.Value, state.Version, state.ChangedAtUtc);
     }
 
+    /// <summary>Every change asks a step-up verification for that setting (DOP-43, DOP-170; docs/12 "Sign-in and step-up verification").</summary>
     public async Task<SettingWriteOutcome> ChangeAsync<T>(ChangeSettingCommand<T> command, CancellationToken cancellationToken)
         where T : notnull
     {
-        await guard.DemandAsync(AppAction.ChangePlatformSettings, cancellationToken).ConfigureAwait(false);
-        ArgumentNullException.ThrowIfNull(command);
-        ArgumentNullException.ThrowIfNull(command.Setting);
+        await guard.DemandAsync(AppAction.ChangePlatformSettings, StepUpFor(command), cancellationToken).ConfigureAwait(false);
         return await store.WriteAsync(
             new SettingWrite<T>(command.Setting, command.CommandKey, user.UserId, command.ExpectedVersion, command.Value, Reason(command.Reason)),
             cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>What the Admin verifies for: this setting, so the verification changes no other one.</summary>
+    public static StepUpSubject StepUpFor<T>(ChangeSettingCommand<T> command)
+        where T : notnull
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        ArgumentNullException.ThrowIfNull(command.Setting);
+        return StepUpSubject.Setting(command.Setting.Name);
     }
 
     // The audit ledger never deletes a row, so a reason that looks like a secret is refused rather than kept for good.

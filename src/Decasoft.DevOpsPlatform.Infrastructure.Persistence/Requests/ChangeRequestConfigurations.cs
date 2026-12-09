@@ -150,10 +150,13 @@ internal sealed class ChangeRequestRunConfiguration : IEntityTypeConfiguration<C
         {
             table.HasCheckConstraint("CK_ChangeRequestRuns_Attempt", $"[Attempt] BETWEEN 1 AND {ChangeRequestRun.MaxAttemptsPerVersion}");
             table.HasCheckConstraint("CK_ChangeRequestRuns_BundleHash", BundleHashColumn.IsLowerHex("BundleHash"));
+            table.HasCheckConstraint("CK_ChangeRequestRuns_Kind", "[Kind] IN (1, 2)");
         });
         builder.HasKey(r => r.Id);
 
         builder.Property(r => r.BundleHash).HasMaxLength(ChangeRequestVersion.BundleHashLength).IsFixedLength().IsUnicode(false).IsRequired();
+        // Every run before DOP-170 was marked by hand.
+        builder.Property(r => r.Kind).HasDefaultValue(ChangeRequestRunKind.Manual).HasSentinel((ChangeRequestRunKind)0);
 
         builder.HasIndex(r => r.CreationKey).IsUnique().HasDatabaseName("UX_ChangeRequestRuns_CreationKey");
         builder.HasIndex(r => new { r.ChangeRequestId, r.VersionNumber, r.Attempt }).IsUnique().HasDatabaseName("UX_ChangeRequestRuns_ChangeRequestId_VersionNumber_Attempt");

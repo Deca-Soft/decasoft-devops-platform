@@ -1,9 +1,16 @@
 namespace Decasoft.DevOpsPlatform.Domain.Requests;
 
+/// <summary>Who ran an approved version: a person by hand (Mark as run), or the platform when an Admin pressed Run (DOP-170).</summary>
+public enum ChangeRequestRunKind
+{
+    Manual = 1,
+    Platform = 2,
+}
+
 /// <summary>
-/// A run of an approved version, as Mark as run records it: a person says they ran the version's scripts by hand, which the
-/// platform can't prove (docs/07 §5). Inserted once through the request; the database refuses a second run with the same
-/// request, version and attempt.
+/// A run of an approved version. Mark as run records that a person ran the version's scripts by hand, which the platform can't
+/// prove (docs/07 §5); Run records that the platform started the deployment. Inserted once through the request; the database
+/// refuses a second run with the same request, version and attempt.
 /// </summary>
 public sealed class ChangeRequestRun
 {
@@ -27,11 +34,14 @@ public sealed class ChangeRequestRun
     /// <summary>1 for a version's first run.</summary>
     public int Attempt { get; private set; }
 
+    public ChangeRequestRunKind Kind { get; private set; }
+
+    /// <summary>Who marked the run, or who pressed Run for a platform run.</summary>
     public int MarkedByUserId { get; private set; }
 
     public DateTimeOffset MarkedAtUtc { get; private set; }
 
-    internal static ChangeRequestRun Create(ChangeRequest request, Guid creationKey, int attempt, int markedByUserId, DateTimeOffset markedAtUtc) =>
+    internal static ChangeRequestRun Create(ChangeRequest request, ChangeRequestRunKind kind, Guid creationKey, int attempt, int markedByUserId, DateTimeOffset markedAtUtc) =>
         new()
         {
             ChangeRequestId = request.Id,
@@ -39,6 +49,7 @@ public sealed class ChangeRequestRun
             VersionNumber = request.VersionCount,
             BundleHash = request.LatestBundleHash ?? throw new InvalidOperationException("A run needs a version."),
             Attempt = attempt,
+            Kind = kind,
             MarkedByUserId = markedByUserId,
             MarkedAtUtc = markedAtUtc.ToUniversalTime(),
         };

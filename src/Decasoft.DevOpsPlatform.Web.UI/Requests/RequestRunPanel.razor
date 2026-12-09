@@ -1,18 +1,24 @@
 @using Decasoft.DevOpsPlatform.Application.Operations
 @using Decasoft.DevOpsPlatform.Application.Requests
+@using Decasoft.DevOpsPlatform.Application.Security
 @using Decasoft.DevOpsPlatform.Application.Verifications
 @using Decasoft.DevOpsPlatform.Domain.Requests
 @using Decasoft.DevOpsPlatform.Domain.Verifications
 @inject IOperationRunner Runner
 
-@if (Markable || Request.Status is ChangeRequestStatus.Run or ChangeRequestStatus.Verified or ChangeRequestStatus.Failed)
+@if (Markable || MayRun || Request.Status is ChangeRequestStatus.Run or ChangeRequestStatus.Verified or ChangeRequestStatus.Failed)
 {
     <section class="panel" aria-label="Run" data-testid="@TestIds.RequestRun">
         <div class="panel-head">
             <h2 class="panel-title">Run</h2>
+            @if (MayRun)
+            {
+                <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size16.Play())"
+                              Disabled="Busy" OnClick="OpenRunAsync" data-testid="@TestIds.RequestPlatformRun">Run</FluentButton>
+            }
             @if (Markable)
             {
-                <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size16.CheckmarkCircle())"
+                <FluentButton Type="ButtonType.Button" Appearance="@(MayRun ? ButtonAppearance.Outline : ButtonAppearance.Primary)" IconStart="@(new Icons.Regular.Size16.CheckmarkCircle())"
                               Disabled="Busy" OnClick="MarkRunAsync" data-testid="@TestIds.RequestMarkRun">Mark as run</FluentButton>
             }
             else if (MayVerifyAgain)
@@ -21,6 +27,10 @@
                               Disabled="Busy" OnClick="VerifyAgainAsync" data-testid="@TestIds.RequestVerifyAgain">Verify again</FluentButton>
             }
         </div>
+        @if (MayRun)
+        {
+            <p class="note" data-testid="@TestIds.RequestRunNote">@RunNote</p>
+        }
         @if (Markable)
         {
             <p class="note">Run the approved scripts of version @Request.VersionCount yourself, then mark the request as run. The platform can't confirm what ran.</p>
@@ -79,8 +89,16 @@
     [Parameter, EditorRequired]
     public required ChangeRequestPageDto Page { get; set; }
 
+    /// <summary>Whether the reader may press Run (DOP-170), as the page last read it.</summary>
+    [Parameter]
+    public PlatformRunAccess Access { get; set; } = new(ExecutionOn: false, MayRun: false);
+
     [Parameter]
     public bool Busy { get; set; }
+
+    /// <summary>The page's step-up: where to send the Admin when Run asks for a verification.</summary>
+    [Parameter, EditorRequired]
+    public required Action<AppAction, StepUpSubject> BeginStepUp { get; set; }
 
     /// <summary>The page's dialog: while it is open, a change the page hears offers its reload instead of reading under it.</summary>
     [Parameter, EditorRequired]
@@ -93,6 +111,46 @@
     private ChangeRequestSummaryDto Request => Page.Request.Summary;
 
     private bool Markable => Page.MayMarkRun && Request.Status == ChangeRequestStatus.Approved;
+
+    private bool MayRun => Access.MayRun && Request.Status == ChangeRequestStatus.Approved;
+
+    private string RunNote => $"Run has the platform deploy version {Request.VersionCount} once it has checked that the approved bundle is unchanged "
+        + "and that Azure still matches the approved preview.";
+
+    /// <param name="resumed">The Admin is back from Microsoft after this Run asked for a verification; the server checks it.</param>
+    public Task OpenRunAsync(bool resumed)
+    {
+        if (!MayRun)
+        {
+            return Task.CompletedTask;
+        }
+
+        var changeRequestId = Request.ChangeRequestId;
+        var expectedVersion = Request.Version;
+        var versionNumber = Request.VersionCount;
+        var bundleHash = Page.Request.Versions[^1].BundleHash;
+        return OpenDialog("Run", new RequestDialogForm
+        {
+            Title = $"Run {RequestText.Code(changeRequestId)} {RequestText.Version(versionNumber)}",
+            Message = $"The platform deploys version {versionNumber} in Azure with its own identity, after checking that the approved bundle is unchanged "
+                + $"and that Azure still matches the approved preview. The request's history names you as the person who ran it. {(resumed ? ApprovalStepUp.RunBack : RunFirstAsk)}",
+            SaveAsync = _ =>
+            {
+                var command = new RunRequestCommand(Guid.NewGuid(), changeRequestId, expectedVersion, bundleHash);
+                BeginStepUp(AppAction.RunRequest, ChangeRequestPlatformRuns.StepUpFor(command));
+                return Send(async () => await Runner.RunAsync<ChangeRequestPlatformRuns, PlatformRunOutcome>((s, ct) => s.RunRequestAsync(command, ct), CancellationToken.None) switch
+                {
+                    PlatformRunOutcome.Succeeded => "Deployed. The verification now checks what Azure holds.",
+                    PlatformRunOutcome.Failed => "The deployment didn't succeed in Azure. The verification shows what Azure holds now.",
+                    _ => "This run had already started.",
+                });
+            },
+        }, "Cancel");
+    }
+
+    private const string RunFirstAsk = "Without a verification for this run in the last five minutes, you sign in again at Microsoft with your second factor first.";
+
+    private Task OpenRunAsync() => OpenRunAsync(resumed: false);
 
     // A check already waiting or running answers for itself; the command would queue nothing.
     private bool MayVerifyAgain => Page.MayMarkRun && Request.Status is ChangeRequestStatus.Run or ChangeRequestStatus.Failed

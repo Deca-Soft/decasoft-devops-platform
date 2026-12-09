@@ -7,6 +7,7 @@ using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
+using Decasoft.DevOpsPlatform.Domain.Settings;
 
 namespace Decasoft.DevOpsPlatform.Web.UI;
 
@@ -56,6 +57,24 @@ public static class DomainErrorTranslator
         [ChangeRequestErrorCodes.ScriptsNotApproved] = "Scripts are downloaded once the request is approved. Until then, read them on this page.",
         [ChangeRequestErrorCodes.DownloadTokenInvalid] = "That download link has expired or was already used. Download the scripts again from the request page.",
         [ChangeRequestErrorCodes.ApprovalsMissing] = "The approved version has fewer approvals than its environment needs now: production needs two approvers. The requester can save a new version and have it approved again.",
+        [SettingErrorCodes.VersionConflict] = "The setting changed since you opened the page. Reload it to see its value.",
+        [SettingErrorCodes.CreationKeyRequired] = "The change couldn't be saved. Reload the page and try again.",
+        [SettingErrorCodes.CreationKeyInUse] = "The change couldn't be saved. Reload the page and try again.",
+        [SettingErrorCodes.ReasonRequired] = "Write why you change this setting.",
+        [SettingErrorCodes.ReasonTooLong] = "A reason is at most 500 characters. Shorten it and try again.",
+        [SettingErrorCodes.ReasonHoldsSecret] = "The reason holds text that looks like a secret. Remove it and try again.",
+        [SettingErrorCodes.ReasonScanTooLong] = "The check for secrets in the reason couldn't finish because the reason is too long for it. Shorten it and try again.",
+        [SettingErrorCodes.ReasonScanOutOfTime] = "The check for secrets in the reason couldn't finish because it ran out of time. Try again.",
+        [ChangeRequestErrorCodes.NotAnApprover] = "Only an Admin who approved this version runs it.",
+        [PlatformRunCodes.ExecutionOff] = "Platform execution is off, so nothing runs. An Admin turns it on in Settings; until then, run the approved scripts yourself and mark the request as run.",
+        [PlatformRunCodes.BundleChanged] = "What would run is no longer exactly what was approved, so nothing ran. The requester saves a new version, and it is previewed and approved again.",
+        [PlatformRunCodes.ResourceExists] = "A resource the approved preview creates already exists in Azure, so nothing ran. The requester previews the version again, and it is approved again.",
+        [PlatformRunCodes.AzureChanged] = "Azure no longer matches the approved preview, so nothing ran. The requester previews the version again, and it is approved again.",
+        [PlatformRunCodes.CouldNotCheck] = "Azure couldn't be compared with the approved preview, so nothing ran. Try again in a moment.",
+        [PlatformRunCodes.ApprovedPreviewMissing] = "The version was previewed again after its approval, so the run has no approved preview to compare Azure with. It needs to be approved again.",
+        [PlatformRunCodes.Succeeded] = "The deployment finished in Azure.",
+        [PlatformRunCodes.DeploymentFailed] = "The deployment didn't succeed in Azure. The verification shows what Azure holds now.",
+        [PlatformRunCodes.IdentityUnavailable] = "The platform's deployment identity couldn't sign in to Azure, so nothing was deployed. An Admin checks the platform's Azure setup.",
         [RequestScope.MemberRequiredCode] = "Your account has no Microsoft Entra object ID, so the requests you may see can't be worked out. Sign in again; if this keeps happening, tell an Admin.",
         [PreviewErrorCodes.CreationKeyRequired] = "The preview couldn't be queued. Reload the page and try again.",
         [PreviewErrorCodes.ReferenceInvalid] = "The preview couldn't be queued. Reload the page and try again.",
