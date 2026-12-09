@@ -3,15 +3,32 @@ using Microsoft.Extensions.Logging;
 
 namespace Decasoft.DevOpsPlatform.Application.Conversations;
 
+/// <summary>The owner's open chat's side of <see cref="AgentConversationNotifier"/>.</summary>
+public interface IAgentConversationEvents
+{
+    /// <summary>Calls <paramref name="onChanged"/> after each change of the conversation, until the subscription is disposed.</summary>
+    IDisposable Subscribe(int conversationId, Action onChanged);
+}
+
 /// <summary>
 /// The Internal Agent API publishes here each time a turn of a conversation is claimed, stores a reply or a tool result, or
 /// ends; the owner's open chat in this process subscribes and reads the conversation again (docs/23 §13, pushed over the
 /// circuit). Publishing never waits for a circuit, and a handler that throws reaches neither the caller nor the other handlers.
 /// </summary>
-public sealed partial class AgentConversationNotifier(ILogger<AgentConversationNotifier> logger)
+public sealed partial class AgentConversationNotifier
 {
+    private readonly ILogger<AgentConversationNotifier> _logger;
     private readonly Lock _lock = new();
     private ImmutableArray<Subscription> _subscriptions = [];
+
+    public AgentConversationNotifier(ILogger<AgentConversationNotifier> logger)
+    {
+        _logger = logger;
+        Events = new ReadSide(this);
+    }
+
+    /// <summary>What pages are given: a separate object, so a page can't cast it back to the publisher.</summary>
+    public IAgentConversationEvents Events { get; }
 
     public int SubscriberCount
     {
@@ -47,12 +64,11 @@ public sealed partial class AgentConversationNotifier(ILogger<AgentConversationN
             catch (Exception error)
 #pragma warning restore CA1031
             {
-                LogHandlerFailed(logger, error.GetType().Name);
+                LogHandlerFailed(_logger, error.GetType().Name);
             }
         }
     }
 
-    /// <summary>Calls <paramref name="onChanged"/> after each change of the conversation, until the subscription is disposed.</summary>
     public IDisposable Subscribe(int conversationId, Action onChanged)
     {
         ArgumentNullException.ThrowIfNull(onChanged);
@@ -71,6 +87,11 @@ public sealed partial class AgentConversationNotifier(ILogger<AgentConversationN
         {
             _subscriptions = _subscriptions.Remove(subscription);
         }
+    }
+
+    private sealed class ReadSide(AgentConversationNotifier notifier) : IAgentConversationEvents
+    {
+        public IDisposable Subscribe(int conversationId, Action onChanged) => notifier.Subscribe(conversationId, onChanged);
     }
 
     private sealed class Subscription(AgentConversationNotifier notifier, int conversationId, Action onChanged) : IDisposable

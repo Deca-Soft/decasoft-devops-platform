@@ -103,6 +103,8 @@ public static class DependencyInjection
         // Singleton: the Internal Agent API and every open chat of this process must share it; it holds those pages' handlers
         // (docs/17 "Dependency injection").
         services.AddSingleton<Conversations.AgentConversationNotifier>();
+        // Singleton: the pages' side of that one notifier.
+        services.AddSingleton(sp => sp.GetRequiredService<Conversations.AgentConversationNotifier>().Events);
         // Singleton: every Send and every waiting claim of this process must share it.
         services.AddSingleton<Conversations.AgentTurnSignal>();
         // Singleton: stateless; it opens a scope per step through the IBackgroundOperationRunner (itself a Singleton).

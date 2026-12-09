@@ -1,5 +1,6 @@
 using Decasoft.DevOpsPlatform.Application.Conversations;
 using Decasoft.DevOpsPlatform.Application.Security;
+using Decasoft.DevOpsPlatform.UnitTests.Security;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Conversations;
 
@@ -15,8 +16,8 @@ public sealed class AgentChatOfferTests
         Assert.AreEqual(ChatOffer.Available, Offer(role, enabled: true, internalApi: true));
 
     [TestMethod]
-    public void AViewerIsNeverOfferedTheChat() =>
-        Assert.AreEqual(ChatOffer.NotOffered, Offer(AppRoles.Viewer, enabled: true, internalApi: true));
+    public void AViewerIsRefusedTheChatAsAnyChatRead() =>
+        Assert.AreEqual(AuthErrorCodes.Forbidden, Assert.ThrowsExactly<DevOpsPlatform.Domain.Common.DomainException>(() => Offer(AppRoles.Viewer, enabled: true, internalApi: true)).Code);
 
     [TestMethod]
     [DataRow(false, true, DisplayName = "Agent:Enabled false")]
@@ -27,6 +28,6 @@ public sealed class AgentChatOfferTests
     private static ChatOffer Offer(string role, bool enabled, bool internalApi)
     {
         var limits = new AgentLimits { Enabled = enabled };
-        return new AgentChatOffers(AgentSendTests.Chat(new FakeConversationStore(), role, limits), limits, new AgentChatAvailability(internalApi)).Get();
+        return new AgentChatOffers(new RoleAuthorizer(new FakeCurrentUser(role)), AgentSendTests.Chat(new FakeConversationStore(), role, limits), limits, new AgentChatAvailability(internalApi)).Get();
     }
 }

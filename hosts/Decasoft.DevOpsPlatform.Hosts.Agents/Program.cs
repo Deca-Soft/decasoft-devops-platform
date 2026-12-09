@@ -2,62 +2,69 @@ using System.Text;
 using Decasoft.DevOpsPlatform.Application.Conversations;
 using Decasoft.DevOpsPlatform.Application.Conversations.Agent;
 using Decasoft.DevOpsPlatform.Application.Conversations.Tools;
-using Decasoft.DevOpsPlatform.Hosts.Agents;
 using Decasoft.DevOpsPlatform.Infrastructure.Claude;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.Http.Resilience;
 using Microsoft.Extensions.Options;
 
-var builder = WebApplication.CreateBuilder(args);
+namespace Decasoft.DevOpsPlatform.Hosts.Agents;
 
-builder.AddServiceDefaults();
-builder.Services.Configure<ServiceProviderOptions>(options =>
+internal static class AgentsProgram
 {
-    options.ValidateScopes = true;
-    options.ValidateOnBuild = true;
-});
-
-// Loopback only: the one listener is the MCP endpoint the CLI calls (docs/23 §8.2); nothing outside this machine reaches it.
-builder.WebHost.UseUrls("http://127.0.0.1:0");
-
-builder.Services.AddSingleton(TimeProvider.System);
-builder.Services.AddOptions<AgentLimits>().BindConfiguration(AgentLimits.SectionName);
-builder.Services.AddOptions<InternalAgentClientOptions>().BindConfiguration(InternalAgentClientOptions.SectionName).ValidateOnStart();
-builder.Services.AddSingleton<IValidateOptions<InternalAgentClientOptions>, InternalAgentClientOptionsValidator>();
-// Singleton: it caches the Layer 1 token for every call of this process.
-builder.Services.AddSingleton<IInternalApiToken, InternalApiToken>();
-#pragma warning disable EXTEXP0001 // Experimental, but the documented way to take ServiceDefaults' handler off one client.
-builder.Services.AddHttpClient<InternalAgentApiClient>((sp, http) =>
+    public static async Task Main(string[] args)
     {
-        http.BaseAddress = sp.GetRequiredService<IOptions<InternalAgentClientOptions>>().Value.WebBaseUrl;
-        // Each call passes its own deadline (docs/23 §8 "HTTP clients"): the claim's long poll outlasts any default.
-        http.Timeout = Timeout.InfiniteTimeSpan;
-    })
-    .RemoveAllResilienceHandlers();
-#pragma warning restore EXTEXP0001
+        var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddClaudeCli();
-// Singleton: the catalog's definitions, fixed at start-up like the Web host's.
-builder.Services.AddSingleton(new McpServer(new AgentToolCatalog(AgentToolServices.Catalog).Definitions));
-// Singleton: computed once at start-up; every claim sends it.
-builder.Services.AddSingleton(sp => new AgentPromptStamp(
-    sp.GetRequiredService<IAgentModel>(), ChatPrompt.SystemPrompt, new AgentToolCatalog(AgentToolServices.Catalog).Definitions));
-builder.Services.AddScoped<AgentTurnRunner>();
-builder.Services.AddHostedService<AgentWorker>();
+        builder.AddServiceDefaults();
+        builder.Services.Configure<ServiceProviderOptions>(options =>
+        {
+            options.ValidateScopes = true;
+            options.ValidateOnBuild = true;
+        });
 
-var app = builder.Build();
+        // Loopback only: the one listener is the MCP endpoint the CLI calls (docs/23 §8.2); nothing outside this machine reaches it.
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
 
-app.MapPost("/mcp", McpEndpoint.HandleAsync);
-app.MapDefaultEndpoints();
+        builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddOptions<AgentLimits>().BindConfiguration(AgentLimits.SectionName);
+        builder.Services.AddOptions<InternalAgentClientOptions>().BindConfiguration(InternalAgentClientOptions.SectionName).ValidateOnStart();
+        builder.Services.AddSingleton<IValidateOptions<InternalAgentClientOptions>, InternalAgentClientOptionsValidator>();
+        // Singleton: it caches the Layer 1 token for every call of this process.
+        builder.Services.AddSingleton<IInternalApiToken, InternalApiToken>();
+        #pragma warning disable EXTEXP0001 // Experimental, but the documented way to take ServiceDefaults' handler off one client.
+        builder.Services.AddHttpClient<InternalAgentApiClient>((sp, http) =>
+            {
+                http.BaseAddress = sp.GetRequiredService<IOptions<InternalAgentClientOptions>>().Value.WebBaseUrl;
+                // Each call passes its own deadline (docs/23 §8 "HTTP clients"): the claim's long poll outlasts any default.
+                http.Timeout = Timeout.InfiniteTimeSpan;
+            })
+            .RemoveAllResilienceHandlers();
+        #pragma warning restore EXTEXP0001
 
-app.Lifetime.ApplicationStarted.Register(() =>
-{
-    var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
-    app.Services.GetRequiredService<McpEndpointAddress>().Endpoint = new Uri(new Uri(address), "/mcp");
-});
+        builder.Services.AddClaudeCli();
+        // Singleton: the catalog's definitions, fixed at start-up like the Web host's.
+        builder.Services.AddSingleton(new McpServer(new AgentToolCatalog(AgentToolServices.Catalog).Definitions));
+        // Singleton: computed once at start-up; every claim sends it.
+        builder.Services.AddSingleton(sp => new AgentPromptStamp(
+            sp.GetRequiredService<IAgentModel>(), ChatPrompt.SystemPrompt, new AgentToolCatalog(AgentToolServices.Catalog).Definitions));
+        builder.Services.AddScoped<AgentTurnRunner>();
+        builder.Services.AddHostedService<AgentWorker>();
 
-await app.RunAsync();
+        var app = builder.Build();
+
+        app.MapPost("/mcp", McpEndpoint.HandleAsync);
+        app.MapDefaultEndpoints();
+
+        app.Lifetime.ApplicationStarted.Register(() =>
+        {
+            var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
+            app.Services.GetRequiredService<McpEndpointAddress>().Endpoint = new Uri(new Uri(address), "/mcp");
+        });
+
+        await app.RunAsync();
+    }
+}
 
 internal static class McpEndpoint
 {

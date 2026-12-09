@@ -273,3 +273,10 @@
         line-height: var(--lineHeightBase500);
     }
 }
+
+.modes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacingHorizontalS);
+    margin: var(--spacingVerticalM) 0;
+}

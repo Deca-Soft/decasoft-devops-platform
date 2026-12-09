@@ -102,18 +102,20 @@ public sealed class ServiceRoleCheckTests
     // Hold no data a role check protects: the signed-in user the authorizer itself reads, the scope the role table gives
     // that same user, the clock, the groups the host's configuration lists, and the template gate, the secret scanner and the
     // script generator, which only read or build the text they are handed; the notifications' and the chat gate's loggers only
-    // write; the chat's limits are configuration, and its turn signal only wakes this process's waiting claims.
+    // write; the chat's limits and whether the host serves the Internal Agent API are configuration, and its turn signal only
+    // wakes this process's waiting claims.
     private static readonly HashSet<Type> AmbientConstructorParameters =
     [
         typeof(ICurrentUser), typeof(IVisibleScopeResolver), typeof(TimeProvider), typeof(InventoryConfiguredGroups), typeof(TemplateGate),
         typeof(Application.Secrets.ISecretScanner), typeof(DeploymentScriptGenerator), typeof(Microsoft.Extensions.Logging.ILogger<RequestNotifications>),
         typeof(Microsoft.Extensions.Logging.ILogger<AgentMessageGate>), typeof(AgentLimits), typeof(AgentTurnSignal),
+        typeof(AgentChatAvailability),
     ];
 
     // Reach data only through what they take, which this test checks in turn.
     private static readonly HashSet<Type> CountedThroughTheirPorts =
         [typeof(InventoryGroups), typeof(RequestNotifications), typeof(RequestDraftNotices), typeof(NotificationItems), typeof(RequestRunRecorder),
-        typeof(AgentNewTurnCheck), typeof(AgentMessageGate), typeof(AgentSendStore), typeof(VerificationQueuing)];
+        typeof(AgentNewTurnCheck), typeof(AgentMessageGate), typeof(AgentSendStore), typeof(VerificationQueuing), typeof(AgentChat)];
 
     // Closed list (docs/17 "Security patterns in code"): job-only services that take IAuthorizer to ask it for the internal API
     // ticket's roles; no page runs them, which OperationAuthorizationTests holds with the same list.
@@ -289,7 +291,7 @@ public sealed class ServiceRoleCheckTests
         {
             awaiter = result => (Task)result!;
         }
-        else if (returnType == typeof(void) || returnType.IsPrimitive)
+        else if (returnType == typeof(void) || returnType.IsPrimitive || returnType.IsEnum)
         {
             // A synchronous method's refusal is thrown by the call itself, before there is a result to await.
             awaiter = _ => Task.CompletedTask;

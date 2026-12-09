@@ -1006,6 +1006,15 @@
       "decasoft.devopsplatform.domain": {
         "type": "Project"
       },
+      "decasoft.devopsplatform.hosts.agents": {
+        "type": "Project",
+        "dependencies": {
+          "Azure.Identity": "[1.21.0, )",
+          "Decasoft.DevOpsPlatform.Application": "[1.0.0, )",
+          "Decasoft.DevOpsPlatform.Infrastructure.Claude": "[1.0.0, )",
+          "Decasoft.DevOpsPlatform.ServiceDefaults": "[1.0.0, )"
+        }
+      },
       "decasoft.devopsplatform.hosts.web": {
         "type": "Project",
         "dependencies": {
@@ -1030,6 +1039,17 @@
           "Decasoft.DevOpsPlatform.Application": "[1.0.0, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
           "Microsoft.Extensions.Http": "[10.0.15, )",
+          "Microsoft.Extensions.Logging.Abstractions": "[10.0.15, )",
+          "Microsoft.Extensions.Options.ConfigurationExtensions": "[10.0.15, )"
+        }
+      },
+      "decasoft.devopsplatform.infrastructure.claude": {
+        "type": "Project",
+        "dependencies": {
+          "Decasoft.DevOpsPlatform.Application": "[1.0.0, )",
+          "Microsoft.Extensions.Configuration.Json": "[10.0.15, )",
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
+          "Microsoft.Extensions.Hosting.Abstractions": "[10.0.15, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.15, )",
           "Microsoft.Extensions.Options.ConfigurationExtensions": "[10.0.15, )"
         }

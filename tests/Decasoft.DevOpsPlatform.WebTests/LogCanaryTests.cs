@@ -231,7 +231,8 @@ public sealed partial class LogCanaryTests
     private static List<Assembly> SolutionAssemblies()
     {
         var found = new Dictionary<string, Assembly>(StringComparer.Ordinal);
-        var pending = new Queue<Assembly>([typeof(Program).Assembly]);
+        // The Agents host is a second root: nothing the Web host loads reaches it.
+        var pending = new Queue<Assembly>([typeof(Program).Assembly, Assembly.Load(Prefix + "Hosts.Agents")]);
         while (pending.TryDequeue(out var assembly))
         {
             if (!found.TryAdd(assembly.GetName().Name!, assembly))
