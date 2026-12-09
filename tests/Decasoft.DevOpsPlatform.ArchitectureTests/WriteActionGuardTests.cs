@@ -54,6 +54,21 @@ public sealed class WriteActionGuardTests
         Assert.IsEmpty(Offenders("ChangeRequestRuns.cs", runs).ToArray());
     }
 
+    // DOP-43: the methods whose action needs a step-up verification (docs/12 "Sign-in and step-up verification").
+    [TestMethod]
+    [DataRow("ChangeRequestApprovals.cs", "ApproveAsync", nameof(AppAction.ApproveRequest))]
+    public void AnActionThatNeedsAStepUpDemandsItWithItsSubjectAsTheFirstStatement(string file, string method, string action)
+    {
+        var source = ApplicationSources()[file];
+
+        Assert.IsTrue(
+            Calls(source, "DemandAsync").Any(call => call.Action == action
+                && EnclosingMember(call.Invocation) == method
+                && call.Invocation.ArgumentList.Arguments.Count == 3
+                && IsFirstStatement(call.Invocation)),
+            $"{file} {method} demands {action} without a step-up subject, or not first.");
+    }
+
     [TestMethod]
     public void TheApplicationSourcesAreFound() =>
         Assert.IsTrue(ApplicationSources().ContainsKey("InventoryScanRequests.cs"), "The Application sources were not found.");

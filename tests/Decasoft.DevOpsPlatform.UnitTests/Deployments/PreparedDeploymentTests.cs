@@ -236,6 +236,49 @@ public sealed class PreparedDeploymentTests
         Assert.AreEqual(DeploymentErrorCodes.ParameterRepeated, Refused(DeploymentFixture.Inputs(values)));
     }
 
+    // The value stays one text everywhere it is stored; only the template's parameter is an array, one network rule each.
+    [TestMethod]
+    [DataRow("20.42.1.7,52.160.9.1", new[] { "20.42.1.7", "52.160.9.1" })]
+    [DataRow("", new string[0])]
+    public void AnAddressListIsWrittenAsAnArrayOfItsAddresses(string allowedAddresses, string[] expected)
+    {
+        var prepared = PrepareAppService(AppServicePrivateTests.ValidValues(allowedAddresses: allowedAddresses));
+
+        using var file = JsonDocument.Parse(prepared.ParametersFile);
+        using var json = JsonDocument.Parse(prepared.ParametersJson);
+
+        foreach (var parameters in new[] { file.RootElement.GetProperty("parameters"), json.RootElement })
+        {
+            var value = parameters.GetProperty("allowedAddresses").GetProperty("value");
+            Assert.AreEqual(JsonValueKind.Array, value.ValueKind);
+            CollectionAssert.AreEqual(expected, value.EnumerateArray().Select(address => address.GetString()).ToArray());
+        }
+
+        Assert.AreEqual(JsonValueKind.String, file.RootElement.GetProperty("parameters").GetProperty("appName").GetProperty("value").ValueKind);
+    }
+
+    [TestMethod]
+    public void AFullAddressListPassesTheSecretScanOfTheParameters()
+    {
+        var addresses = string.Join(',', Enumerable.Range(1, 128).Select(index => $"203.{index}.113.{255 - index}"));
+
+        var prepared = PrepareAppService(AppServicePrivateTests.ValidValues(allowedAddresses: addresses));
+
+        using var file = JsonDocument.Parse(prepared.ParametersFile);
+        Assert.AreEqual(128, file.RootElement.GetProperty("parameters").GetProperty("allowedAddresses").GetProperty("value").GetArrayLength());
+    }
+
+    [TestMethod]
+    public void AnAddressListTheFieldRefusesNeverReachesTheParameters()
+    {
+        var inputs = DeploymentFixture.Inputs(AppServicePrivateTests.ValidValues(allowedAddresses: "0.0.0.0")) with { BlueprintKey = "appservice-private" };
+
+        Assert.AreEqual(BlueprintErrorCodes.AddressNotPublic, Refused(inputs));
+    }
+
+    private static PreparedDeployment PrepareAppService(Dictionary<string, string?> values) =>
+        PreparedDeployment.Prepare(BlueprintFiles.Gate(), DeploymentFixture.Inputs(values) with { BlueprintKey = "appservice-private" });
+
     private static string Refused(DeploymentInputs inputs) =>
         Assert.ThrowsExactly<DomainException>(() => PreparedDeployment.Prepare(BlueprintFiles.Gate(), inputs)).Code;
 

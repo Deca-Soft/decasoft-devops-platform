@@ -158,6 +158,7 @@ public static class TestIds
     public const string RequestRunHistory = "request-run-history";
     public const string RequestRunHistoryEntry = "request-run-history-entry";
     public const string RequestRunHistoryCapped = "request-run-history-capped";
+    public const string RequestStepUpAgain = "request-step-up-again";
     public const string RequestHistory = "request-history";
     public const string RequestDialog = "request-dialog";
     public const string RequestDialogReason = "request-dialog-reason";

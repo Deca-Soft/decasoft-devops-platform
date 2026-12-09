@@ -15,6 +15,7 @@ public static class DependencyInjection
 
         services.AddScoped<Security.IAuthorizer, Security.RoleAuthorizer>();
         services.AddScoped<Security.IActionGuard, Security.EntraActionGuard>();
+        services.AddScoped<Security.StepUpCheck>();
         services.AddScoped<Security.IVisibleScopeResolver, Security.VisibleScopeResolver>();
 
         services.AddScoped<Azure.Inventory.InventoryScanner>();
@@ -107,6 +108,10 @@ public static class DependencyInjection
         services.AddScoped<Conversations.Tools.AgentToolResults>();
         services.AddScoped<Conversations.Tools.AgentToolRunner>();
         services.AddScoped<Conversations.Tools.AgentToolCalls>();
+
+        services.AddScoped<Settings.SettingStore>();
+        services.AddScoped<Settings.PlatformSettings>();
+
         // Singleton: every Send and every waiting claim of this process must share it.
         services.AddSingleton<Conversations.AgentTurnSignal>();
         // Singleton: stateless; it opens a scope per step through the IBackgroundOperationRunner (itself a Singleton).

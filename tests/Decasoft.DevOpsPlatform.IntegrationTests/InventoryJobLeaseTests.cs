@@ -158,6 +158,7 @@ public sealed class InventoryJobLeaseTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddApplication();
+        services.AddTestStepUpEvidence();
         services.AddSingleton(time);
         services.AddPersistence(_connectionString!);
         services.AddScoped<ICurrentUser, NoUser>();

@@ -3,6 +3,7 @@ using Decasoft.DevOpsPlatform.Application.Requests;
 using Decasoft.DevOpsPlatform.Application.Secrets;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Audit;
+using Decasoft.DevOpsPlatform.Domain.Blueprints;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Previews;
@@ -411,6 +412,26 @@ public sealed partial class ChangeRequestServiceTests
         var form = await setup.Views(new RequestUser(Requester, AppRoles.Requester)).GetFormAsync(CancellationToken.None);
 
         Assert.AreEqual(DeploymentFixture.EnvironmentId, Assert.ContainsSingle(Assert.ContainsSingle(form.Projects).Environments).EnvironmentId);
+    }
+
+    // One field kind the form can't show would throw for every blueprint on the page, not only its own.
+    [TestMethod]
+    public async Task TheFormOffersEveryRegistryBlueprintWithItsRulesAndAddressLists()
+    {
+        var setup = new Setup();
+
+        var form = await setup.Views(new RequestUser(Requester, AppRoles.Requester)).GetFormAsync(CancellationToken.None);
+
+        CollectionAssert.AreEqual(BlueprintRegistry.All.Select(blueprint => blueprint.Key).ToList(), form.Blueprints.Select(blueprint => blueprint.Key).ToList());
+        var appService = form.Blueprints.Single(blueprint => blueprint.Key == "appservice-private");
+        var addresses = appService.Fields.Single(field => field.Name == "allowedAddresses");
+        var appName = appService.Fields.Single(field => field.Name == "appName");
+        Assert.IsTrue(addresses.IsAddressList);
+        Assert.AreEqual(BlueprintRegistry.MaxAllowedAddresses, addresses.MaxAddresses);
+        Assert.AreEqual(AddressListField.AllowedCharacters, addresses.AllowedCharacters);
+        Assert.IsFalse(appName.IsAddressList);
+        Assert.AreEqual(BlueprintRegistry.NoEdgeHyphenPattern, appName.Pattern);
+        Assert.AreEqual(BlueprintRegistry.NoEdgeHyphenHint, appName.PatternHint);
     }
 
     [TestMethod]

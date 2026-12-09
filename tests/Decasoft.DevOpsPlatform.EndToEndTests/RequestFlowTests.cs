@@ -29,8 +29,7 @@ public sealed partial class RequestFlowTests : BrowserTest
         await GoToAsync(approver, "/approvals");
         await Expect(approver.GetByTestId(TestIds.RequestListItem)).ToContainTextAsync("stflowtest01");
         await Expect(approver.GetByTestId(TestIds.RequestNoAiCheck)).ToBeVisibleAsync();
-        await approver.GetByTestId(TestIds.RequestApprove).ClickAsync();
-        await ConfirmRequestDialogAsync(approver, "Approve v1");
+        await ApproveThroughStepUpAsync(approver, "approver");
         await ExpectStatusAsync(approver, "Approved");
         await Expect(approver.GetByTestId(TestIds.ApprovalsEmpty)).ToBeVisibleAsync();
 
@@ -75,8 +74,7 @@ public sealed partial class RequestFlowTests : BrowserTest
         await GoToAsync(approver, $"/requests/{production.Id}");
         await Expect(approver.GetByTestId(TestIds.RequestProduction)).ToBeVisibleAsync();
 
-        await approver.GetByTestId(TestIds.RequestApprove).ClickAsync();
-        await ConfirmRequestDialogAsync(approver, "Approve v1");
+        await ApproveThroughStepUpAsync(approver, "approver");
 
         await ExpectStatusAsync(approver, "1 of 2 approvals");
         await Expect(approver.GetByTestId(TestIds.RequestApprovals)).ToContainTextAsync("1 of 2 approvals");
@@ -86,8 +84,7 @@ public sealed partial class RequestFlowTests : BrowserTest
         await SignInAsync(admin, "admin");
         await GoToAsync(admin, $"/requests/{production.Id}");
         await ExpectStatusAsync(admin, "1 of 2 approvals");
-        await admin.GetByTestId(TestIds.RequestApprove).ClickAsync();
-        await ConfirmRequestDialogAsync(admin, "Approve v1");
+        await ApproveThroughStepUpAsync(admin, "admin");
         await ExpectStatusAsync(admin, "Approved");
         await Expect(admin.GetByTestId(TestIds.RequestApprovals)).ToContainTextAsync("2 of 2 approvals");
     }
@@ -104,8 +101,7 @@ public sealed partial class RequestFlowTests : BrowserTest
         await second.GetByTestId(TestIds.RequestReject).ClickAsync();
         await RequestDialog(second).GetByTestId(TestIds.RequestDialogReason).FillAsync("Use Standard_ZRS.");
 
-        await first.GetByTestId(TestIds.RequestApprove).ClickAsync();
-        await ConfirmRequestDialogAsync(first, "Approve v1");
+        await ApproveThroughStepUpAsync(first, "approver");
         await ExpectStatusAsync(first, "Approved");
 
         await Expect(second.GetByTestId(TestIds.RequestStale)).ToContainTextAsync(DomainErrorTranslator.ChangedElsewhere);
@@ -183,8 +179,7 @@ public sealed partial class RequestFlowTests : BrowserTest
         var approver = await OpenAnotherBrowserAsync(DesktopWidth);
         await SignInAsync(approver, "approver");
         await GoToAsync(approver, $"/requests/{dev.Id}");
-        await approver.GetByTestId(TestIds.RequestApprove).ClickAsync();
-        await ConfirmRequestDialogAsync(approver, "Approve v1");
+        await ApproveThroughStepUpAsync(approver, "approver");
         await ExpectStatusAsync(approver, "Approved");
 
         await ExpectStatusAsync(requester, "Approved");
@@ -232,8 +227,7 @@ public sealed partial class RequestFlowTests : BrowserTest
         var approver = await OpenAnotherBrowserAsync(DesktopWidth);
         await SignInAsync(approver, "approver");
         await GoToAsync(approver, $"/requests/{dev.Id}");
-        await approver.GetByTestId(TestIds.RequestApprove).ClickAsync();
-        await ConfirmRequestDialogAsync(approver, "Approve v1");
+        await ApproveThroughStepUpAsync(approver, "approver");
         await ExpectStatusAsync(approver, "Approved");
 
         await Expect(devItem).ToContainTextAsync("Approved");
@@ -246,6 +240,7 @@ public sealed partial class RequestFlowTests : BrowserTest
         await GoToAsync(page, "/requests/new");
         await page.GetByTestId(TestIds.NewRequestProject).SelectOptionAsync(new SelectOptionValue { Label = "platform" });
         await page.GetByTestId(TestIds.NewRequestEnvironment).SelectOptionAsync(new SelectOptionValue { Label = $"{DevEnvironment} · Development" });
+        await page.GetByTestId(TestIds.NewRequestBlueprint).SelectOptionAsync(new SelectOptionValue { Label = "Private storage account" });
         var account = page.Locator("[data-field='accountName'] input");
         await account.FillAsync(accountName);
         await account.BlurAsync();

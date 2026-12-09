@@ -95,5 +95,15 @@ public sealed class StackNameTests
             Refused(() => StackName.For("p", 1, "b", new string('a', StackName.MaxLength - "stack-p.e1.b.".Length + 1))));
     }
 
+    [TestMethod]
+    public void TheLongestInstanceIsWhatTheNameLeavesForItAndOneMoreIsRefused()
+    {
+        var longest = StackName.MaxInstanceLength("devopsapp", 1, "sql-database-private");
+
+        Assert.AreEqual(50, longest);
+        Assert.HasCount(StackName.MaxLength, StackName.For("devopsapp", 1, "sql-database-private", new string('a', longest)).Value);
+        Assert.AreEqual(DeploymentErrorCodes.StackNameInvalid, Refused(() => StackName.For("devopsapp", 1, "sql-database-private", new string('a', longest + 1))));
+    }
+
     private static string Refused(Action action) => Assert.ThrowsExactly<DomainException>(action).Code;
 }

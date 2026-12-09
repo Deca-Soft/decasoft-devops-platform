@@ -67,7 +67,7 @@ else
                 @foreach (var version in page.Request.Versions)
                 {
                     var current = version.Number == request.VersionCount;
-                    <li class="@(current ? "version current" : "version")" aria-current="@(current ? "true" : null)">@VersionLabel(version, current)</li>
+                    <li class="@(current ? "version current" : "version")" aria-current="@(current ? "true" : null)">@RequestDetailText.VersionLabel(version, current)</li>
                 }
             </ul>
         }
@@ -106,7 +106,13 @@ else
         }
         @if (commandError is not null)
         {
-            <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" role="alert" data-testid="@TestIds.RequestError">@commandError</FluentMessageBar>
+            <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" role="alert" data-testid="@TestIds.RequestError">
+                @commandError
+                @if (StepUp.VerifyAgainPath is not null)
+                {
+                    <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Subtle" OnClick="StepUp.VerifyAgain" data-testid="@TestIds.RequestStepUpAgain">Verify again</FluentButton>
+                }
+            </FluentMessageBar>
         }
         @if (notice is not null)
         {
@@ -125,7 +131,7 @@ else
         }
         @if (view.ProductionLine is { } production)
         {
-            <FluentMessageBar Intent="@ProductionIntent(request.Status)" AllowDismiss="false" Class="@(request.Status == ChangeRequestStatus.Submitted ? "attn" : null)" data-testid="@TestIds.RequestApprovals">@production</FluentMessageBar>
+            <FluentMessageBar Intent="@RequestDetailText.ProductionIntent(request.Status)" AllowDismiss="false" Class="@(request.Status == ChangeRequestStatus.Submitted ? "attn" : null)" data-testid="@TestIds.RequestApprovals">@production</FluentMessageBar>
         }
         @if (view.SupersededLine is { } superseded)
         {
@@ -243,7 +249,7 @@ else
             <h2 class="panel-title">Edit parameters</h2>
             <p class="note">Saving makes version @(request.VersionCount + 1) and previews it. @(request.Status switch { ChangeRequestStatus.Approved => "The approval of the current version will no longer apply.", ChangeRequestStatus.Failed => "The new version needs its own approval before it runs.", _ => string.Empty })</p>
             <div class="fields">
-                <RequestFields Values="editValues" InstanceLocked="true" />
+                <RequestFields Values="editValues" InstanceLocked="true" KeptLocked="KeepsValues" />
             </div>
             <div class="row-buttons">
                 <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Primary" Disabled="busy" OnClick="SaveVersionAsync" data-testid="@TestIds.RequestSaveVersion">Save and preview</FluentButton>

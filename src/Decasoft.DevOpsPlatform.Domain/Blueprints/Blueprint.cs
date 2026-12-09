@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 
 namespace Decasoft.DevOpsPlatform.Domain.Blueprints;
@@ -34,6 +35,8 @@ public sealed class Blueprint
 {
     internal const string ResourcePrefix = "Blueprints/";
 
+    private static readonly StackSettings DeleteRemoved = new(ActionOnUnmanage.DeleteResources, DenySettingsMode.None);
+
     internal Blueprint()
     {
     }
@@ -54,6 +57,20 @@ public sealed class Blueprint
 
     /// <summary>Set when the instance names a resource whose name is unique across Azure: it is checked before a request is created.</summary>
     public GlobalNameKind? GlobalInstanceName { get; init; }
+
+    /// <summary>
+    /// The <see cref="TextField"/>s a new version of a request keeps, as it keeps the instance: each names a resource the stack
+    /// manages, which another value would replace.
+    /// </summary>
+    public IReadOnlyList<string> KeptFields { get; init; } = [];
+
+    /// <summary>
+    /// The only resource types the stack may delete once a new version no longer has them; a preview that would delete any
+    /// other fails. Empty, the stack detaches what it no longer has and never deletes (docs/06).
+    /// </summary>
+    public IReadOnlyList<string> DeletedWhenRemoved { get; init; } = [];
+
+    public StackSettings StackSettings => DeletedWhenRemoved.Count == 0 ? StackSettings.Default : DeleteRemoved;
 
     public required TemplateAllowList AllowList { get; init; }
 

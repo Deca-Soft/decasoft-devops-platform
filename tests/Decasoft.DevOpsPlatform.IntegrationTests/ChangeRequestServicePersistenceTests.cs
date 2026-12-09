@@ -65,6 +65,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddApplication();
+        services.AddTestStepUpEvidence();
         services.AddPersistence($"{TestSqlServer.ConnectionString};Database=DevopsAppTest_{Guid.NewGuid():N}");
         services.ConfigureDbContext<PlatformDbContext>(options => options.AddInterceptors(_failingInsert, _commits));
         services.AddSingleton<TimeProvider>(_time);
@@ -326,7 +327,9 @@ public sealed partial class ChangeRequestServicePersistenceTests
         {
             var racing = new HookedEnvironments(services.GetRequiredService<IProjectEnvironmentRepository>()) { AfterLoad = async () => admin = await OutcomeAsync(MakeProductionAsync) };
             var approvals = ActivatorUtilities.CreateInstance<ChangeRequestApprovals>(services, (IProjectEnvironmentRepository)racing);
-            await approvals.ApproveAsync(new(Guid.NewGuid(), requestId, detail.Summary.Version, detail.Versions[^1].BundleHash), TestContext.CancellationToken);
+            var command = new DecideRequestCommand(Guid.NewGuid(), requestId, detail.Summary.Version, detail.Versions[^1].BundleHash);
+            services.GetRequiredService<TestStepUpEvidence>().VerifyFor(command, _time.GetUtcNow());
+            await approvals.ApproveAsync(command, TestContext.CancellationToken);
         });
 
         var after = await DetailAsync(requestId);
@@ -457,8 +460,22 @@ public sealed partial class ChangeRequestServicePersistenceTests
     {
         var detail = await DetailAsync(requestId);
         var command = new DecideRequestCommand(key, requestId, detail.Summary.Version, detail.Versions[^1].BundleHash, approve ? null : "Use Standard_ZRS.");
-        await ApprovalsAsync(approverId, s => approve ? s.ApproveAsync(command, TestContext.CancellationToken) : s.RejectAsync(command, TestContext.CancellationToken), roles);
+        if (approve)
+        {
+            await ApproveVerifiedAsync(approverId, command, roles);
+            return;
+        }
+
+        await ApprovalsAsync(approverId, s => s.RejectAsync(command, TestContext.CancellationToken), roles);
     }
+
+    // Verified first, as the request page does (DOP-43): the service refuses an approval without it.
+    private Task ApproveVerifiedAsync(int approverId, DecideRequestCommand command, string[]? roles = null) =>
+        AsUserAsync(approverId, roles ?? [AppRoles.Approver], services =>
+        {
+            services.GetRequiredService<TestStepUpEvidence>().VerifyFor(command, _time.GetUtcNow());
+            return services.GetRequiredService<ChangeRequestApprovals>().ApproveAsync(command, TestContext.CancellationToken);
+        });
 
     private async Task<int> VersionOfAsync(int requestId) => (await DetailAsync(requestId)).Summary.Version;
 

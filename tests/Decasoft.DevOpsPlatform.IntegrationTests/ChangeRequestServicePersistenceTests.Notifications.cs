@@ -45,8 +45,8 @@ public sealed partial class ChangeRequestServicePersistenceTests
         var detail = await DetailAsync(requestId);
         var command = new DecideRequestCommand(Guid.NewGuid(), requestId, detail.Summary.Version, detail.Versions[^1].BundleHash);
 
-        await ApprovalsAsync(_approverId, s => s.ApproveAsync(command, TestContext.CancellationToken));
-        await ApprovalsAsync(_approverId, s => s.ApproveAsync(command, TestContext.CancellationToken));
+        await ApproveVerifiedAsync(_approverId, command);
+        await ApproveVerifiedAsync(_approverId, command);
 
         Assert.AreEqual(1, await InScopeAsync<PlatformDbContext, int>(db => db.Set<Notification>().CountAsync(n => n.Type == NotificationType.Approved, TestContext.CancellationToken)));
     }

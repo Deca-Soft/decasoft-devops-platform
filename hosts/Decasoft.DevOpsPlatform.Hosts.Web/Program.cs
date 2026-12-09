@@ -53,6 +53,7 @@ builder.Services.AddAzureAdapters();
 builder.Services.AddScoped<OperationUser>();
 builder.Services.AddScoped<ICurrentUser>(sp => sp.GetRequiredService<OperationUser>());
 builder.Services.AddScoped<IJobActor>(sp => sp.GetRequiredService<OperationUser>());
+builder.Services.AddScoped<IStepUpEvidence>(sp => sp.GetRequiredService<OperationUser>());
 builder.Services.AddScoped<IOperationRunner, ScopedOperationRunner>();
 // Singleton: holds only the root scope factory and opens a new scope per job step.
 builder.Services.AddSingleton<IBackgroundOperationRunner, BackgroundOperationRunner>();
@@ -266,6 +267,7 @@ app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode()
     .AddAdditionalAssemblies(typeof(Decasoft.DevOpsPlatform.Web.UI.Pages.Home).Assembly);
 app.MapSignOut();
+app.MapStepUp();
 app.MapRequestScripts();
 app.MapInternalAgentApi();
 

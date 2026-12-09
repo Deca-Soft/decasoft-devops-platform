@@ -1,3 +1,4 @@
+using Decasoft.DevOpsPlatform.Application.Audit;
 using Decasoft.DevOpsPlatform.Application.Notifications;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
@@ -14,18 +15,8 @@ internal static class CommandKeys
 
     /// <returns>The audit entry this same command wrote with <paramref name="key"/>; null when the key is unused.</returns>
     /// <exception cref="DomainException"><see cref="ChangeRequestErrorCodes.CreationKeyInUse"/> when another command used the key.</exception>
-    public static async Task<int?> EntryOfAsync(IAuditEntryRepository audit, Guid key, string action, int changeRequestId, int actorUserId, CancellationToken cancellationToken)
-    {
-        var used = await audit.GetByCreationKeyAsync(key, ChangeRequestProjections.KeyUse, cancellationToken).ConfigureAwait(false);
-        if (used is null)
-        {
-            return null;
-        }
-
-        return string.Equals(used.Action, action, StringComparison.Ordinal) && used.ChangeRequestId == changeRequestId && used.ActorUserId == actorUserId
-            ? used.AuditEntryId
-            : throw InUse();
-    }
+    public static Task<int?> EntryOfAsync(IAuditEntryRepository audit, Guid key, string action, int changeRequestId, int actorUserId, CancellationToken cancellationToken) =>
+        LedgerCommandKeys.EntryOfAsync(audit, key, new LedgerCommand(action, actorUserId, ChangeRequestId: changeRequestId), InUse, cancellationToken);
 
     /// <summary>
     /// For a re-run that found its command committed by an attempt whose answer was lost: that attempt published nothing, so the

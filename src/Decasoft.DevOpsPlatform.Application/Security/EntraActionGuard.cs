@@ -14,6 +14,7 @@ internal sealed partial class EntraActionGuard(
     IEntraDirectory directory,
     UserSessions sessions,
     EntraCheckSettings settings,
+    StepUpCheck stepUps,
     ILogger<EntraActionGuard> logger) : IActionGuard
 {
     private enum Refusal
@@ -23,11 +24,26 @@ internal sealed partial class EntraActionGuard(
         RoleNotAssigned,
     }
 
-    public async Task<IReadOnlyList<string>> DemandAsync(AppAction action, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<string>> DemandAsync(AppAction action, CancellationToken cancellationToken) =>
+        DemandCheckedAsync(action, stepUp: null, cancellationToken);
+
+    public Task<IReadOnlyList<string>> DemandAsync(AppAction action, StepUpSubject stepUp, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(stepUp);
+        return DemandCheckedAsync(action, stepUp, cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<string>> DemandCheckedAsync(AppAction action, StepUpSubject? stepUp, CancellationToken cancellationToken)
     {
         if (!authorizer.IsAllowed(action))
         {
             throw RoleAuthorizer.Forbidden();
+        }
+
+        // Before Entra ID is asked: the person is sent to verify, and the action asks Entra ID once they are back.
+        if (stepUp is not null)
+        {
+            stepUps.Demand(action, stepUp);
         }
 
         if (!AuthorizationTable.IsWrite(action) || settings.Application is not { } application)

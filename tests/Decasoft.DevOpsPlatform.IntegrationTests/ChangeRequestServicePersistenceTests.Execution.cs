@@ -137,7 +137,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
         Assert.AreEqual(requestId, Assert.ContainsSingle((await ExecutionAsync()).Groups.Single(g => g.Status == ChangeRequestStatus.Approved).Requests).Request.ChangeRequestId);
     }
 
-    private const string MigrationBeforeLastChange = "20261208234436_RunAttempts";
+    private const string MigrationBeforeLastChange = "20261209011625_RunAttempts";
 
     private Task<ExecutionListDto> ExecutionAsync() =>
         AsAsync<ChangeRequestRuns, ExecutionListDto>(_approverId, [AppRoles.Approver], s => s.ListExecutionAsync(TestContext.CancellationToken));

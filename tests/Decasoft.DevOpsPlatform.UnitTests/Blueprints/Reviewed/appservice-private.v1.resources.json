@@ -1,0 +1,133 @@
+[
+  {
+    "type": "Microsoft.Web/serverfarms",
+    "apiVersion": "2025-03-01",
+    "name": "[parameters('planName')]",
+    "location": "[resourceGroup().location]",
+    "kind": "linux",
+    "sku": {
+      "name": "[parameters('sku')]",
+      "capacity": 1
+    },
+    "tags": "[variables('tags')]",
+    "properties": {
+      "reserved": true
+    }
+  },
+  {
+    "type": "Microsoft.Web/sites",
+    "apiVersion": "2025-03-01",
+    "name": "[parameters('appName')]",
+    "location": "[resourceGroup().location]",
+    "kind": "app,linux",
+    "tags": "[variables('tags')]",
+    "identity": {
+      "type": "UserAssigned",
+      "userAssignedIdentities": {
+        "[format('{0}', parameters('webIdentityResourceId'))]": {},
+        "[format('{0}', parameters('previewIdentityResourceId'))]": {}
+      }
+    },
+    "properties": {
+      "serverFarmId": "[resourceId('Microsoft.Web/serverfarms', parameters('planName'))]",
+      "httpsOnly": true,
+      "publicNetworkAccess": "[if(empty(parameters('allowedAddresses')), 'Disabled', 'Enabled')]",
+      "siteConfig": {
+        "linuxFxVersion": "DOTNETCORE|10.0",
+        "alwaysOn": false,
+        "ftpsState": "Disabled",
+        "minTlsVersion": "1.2",
+        "scmMinTlsVersion": "1.2",
+        "webSocketsEnabled": true,
+        "ipSecurityRestrictionsDefaultAction": "Deny",
+        "ipSecurityRestrictions": "[variables('allowRules')]",
+        "scmIpSecurityRestrictionsDefaultAction": "Deny",
+        "scmIpSecurityRestrictionsUseMain": false,
+        "scmIpSecurityRestrictions": "[variables('allowRules')]",
+        "appSettings": [
+          {
+            "name": "AzureAd__Instance",
+            "value": "[environment().authentication.loginEndpoint]"
+          },
+          {
+            "name": "AzureAd__TenantId",
+            "value": "[subscription().tenantId]"
+          },
+          {
+            "name": "AzureAd__ClientId",
+            "value": "[parameters('signInClientId')]"
+          },
+          {
+            "name": "AzureAd__ClientCredentials__0__SourceType",
+            "value": "SignedAssertionFromManagedIdentity"
+          },
+          {
+            "name": "AzureAd__ClientCredentials__0__ManagedIdentityClientId",
+            "value": "[parameters('webIdentityClientId')]"
+          },
+          {
+            "name": "EntraCheck__ServicePrincipalId",
+            "value": "[parameters('entraServicePrincipalId')]"
+          },
+          {
+            "name": "Azure__Credential",
+            "value": "ManagedIdentity"
+          },
+          {
+            "name": "Azure__TenantId",
+            "value": "[subscription().tenantId]"
+          },
+          {
+            "name": "Azure__ClientId",
+            "value": "[parameters('webIdentityClientId')]"
+          },
+          {
+            "name": "Azure__Preview__Credential",
+            "value": "ManagedIdentity"
+          },
+          {
+            "name": "Azure__Preview__ClientId",
+            "value": "[parameters('previewIdentityClientId')]"
+          },
+          {
+            "name": "ConnectionStrings__platformdb",
+            "value": "[format('Server=tcp:{0}{1},1433;Database={2};Authentication=Active Directory Managed Identity;User Id={3};Encrypt=True;TrustServerCertificate=False;Connection Timeout=30', parameters('sqlServerName'), environment().suffixes.sqlServerHostname, parameters('sqlDatabaseName'), parameters('webIdentityClientId'))]"
+          },
+          {
+            "name": "CircuitHub__AllowedOrigins__0",
+            "value": "[format('https://{0}.azurewebsites.net', parameters('appName'))]"
+          },
+          {
+            "name": "ASPNETCORE_FORWARDEDHEADERS_ENABLED",
+            "value": "true"
+          }
+        ]
+      }
+    },
+    "dependsOn": [
+      "[resourceId('Microsoft.Web/serverfarms', parameters('planName'))]"
+    ]
+  },
+  {
+    "type": "Microsoft.Web/sites/basicPublishingCredentialsPolicies",
+    "apiVersion": "2025-03-01",
+    "name": "[format('{0}/{1}', parameters('appName'), 'ftp')]",
+    "properties": {
+      "allow": false
+    },
+    "dependsOn": [
+      "[resourceId('Microsoft.Web/sites', parameters('appName'))]"
+    ]
+  },
+  {
+    "type": "Microsoft.Web/sites/basicPublishingCredentialsPolicies",
+    "apiVersion": "2025-03-01",
+    "name": "[format('{0}/{1}', parameters('appName'), 'scm')]",
+    "properties": {
+      "allow": false
+    },
+    "dependsOn": [
+      "[resourceId('Microsoft.Web/sites', parameters('appName'))]"
+    ]
+  }
+]

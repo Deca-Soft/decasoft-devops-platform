@@ -49,6 +49,7 @@ public sealed partial class ProjectPersistenceTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddApplication();
+        services.AddTestStepUpEvidence();
         services.AddPersistence($"{TestSqlServer.ConnectionString};Database=DevopsAppTest_{Guid.NewGuid():N}");
         services.ConfigureDbContext<PlatformDbContext>(options => options.AddInterceptors(_commits));
         services.AddScoped<ScopeUser>();

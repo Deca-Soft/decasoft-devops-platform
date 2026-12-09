@@ -66,6 +66,8 @@ public sealed class AuditEntry
 
     public const string ChangeRequestScriptDownloaded = "change_request.script_downloaded";
 
+    public const string SettingChanged = "settings.changed";
+
     public const int RequestHistoryMaxCount = 200;
 
     private static readonly HashSet<string> ProjectActions =
@@ -226,6 +228,30 @@ public sealed class AuditEntry
             OccurredAtUtc = occurredAtUtc.ToUniversalTime(),
             Subject = subject,
             SubjectId = subjectId,
+            ChangeJson = changeJson,
+        };
+    }
+
+    /// <param name="creationKey">The command's own key: a retried command finds the entry its first attempt wrote.</param>
+    /// <param name="changeJson">The setting's name, its value before and after, and the reason.</param>
+    public static AuditEntry SettingChange(Guid creationKey, int actorUserId, int settingId, string changeJson, DateTimeOffset occurredAtUtc)
+    {
+        if (creationKey == Guid.Empty)
+        {
+            throw new DomainException("audit.creation_key_required", DomainErrorKind.Validation, "An audit entry needs a creation key.");
+        }
+
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(actorUserId);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(settingId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(changeJson);
+        return new AuditEntry
+        {
+            CreationKey = creationKey,
+            Action = SettingChanged,
+            ActorUserId = actorUserId,
+            OccurredAtUtc = occurredAtUtc.ToUniversalTime(),
+            Subject = AuditSubject.Setting,
+            SubjectId = settingId,
             ChangeJson = changeJson,
         };
     }

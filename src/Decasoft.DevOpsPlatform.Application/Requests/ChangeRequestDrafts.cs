@@ -1,5 +1,6 @@
 using Decasoft.DevOpsPlatform.Application.Blueprints;
 using Decasoft.DevOpsPlatform.Application.Deployments;
+using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
@@ -129,6 +130,7 @@ public sealed class ChangeRequestDrafts(
     /// <see cref="ChangeRequestErrorCodes.NotFound"/>; <see cref="ChangeRequestErrorCodes.NotRequester"/>;
     /// <see cref="ChangeRequestErrorCodes.ReferenceInvalid"/> for inputs of another request;
     /// <see cref="ChangeRequestErrorCodes.DeploymentMismatch"/> for inputs of another stack, environment or group;
+    /// <see cref="ChangeRequestErrorCodes.KeptValueChanged"/> when a value of one of the blueprint's kept fields differs from the newest previewed version's;
     /// <see cref="ChangeRequestErrorCodes.VersionConflict"/>, also when another version was added meanwhile;
     /// <see cref="ChangeRequestErrorCodes.StackHasOpenRequest"/> for a failed request whose stack another request holds now; a
     /// refusal of the gate, the parameters or <see cref="DeploymentScriptGenerator.DemandDeployable"/>.
@@ -191,6 +193,7 @@ public sealed class ChangeRequestDrafts(
                     environment.HoldForNewChangeRequest();
                 }
 
+                await RequireKeptValuesAsync(prepared.Blueprint, inputs, request, ct).ConfigureAwait(false);
                 var version = request.AddVersion(command.ExpectedVersion, command.CreationKey, actor, bundleHash, parameters, time.GetUtcNow());
                 audit.Add(AuditEntry.RequestVersionAdded(command.CreationKey, actor, request, time.GetUtcNow()));
                 number = version.Number;
@@ -360,6 +363,32 @@ public sealed class ChangeRequestDrafts(
             _ => false,
         };
 
+
+    // A version saved without a preview stores no values, so the newest version that has one holds the values to keep.
+    private async Task RequireKeptValuesAsync(Blueprint blueprint, DeploymentInputs inputs, ChangeRequest request, CancellationToken cancellationToken)
+    {
+        if (blueprint.KeptFields.Count == 0)
+        {
+            return;
+        }
+
+        for (var number = request.VersionCount; number > 0; number--)
+        {
+            if (await previews.GetLatestForVersionAsync(request.Id, number, RequestPreviewProjections.Deployment, cancellationToken).ConfigureAwait(false) is not { } stored)
+            {
+                continue;
+            }
+
+            var (earlier, _) = PreviewDeployment.Read(stored.Deployment);
+            if (blueprint.KeptFields.Any(name => !string.Equals(earlier.Values.GetValueOrDefault(name), inputs.Values.GetValueOrDefault(name), StringComparison.Ordinal)))
+            {
+                throw new DomainException(
+                    ChangeRequestErrorCodes.KeptValueChanged, DomainErrorKind.Rule, "A new version keeps the values that name the stack's resources, as it keeps the instance.");
+            }
+
+            return;
+        }
+    }
 
     private static void RequireRequester(RequestFacts facts, int actor)
     {

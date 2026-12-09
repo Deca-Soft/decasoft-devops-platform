@@ -6,6 +6,7 @@ using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Application.Requests;
 using Decasoft.DevOpsPlatform.Application.Security;
+using Decasoft.DevOpsPlatform.Domain.Blueprints;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Requests;
@@ -139,7 +140,9 @@ public partial class NewRequest
         if (next != blueprint)
         {
             blueprint = next;
-            values = next is null ? null : new RequestFieldValues(next);
+            values = next is null || project is null || environment is null
+                ? null
+                : new RequestFieldValues(next, instanceMaxLength: StackName.MaxInstanceLength(project.Key, environment.EnvironmentId, next.Key));
         }
 
         createKey = Guid.NewGuid();
@@ -226,15 +229,16 @@ public partial class NewRequest
                 requestId,
                 new Dictionary<string, string?>(values.Values, StringComparer.Ordinal));
             var inputs = sentInputs;
+            var settings = BlueprintRegistry.StackSettingsFor(inputs.BlueprintKey, inputs.BlueprintVersion);
             if (addedVersion is null)
             {
                 var detail = await Runner.RunAsync<ChangeRequestDrafts, ChangeRequestDetailDto>((s, ct) => s.GetAsync(requestId, ct), CancellationToken.None);
                 var command = new AddRequestVersionCommand(versionKey, requestId, detail.Summary.Version);
-                addedVersion = await Runner.RunAsync<ChangeRequestDrafts, int>((s, ct) => s.AddVersionAsync(command, inputs, StackSettings.Default, ct), CancellationToken.None);
+                addedVersion = await Runner.RunAsync<ChangeRequestDrafts, int>((s, ct) => s.AddVersionAsync(command, inputs, settings, ct), CancellationToken.None);
             }
 
             var queue = new QueuePreviewCommand(requestId, addedVersion.Value, previewKey);
-            await Runner.RunAsync<RequestPreviews, int>((s, ct) => s.QueueAsync(queue, inputs, StackSettings.Default, ct), CancellationToken.None);
+            await Runner.RunAsync<RequestPreviews, int>((s, ct) => s.QueueAsync(queue, inputs, settings, ct), CancellationToken.None);
             Navigation.NavigateTo(RequestText.Href(requestId));
         }
         catch (DomainException exception) when (exception.Code is AuthErrorCodes.SessionEnded or AuthErrorCodes.AccountRevoked)

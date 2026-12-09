@@ -16,9 +16,25 @@ using Decasoft.DevOpsPlatform.Application.Verifications;
 
 namespace Decasoft.DevOpsPlatform.Application.Requests;
 
-/// <param name="Choices">The values a choice field takes; null for a text field.</param>
-/// <param name="AllowedCharacters">The characters a text field takes; null for a choice field.</param>
-public sealed record BlueprintFieldDto(string Name, bool IsInstance, IReadOnlyList<string>? Choices, int MinLength, int MaxLength, string? AllowedCharacters);
+/// <param name="Choices">The values a choice field takes; null for a text field or an address list.</param>
+/// <param name="AllowedCharacters">The characters a text field or an address list takes; null for a choice field.</param>
+/// <param name="Pattern">A text field's rule beyond its characters and length, as a regular expression; <paramref name="PatternHint"/> says it in words.</param>
+/// <param name="MaxAddresses">More than 0 only for an address list: public IPv4 addresses separated by commas, empty allowing none.</param>
+/// <param name="IsKept">A new version keeps the value, as it keeps the instance: it names a resource the stack manages.</param>
+public sealed record BlueprintFieldDto(
+    string Name,
+    bool IsInstance,
+    IReadOnlyList<string>? Choices,
+    int MinLength,
+    int MaxLength,
+    string? AllowedCharacters,
+    string? Pattern = null,
+    string? PatternHint = null,
+    int MaxAddresses = 0,
+    bool IsKept = false)
+{
+    public bool IsAddressList => MaxAddresses > 0;
+}
 
 public sealed record BlueprintDto(string Key, int Version, string Title, IReadOnlyList<EnvironmentKind> EnvironmentKinds, IReadOnlyList<BlueprintFieldDto> Fields);
 
@@ -240,7 +256,10 @@ public sealed class ChangeRequestViews(
         [.. blueprint.Fields.Select(field => field switch
         {
             ChoiceField choice => new BlueprintFieldDto(choice.Name, IsInstance(blueprint, choice), choice.AllowedValues, 0, 0, null),
-            TextField text => new BlueprintFieldDto(text.Name, IsInstance(blueprint, text), null, text.MinLength, text.MaxLength, text.AllowedCharacters),
+            TextField text => new BlueprintFieldDto(
+                text.Name, IsInstance(blueprint, text), null, text.MinLength, text.MaxLength, text.AllowedCharacters, text.Pattern, text.PatternHint, IsKept: blueprint.KeptFields.Contains(text.Name)),
+            AddressListField addresses => new BlueprintFieldDto(
+                addresses.Name, IsInstance(blueprint, addresses), null, 0, addresses.MaxLength, AddressListField.AllowedCharacters, MaxAddresses: addresses.MaxAddresses),
             _ => throw new InvalidOperationException($"The form can't show a {field.GetType().Name}."),
         })]);
 

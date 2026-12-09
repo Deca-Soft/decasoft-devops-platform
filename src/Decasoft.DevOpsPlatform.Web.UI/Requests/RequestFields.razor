@@ -3,7 +3,7 @@
 @foreach (var field in Values.Blueprint.Fields)
 {
     var error = Values.Error(field.Name);
-    if (Locked || (field.IsInstance && InstanceLocked))
+    if (Locked || (field.IsInstance && InstanceLocked) || (field.IsKept && KeptLocked))
     {
         <div class="field" data-field="@field.Name" data-testid="@TestIds.RequestField(field.Name)">
             <span class="label">@RequestFieldValues.Label(field)</span>
@@ -11,6 +11,10 @@
             @if (field.IsInstance && !Locked)
             {
                 <span class="note">The name can't change in a request; it names the deployment.</span>
+            }
+            else if (field.IsKept && !Locked)
+            {
+                <span class="note">A new version keeps this value: it names a resource the stack manages.</span>
             }
         </div>
     }
@@ -59,6 +63,10 @@
     [Parameter]
     public bool InstanceLocked { get; set; }
 
+    /// <summary>A new version keeps the values of the blueprint's kept fields, as the earlier version stored them.</summary>
+    [Parameter]
+    public bool KeptLocked { get; set; }
+
     /// <summary>Every value is shown and none can be changed: they are already saved as a version.</summary>
     [Parameter]
     public bool Locked { get; set; }
@@ -74,7 +82,7 @@
     {
         var note = error is null ? Values.Note(field.Name) : null;
         return @<FluentTextInput Label="@RequestFieldValues.Label(field)" Value="@Values[field.Name]" ValueChanged="@((string? value) => SetAsync(field, value))"
-                                 Immediate="true" MaxLength="@field.MaxLength" Message="@(error ?? note ?? RequestFieldValues.Hint(field))"
+                                 Immediate="true" MaxLength="@field.MaxLength" Message="@(error ?? note ?? Values.HintFor(field))"
                                  MessageState="@(error is not null ? MessageState.Error : note is not null ? MessageState.Warning : null)" data-field="@field.Name"
                                  data-testid="@TestIds.RequestField(field.Name)" />;
     }

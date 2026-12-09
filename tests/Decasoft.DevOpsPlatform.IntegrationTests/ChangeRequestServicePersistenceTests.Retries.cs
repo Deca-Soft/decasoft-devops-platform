@@ -19,7 +19,7 @@ namespace Decasoft.DevOpsPlatform.IntegrationTests;
 // Recovering a failed run (DOP-192) over SQL: the attempt Retry stores, the stack and environment it holds again, and its repeats.
 public sealed partial class ChangeRequestServicePersistenceTests
 {
-    private const string MigrationBeforeAttempts = "20261208212552_RunVerifications";
+    private const string MigrationBeforeAttempts = "20261208234326_PlatformSettings";
     private const string AttemptsMigration = "RunAttempts";
 
     [TestMethod]

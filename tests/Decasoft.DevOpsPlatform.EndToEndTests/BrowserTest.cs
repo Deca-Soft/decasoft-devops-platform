@@ -263,10 +263,10 @@ public abstract partial class BrowserTest : IAsyncDisposable
         // Picked from the directory, so the Projects screen shows a member by name beside one added by object ID.
         inventory.Projects.AddMember(inventory.Projects.Projects.Single(p => p.Key == "platform"), RequesterObjectId, "Local Requester", "requester@local-oidc.invalid");
 
-        _provider = new LocalOidcServer();
-        _provider.StartServer();
         // Starts at the real time: the browser judges cookie expiry by its own clock.
         _clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        _provider = new LocalOidcServer(_clock);
+        _provider.StartServer();
         _host = new PlatformHost(_provider, inventory, _clock, settings, configureServices, previews);
         _host.StartServer();
         Assert.AreEqual(string.Empty, _host.UnsafeSettings());

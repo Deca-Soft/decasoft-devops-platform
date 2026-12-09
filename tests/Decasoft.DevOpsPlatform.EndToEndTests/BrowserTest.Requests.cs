@@ -107,6 +107,18 @@ public abstract partial class BrowserTest
         await dialog.Locator("fluent-button").Filter(new() { HasTextRegex = new Regex($@"^\s*{Regex.Escape(button)}\s*$") }).ClickAsync();
     }
 
+    /// <summary>
+    /// Approve as the page offers it (DOP-43): the dialog, the provider's fresh sign-in as <paramref name="user"/>, and the dialog
+    /// again, which the page opens on its return.
+    /// </summary>
+    internal async Task ApproveThroughStepUpAsync(IPage page, string user, string button = "Approve v1")
+    {
+        await page.GetByTestId(TestIds.RequestApprove).ClickAsync();
+        await ConfirmRequestDialogAsync(page, button);
+        await Provider.VerifyAsync(page, Host.Root, user);
+        await ConfirmRequestDialogAsync(page, button);
+    }
+
     internal static Task ExpectStatusAsync(IPage page, string status) =>
         Expect(page.GetByTestId(TestIds.RequestStatus)).ToHaveTextAsync(status);
 
@@ -129,6 +141,7 @@ public abstract partial class BrowserTest
                 await GoToAsync(page, "/requests/new");
                 await page.GetByTestId(TestIds.NewRequestProject).SelectOptionAsync(new SelectOptionValue { Label = "platform" });
                 await page.GetByTestId(TestIds.NewRequestEnvironment).SelectOptionAsync(new SelectOptionValue { Label = "dev · Development" });
+                await page.GetByTestId(TestIds.NewRequestBlueprint).SelectOptionAsync(new SelectOptionValue { Label = "Private storage account" });
                 await Expect(page.GetByTestId(TestIds.NewRequestProposal)).ToContainTextAsync(DevResourceGroup);
                 await page.Mouse.MoveAsync(0, 0);
                 break;

@@ -255,6 +255,7 @@ public sealed class EntraActionGuardTests
             directory,
             new UserSessions(_store, _store, _sessionEnds, new FakeTimeProvider(Now)),
             settings ?? new EntraCheckSettings(Application),
+            new StepUpCheck(new FakeStepUpEvidence(proof: null), new FakeTimeProvider(Now)),
             _logger);
     }
 

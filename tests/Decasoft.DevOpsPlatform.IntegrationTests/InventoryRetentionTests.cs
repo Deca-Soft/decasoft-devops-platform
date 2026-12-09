@@ -40,6 +40,7 @@ public sealed class InventoryRetentionTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddApplication();
+        services.AddTestStepUpEvidence();
         services.AddSingleton<TimeProvider>(_time);
         services.AddPersistence($"{server};Database=DevopsAppTest_{Guid.NewGuid():N}");
         services.AddScoped<ICurrentUser, Admin>();

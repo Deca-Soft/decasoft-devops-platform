@@ -49,12 +49,12 @@ public sealed class ChangeRequestApprovals(
     /// <see cref="ChangeRequestErrorCodes.PreviewRequired"/>; <see cref="ChangeRequestErrorCodes.ScriptsChanged"/> (Conflict)
     /// when the bundle rebuilt with today's script generator no longer has the approved hash; a refusal of
     /// <see cref="DeploymentScriptGenerator.DemandDeployable"/>; <see cref="ChangeRequestErrorCodes.CreationKeyInUse"/> for a key
-    /// another command used.
+    /// another command used; a step-up refusal of <see cref="IActionGuard"/> without a verification for this request's bundle
+    /// (<see cref="StepUpFor(DecideRequestCommand)"/>).
     /// </exception>
     public async Task ApproveAsync(DecideRequestCommand command, CancellationToken cancellationToken)
     {
-        var roles = await guard.DemandAsync(AppAction.ApproveRequest, cancellationToken).ConfigureAwait(false);
-        ArgumentNullException.ThrowIfNull(command);
+        var roles = await guard.DemandAsync(AppAction.ApproveRequest, StepUpFor(command), cancellationToken).ConfigureAwait(false);
         await DecideAsync(
             command,
             AuditEntry.ChangeRequestApproved,
@@ -107,6 +107,13 @@ public sealed class ChangeRequestApprovals(
 
         var listed = await requests.ListAwaitingDecisionAsync(user.UserId, visibility.ResolveRequests(), ChangeRequestProjections.Summary, cancellationToken).ConfigureAwait(false);
         return new ChangeRequestListDto(user.UserId, [.. listed.Take(ChangeRequest.ListMaxCount)], listed.Count > ChangeRequest.ListMaxCount);
+    }
+
+    /// <summary>What the approver verifies for: this request's bundle, so the verification approves no other request or bundle.</summary>
+    public static StepUpSubject StepUpFor(DecideRequestCommand command)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        return StepUpSubject.Approval(command.ChangeRequestId, command.BundleHash);
     }
 
     /// <summary>Whether the user's roles decide on requests: a request's page offers Approve and Reject only then.</summary>

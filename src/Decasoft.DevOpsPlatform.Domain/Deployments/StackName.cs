@@ -35,6 +35,10 @@ public sealed partial record StackName
         return value.Length <= MaxLength ? new StackName(value) : throw Invalid($"A stack name is at most {MaxLength} characters.");
     }
 
+    /// <summary>The longest instance name the stack name leaves room for after its project key, environment and blueprint.</summary>
+    public static int MaxInstanceLength(string projectKey, int environmentId, string blueprintKey) =>
+        MaxLength - string.Create(CultureInfo.InvariantCulture, $"{Prefix}{projectKey}.e{environmentId}.{blueprintKey}.").Length;
+
     public static bool IsSegment(string? text) => text is not null && Segment().IsMatch(text);
 
     public override string ToString() => Value;

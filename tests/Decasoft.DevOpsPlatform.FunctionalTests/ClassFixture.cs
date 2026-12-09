@@ -37,10 +37,10 @@ internal sealed class ClassFixture : IAsyncDisposable
         FunctionalHost? host = null;
         try
         {
-            provider = new LocalOidcServer();
-            provider.StartServer();
             // Starts at the real time: the browser judges cookie expiry by its own clock.
             var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+            provider = new LocalOidcServer(clock);
+            provider.StartServer();
             host = new FunctionalHost(provider, database, clock, configureHost);
             host.StartServer();
             var fixture = new ClassFixture(database, provider, host, clock);

@@ -89,8 +89,6 @@ internal static class ChangeRequestProjections
     public static Expression<Func<ChangeRequest, VersionByKey>> VersionWithKey(Guid creationKey) => r =>
         new VersionByKey(r.Versions.Where(v => v.CreationKey == creationKey).Select(v => (int?)v.Number).FirstOrDefault());
 
-    public static readonly Expression<Func<AuditEntry, CommandKeyUse>> KeyUse = a => new CommandKeyUse(a.Id, a.Action, a.ChangeRequestId, a.ActorUserId);
-
     public static readonly Expression<Func<ChangeRequest, ChangedRequest>> Changed = r => new ChangedRequest(r.Version, r.RequesterUserId);
 
     public static readonly Expression<Func<ChangeRequest, ExecutionItemDto>> ExecutionItem = r =>
@@ -121,8 +119,6 @@ internal sealed record RunRows(List<RunRow> Runs);
 internal sealed record RunCheckRow(int VersionNumber, int Attempt, VerificationStatus Status, DateTimeOffset ExpiresAtUtc);
 
 internal sealed record RequestFacts(int RequesterUserId);
-
-internal sealed record CommandKeyUse(int AuditEntryId, string Action, int? ChangeRequestId, int? ActorUserId);
 
 /// <param name="Number">Null when no version of the request has the key.</param>
 internal sealed record VersionByKey(int? Number);
