@@ -490,7 +490,7 @@ Sebs, or the Admin who runs the setup, does it once per environment, in the subs
 3. **The settings** (none is a secret): `Azure:Execution:Credential` (`ManagedIdentity`, `CertificateFromUserStore` or
    `AzureCli`), `Azure:Execution:ClientId`, and for a certificate `Azure:Execution:TenantId` and
    `Azure:Execution:CertificateThumbprint`. `AzureCli` takes `Azure:Execution:TenantId` only, which must be `AzureAd:TenantId`;
-   the host refuses to start when it is missing or another tenant, or when a client ID or thumbprint is given with it. It signs in
+   the host refuses to start when it is missing, or another tenant when the app signs in with Entra (`AzureAd:TenantId`), or when a client ID or thumbprint is given with it. It signs in
    with [AzureCliCredential](https://learn.microsoft.com/dotnet/api/azure.identity.azureclicredential), the account signed in
    with `az login` on that machine, in that tenant: a developer tool credential meant for local development only
    ([authentication best practices](https://learn.microsoft.com/dotnet/azure/sdk/authentication/best-practices)). The web host
