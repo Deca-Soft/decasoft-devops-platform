@@ -37,8 +37,8 @@ public sealed class StepZeroTests
             [
                 new CheckedParameter("name", "billing-api", CheckedValueSource.Assistant),
                 new CheckedParameter("appServicePlan", "asp-billing-test", CheckedValueSource.Assistant),
-                new CheckedParameter("location", "eastus", CheckedValueSource.BlueprintDefault, IsClosedValue: true),
-                new CheckedParameter("runtime", "dotnetcore-10.0", CheckedValueSource.Assistant, IsClosedValue: true),
+                new CheckedParameter("location", "eastus", CheckedValueSource.BlueprintDefault, AllowedValues: ["eastus"]),
+                new CheckedParameter("runtime", "dotnetcore-10.0", CheckedValueSource.Assistant, AllowedValues: ["dotnetcore-10.0"]),
                 new CheckedParameter("tags.costCenter", "CC-1042", CheckedValueSource.Assistant),
             ],
             changes: [new CheckedPreviewChange(PreviewChangeKind.Create, "/subscriptions/x/resourceGroups/rg-billing-test/providers/Microsoft.Web/sites/billing-api", Test)]));

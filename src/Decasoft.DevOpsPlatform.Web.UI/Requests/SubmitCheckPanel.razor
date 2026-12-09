@@ -9,7 +9,7 @@
         <h2 class="panel-title">AI check</h2>
         @if (Check.State == SubmitCheckState.Running)
         {
-            <p class="note pending" role="status" data-testid="@TestIds.RequestCheckRunning">@SubmitCheckWording.Running</p>
+            <p class="note pending" role="@(AnnouncesRunning ? "status" : null)" data-testid="@TestIds.RequestCheckRunning">@SubmitCheckWording.Running</p>
         }
         else
         {
@@ -93,6 +93,9 @@
 
     [Parameter]
     public bool Busy { get; set; }
+
+    [Parameter]
+    public bool AnnouncesRunning { get; set; } = true;
 
     [Parameter, EditorRequired]
     public required Func<string, RequestDialogForm, string, Task> OpenDialog { get; set; }

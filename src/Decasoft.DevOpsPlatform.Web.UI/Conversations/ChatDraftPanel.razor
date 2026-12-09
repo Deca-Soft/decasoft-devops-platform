@@ -52,9 +52,9 @@
                 }
             </div>
         }
-        @if (saved is { } requestId)
+        @if (saved is { } save)
         {
-            <p class="note" role="status" data-testid="@TestIds.ChatDraftSaved">@SavedLead(requestId) Its preview is running in Azure; <a href="@($"/requests/{requestId}")">open the request</a> to submit it when it finishes.</p>
+            <p class="note" role="status" data-testid="@TestIds.ChatDraftSaved">@SavedLead(save) and its preview was queued; <a href="@($"/requests/{save.ChangeRequestId}")">open the request</a> to follow it.</p>
         }
         @if (shown?.ReviewRunning == true)
         {

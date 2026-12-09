@@ -91,9 +91,36 @@ public sealed partial class RequestPagesTests
     }
 
     [TestMethod]
+    public void WhileARequestersDraftIsPreviewingOnlyTheActionBarAnnouncesIt()
+    {
+        Decides(false);
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(isMine: true, status: ChangeRequestStatus.Draft, previewStatus: PreviewRunStatus.Running));
+        using var context = CreateContext();
+
+        var page = RenderDetail(context);
+
+        var announced = page.FindAll("[role=status]").Where(e => e.TextContent.Contains("Previewing", StringComparison.Ordinal)).ToList();
+        Assert.AreEqual(TestIds.RequestSubmitPending, Assert.ContainsSingle(announced).GetAttribute("data-testid"));
+        Assert.IsFalse(page.Find($"[data-testid={TestIds.RequestPreviewPending}]").HasAttribute("role"));
+    }
+
+    [TestMethod]
+    public void WhenTheActionBarHasNoPreviewStatusThePreviewPanelAnnouncesIt()
+    {
+        Decides(false);
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(isMine: true, status: ChangeRequestStatus.Approved, previewStatus: PreviewRunStatus.Running));
+        using var context = CreateContext();
+
+        var page = RenderDetail(context);
+
+        Assert.IsEmpty(page.FindAll($"[data-testid={TestIds.RequestSubmitPending}]"));
+        Assert.AreEqual("status", page.Find($"[data-testid={TestIds.RequestPreviewPending}]").GetAttribute("role"));
+    }
+
+    [TestMethod]
     [DataRow(PreviewRunStatus.Queued)]
     [DataRow(PreviewRunStatus.Running)]
-    public void WhileARequestersDraftIsPreviewingTheActionBarSaysSubmitOpensWhenItFinishes(PreviewRunStatus status)
+    public void WhileARequestersDraftIsPreviewingTheActionBarSaysSubmitOpensIfItSucceeds(PreviewRunStatus status)
     {
         Decides(false);
         Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(isMine: true, status: ChangeRequestStatus.Draft, previewStatus: status));
@@ -102,7 +129,7 @@ public sealed partial class RequestPagesTests
         var page = RenderDetail(context);
 
         var pending = page.Find($"[data-testid={TestIds.RequestActions}] [data-testid={TestIds.RequestSubmitPending}]");
-        Assert.AreEqual("Previewing v1 in Azure. Submit for approval opens when it finishes.", pending.TextContent.Trim());
+        Assert.AreEqual("Previewing v1 in Azure. Submit for approval opens if it succeeds.", pending.TextContent.Trim());
         Assert.AreEqual("status", pending.GetAttribute("role"));
         Assert.IsTrue(pending.ClassList.Contains("pending"), "The page's pending-note style.");
         Assert.IsEmpty(page.FindAll($"[data-testid={TestIds.RequestSubmit}]"));

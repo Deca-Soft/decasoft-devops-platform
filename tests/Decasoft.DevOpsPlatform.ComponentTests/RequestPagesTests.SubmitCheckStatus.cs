@@ -48,6 +48,19 @@ public sealed partial class RequestPagesTests
     }
 
     [TestMethod]
+    public void WhileTheCheckRunsOnlyTheActionBarAnnouncesIt()
+    {
+        Runner.Answer<SubmitCheckViews, SubmitCheckDto>(CheckView(SubmitCheckState.Running));
+        using var context = CreateContext();
+
+        var page = RenderAssistantDraft(context);
+
+        page.WaitForElement($"[data-testid={TestIds.RequestCheckRunning}]");
+        var announced = page.FindAll("[role=status]").Where(e => e.TextContent.Contains("Checking the draft", StringComparison.Ordinal)).ToList();
+        Assert.AreEqual(TestIds.RequestSubmitCheckStatus, Assert.ContainsSingle(announced).GetAttribute("data-testid"));
+    }
+
+    [TestMethod]
     public void WhileTheCheckRunsTheStatusSaysSoWithoutAskingForAnything()
     {
         Runner.Answer<SubmitCheckViews, SubmitCheckDto>(CheckView(SubmitCheckState.Running));

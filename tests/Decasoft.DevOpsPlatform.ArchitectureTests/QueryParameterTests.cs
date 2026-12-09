@@ -3,11 +3,7 @@ using Microsoft.AspNetCore.Components;
 
 namespace Decasoft.DevOpsPlatform.ArchitectureTests;
 
-/// <summary>
-/// DOP-232: a child component with [SupplyParameterFromQuery], first rendered while the address changes, subscribes to the query
-/// provider while it enumerates its subscribers, and the navigation fails. Only routable pages use it
-/// (https://learn.microsoft.com/aspnet/core/blazor/fundamentals/navigation#query-strings); a child gets the value as a [Parameter].
-/// </summary>
+// A child taking [SupplyParameterFromQuery], first rendered mid-navigation, subscribes while the provider enumerates its subscribers (DOP-232).
 [TestClass]
 public sealed class QueryParameterTests
 {

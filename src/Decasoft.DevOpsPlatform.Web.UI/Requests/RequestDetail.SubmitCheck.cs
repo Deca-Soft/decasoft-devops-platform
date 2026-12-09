@@ -42,6 +42,9 @@ public partial class RequestDetail
             _ => null,
         };
 
+    // The action bar announces the requester's preview and check on a draft, so the panels below stay silent: one live region per status.
+    private bool StatusInActionBar => page is { IsMine: true, Request.Summary.Status: ChangeRequestStatus.Draft };
+
     private string CheckAnchor => $"{Navigation.ToBaseRelativePath(Navigation.Uri).Split('#')[0]}#{SubmitCheckWording.Anchor}";
 
     private async Task LoadCheckAsync()

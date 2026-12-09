@@ -125,7 +125,7 @@ public sealed class ChatDraftPanelTests : ComponentTest
     }
 
     [TestMethod]
-    public void SaveDraftSaysWhichVersionItSavedAndThatItsPreviewIsRunning()
+    public void SaveDraftSaysWhichVersionItSavedAndThatItsPreviewWasQueued()
     {
         var reads = 0;
         Runner.AnswerWith<ChatDraftViews, ChatDraftPanelDto>(() => Task.FromResult(Interlocked.Increment(ref reads) > 1 ? SavedAs(1042, requestVersion: 2) : Draft(confirmed: true)));
@@ -136,9 +136,42 @@ public sealed class ChatDraftPanelTests : ComponentTest
         panel.WaitForElement($"[data-testid={TestIds.ChatDraftSave}]").Click();
 
         panel.WaitForAssertion(() => Assert.AreEqual(
-            "Saved as v2. Its preview is running in Azure; open the request to submit it when it finishes.",
+            "Saved as v2 and its preview was queued; open the request to follow it.",
             panel.Find($"[data-testid={TestIds.ChatDraftSaved}]").TextContent.Trim()));
         Assert.AreEqual("/requests/1042", panel.Find($"[data-testid={TestIds.ChatDraftSaved}] a").GetAttribute("href"));
+    }
+
+    [TestMethod]
+    public void SavingADraftAlreadySavedAgainNamesTheVersionItWasSavedAs()
+    {
+        Runner.Answer<ChatDraftViews, ChatDraftPanelDto>(SavedAs(1042, requestVersion: 2));
+        Runner.Answer<ChatDraftViews, int>(1042);
+        using var context = CreateContext();
+        var panel = Render(context);
+
+        panel.WaitForElement($"[data-testid={TestIds.ChatDraftSave}]").Click();
+
+        panel.WaitForAssertion(() => Assert.AreEqual(
+            "Saved as v2 and its preview was queued; open the request to follow it.",
+            panel.Find($"[data-testid={TestIds.ChatDraftSaved}]").TextContent.Trim()));
+        var save = Assert.ContainsSingle(Runner.CallsTo<ChatDraftViews, int>());
+        Assert.AreEqual(DraftVersion, save.Captured.OfType<SaveDraftCommand>().Single().DraftVersion);
+    }
+
+    [TestMethod]
+    public void ASaveWhoseRereadShowsAnotherDraftVersionSavedNamesNoVersion()
+    {
+        var reads = 0;
+        Runner.AnswerWith<ChatDraftViews, ChatDraftPanelDto>(() => Task.FromResult(Interlocked.Increment(ref reads) > 1 ? SavedAs(1042, requestVersion: 3, savedDraftVersion: DraftVersion + 1) : Draft(confirmed: true)));
+        Runner.Answer<ChatDraftViews, int>(1042);
+        using var context = CreateContext();
+        var panel = Render(context);
+
+        panel.WaitForElement($"[data-testid={TestIds.ChatDraftSave}]").Click();
+
+        panel.WaitForAssertion(() => Assert.AreEqual(
+            "Saved and its preview was queued; open the request to follow it.",
+            panel.Find($"[data-testid={TestIds.ChatDraftSaved}]").TextContent.Trim()));
     }
 
     [TestMethod]
@@ -179,10 +212,10 @@ public sealed class ChatDraftPanelTests : ComponentTest
     private static IRenderedComponent<ChatDraftPanel> Render(BunitContext context) =>
         context.Render<ChatDraftPanel>(p => p.Add(c => c.ConversationPublicId, PublicId));
 
-    private static ChatDraftPanelDto SavedAs(int requestId, int requestVersion)
+    private static ChatDraftPanelDto SavedAs(int requestId, int requestVersion, int savedDraftVersion = DraftVersion)
     {
         var draft = Draft(confirmed: true);
-        return draft with { Draft = draft.Draft with { Request = new DraftRequestState(requestId, requestVersion, null, DraftVersion, requestVersion) } };
+        return draft with { Draft = draft.Draft with { Request = new DraftRequestState(requestId, requestVersion, null, savedDraftVersion, requestVersion) } };
     }
 
     private static ChatDraftPanelDto Draft(bool confirmed, WrittenByAssistant? written = null) => new(

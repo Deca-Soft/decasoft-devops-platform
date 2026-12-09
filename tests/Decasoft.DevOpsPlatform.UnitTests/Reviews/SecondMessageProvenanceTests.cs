@@ -55,17 +55,65 @@ public sealed class SecondMessageProvenanceTests
     }
 
     [TestMethod]
-    public void AChoiceTheRequesterOnlyAgreedToWithoutWritingItStaysTheAssistants()
+    public void AChoiceTheAssistantProposedBeforeTheRequesterWroteItIsEchoed()
     {
         var conversation = new TranscriptBuilder()
-            .User("I need a private storage account for the Smoke Local project, test environment.")
-            .Assistant("What account name? I suggest Standard_LRS for the SKU.")
-            .User("stsebstest01, and yes to your suggestion")
-            .ToolUse("tu2", "drafts_propose_storage_private_v1", new { projectKey = "smoke-local", environment = "test", parameters = new { accountName = "stsebstest01", sku = "Standard_LRS" } });
+            .User("I need a private storage account stsebstest01 for the Smoke Local project, test environment.")
+            .ToolUse("tu1", "drafts_propose_storage_private_v1", new { projectKey = "smoke-local", environment = "test", parameters = new { accountName = "stsebstest01", sku = "Standard_LRS" } })
+            .ToolResult("tu1", new { accepted = true, draftVersion = 1 })
+            .User("Standard_LRS is fine, go ahead");
 
         var result = StepZero.Run(Input(conversation, "Standard_LRS"));
 
-        Assert.AreEqual(ValueProvenance.Assistant, result.Fields.Single(f => f.Field == "sku").Provenance);
+        Assert.AreEqual(ValueProvenance.Echoed, result.Fields.Single(f => f.Field == "sku").Provenance);
+        Same(result.Findings.Select(f => $"{f.Field} {f.Code} {f.Tier}"), "sku parameter_not_from_requester Informational");
+    }
+
+    [TestMethod]
+    public void AskingToChangeAwayFromAChoiceIsNotNamingIt()
+    {
+        var conversation = Conversation("name stsebstest01, whichever sku you think").User("Please change the sku away from Standard_LRS.");
+
+        var result = StepZero.Run(Input(conversation, "Standard_LRS"));
+
+        Assert.AreNotEqual(ValueProvenance.NamedByRequester, result.Fields.Single(f => f.Field == "sku").Provenance);
+    }
+
+    [TestMethod]
+    public void AQuestionNamingBothChoicesIsNotNamingEither()
+    {
+        var conversation = new TranscriptBuilder()
+            .User("I need a private storage account stsebstest01 for the Smoke Local project, test environment. What's the difference between Standard_LRS and Standard_ZRS?")
+            .Assistant("Standard_LRS keeps three copies in one datacenter; Standard_ZRS spreads them across zones.")
+            .ToolUse("tu1", "drafts_propose_storage_private_v1", new { projectKey = "smoke-local", environment = "test", parameters = new { accountName = "stsebstest01", sku = "Standard_LRS" } });
+
+        var result = StepZero.Run(Input(conversation, "Standard_LRS"));
+
+        Assert.AreNotEqual(ValueProvenance.NamedByRequester, result.Fields.Single(f => f.Field == "sku").Provenance);
+    }
+
+    [TestMethod]
+    public void AMessageTypedAfterTheSaveLeavesAChoicesProvenanceAsItWas()
+    {
+        var conversation = new TranscriptBuilder()
+            .User("I need a private storage account stsebstest01 for the Smoke Local project, test environment.")
+            .Assistant("The SKU can be Standard_LRS or Standard_ZRS.");
+        var savedAfter = conversation.LastSequence;
+        var before = StepZero.Run(Input(conversation, "Standard_LRS", savedAfter)).Fields.Single(f => f.Field == "sku").Provenance;
+
+        conversation.User("sku Standard_LRS");
+        var after = StepZero.Run(Input(conversation, "Standard_LRS", savedAfter)).Fields.Single(f => f.Field == "sku").Provenance;
+
+        Assert.AreEqual(ValueProvenance.Assistant, before);
+        Assert.AreEqual(before, after);
+    }
+
+    [TestMethod]
+    public void AChoiceTheRequesterTypedAloneAfterTheAssistantListedTheChoicesIsTheirs()
+    {
+        var result = StepZero.Run(Input(Conversation(Answer), "Standard_LRS", savedAfter: Conversation(Answer).LastSequence));
+
+        Assert.AreEqual(ValueProvenance.NamedByRequester, result.Fields.Single(f => f.Field == "sku").Provenance);
     }
 
     private static TranscriptBuilder Conversation(string answer) => new TranscriptBuilder()
@@ -81,11 +129,13 @@ public sealed class SecondMessageProvenanceTests
         .ToolUse("tu2", "drafts_propose_storage_private_v1", new { projectKey = "smoke-local", environment = "test", parameters = new { accountName = "stsebstest01", sku = "Standard_LRS" } })
         .ToolResult("tu2", new { accepted = true, draftVersion = 1 });
 
-    private static StepZeroInput Input(TranscriptBuilder transcript, string sku)
+    private static StepZeroInput Input(TranscriptBuilder transcript, string sku, int? savedAfter = null)
     {
         var blueprint = BlueprintRegistry.Find("storage-private", 1)!;
         var parameters = new[] { ("accountName", "stsebstest01"), ("sku", sku) }
-            .Select(p => new CheckedParameter(p.Item1, p.Item2, CheckedValueSource.Assistant, EditedAfterSequence: null, blueprint.Fields.Single(f => f.Name == p.Item1) is ChoiceField))
+            .Select(p => blueprint.Fields.Single(f => f.Name == p.Item1) is ChoiceField choice
+                ? new CheckedParameter(p.Item1, p.Item2, CheckedValueSource.Assistant, savedAfter, choice.AllowedValues)
+                : new CheckedParameter(p.Item1, p.Item2, CheckedValueSource.Assistant))
             .ToList();
         return new(transcript.Read(), "smoke-local", "Smoke Local", 3, "test", false, parameters, [], []);
     }

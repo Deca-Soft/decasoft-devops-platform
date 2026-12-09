@@ -156,8 +156,8 @@ public sealed class ReviewedVersions(
                     ParameterProvenance.BlueprintDefault => CheckedValueSource.BlueprintDefault,
                     _ => CheckedValueSource.Assistant,
                 },
-                provenance == ParameterProvenance.Person ? EditedAfterSequence(rows, editedAt) : null,
-                field is ChoiceField,
+                provenance == ParameterProvenance.Person || field is ChoiceField ? SavedAfterSequence(rows, editedAt) : null,
+                (field as ChoiceField)?.AllowedValues,
                 field?.IsSecuritySensitive ?? false));
         }
 
@@ -169,8 +169,8 @@ public sealed class ReviewedVersions(
             ? Values(deployment)
             : new Dictionary<string, string?>(StringComparer.Ordinal);
 
-    // The conversation's last sequence when the version was saved: what an assistant message or tool result held before the edit.
-    private static int EditedAfterSequence(List<StoredRow> rows, DateTimeOffset savedAtUtc) =>
+    // The conversation's last sequence when the version was saved: what the transcript held before the edit or the save.
+    private static int SavedAfterSequence(List<StoredRow> rows, DateTimeOffset savedAtUtc) =>
         rows.Where(r => r.CreatedAtUtc <= savedAtUtc).Select(r => r.Sequence).DefaultIfEmpty(0).Max();
 
     private static Dictionary<string, string?> Values(string deployment) =>

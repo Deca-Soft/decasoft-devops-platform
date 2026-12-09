@@ -22,7 +22,7 @@ public static class DraftProvenance
         var parameters = draft.Parameters.Select(p =>
         {
             var field = blueprint?.Fields.FirstOrDefault(f => string.Equals(f.Name, p.Name, StringComparison.Ordinal));
-            return new CheckedParameter(p.Name, p.Value, Source(p.Source), EditedAfterSequence: null, field is ChoiceField, field?.IsSecuritySensitive ?? false);
+            return new CheckedParameter(p.Name, p.Value, Source(p.Source), SavedAfterSequence: null, (field as ChoiceField)?.AllowedValues, field?.IsSecuritySensitive ?? false);
         }).ToList();
         var input = new StepZeroInput(
             SubmitCheckTranscript.Read(rows), draft.ProjectKey, projectName, draft.EnvironmentId, draft.EnvironmentName, draft.IsProduction, parameters, [], []);
