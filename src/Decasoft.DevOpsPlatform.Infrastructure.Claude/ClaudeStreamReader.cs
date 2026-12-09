@@ -19,6 +19,9 @@ internal sealed record ApiErrorSeen(int? Status, string Text) : StreamEvent;
 
 internal sealed record SessionStarted(string? OutputStyle) : StreamEvent;
 
+/// <summary>An <c>assistant</c> frame of a message whose stream events never came: it can't be stored whole, so the turn fails.</summary>
+internal sealed record UnstreamedMessage : StreamEvent;
+
 /// <summary>
 /// Reads the CLI's <c>stream-json</c> output, one line at a time, and rebuilds each API message from its raw stream events
 /// (<c>--include-partial-messages</c>): a message is whole at its <c>message_stop</c>, with every block, its stop reason and
@@ -35,6 +38,7 @@ internal sealed class ClaudeStreamReader
     private JsonObject _usage = [];
     private string? _model;
     private string? _stopReason;
+    private readonly HashSet<string> _streamed = new(StringComparer.Ordinal);
     private bool _inMessage;
 
     public IEnumerable<StreamEvent> Read(string line)
@@ -66,6 +70,7 @@ internal sealed class ClaudeStreamReader
             "stream_event" when frame["event"] is JsonObject streamEvent => Stream(streamEvent),
             "system" when Text(frame["subtype"]) == "init" => [new SessionStarted(Text(frame["output_style"]))],
             "system" when Text(frame["subtype"]) is "api_error" or "api_retry" => [ApiError(frame)],
+            "assistant" when Text(frame["message"]?["id"]) is not { } id || !_streamed.Contains(id) => [new UnstreamedMessage()],
             "result" => [Result(frame)],
             _ => [],
         };
@@ -81,6 +86,11 @@ internal sealed class ClaudeStreamReader
                 _stopReason = null;
                 _inMessage = true;
                 _model = Text(streamEvent["message"]?["model"]);
+                if (Text(streamEvent["message"]?["id"]) is { } started)
+                {
+                    _streamed.Add(started);
+                }
+
                 MergeUsage(streamEvent["message"]?["usage"]);
                 break;
             case "content_block_start" when _inMessage && Index(streamEvent) is { } start && streamEvent["content_block"] is JsonObject block:

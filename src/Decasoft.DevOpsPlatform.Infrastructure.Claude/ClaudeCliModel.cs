@@ -64,6 +64,7 @@ public sealed partial class ClaudeCliModel(
         var folder = Directory.CreateTempSubdirectory("devopsapp-agent-");
         var token = McpSessions.NewToken();
         var ledger = new ToolUseLedger();
+        IClaudeProcess? process = null;
         try
         {
             var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
@@ -73,8 +74,8 @@ public sealed partial class ClaudeCliModel(
 
             using var turn = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             using var registration = sessions.Open(token, new ToolSession(ledger, sink, time, ToolCallMatchWait, turn.Token));
-            using var process = launcher.Start(new ClaudeProcessStart(
-                executable, ClaudeCliSettings.Arguments(folder.FullName, cliOptions.Value), folder.FullName, SessionEnvironment(token)));
+            process = launcher.Start(new ClaudeProcessStart(
+                executable, ClaudeCliSettings.Arguments(folder.FullName, cliOptions.Value), folder.FullName, SessionEnvironment(token, input.MaxOutputTokens)));
             using var kill = turn.Token.Register(process.Kill);
             var errors = DrainAsync(process.Errors);
 
@@ -87,7 +88,34 @@ public sealed partial class ClaudeCliModel(
         }
         finally
         {
+            if (process is not null)
+            {
+                await EndAsync(process).ConfigureAwait(false);
+            }
+
             Delete(folder);
+        }
+    }
+
+    // Kill is asynchronous: the tree is killed, and the folder deleted, only once the CLI has exited.
+    private async Task EndAsync(IClaudeProcess process)
+    {
+        using (process)
+        {
+            if (!process.HasExited)
+            {
+                process.Kill();
+            }
+
+            using var exit = new CancellationTokenSource(ExitWait, time);
+            try
+            {
+                await process.WaitForExitAsync(exit.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (exit.IsCancellationRequested)
+            {
+                LogNotExited(logger);
+            }
         }
     }
 
@@ -123,6 +151,7 @@ public sealed partial class ClaudeCliModel(
         TurnResult? result = null;
         int? lastStatus = null;
         string? lastStopReason = null;
+        var delivered = 0;
         while (result is null && await process.Output.ReadLineAsync(turn.Token).ConfigureAwait(false) is { } line)
         {
             foreach (var streamEvent in reader.Read(line))
@@ -140,8 +169,13 @@ public sealed partial class ClaudeCliModel(
                             return ModelTurnEnding.Failed;
                         }
 
+                        delivered++;
                         ledger.Add(finished.ToolUses);
                         break;
+                    case UnstreamedMessage:
+                        LogEnded(logger, ModelTurnEnding.Failed, "unstreamed_message", lastStatus ?? 0);
+                        await turn.CancelAsync().ConfigureAwait(false);
+                        return ModelTurnEnding.Failed;
                     case ApiErrorSeen error:
                         lastStatus = error.Status ?? lastStatus;
                         break;
@@ -164,6 +198,12 @@ public sealed partial class ClaudeCliModel(
         }
 
         var ending = Classify(result, lastStatus, lastStopReason, await errors.ConfigureAwait(false));
+        if (ending == ModelTurnEnding.Completed && delivered == 0)
+        {
+            // A success with no stored message would finish the turn with no reply.
+            ending = ModelTurnEnding.Failed;
+        }
+
         if (ending != ModelTurnEnding.Completed)
         {
             LogEnded(logger, ending, result?.Subtype ?? "none", lastStatus ?? 0);
@@ -172,7 +212,7 @@ public sealed partial class ClaudeCliModel(
         return ending;
     }
 
-    private Dictionary<string, string?> SessionEnvironment(string mcpToken)
+    private Dictionary<string, string?> SessionEnvironment(string mcpToken, int? maxOutputTokens)
     {
         var environment = new Dictionary<string, string?>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         foreach (DictionaryEntry entry in System.Environment.GetEnvironmentVariables())
@@ -181,7 +221,7 @@ public sealed partial class ClaudeCliModel(
         }
 
         var subscriptionToken = credential.Value.Kind == ClaudeCredentialKind.ClaudeCliToken ? credential.Value.Secret : null;
-        ClaudeCliSettings.ApplyEnvironment(environment, mcpToken, subscriptionToken);
+        ClaudeCliSettings.ApplyEnvironment(environment, mcpToken, subscriptionToken, maxOutputTokens);
         return environment;
     }
 
@@ -228,6 +268,9 @@ public sealed partial class ClaudeCliModel(
 
     [LoggerMessage(EventId = 4, Level = LogLevel.Warning, Message = "A CLI session folder could not be deleted and stays in the temporary folder.")]
     private static partial void LogFolderKept(ILogger logger);
+
+    [LoggerMessage(EventId = 5, Level = LogLevel.Warning, Message = "The killed claude CLI did not exit in time; its folder is deleted anyway.")]
+    private static partial void LogNotExited(ILogger logger);
 
     private sealed class ToolSession(ToolUseLedger ledger, IModelTurnSink sink, TimeProvider time, TimeSpan matchWait, CancellationToken turn) : IMcpToolSession
     {

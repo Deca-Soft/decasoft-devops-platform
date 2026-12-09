@@ -103,7 +103,6 @@ internal sealed class InternalAgentApiClient(HttpClient http, IInternalApiToken 
         {
             Content = body is null ? null : JsonContent.Create(body, body.GetType(), options: Json),
         };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await token.GetAsync(deadline.Token).ConfigureAwait(false));
         if (ticket is not null)
         {
             request.Headers.Add(TicketHeader, ticket);
@@ -111,6 +110,7 @@ internal sealed class InternalAgentApiClient(HttpClient http, IInternalApiToken 
 
         try
         {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await token.GetAsync(deadline.Token).ConfigureAwait(false));
             var response = await http.SendAsync(request, HttpCompletionOption.ResponseContentRead, deadline.Token).ConfigureAwait(false);
             if (response.IsSuccessStatusCode)
             {

@@ -37,7 +37,7 @@ internal sealed partial class AgentWorker(IServiceScopeFactory scopes, AgentProm
                 backoff = await WaitAsync(backoff, stoppingToken).ConfigureAwait(false);
                 continue;
             }
-            catch (Exception error) when (error is HttpRequestException or TimeoutException or Azure.Identity.AuthenticationFailedException or Azure.Identity.CredentialUnavailableException)
+            catch (Exception error) when (AgentTurnRunner.IsCallFailure(error))
             {
                 LogClaimFailed(logger, error.GetType().Name);
                 backoff = await WaitAsync(backoff, stoppingToken).ConfigureAwait(false);
@@ -47,7 +47,20 @@ internal sealed partial class AgentWorker(IServiceScopeFactory scopes, AgentProm
             if (turn is not null)
             {
                 LogClaimed(logger, turn.TurnId, turn.Attempt);
-                await scope.ServiceProvider.GetRequiredService<AgentTurnRunner>().RunAsync(turn, stoppingToken).ConfigureAwait(false);
+                try
+                {
+                    await scope.ServiceProvider.GetRequiredService<AgentTurnRunner>().RunAsync(turn, stoppingToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    return;
+                }
+#pragma warning disable CA1031 // One turn's failure leaves that turn to its lease; the worker goes on to the next claim.
+                catch (Exception error)
+#pragma warning restore CA1031
+                {
+                    LogTurnFailed(logger, turn.TurnId, error.GetType().Name);
+                }
             }
         }
     }
@@ -80,4 +93,7 @@ internal sealed partial class AgentWorker(IServiceScopeFactory scopes, AgentProm
 
     [LoggerMessage(EventId = 3, Level = LogLevel.Warning, Message = "The claim failed with {ErrorType}; trying again later. Is the Web host running, and is Azure CLI signed in?")]
     private static partial void LogClaimFailed(ILogger logger, string errorType);
+
+    [LoggerMessage(EventId = 4, Level = LogLevel.Error, Message = "Turn {TurnId} stopped with {ErrorType}; its lease decides what happens next, and the worker claims again.")]
+    private static partial void LogTurnFailed(ILogger logger, int turnId, string errorType);
 }

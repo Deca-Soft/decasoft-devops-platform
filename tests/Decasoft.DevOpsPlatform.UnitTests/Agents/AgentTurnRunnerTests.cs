@@ -117,7 +117,73 @@ public sealed class AgentTurnRunnerTests
 
         await Runner(web, model, renewAfter: TimeSpan.FromMilliseconds(20)).RunAsync(Turn(1, Context(1, Typed, "Hi.")), TestContext.CancellationToken);
 
-        Assert.AreEqual("heartbeat,finish Cancelled", string.Join(',', web.Calls));
+        Assert.AreEqual("reserve 1/1 after 1,heartbeat,finish Cancelled", string.Join(',', web.Calls));
+    }
+
+    [TestMethod]
+    public async Task TheFirstModelCallIsReservedBeforeTheModelRunsAndItsMaxTokensReachTheModel()
+    {
+        var web = new ScriptedWebHost();
+        var model = new ScriptedModel(async sink =>
+            await sink.OnMessageAsync(Message("""[{"type":"text","text":"Hi."}]"""), CancellationToken.None) ? ModelTurnEnding.Completed : ModelTurnEnding.Failed);
+
+        model.Web = web;
+        await Runner(web, model).RunAsync(Turn(1, Context(1, Typed, "Hi.")), TestContext.CancellationToken);
+
+        Assert.AreEqual("reserve 1/1 after 1|8000", $"{model.CallsBeforeRun}|{model.MaxOutputTokens}");
+        Assert.AreEqual("reserve 1/1 after 1,complete 1/1,finish Completed", string.Join(',', web.Calls));
+    }
+
+    [TestMethod]
+    public async Task AStopSeenAtReserveFinishesTheTurnAsCancelledWithoutRunningTheModel()
+    {
+        var web = new ScriptedWebHost { RefuseReserve = (HttpStatusCode.Conflict, AgentErrors.StopRequested) };
+        var model = new ScriptedModel(async sink =>
+            await sink.OnMessageAsync(Message("""[{"type":"text","text":"x"}]"""), CancellationToken.None) ? ModelTurnEnding.Completed : ModelTurnEnding.Failed);
+
+        await Runner(web, model).RunAsync(Turn(1, Context(1, Typed, "Hi.")), TestContext.CancellationToken);
+
+        Assert.AreEqual("reserve 1/1 after 1,finish Cancelled", string.Join(',', web.Calls));
+        Assert.IsNull(model.Prompt, "The model never ran.");
+    }
+
+    [TestMethod]
+    public async Task StopIsHeardWithinSecondsNotAtTheLeaseRenewal()
+    {
+        var web = new ScriptedWebHost { CancelRequested = true };
+        var model = new ScriptedModel(async (_, token) =>
+        {
+            await Task.Delay(Timeout.Infinite, token);
+            return ModelTurnEnding.Completed;
+        });
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.UtcNow);
+        var running = Runner(web, model, time: time).RunAsync(Turn(1, Context(1, Typed, "Hi.")), TestContext.CancellationToken);
+
+        for (var second = 0; second < 15 && !running.IsCompleted; second++)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(30), TestContext.CancellationToken);
+            time.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        await running.WaitAsync(TimeSpan.FromSeconds(5), TestContext.CancellationToken);
+        Assert.AreEqual("reserve 1/1 after 1,heartbeat,finish Cancelled", string.Join(',', web.Calls), "Stop asked before the lease's renewal time (5 min here) is heard in seconds.");
+    }
+
+    [TestMethod]
+    public async Task ACredentialThatFailsDuringTheTurnNeverStopsTheWorker()
+    {
+        var web = new ScriptedWebHost();
+        var model = new ScriptedModel(async (_, token) =>
+        {
+            await Task.Delay(Timeout.Infinite, token);
+            return ModelTurnEnding.Completed;
+        });
+        var token = new FixedToken { FailAfter = 1 };
+
+        await Runner(web, model, TimeSpan.FromMilliseconds(20), token: token).RunAsync(Turn(1, Context(1, Typed, "Hi.")), TestContext.CancellationToken)
+            .WaitAsync(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+
+        Assert.AreEqual("reserve 1/1 after 1", string.Join(',', web.Calls), "Three failed heartbeats: the lease decides the turn, and no write follows.");
     }
 
     [TestMethod]
@@ -152,12 +218,12 @@ public sealed class AgentTurnRunnerTests
         Assert.AreEqual("1|5", $"{start.FirstSequence}|{start.LastSequence}");
     }
 
-    private static AgentTurnRunner Runner(ScriptedWebHost web, IAgentModel model, TimeSpan? renewAfter = null) =>
+    private static AgentTurnRunner Runner(ScriptedWebHost web, IAgentModel model, TimeSpan? renewAfter = null, TimeProvider? time = null, IInternalApiToken? token = null) =>
         new(
-            new InternalAgentApiClient(new HttpClient(web) { BaseAddress = new Uri("https://web.test/") }, new FixedToken()),
+            new InternalAgentApiClient(new HttpClient(web) { BaseAddress = new Uri("https://web.test/") }, token ?? new FixedToken()),
             model,
             Options.Create(new AgentLimits { LeaseRenewAfter = renewAfter ?? TimeSpan.FromMinutes(5) }),
-            TimeProvider.System,
+            time ?? TimeProvider.System,
             NullLogger<AgentTurnRunner>.Instance);
 
     private static ClaimedTurn Turn(int attempt, params ContextMessage[] messages) =>
@@ -170,7 +236,20 @@ public sealed class AgentTurnRunnerTests
 
     private sealed class FixedToken : IInternalApiToken
     {
-        public ValueTask<string> GetAsync(CancellationToken cancellationToken) => ValueTask.FromResult("layer-1");
+        private int _calls;
+
+        /// <summary>After this many tokens, Azure CLI's sign-in is gone.</summary>
+        public int FailAfter { get; init; } = int.MaxValue;
+
+        public ValueTask<string> GetAsync(CancellationToken cancellationToken)
+        {
+            if (Interlocked.Increment(ref _calls) > FailAfter)
+            {
+                throw new global::Azure.Identity.CredentialUnavailableException("Azure CLI is not signed in.");
+            }
+
+            return ValueTask.FromResult("layer-1");
+        }
     }
 
     private sealed class ScriptedModel(Func<IModelTurnSink, CancellationToken, Task<ModelTurnEnding>> script) : IAgentModel
@@ -182,6 +261,12 @@ public sealed class AgentTurnRunnerTests
 
         public string? Prompt { get; private set; }
 
+        public int? MaxOutputTokens { get; private set; }
+
+        public string? CallsBeforeRun { get; set; }
+
+        public ScriptedWebHost? Web { get; set; }
+
         public string Settings { get; init; } = """{"outputStyle":"Concise"}""";
 
         public string SettingsJson => Settings;
@@ -189,6 +274,8 @@ public sealed class AgentTurnRunnerTests
         public Task<ModelTurnEnding> RunTurnAsync(ModelTurnInput input, IModelTurnSink sink, CancellationToken cancellationToken)
         {
             Prompt = input.Prompt;
+            MaxOutputTokens = input.MaxOutputTokens;
+            CallsBeforeRun = Web is null ? null : string.Join(',', Web.Calls);
             return script(sink, cancellationToken);
         }
     }

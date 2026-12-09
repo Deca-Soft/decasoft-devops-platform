@@ -120,6 +120,84 @@ public sealed class ClaudeCliModelTests
     }
 
     [TestMethod]
+    public async Task ASinkThatThrowsLeavesNoCliRunningAndDeletesTheFolderOnlyAfterTheCliExited()
+    {
+        var sessions = new McpSessions();
+        var claude = new ScriptedClaude(sessions, async run =>
+        {
+            run.Emit(StreamLines.Text("msg_1", "First."));
+            await run.UntilKilled;
+        });
+
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
+            Model(claude, sessions).RunTurnAsync(new ModelTurnInput("Go."), new ThrowingSink(), TestContext.CancellationToken));
+
+        var run = claude.Run!;
+        Assert.AreEqual("True|True|True|False", $"{run.Killed}|{run.WaitedAfterKill}|{run.FolderExistedWhenWaited}|{Directory.Exists(run.Start.WorkingDirectory)}");
+    }
+
+    [TestMethod]
+    public async Task ARefusedMessageWaitsForTheKilledCliBeforeTheFolderGoes()
+    {
+        var sessions = new McpSessions();
+        var claude = new ScriptedClaude(sessions, async run =>
+        {
+            run.Emit(StreamLines.Text("msg_1", "First."));
+            await run.UntilKilled;
+        });
+
+        await Model(claude, sessions).RunTurnAsync(new ModelTurnInput("Go."), new RecordingSink { Accept = false }, TestContext.CancellationToken);
+
+        var run = claude.Run!;
+        Assert.AreEqual("True|True|True|False", $"{run.Killed}|{run.WaitedAfterKill}|{run.FolderExistedWhenWaited}|{Directory.Exists(run.Start.WorkingDirectory)}");
+    }
+
+    [TestMethod]
+    public async Task AnAssistantFrameWithoutItsStreamEventsFailsTheTurnInsteadOfLosingTheMessage()
+    {
+        var sessions = new McpSessions();
+        var claude = new ScriptedClaude(sessions, run =>
+        {
+            run.Emit(StreamLines.Init(), StreamLines.Unstreamed("msg_9", "A reply from the non-streaming fallback."), StreamLines.Result());
+            return Task.CompletedTask;
+        });
+        var sink = new RecordingSink();
+
+        var ending = await Model(claude, sessions).RunTurnAsync(new ModelTurnInput("Go."), sink, TestContext.CancellationToken);
+
+        Assert.AreEqual($"{ModelTurnEnding.Failed}|0", $"{ending}|{sink.Messages.Count}");
+    }
+
+    [TestMethod]
+    public async Task ASuccessfulResultWithNoReplyFailsTheTurn()
+    {
+        var sessions = new McpSessions();
+        var claude = new ScriptedClaude(sessions, run =>
+        {
+            run.Emit(StreamLines.Init(), StreamLines.Result());
+            return Task.CompletedTask;
+        });
+
+        Assert.AreEqual(ModelTurnEnding.Failed, await Model(claude, sessions).RunTurnAsync(new ModelTurnInput("Go."), new RecordingSink(), TestContext.CancellationToken));
+    }
+
+    [TestMethod]
+    public async Task TheReservedMaxTokensReachTheCli()
+    {
+        var sessions = new McpSessions();
+        var claude = new ScriptedClaude(sessions, run =>
+        {
+            run.Emit(StreamLines.Text("msg_1", "Hi."));
+            run.Emit(StreamLines.Result());
+            return Task.CompletedTask;
+        });
+
+        await Model(claude, sessions).RunTurnAsync(new ModelTurnInput("Go.", MaxOutputTokens: 6_000), new RecordingSink(), TestContext.CancellationToken);
+
+        Assert.AreEqual("6000", claude.Run!.Start.Environment["CLAUDE_CODE_MAX_OUTPUT_TOKENS"]);
+    }
+
+    [TestMethod]
     public async Task CancellingTheTurnKillsTheCli()
     {
         var sessions = new McpSessions();
@@ -246,6 +324,13 @@ public sealed class ClaudeCliModelTests
         {
             ToolCallMatchWait = matchWait ?? TimeSpan.FromSeconds(5),
         };
+
+    private sealed class ThrowingSink : IModelTurnSink
+    {
+        public Task<bool> OnMessageAsync(ModelMessage message, CancellationToken cancellationToken) => throw new InvalidOperationException("The sink failed.");
+
+        public Task<ToolOutcome> CallToolAsync(string toolUseId, CancellationToken cancellationToken) => throw new InvalidOperationException("The sink failed.");
+    }
 
     private sealed class FormattingLogger : ILogger<ClaudeCliModel>
     {

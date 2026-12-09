@@ -38,10 +38,17 @@ internal sealed class ScriptedRun(ClaudeProcessStart start, McpSessions sessions
 
     public bool Killed { get; private set; }
 
+    public bool HasExited => _exited.Task.IsCompleted;
+
     /// <summary>A script that waits here runs until the adapter kills the CLI.</summary>
     public Task UntilKilled => _killed.Task;
 
     public string? SettingsSeen { get; private set; }
+
+    /// <summary>Whether the adapter waited for the CLI's exit after it killed it, as <c>Process.Kill</c> asks.</summary>
+    public bool WaitedAfterKill { get; private set; }
+
+    public bool FolderExistedWhenWaited { get; private set; }
 
     public void Play(Func<ScriptedRun, Task> script) => _ = Task.Run(async () =>
     {
@@ -78,7 +85,16 @@ internal sealed class ScriptedRun(ClaudeProcessStart start, McpSessions sessions
         _exited.TrySetResult();
     }
 
-    public Task WaitForExitAsync(CancellationToken cancellationToken) => _exited.Task.WaitAsync(cancellationToken);
+    public Task WaitForExitAsync(CancellationToken cancellationToken)
+    {
+        if (Killed)
+        {
+            WaitedAfterKill = true;
+            FolderExistedWhenWaited = Directory.Exists(Start.WorkingDirectory);
+        }
+
+        return _exited.Task.WaitAsync(cancellationToken);
+    }
 
     public void Dispose()
     {
@@ -121,6 +137,10 @@ internal static class StreamLines
         Event(new { type = "message_delta", delta = new { stop_reason = "tool_use" }, usage = new { output_tokens = 30 } }),
         Event(new { type = "message_stop" }),
     ];
+
+    /// <summary>An <c>assistant</c> frame with no stream events before it, as the non-streaming fallback writes one.</summary>
+    public static string Unstreamed(string id, string text) =>
+        Line(new { type = "assistant", message = new { id, role = "assistant", model = "claude-opus-5-5", content = new[] { new { type = "text", text } }, stop_reason = "end_turn" }, parent_tool_use_id = (string?)null });
 
     public static string Result(bool isError = false, string subtype = "success", string result = "") =>
         Line(new { type = "result", subtype, is_error = isError, result, total_cost_usd = 0.01 });

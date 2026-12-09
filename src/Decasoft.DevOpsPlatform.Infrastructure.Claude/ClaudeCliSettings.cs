@@ -66,7 +66,10 @@ public static class ClaudeCliSettings
 
     public const string SystemPromptFile = "system-prompt.md";
 
-    /// <summary>Longer than the Agents host's own tool-call timeout, so the host, not the CLI, decides a slow call's fate.</summary>
+    /// <summary>
+    /// The CLI gives up on an MCP call after this long. One attempt of the host's tool call (75 s) ends first; a call the host
+    /// tries again can still be cut here, and the model then reads it as failed.
+    /// </summary>
     public const int McpToolTimeoutMilliseconds = 90_000;
 
     public static IReadOnlyList<string> Arguments(string sessionFolder, ClaudeCliOptions options)
@@ -125,7 +128,7 @@ public static class ClaudeCliSettings
     /// <c>CLAUDE_CODE_OAUTH_TOKEN</c> removed, so none can replace the chosen credential (docs/23 §8.2).
     /// </summary>
     /// <param name="subscriptionToken">Under <see cref="ClaudeCredentialKind.ClaudeCliToken"/> only; null keeps the CLI's own sign-in.</param>
-    public static void ApplyEnvironment(IDictionary<string, string?> environment, string mcpToken, string? subscriptionToken)
+    public static void ApplyEnvironment(IDictionary<string, string?> environment, string mcpToken, string? subscriptionToken, int? maxOutputTokens = null)
     {
         ArgumentNullException.ThrowIfNull(environment);
         foreach (var key in environment.Keys.ToList())
@@ -139,6 +142,13 @@ public static class ClaudeCliSettings
 
         environment["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1";
         environment["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] = "1";
+
+        // A non-streaming retry writes its message with no stream events, which the adapter can't store whole (docs/23 §8.2).
+        environment["CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK"] = "1";
+        if (maxOutputTokens is > 0)
+        {
+            environment["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = maxOutputTokens.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
         environment["MCP_TOOL_TIMEOUT"] = McpToolTimeoutMilliseconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
         environment[McpTokenVariable] = mcpToken;
         if (subscriptionToken is not null)

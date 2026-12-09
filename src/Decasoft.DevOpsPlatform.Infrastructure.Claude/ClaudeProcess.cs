@@ -15,6 +15,9 @@ public interface IClaudeProcess : IDisposable
 
     TextReader Errors { get; }
 
+    bool HasExited { get; }
+
+    /// <summary>Kills the process tree; asynchronous, so a caller waits for the exit afterwards.</summary>
     void Kill();
 
     Task WaitForExitAsync(CancellationToken cancellationToken);
@@ -76,6 +79,8 @@ public sealed class ClaudeProcessLauncher : IClaudeProcessLauncher
         public TextReader Output => process.StandardOutput;
 
         public TextReader Errors => process.StandardError;
+
+        public bool HasExited => process.HasExited;
 
         public void Kill()
         {

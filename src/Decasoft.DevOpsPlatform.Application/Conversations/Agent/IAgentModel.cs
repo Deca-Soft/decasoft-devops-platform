@@ -43,7 +43,8 @@ public interface IModelTurnSink
 }
 
 /// <param name="Prompt">The text the model answers: the conversation so far and the person's new message.</param>
-public sealed record ModelTurnInput(string Prompt);
+/// <param name="MaxOutputTokens">The output tokens the Web host reserved for the turn's model call; null leaves the engine's own.</param>
+public sealed record ModelTurnInput(string Prompt, int? MaxOutputTokens = null);
 
 /// <summary>
 /// The model engine of the Agents host (docs/23 §8): runs one turn of the conversation, model calls and tool calls alike,

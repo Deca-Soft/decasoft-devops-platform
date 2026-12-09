@@ -19,6 +19,9 @@ internal sealed partial class AgentTurnRunner(InternalAgentApiClient api, IAgent
     /// <summary>Consecutive failed heartbeats after which the worker can no longer prove it holds the lease.</summary>
     public const int MaxHeartbeatFailures = 3;
 
+    /// <summary>The heartbeat also carries Stop to the worker, so it beats this often even when the lease could wait longer.</summary>
+    public static readonly TimeSpan StopCheckEvery = TimeSpan.FromSeconds(5);
+
     public async Task RunAsync(ClaimedTurn turn, CancellationToken stopping)
     {
         ArgumentNullException.ThrowIfNull(turn);
@@ -28,10 +31,15 @@ internal sealed partial class AgentTurnRunner(InternalAgentApiClient api, IAgent
         using var run = CancellationTokenSource.CreateLinkedTokenSource(stopping, deadline.Token);
         using var heartbeatStop = new CancellationTokenSource();
         var heartbeat = HeartbeatAsync(turn, state, run, heartbeatStop.Token);
+        var sink = new Sink(api, logger, turn, state, run);
         ModelTurnEnding? ending = null;
         try
         {
-            ending = await model.RunTurnAsync(new ModelTurnInput(start.Prompt), new Sink(api, logger, turn, state, run), run.Token).ConfigureAwait(false);
+            // The first model call is reserved before the engine starts, so its output tokens are the reserved ones.
+            if (await sink.ReserveAsync(state.NextSequence, run.Token).ConfigureAwait(false) is { } maxTokens)
+            {
+                ending = await model.RunTurnAsync(new ModelTurnInput(start.Prompt, maxTokens), sink, run.Token).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException) when (run.IsCancellationRequested)
         {
@@ -41,6 +49,9 @@ internal sealed partial class AgentTurnRunner(InternalAgentApiClient api, IAgent
 #pragma warning restore CA1031
         {
             LogModelThrew(logger, turn.TurnId, error.GetType().Name);
+
+            // The Web host could not be reached: like a lost heartbeat, the lease decides, with no further write.
+            state.LeaseLost |= IsCallFailure(error);
         }
         finally
         {
@@ -105,11 +116,12 @@ internal sealed partial class AgentTurnRunner(InternalAgentApiClient api, IAgent
     private async Task HeartbeatAsync(ClaimedTurn turn, TurnState state, CancellationTokenSource run, CancellationToken stop)
     {
         var failures = 0;
+        var every = limits.Value.LeaseRenewAfter < StopCheckEvery ? limits.Value.LeaseRenewAfter : StopCheckEvery;
         while (!stop.IsCancellationRequested)
         {
             try
             {
-                await Task.Delay(limits.Value.LeaseRenewAfter, time, stop).ConfigureAwait(false);
+                await Task.Delay(every, time, stop).ConfigureAwait(false);
                 var answer = await api.HeartbeatAsync(turn, stop).ConfigureAwait(false);
                 failures = 0;
                 if (!answer.Renewed || answer.CancelRequested)
@@ -130,18 +142,32 @@ internal sealed partial class AgentTurnRunner(InternalAgentApiClient api, IAgent
                 await run.CancelAsync().ConfigureAwait(false);
                 return;
             }
-            catch (Exception error) when (error is HttpRequestException or TimeoutException)
+            catch (Exception error) when (IsCallFailure(error))
             {
                 if (++failures >= MaxHeartbeatFailures)
                 {
-                    LogHeartbeatLost(logger, turn.TurnId);
+                    LogHeartbeatLost(logger, turn.TurnId, error.GetType().Name);
                     state.LeaseLost = true;
                     await run.CancelAsync().ConfigureAwait(false);
                     return;
                 }
             }
+#pragma warning disable CA1031 // A heartbeat that dies unseen would leave the model running on a lease nobody renews.
+            catch (Exception error)
+#pragma warning restore CA1031
+            {
+                LogHeartbeatLost(logger, turn.TurnId, error.GetType().Name);
+                state.LeaseLost = true;
+                await run.CancelAsync().ConfigureAwait(false);
+                return;
+            }
         }
     }
+
+    /// <summary>A call that failed on the way: the network, a deadline, the Layer 1 token, or an answer that isn't the API's.</summary>
+    internal static bool IsCallFailure(Exception error) =>
+        error is HttpRequestException or TimeoutException or System.Text.Json.JsonException
+            or Azure.Identity.AuthenticationFailedException or Azure.Identity.CredentialUnavailableException;
 
     private async Task FinishAsync(ClaimedTurn turn, TurnOutcome outcome)
     {
@@ -151,7 +177,7 @@ internal sealed partial class AgentTurnRunner(InternalAgentApiClient api, IAgent
             var finished = await api.FinishAsync(turn, new FinishBody(outcome.Outcome, outcome.ErrorCode, RefusalCategory: null), timeout.Token).ConfigureAwait(false);
             LogFinished(logger, turn.TurnId, finished.Status, finished.ErrorCode ?? "none");
         }
-        catch (Exception error) when (error is InternalApiRefusalException or HttpRequestException or TimeoutException or OperationCanceledException)
+        catch (Exception error) when (error is InternalApiRefusalException or OperationCanceledException || IsCallFailure(error))
         {
             LogFinishFailed(logger, turn.TurnId, (error as InternalApiRefusalException)?.Code ?? error.GetType().Name);
         }
@@ -163,8 +189,8 @@ internal sealed partial class AgentTurnRunner(InternalAgentApiClient api, IAgent
     [LoggerMessage(EventId = 2, Level = LogLevel.Warning, Message = "Turn {TurnId} could not be finished ({Reason}); its lease decides what happens next.")]
     private static partial void LogFinishFailed(ILogger logger, int turnId, string reason);
 
-    [LoggerMessage(EventId = 3, Level = LogLevel.Warning, Message = "Turn {TurnId}: three heartbeats in a row failed; the worker stops it without another write.")]
-    private static partial void LogHeartbeatLost(ILogger logger, int turnId);
+    [LoggerMessage(EventId = 3, Level = LogLevel.Warning, Message = "Turn {TurnId}: the heartbeat failed ({ErrorType}); the worker stops it without another write.")]
+    private static partial void LogHeartbeatLost(ILogger logger, int turnId, string errorType);
 
     [LoggerMessage(EventId = 4, Level = LogLevel.Error, Message = "The model engine failed turn {TurnId} with {ErrorType}.")]
     private static partial void LogModelThrew(ILogger logger, int turnId, string errorType);
@@ -187,17 +213,41 @@ internal sealed partial class AgentTurnRunner(InternalAgentApiClient api, IAgent
         public bool LimitReached { get; set; }
 
         public bool EndedByWebHost { get; set; }
+
+        /// <summary>The model call already reserved before the engine started; its message is not reserved again.</summary>
+        public int? Reserved { get; set; }
     }
 
     private sealed class Sink(InternalAgentApiClient api, ILogger logger, ClaimedTurn turn, TurnState state, CancellationTokenSource run) : IModelTurnSink
     {
-        public async Task<bool> OnMessageAsync(ModelMessage message, CancellationToken cancellationToken)
+        /// <returns>The call's output tokens, or null when the Web host refused it.</returns>
+        public async Task<int?> ReserveAsync(int sequence, CancellationToken cancellationToken)
         {
-            var sequence = state.NextSequence;
             try
             {
                 var reserved = await api.ReserveAsync(turn, sequence, turn.Attempt, state.LastSequence, cancellationToken).ConfigureAwait(false);
                 state.LastSequence = Math.Max(state.LastSequence, reserved.Messages.Count == 0 ? 0 : reserved.Messages[^1].Sequence);
+                state.Reserved = sequence;
+                return reserved.MaxTokens;
+            }
+            catch (InternalApiRefusalException refusal)
+            {
+                LogRefused(logger, turn.TurnId, refusal.Code);
+                Record(refusal);
+                return null;
+            }
+        }
+
+        public async Task<bool> OnMessageAsync(ModelMessage message, CancellationToken cancellationToken)
+        {
+            var sequence = state.NextSequence;
+            if (state.Reserved != sequence && await ReserveAsync(sequence, cancellationToken).ConfigureAwait(false) is null)
+            {
+                return false;
+            }
+
+            try
+            {
                 var completed = await api.CompleteAsync(
                     turn, sequence, turn.Attempt, new CompleteBody("assistant", message.Content, message.Usage, message.StopReason, message.ServedModel), cancellationToken).ConfigureAwait(false);
                 state.NextSequence = sequence + 1;
@@ -239,9 +289,13 @@ internal sealed partial class AgentTurnRunner(InternalAgentApiClient api, IAgent
                 case AgentErrors.TurnTimedOut:
                     state.TimedOut = true;
                     break;
+                case AgentErrors.StopRequested:
+                    state.CancelRequested = true;
+                    break;
                 default:
-                    // Lease lost or expired, a rejected ticket, an ended session: the Web host holds the turn's fate now.
-                    state.LeaseLost = refusal.Status is HttpStatusCode.Forbidden or HttpStatusCode.NotFound or HttpStatusCode.Conflict;
+                    // A 403, 404 or 409 (lost or expired lease, rejected ticket, ended session) leaves the turn to the Web host;
+                    // any other refusal ends it as failed.
+                    state.LeaseLost |= refusal.Status is HttpStatusCode.Forbidden or HttpStatusCode.NotFound or HttpStatusCode.Conflict;
                     break;
             }
         }

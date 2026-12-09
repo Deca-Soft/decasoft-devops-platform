@@ -77,6 +77,16 @@ public sealed class ClaudeCliSettingsTests
     }
 
     [TestMethod]
+    public void TheNonStreamingFallbackIsOffSoEveryMessageArrivesAsStreamEvents()
+    {
+        var environment = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase) { ["CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK"] = "0" };
+
+        ClaudeCliSettings.ApplyEnvironment(environment, mcpToken: "session-token", subscriptionToken: null);
+
+        Assert.AreEqual("1", environment["CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK"]);
+    }
+
+    [TestMethod]
     public void TheSubscriptionTokenKindPassesOnlyItsOwnTokenToTheSubprocess()
     {
         var environment = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase) { ["CLAUDE_CODE_OAUTH_TOKEN"] = "inherited", ["ANTHROPIC_API_KEY"] = "inherited" };
