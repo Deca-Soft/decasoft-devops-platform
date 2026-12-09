@@ -88,6 +88,12 @@ public sealed class AgentChat(
         await guard.DemandAsync(AppAction.Chat, cancellationToken).ConfigureAwait(false);
         var conversation = await conversations.GetOwnedAsync(conversationPublicId, user.UserId, ConversationProjections.Header, cancellationToken).ConfigureAwait(false)
             ?? throw Conversation.NotFoundError();
-        return await conversations.RequestStopAsync(turnId, conversation.ConversationId, cancellationToken).ConfigureAwait(false) == 1;
+        if (await conversations.RequestStopAsync(turnId, conversation.ConversationId, cancellationToken).ConfigureAwait(false) != 1)
+        {
+            return false;
+        }
+
+        newTurn.Stopped(conversation.ConversationId);
+        return true;
     }
 }

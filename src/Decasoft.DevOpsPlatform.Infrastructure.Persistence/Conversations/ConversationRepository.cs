@@ -86,6 +86,7 @@ internal sealed class ConversationRepository(PlatformDbContext db) : IConversati
             .ExecuteUpdateAsync(
                 set => set
                     .SetProperty(t => t.CancelRequested, true)
+                    .SetProperty(t => t.Status, t => t.Status == AgentTurnStatus.Queued ? AgentTurnStatus.Cancelled : t.Status)
                     .SetProperty(t => t.Version, t => t.Version + 1),
                 cancellationToken)
             .ConfigureAwait(false);

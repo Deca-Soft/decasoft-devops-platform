@@ -41,6 +41,9 @@ public static class AgentErrors
     public const string ReplyTooLong = "agent.reply_too_long";
     public const string ModelFailed = "agent.model_failed";
 
+    /// <summary>The person asked the turn to stop: its next reserve or tool call is refused, and the worker finishes it as Cancelled.</summary>
+    public const string StopRequested = "agent.stop_requested";
+
     /// <summary>The result code of a reference outside the caller's visibility and of one that doesn't exist alike (docs/23 §4.2).</summary>
     public const string ToolNotFound = "agent.tool_call.not_found";
 
@@ -75,6 +78,9 @@ public static class AgentErrors
 
     public static DomainException CreationKeyInUseError() =>
         new(CreationKeyInUse, DomainErrorKind.Conflict, "That creation key was used for another message.");
+
+    public static DomainException StopRequestedError() =>
+        new(StopRequested, DomainErrorKind.Conflict, "The person asked the turn to stop.");
 
     public static DomainException TicketRejectedError() =>
         new(TicketRejected, DomainErrorKind.Forbidden, "The turn's ticket was refused.");

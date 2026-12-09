@@ -110,13 +110,13 @@ public sealed class ServiceRoleCheckTests
     // that same user, the clock, the groups the host's configuration lists, and the template gate, the secret scanner and the
     // script generator, which only read or build the text they are handed; the notifications' and the chat gate's loggers only
     // write; the chat's limits and whether the host serves the Internal Agent API are configuration, and its turn signal only
-    // wakes this process's waiting claims.
+    // wakes this process's waiting claims, as its conversation notifier only wakes this process's open chats.
     private static readonly HashSet<Type> AmbientConstructorParameters =
     [
         typeof(ICurrentUser), typeof(IVisibleScopeResolver), typeof(TimeProvider), typeof(InventoryConfiguredGroups), typeof(TemplateGate),
         typeof(Application.Secrets.ISecretScanner), typeof(DeploymentScriptGenerator), typeof(Microsoft.Extensions.Logging.ILogger<RequestNotifications>),
         typeof(Microsoft.Extensions.Logging.ILogger<AgentMessageGate>), typeof(AgentLimits), typeof(AgentTurnSignal),
-        typeof(AgentChatAvailability),
+        typeof(AgentChatAvailability), typeof(AgentConversationNotifier),
     ];
 
     // Reach data only through what they take, which this test checks in turn.

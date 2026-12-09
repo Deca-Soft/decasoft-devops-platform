@@ -125,7 +125,7 @@ public sealed partial class AgentChatPersistenceTests
     [TestMethod]
     [DataRow(AgentTurnStatus.Queued)]
     [DataRow(AgentTurnStatus.Running)]
-    public async Task StopAsksAnActiveTurnToStopAndIncrementsItsVersionOnce(AgentTurnStatus status)
+    public async Task StopAsksARunningTurnToStopEndsAQueuedOneAndIncrementsItsVersionOnce(AgentTurnStatus status)
     {
         var sent = await SendAsync(null, Guid.NewGuid(), "Hello.");
         await SqlAsync($"UPDATE [AgentTurns] SET [Status] = N'{status}' WHERE [Id] = {sent.TurnId}");
@@ -135,7 +135,27 @@ public sealed partial class AgentChatPersistenceTests
 
         Assert.IsTrue(stopped);
         Assert.IsFalse(again, "A second Stop changes nothing more.");
-        Assert.AreEqual($"{sent.TurnId}|{status}|{Now.AddSeconds(300):O}|True|1", Assert.ContainsSingle(await TurnsAsync()));
+        var after = status == AgentTurnStatus.Queued ? AgentTurnStatus.Cancelled : status;
+        Assert.AreEqual($"{sent.TurnId}|{after}|{Now.AddSeconds(300):O}|True|1", Assert.ContainsSingle(await TurnsAsync()), "No worker holds a Queued turn, so Stop ends it at once.");
+    }
+
+    [TestMethod]
+    public async Task TheLatestTurnReadIsTheConversationsNewestTurnOnlyAndNullForAConversationWithout()
+    {
+        var first = await SendAsync(null, Guid.NewGuid(), "Hello.");
+        await SqlAsync($"UPDATE [AgentTurns] SET [Status] = N'{AgentTurnStatus.Completed}' WHERE [Id] = {first.TurnId}");
+        var second = await SendAsync(first.ConversationPublicId, Guid.NewGuid(), "And then?");
+        var other = await SendAsync(null, Guid.NewGuid(), "Another conversation.");
+        var ids = await InScopeAsync<IConversationRepository, int[]>(async conversations =>
+        {
+            var owned = await conversations.GetOwnedAsync(first.ConversationPublicId, _owner, c => c.Id, TestContext.CancellationToken);
+            var latest = await conversations.GetLatestTurnAsync(owned, t => new { t.Id, t.Status }, TestContext.CancellationToken);
+            var none = await conversations.GetLatestTurnAsync(int.MaxValue, t => new { t.Id, t.Status }, TestContext.CancellationToken);
+            return [latest!.Id, (int)latest.Status, none is null ? 0 : 1];
+        });
+
+        Assert.AreNotEqual(first.TurnId, other.TurnId);
+        CollectionAssert.AreEqual(new[] { second.TurnId, (int)AgentTurnStatus.Queued, 0 }, ids);
     }
 
     [TestMethod]
