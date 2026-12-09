@@ -170,12 +170,49 @@ public sealed class PlatformRunExecutorTests
     }
 
     [TestMethod]
-    public void TheDevelopersAzureCliNeedsNoClientTenantOrThumbprint() =>
-        Assert.IsTrue(Validate(new ExecutionIdentityOptions { Credential = PreviewCredentialKind.AzureCli }).Succeeded);
+    public void TheDevelopersAzureCliNeedsOnlyItsTenant() =>
+        Assert.IsTrue(Validate(new ExecutionIdentityOptions { Credential = PreviewCredentialKind.AzureCli, TenantId = Tenant }).Succeeded);
+
+    [TestMethod]
+    public void TheDevelopersAzureCliWithoutItsTenantIsRefused()
+    {
+        var result = Validate(new ExecutionIdentityOptions { Credential = PreviewCredentialKind.AzureCli });
+
+        Assert.IsTrue(result.Failed);
+        Assert.Contains("Azure:Execution:TenantId is required for AzureCli.", result.FailureMessage ?? string.Empty);
+    }
+
+    [TestMethod]
+    public void TheDevelopersAzureCliRefusesAClientIdItWouldIgnore()
+    {
+        var result = Validate(new ExecutionIdentityOptions { Credential = PreviewCredentialKind.AzureCli, TenantId = Tenant, ClientId = ExecutionClient });
+
+        Assert.IsTrue(result.Failed);
+        Assert.Contains("Azure:Execution:ClientId is not used with AzureCli", result.FailureMessage ?? string.Empty);
+    }
+
+    [TestMethod]
+    public void TheDevelopersAzureCliRefusesAThumbprintItWouldIgnore()
+    {
+        var result = Validate(new ExecutionIdentityOptions { Credential = PreviewCredentialKind.AzureCli, TenantId = Tenant, CertificateThumbprint = "00" });
+
+        Assert.IsTrue(result.Failed);
+        Assert.Contains("Azure:Execution:CertificateThumbprint is not used with AzureCli", result.FailureMessage ?? string.Empty);
+    }
+
+    [TestMethod]
+    public void RunsAndTheInventoryMayBothBeTheDevelopersAzureCli()
+    {
+        var inventory = new AzureAdapterOptions { Credential = AzureCredentialKind.AzureCli, TenantId = Tenant };
+
+        var result = Validate(new ExecutionIdentityOptions { Credential = PreviewCredentialKind.AzureCli, TenantId = Tenant }, inventory);
+
+        Assert.IsTrue(result.Succeeded, result.FailureMessage);
+    }
 
     [TestMethod]
     public void TheDevelopersAzureCliSignsInThroughTheAzureCliCredential() =>
-        Assert.IsInstanceOfType<AzureCliCredential>(PreviewCredentialFactory.Create(new ExecutionIdentityOptions { Credential = PreviewCredentialKind.AzureCli }));
+        Assert.IsInstanceOfType<AzureCliCredential>(PreviewCredentialFactory.Create(new ExecutionIdentityOptions { Credential = PreviewCredentialKind.AzureCli, TenantId = Tenant }));
 
     private static ApprovalBundle Bundle() => ApprovalBundle.Create(DeploymentFixture.Prepare(), StackSettings.Default, DeploymentScriptGenerator.Version);
 
@@ -183,9 +220,9 @@ public sealed class PlatformRunExecutorTests
         ArmResourcesDeploymentStacksModelFactory.DeploymentStackData(
             provisioningState: state, error: error, tags: tag is null ? new Dictionary<string, string>() : new Dictionary<string, string> { [ArmDeploymentStackExecutor.RunTag] = tag });
 
-    private static ValidateOptionsResult Validate(ExecutionIdentityOptions options) =>
+    private static ValidateOptionsResult Validate(ExecutionIdentityOptions options, AzureAdapterOptions? inventory = null) =>
         new ExecutionIdentityOptionsValidator(
-            Options.Create(new AzureAdapterOptions { Credential = AzureCredentialKind.CertificateFromUserStore, TenantId = Tenant, ClientId = InventoryClient, CertificateThumbprint = "00" }),
+            Options.Create(inventory ?? new AzureAdapterOptions { Credential = AzureCredentialKind.CertificateFromUserStore, TenantId = Tenant, ClientId = InventoryClient, CertificateThumbprint = "00" }),
             new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Azure:Preview:ClientId"] = PreviewClient.ToString() }).Build())
             .Validate(name: null, options);
 

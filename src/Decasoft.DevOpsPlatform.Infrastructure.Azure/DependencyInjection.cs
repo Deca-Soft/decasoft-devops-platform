@@ -80,7 +80,8 @@ public static class DependencyInjection
             .ValidateOnStart();
         // Singleton: stateless, like the validators the options system registers itself.
         services.AddSingleton<IValidateOptions<Executions.ExecutionIdentityOptions>, Executions.ExecutionIdentityOptionsValidator>();
-        // Singleton: the execution identity's own credential, the platform's only write identity (DOP-170); it caches tokens internally.
+        // Singleton: the execution identity's own credential, the platform's only write identity (DOP-170); it caches tokens internally,
+        // except AzureCli, whose tokens the ARM pipeline caches.
         services.AddKeyedSingleton(
             Executions.ExecutionIdentityOptions.ServiceKey,
             (sp, _) => PreviewCredentialFactory.Create(sp.GetRequiredService<IOptions<Executions.ExecutionIdentityOptions>>().Value));

@@ -1,9 +1,13 @@
+using Azure.Core;
+using Azure.Identity;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
 namespace Decasoft.DevOpsPlatform.WebTests;
 
 // The execution identity's settings as the host validates them at start (DOP-170, docs/24 §13): unset is allowed anywhere, and Run
-// is then refused; set, it is never the inventory's or the preview's identity.
+// is then refused; set, it is never the inventory's or the preview's identity, except AzureCli in Development, where runs, previews'
+// reads and the inventory may all be the developer.
 [TestClass]
 public sealed class ExecutionIdentityStartupTests
 {
@@ -38,11 +42,26 @@ public sealed class ExecutionIdentityStartupTests
     [TestMethod]
     public void TheHostStartsInDevelopmentWithRunsSigningInAsTheDevelopersAzureCli()
     {
-        using var factory = new WebHostFactory("Development", settings: new Dictionary<string, string> { ["Azure:Execution:Credential"] = "AzureCli" });
+        using var factory = new WebHostFactory("Development", settings: new Dictionary<string, string>
+        {
+            ["Azure:Execution:Credential"] = "AzureCli",
+            ["Azure:Execution:TenantId"] = WebHostFactory.TenantId,
+        });
 
         using var client = factory.CreateHttpsClient();
 
-        Assert.IsNotNull(client);
+        Assert.IsInstanceOfType<AzureCliCredential>(factory.Services.GetRequiredKeyedService<TokenCredential>("execution"));
+        Assert.IsNotInstanceOfType<AzureCliCredential>(factory.Services.GetRequiredKeyedService<TokenCredential>("preview"));
+    }
+
+    [TestMethod]
+    public void TheDevelopersAzureCliWithoutItsTenantStopsTheHost()
+    {
+        using var factory = new WebHostFactory("Development", settings: new Dictionary<string, string> { ["Azure:Execution:Credential"] = "AzureCli" });
+
+        var exception = Assert.Throws<OptionsValidationException>(() => factory.CreateHttpsClient());
+
+        Assert.Contains("Azure:Execution:TenantId is required for AzureCli.", exception.Message);
     }
 
     [TestMethod]

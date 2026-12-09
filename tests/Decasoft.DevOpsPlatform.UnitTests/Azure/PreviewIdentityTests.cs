@@ -97,6 +97,15 @@ public sealed class PreviewIdentityTests
         Assert.Contains("Azure:Preview:Credential AzureCli is only for the execution identity", result.FailureMessage);
     }
 
+    [TestMethod]
+    public void AnUnknownCredentialNamesOnlyTheKindsThePreviewAccepts()
+    {
+        var result = Validate(new PreviewIdentityOptions { Credential = (PreviewCredentialKind)99, ClientId = PreviewClient });
+
+        Assert.IsTrue(result.Failed);
+        Assert.Contains("Azure:Preview:Credential must be None, CertificateFromUserStore or ManagedIdentity.", result.FailureMessage);
+    }
+
     // The inventory's credential can't even be built here; previews still sign in, with their own (unconfigured) identity.
     [TestMethod]
     public async Task PreviewsSignInWithThePreviewIdentityNeverTheInventorys()

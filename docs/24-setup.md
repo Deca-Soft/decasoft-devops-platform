@@ -444,7 +444,8 @@ An `ANTHROPIC_API_KEY` in your environment does no harm: the host removes every 
 Run lets the platform deploy an approved request itself (phase 3). It is off on a new installation: an Admin turns it on in
 **Settings** (`/settings`), with a reason and a fresh verification with Microsoft (step 11). Turning it on grants nothing in
 Azure. The platform deploys with an identity of its own, `Azure:Execution`, never the inventory's (`Azure:ClientId`) or the
-preview's (`Azure:Preview`); the host refuses to start when it names either. Until it is set, every Run stops before Azure with
+preview's (`Azure:Preview`); the host refuses to start when it names either. The exception is `AzureCli` in `Development`, where
+runs, previews' reads and the inventory may all be the developer. Until it is set, every Run stops before Azure with
 "the platform's deployment identity couldn't sign in", nothing changes, and Mark as run keeps working as before.
 
 What Run does: it checks the request (the bundle hash again, the approvals counted again, a fresh what-if against the approved
@@ -477,7 +478,8 @@ Sebs, or the Admin who runs the setup, does it once per environment, in the subs
    attached to the App Service. Locally: an app registration with a certificate in `CurrentUser\My`, as the preview's (step 8),
    or, in `Development` only, the developer's own `az login` (`AzureCli`, below): runs then deploy as that person, with that
    person's roles. One identity per environment, production its own (docs/07 §9).
-2. **The role, on the environment's resource group only**, never the subscription:
+2. **The role, on the environment's resource group only**, never the subscription. This step doesn't apply to `AzureCli`: runs
+   carry that person's own roles, wherever they hold them.
    - **Contributor**, which manages stacks whose deny settings mode is `none`; and
    - **Azure Deployment Stack Owner** when a blueprint's stack uses `denyDelete` or `denyWriteAndDelete`, which needs
      `Microsoft.Resources/deploymentStacks/manageDenySetting/action`
@@ -487,14 +489,16 @@ Sebs, or the Admin who runs the setup, does it once per environment, in the subs
      `Microsoft.ManagedIdentity/userAssignedIdentities/assign/action` on those identities.
 3. **The settings** (none is a secret): `Azure:Execution:Credential` (`ManagedIdentity`, `CertificateFromUserStore` or
    `AzureCli`), `Azure:Execution:ClientId`, and for a certificate `Azure:Execution:TenantId` and
-   `Azure:Execution:CertificateThumbprint`. `AzureCli` takes none of the three: it signs in with
-   [AzureCliCredential](https://learn.microsoft.com/dotnet/api/azure.identity.azureclicredential), the account signed in
-   with `az login` on that machine, in that sign-in's default tenant: a developer tool credential meant for local development only
+   `Azure:Execution:CertificateThumbprint`. `AzureCli` takes `Azure:Execution:TenantId` only, which must be `AzureAd:TenantId`;
+   the host refuses to start when it is missing or another tenant, or when a client ID or thumbprint is given with it. It signs in
+   with [AzureCliCredential](https://learn.microsoft.com/dotnet/api/azure.identity.azureclicredential), the account signed in
+   with `az login` on that machine, in that tenant: a developer tool credential meant for local development only
    ([authentication best practices](https://learn.microsoft.com/dotnet/azure/sdk/authentication/best-practices)). The web host
-   refuses to start with it outside `Development`, and the preview identity refuses it always. In Azure the execution identity
-   is a managed identity.
+   refuses to start with it outside `Development` or on App Service (`WEBSITE_SITE_NAME` set), and the preview identity refuses it
+   always. In Azure the execution identity is set up as a managed identity.
 4. **Check and record.** `az role assignment list --assignee <client-id> --all --output table` lists only the resource group's
-   assignments; record the output with the environment's name (DOP-170 done-when 9).
+   assignments; record the output with the environment's name (DOP-170 done-when 9). This step doesn't apply to `AzureCli`, whose
+   runs carry that person's own roles, wherever they hold them.
 5. **Price** (DOP-170 done-when 10): a user-assigned managed identity and a role assignment cost nothing; Run adds one what-if
    and one deployment per press; while a run is open the job reads the stack once every 15 seconds, and nothing when none is.
 

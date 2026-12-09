@@ -6,7 +6,10 @@ using Microsoft.Extensions.Options;
 
 namespace Decasoft.DevOpsPlatform.Infrastructure.Azure.Previews;
 
-/// <summary>How the preview job, or the platform's runs, sign in to Azure: each its own identity, never the inventory's (docs/16 V5).</summary>
+/// <summary>
+/// How the preview job, or the platform's runs, sign in to Azure: each its own identity, never the inventory's (docs/16 V5), except
+/// <see cref="AzureCli"/> in Development, where runs, previews' reads and the inventory may all be the developer.
+/// </summary>
 public enum PreviewCredentialKind
 {
     /// <summary>
@@ -26,7 +29,7 @@ public enum PreviewCredentialKind
 
     /// <summary>
     /// The developer's own <c>az login</c>, for the execution identity in Development only: the web host refuses it elsewhere and the
-    /// preview refuses it always. In Azure the execution identity is a managed identity.
+    /// preview refuses it always. Its tenant is required and pinned. In Azure the execution identity is set up as a managed identity.
     /// </summary>
     AzureCli,
 }
@@ -36,7 +39,10 @@ public abstract class WorkloadIdentityOptions
 {
     public PreviewCredentialKind Credential { get; set; } = PreviewCredentialKind.None;
 
-    /// <summary>Required for <see cref="PreviewCredentialKind.CertificateFromUserStore"/>; a managed identity doesn't use it.</summary>
+    /// <summary>
+    /// Required for <see cref="PreviewCredentialKind.CertificateFromUserStore"/> and <see cref="PreviewCredentialKind.AzureCli"/>; a
+    /// managed identity doesn't use it.
+    /// </summary>
     public Guid TenantId { get; set; }
 
     /// <summary>Client ID of the service principal or managed identity; never the one <c>Azure:ClientId</c> names.</summary>
@@ -85,14 +91,16 @@ internal static class WorkloadIdentityRules
         if (options.Credential == PreviewCredentialKind.AzureCli)
         {
             return allowsAzureCli
-                ? ValidateOptionsResult.Success
+                ? AzureCli(options)
                 : ValidateOptionsResult.Fail($"{section}:Credential AzureCli is only for the execution identity, in Development; the {options.Name} calls run under their own identity.");
         }
 
         var failures = new List<string>();
         if (!Enum.IsDefined(options.Credential))
         {
-            failures.Add($"{section}:Credential must be None, CertificateFromUserStore, ManagedIdentity or AzureCli.");
+            failures.Add(allowsAzureCli
+                ? $"{section}:Credential must be None, CertificateFromUserStore, ManagedIdentity or AzureCli."
+                : $"{section}:Credential must be None, CertificateFromUserStore or ManagedIdentity.");
         }
 
         if (options.ClientId == Guid.Empty)
@@ -126,6 +134,28 @@ internal static class WorkloadIdentityRules
 
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
+
+    private static ValidateOptionsResult AzureCli(WorkloadIdentityOptions options)
+    {
+        var section = options.Section;
+        var failures = new List<string>();
+        if (options.TenantId == Guid.Empty)
+        {
+            failures.Add($"{section}:TenantId is required for AzureCli.");
+        }
+
+        if (options.ClientId != Guid.Empty)
+        {
+            failures.Add($"{section}:ClientId is not used with AzureCli; remove it.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(options.CertificateThumbprint))
+        {
+            failures.Add($"{section}:CertificateThumbprint is not used with AzureCli; remove it.");
+        }
+
+        return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
+    }
 }
 
 internal static class PreviewCredentialFactory
@@ -138,7 +168,7 @@ internal static class PreviewCredentialFactory
             PreviewCredentialKind.CertificateFromUserStore => FromUserStore(options),
             PreviewCredentialKind.ManagedIdentity => new ManagedIdentityCredential(
                 ManagedIdentityId.FromUserAssignedClientId(options.ClientId.ToString())),
-            PreviewCredentialKind.AzureCli => new AzureCliCredential(),
+            PreviewCredentialKind.AzureCli => new AzureCliCredential(new AzureCliCredentialOptions { TenantId = options.TenantId.ToString() }),
             _ => new UnavailableCredential($"The {options.Name} identity is not configured ({options.Section}:Credential)."),
         };
     }
