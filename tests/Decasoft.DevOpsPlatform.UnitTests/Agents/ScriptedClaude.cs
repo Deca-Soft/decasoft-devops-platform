@@ -151,6 +151,10 @@ internal static class StreamLines
 
     public static string ApiError(int status) => Line(new { type = "system", subtype = "api_error", error = new { status, message = "Request failed" } });
 
+    /// <summary>The CLI's documented <c>system/api_retry</c> event: <c>error</c> is the category as a string, the status is <c>error_status</c>.</summary>
+    public static string ApiRetry(int status, string error) =>
+        Line(new { type = "system", subtype = "api_retry", attempt = 1, max_retries = 10, retry_delay_ms = 500, error_status = status, error, uuid = Guid.NewGuid().ToString(), session_id = "s" });
+
     private static string Start(string id) =>
         Event(new { type = "message_start", message = new { id, type = "message", role = "assistant", model = "claude-opus-5-5", content = Array.Empty<object>(), usage = new { input_tokens = 120, cache_read_input_tokens = 80, output_tokens = 1, service_tier = "standard" } } });
 

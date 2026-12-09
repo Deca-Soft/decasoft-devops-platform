@@ -199,6 +199,40 @@ public sealed class ClaudeCliModelTests
     }
 
     [TestMethod]
+    public async Task ARequestTheCliRetriedAndThatThenSucceededCompletesTheTurn()
+    {
+        var sessions = new McpSessions();
+        var claude = new ScriptedClaude(sessions, run =>
+        {
+            run.Emit(StreamLines.Init(), StreamLines.ApiRetry(529, "overloaded"));
+            run.Emit(StreamLines.Text("msg_1", "Hello."));
+            run.Emit(StreamLines.Result());
+            return Task.CompletedTask;
+        });
+        var sink = new RecordingSink();
+
+        var ending = await Model(claude, sessions).RunTurnAsync(new ModelTurnInput("Go."), sink, TestContext.CancellationToken);
+
+        Assert.AreEqual($"{ModelTurnEnding.Completed}|1", $"{ending}|{sink.Messages.Count}");
+    }
+
+    [TestMethod]
+    [DataRow(529, "overloaded", ModelTurnEnding.Busy, DisplayName = "529 overloaded")]
+    [DataRow(500, "server_error", ModelTurnEnding.Failed, DisplayName = "500")]
+    public async Task AServerErrorThatEndsTheTurnAfterItsRetriesIsClassifiedByTheirStatus(int status, string category, ModelTurnEnding expected)
+    {
+        var sessions = new McpSessions();
+        var claude = new ScriptedClaude(sessions, run =>
+        {
+            run.Emit(StreamLines.Init(), StreamLines.ApiRetry(status, category), StreamLines.ApiRetry(status, category));
+            run.Emit(StreamLines.SyntheticError("server_error", "API Error"), StreamLines.Result(isError: true, "success", "API Error"));
+            return Task.CompletedTask;
+        });
+
+        Assert.AreEqual(expected, await Model(claude, sessions).RunTurnAsync(new ModelTurnInput("Go."), new RecordingSink(), TestContext.CancellationToken));
+    }
+
+    [TestMethod]
     public async Task ASuccessfulResultWithNoReplyFailsTheTurn()
     {
         var sessions = new McpSessions();

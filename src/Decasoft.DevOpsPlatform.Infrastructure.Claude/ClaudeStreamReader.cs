@@ -160,7 +160,8 @@ internal sealed class ClaudeStreamReader
 
     private static ApiErrorSeen ApiError(JsonObject frame)
     {
-        var error = frame["error"];
+        // The documented api_retry frame carries error as a string category; indexing it would throw.
+        var error = frame["error"] as JsonObject;
         var status = Number(error?["status"]) ?? Number(frame["error_status"]);
         return new ApiErrorSeen(status, $"{Text(error?["message"])} {Text(error?["formatted"])}");
     }
