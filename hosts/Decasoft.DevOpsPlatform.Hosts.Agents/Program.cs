@@ -88,8 +88,16 @@ internal static class McpEndpoint
             return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
         }
 
+        // A body with no declared length is read only up to the limit.
+        var buffer = new char[McpServer.MaxRequestBytes + 1];
         using var reader = new StreamReader(http.Request.Body, Encoding.UTF8);
-        var body = await reader.ReadToEndAsync(http.RequestAborted).ConfigureAwait(false);
+        var read = await reader.ReadBlockAsync(buffer, http.RequestAborted).ConfigureAwait(false);
+        if (read > McpServer.MaxRequestBytes)
+        {
+            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+        }
+
+        var body = new string(buffer, 0, read);
         var answer = await server.HandleAsync(body, session, http.RequestAborted).ConfigureAwait(false);
         return answer is null ? Results.Accepted() : Results.Text(answer, "application/json", Encoding.UTF8);
     }
