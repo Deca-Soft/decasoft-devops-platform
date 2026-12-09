@@ -27,8 +27,8 @@ internal sealed partial class FakeRequestStore
             .OrderBy(r => r.Id)
             .FirstOrDefault());
 
-    public Task<bool> AnyOpenForRequestAsync(int changeRequestId, CancellationToken cancellationToken) =>
-        Task.FromResult(PlatformRuns.Any(r => r.ChangeRequestId == changeRequestId && IsOpenRow(r)));
+    public Task<bool> AnyOpenForRequestAsync(int changeRequestId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+        Task.FromResult(PlatformRuns.Any(r => r.ChangeRequestId == changeRequestId && IsOpenRow(r) && r.ExpiresAtUtc > nowUtc));
 
     Task<DateTimeOffset?> IPlatformRunRepository.GetEarliestOpenExpiryAsync(CancellationToken cancellationToken) =>
         Task.FromResult(PlatformRuns.Where(IsOpenRow).Select(r => (DateTimeOffset?)r.ExpiresAtUtc).Min());
@@ -79,8 +79,11 @@ internal sealed class FakeDeploymentStacks : Application.Azure.Executions.IDeplo
 
     public bool SignInFails { get; set; }
 
-    /// <summary>Thrown by the next send, which then reaches no stack.</summary>
+    /// <summary>Thrown by the next send, which then reaches no stack unless <see cref="SendFailureAfterAccepting"/>.</summary>
     public Application.Azure.Executions.ExecutionFailedException? SendFailure { get; set; }
+
+    /// <summary>The failing send reaches its stack first, as a resent PUT answered 409 after the first one was taken.</summary>
+    public bool SendFailureAfterAccepting { get; set; }
 
     /// <summary>Thrown by every read while set.</summary>
     public Exception? ReadFailure { get; set; }
@@ -109,6 +112,12 @@ internal sealed class FakeDeploymentStacks : Application.Azure.Executions.IDeplo
         if (SendFailure is { } failure)
         {
             SendFailure = null;
+            if (SendFailureAfterAccepting)
+            {
+                Sent.Add((bundle, runKey));
+                _stacks[bundle.StackName.Value] = (runKey, "deploying", null);
+            }
+
             return Task.FromException(failure);
         }
 
@@ -117,7 +126,7 @@ internal sealed class FakeDeploymentStacks : Application.Azure.Executions.IDeplo
         return Task.CompletedTask;
     }
 
-    public Task<Application.Azure.Executions.DeploymentProgress?> ReadAsync(Application.Deployments.ApprovalBundle bundle, Guid runKey, CancellationToken cancellationToken)
+    public Task<Application.Azure.Executions.DeploymentProgress?> ReadAsync(Application.Azure.Executions.DeploymentStackTarget target, Guid runKey, CancellationToken cancellationToken)
     {
         Reads++;
         if (ReadFailure is { } failure)
@@ -125,7 +134,7 @@ internal sealed class FakeDeploymentStacks : Application.Azure.Executions.IDeplo
             return Task.FromException<Application.Azure.Executions.DeploymentProgress?>(failure);
         }
 
-        return Task.FromResult(_stacks.TryGetValue(bundle.StackName.Value, out var stack) && stack.Run == runKey
+        return Task.FromResult(_stacks.TryGetValue(target.StackName.Value, out var stack) && stack.Run == runKey
             ? new Application.Azure.Executions.DeploymentProgress(stack.State, stack.ErrorCode)
             : null);
     }

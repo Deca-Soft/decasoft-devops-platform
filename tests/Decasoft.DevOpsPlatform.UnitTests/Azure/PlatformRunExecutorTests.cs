@@ -80,6 +80,7 @@ public sealed class PlatformRunExecutorTests
     [DataRow(HttpStatusCode.BadRequest, "InvalidTemplate", PlatformRunCodes.AzureRefused)]
     [DataRow(HttpStatusCode.Conflict, "DeploymentStackInNonTerminalState", PlatformRunCodes.AzureRefused)]
     [DataRow(HttpStatusCode.InternalServerError, "InternalServerError", PlatformRunCodes.AzureUnavailable)]
+    [DataRow(HttpStatusCode.TooManyRequests, "TooManyRequests", PlatformRunCodes.AzureUnavailable)]
     public async Task AnAnswerToTheSendIsARefusalOnlyWhenAzureRefusedTheRequestItself(HttpStatusCode status, string code, string failure)
     {
         var handler = new AnswerEveryRequest(status, "{\"error\":{\"code\":\"" + code + "\",\"message\":\"The value p@ssw0rd of the template is wrong.\"}}");
@@ -93,11 +94,38 @@ public sealed class PlatformRunExecutorTests
     }
 
     [TestMethod]
+    [DataRow(HttpStatusCode.Forbidden, "AuthorizationFailed", PlatformRunCodes.AzureRefused)]
+    [DataRow(HttpStatusCode.TooManyRequests, "TooManyRequests", PlatformRunCodes.AzureUnavailable)]
+    [DataRow(HttpStatusCode.InternalServerError, "InternalServerError", PlatformRunCodes.AzureUnavailable)]
+    public async Task AReadAzureRefusesIsARefusalAndOnlyAnAnswerThatMayChangeIsUnclear(HttpStatusCode status, string code, string failure)
+    {
+        var handler = new AnswerEveryRequest(status, "{\"error\":{\"code\":\"" + code + "\",\"message\":\"No access.\"}}");
+        var executor = Executor(handler, new FixedToken());
+
+        var error = await Assert.ThrowsExactlyAsync<ExecutionFailedException>(() => executor.ReadAsync(DeploymentStackTarget.Of(Bundle()), RunKey, TestContext.CancellationToken));
+
+        Assert.AreEqual($"{failure}|{code}", $"{error.FailureCode}|{error.AzureErrorCode}");
+        Assert.AreEqual("GET", Assert.ContainsSingle(handler.Methods));
+    }
+
+    [TestMethod]
+    public async Task TheExecutionClientSendsTheDeploymentOnceEvenWhenAzureAnswersWithAnErrorItWouldRetry()
+    {
+        var handler = new AnswerEveryRequest(HttpStatusCode.ServiceUnavailable, """{"error":{"code":"ServiceUnavailable","message":"Busy."}}""");
+        var executor = Executor(handler, new FixedToken());
+
+        var error = await Assert.ThrowsExactlyAsync<ExecutionFailedException>(() => executor.StartAsync(Bundle(), RunKey, TestContext.CancellationToken));
+
+        Assert.AreEqual(PlatformRunCodes.AzureUnavailable, error.FailureCode);
+        Assert.AreEqual("PUT", Assert.ContainsSingle(handler.Methods), "A resent PUT could be taken twice and answered 409, which reads as a refusal.");
+    }
+
+    [TestMethod]
     public async Task AStackAzureDoesNotHaveReadsAsNoneOfThisRuns()
     {
         var executor = Executor(new AnswerEveryRequest(HttpStatusCode.NotFound, """{"error":{"code":"DeploymentStackNotFound","message":"Not found."}}"""), new FixedToken());
 
-        Assert.IsNull(await executor.ReadAsync(Bundle(), RunKey, TestContext.CancellationToken));
+        Assert.IsNull(await executor.ReadAsync(DeploymentStackTarget.Of(Bundle()), RunKey, TestContext.CancellationToken));
     }
 
     [TestMethod]
@@ -155,8 +183,8 @@ public sealed class PlatformRunExecutorTests
 
     private static ArmDeploymentStackExecutor Executor(HttpMessageHandler handler, TokenCredential credential)
     {
-        var options = new ArmClientOptions { Transport = new HttpClientTransport(new HttpClient(handler)) };
-        options.Retry.MaxRetries = 0;
+        var options = ArmDeploymentStackExecutor.ClientOptions();
+        options.Transport = new HttpClientTransport(new HttpClient(handler));
         return new ArmDeploymentStackExecutor(new ArmClient(credential, defaultSubscriptionId: null, options), credential, NullLogger<ArmDeploymentStackExecutor>.Instance);
     }
 

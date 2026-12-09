@@ -2,8 +2,11 @@ using Decasoft.DevOpsPlatform.Application.Azure.Executions;
 using Decasoft.DevOpsPlatform.Application.Blueprints;
 using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Application.Operations;
+using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
+using Decasoft.DevOpsPlatform.Domain.Blueprints;
+using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 
@@ -16,15 +19,15 @@ namespace Decasoft.DevOpsPlatform.Application.Requests;
 public sealed record ClaimedPlatformRun(
     int PlatformRunId, int ChangeRequestId, int Version, Guid RunKey, string BundleHash, int RequestedByUserId, string? Deployment, bool DeploymentSent, bool Expired);
 
-/// <param name="SentNow">This step sent the deployment, which Azure accepted.</param>
-/// <param name="Progress">The stack as Azure holds it after the step; null when it doesn't hold this run's deployment.</param>
+/// <param name="SentNow">Azure holds this run's deployment, which the run has not recorded as sent yet.</param>
+/// <param name="Progress">The stack as Azure holds it after the step; null when it doesn't hold this run's deployment, or it can't be found.</param>
 public sealed record PlatformRunStep(bool SentNow, DeploymentProgress? Progress);
 
 /// <summary>
 /// The job's claim of platform runs, in its own transaction and safe to repeat after a lost commit. Job-only: it takes no
 /// authorizer, and no page runs it. It changes no request.
 /// </summary>
-public sealed class PlatformRunJobRuns(IPlatformRunRepository runs, IPreviewRunRepository previews, IUnitOfWork unitOfWork, TimeProvider time)
+public sealed class PlatformRunJobRuns(IPlatformRunRepository runs, IPreviewRunRepository previews, IUnitOfWork unitOfWork, IRequestEventPublisher events, TimeProvider time)
 {
     /// <param name="claimKey">New for each claim, so a retried claim returns the run it took instead of taking another.</param>
     /// <param name="skippedIds">Runs this pass already stepped, so one Azure is still deploying waits for the next pass.</param>
@@ -58,6 +61,11 @@ public sealed class PlatformRunJobRuns(IPlatformRunRepository runs, IPreviewRunR
                     taken.DeploymentSentAtUtc is not null, expired);
             },
             cancellationToken).ConfigureAwait(false);
+        if (claimed is { DeploymentSent: false, Expired: false })
+        {
+            events.PublishVerificationChanged(claimed.ChangeRequestId);
+        }
+
         return claimed;
     }
 
@@ -69,30 +77,95 @@ public sealed class PlatformRunJobRuns(IPlatformRunRepository runs, IPreviewRunR
 
 /// <summary>
 /// The Azure step of a taken platform run, as the execution identity: reads the stack, sends the deployment once if the stack doesn't
-/// hold this run's, and reads it again. No write to the database: the job records what it returns.
+/// hold this run's, and reads it again. Once the run is sent it only reads: the bundle is checked before the send, never after. No
+/// write to the database: the job records what it returns.
 /// </summary>
 public sealed class PlatformRunExecution(TemplateGate gate, IDeploymentExecutor executor)
 {
-    /// <exception cref="Domain.Common.DomainException"><see cref="PlatformRunCodes.BundleChanged"/>: the approved deployment no longer rebuilds to its hash.</exception>
-    /// <exception cref="ExecutionFailedException">As <see cref="IDeploymentExecutor.StartAsync"/> and <see cref="IDeploymentExecutor.ReadAsync"/>.</exception>
+    /// <exception cref="Domain.Common.DomainException"><see cref="PlatformRunCodes.BundleChanged"/>, only before the send: the approved deployment no longer rebuilds to its hash.</exception>
+    /// <exception cref="ExecutionFailedException">
+    /// Before the send, as <see cref="IDeploymentExecutor.StartAsync"/> and <see cref="IDeploymentExecutor.ReadAsync"/>; after it, as
+    /// <see cref="IDeploymentExecutor.ReadAsync"/>.
+    /// </exception>
     public async Task<PlatformRunStep> StepAsync(ClaimedPlatformRun claimed, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(claimed);
+        if (claimed.DeploymentSent)
+        {
+            return TargetOf(claimed.Deployment) is { } sentTo
+                ? new PlatformRunStep(SentNow: false, await executor.ReadAsync(sentTo, claimed.RunKey, cancellationToken).ConfigureAwait(false))
+                : new PlatformRunStep(SentNow: false, Progress: null);
+        }
+
         if (claimed.Deployment is null)
         {
             throw new Domain.Common.DomainException(PlatformRunCodes.BundleChanged, Domain.Common.DomainErrorKind.Conflict, "The approved deployment is no longer stored.");
         }
 
         var bundle = PlatformRunChecks.RebuildBundle(gate, claimed.Deployment, claimed.BundleHash);
-        var progress = await executor.ReadAsync(bundle, claimed.RunKey, cancellationToken).ConfigureAwait(false);
+        var target = DeploymentStackTarget.Of(bundle);
         // A stack already tagged with this run holds the deployment an earlier pass sent: it is followed, never sent twice.
-        if (progress is not null || claimed.DeploymentSent)
+        if (await executor.ReadAsync(target, claimed.RunKey, cancellationToken).ConfigureAwait(false) is { } found)
         {
-            return new PlatformRunStep(SentNow: progress is not null && !claimed.DeploymentSent, progress);
+            return new PlatformRunStep(SentNow: true, found);
         }
 
-        await executor.StartAsync(bundle, claimed.RunKey, cancellationToken).ConfigureAwait(false);
-        return new PlatformRunStep(SentNow: true, await executor.ReadAsync(bundle, claimed.RunKey, cancellationToken).ConfigureAwait(false) ?? new DeploymentProgress(null, null));
+        try
+        {
+            await executor.StartAsync(bundle, claimed.RunKey, cancellationToken).ConfigureAwait(false);
+        }
+        catch (ExecutionFailedException)
+        {
+            // A send Azure took can still fail on the way back: only the stack's tag tells. An unread tag leaves it unclear, so the
+            // next pass reads before it sends.
+            DeploymentProgress? afterFailure;
+            try
+            {
+                afterFailure = await executor.ReadAsync(target, claimed.RunKey, cancellationToken).ConfigureAwait(false);
+            }
+            catch (ExecutionFailedException unread)
+            {
+                throw new ExecutionFailedException(PlatformRunCodes.AzureUnavailable, unread.AzureErrorCode);
+            }
+
+            if (afterFailure is not null)
+            {
+                return new PlatformRunStep(SentNow: true, afterFailure);
+            }
+
+            throw;
+        }
+
+        try
+        {
+            return new PlatformRunStep(SentNow: true, await executor.ReadAsync(target, claimed.RunKey, cancellationToken).ConfigureAwait(false) ?? new DeploymentProgress(null, null));
+        }
+        catch (ExecutionFailedException)
+        {
+            return new PlatformRunStep(SentNow: true, new DeploymentProgress(null, null));
+        }
+    }
+
+    // Read from the stored deployment without the gate: a release that changes what it rebuilds to must not lose a run Azure holds.
+    private static DeploymentStackTarget? TargetOf(string? deployment)
+    {
+        if (deployment is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            var (inputs, _) = PreviewDeployment.Read(deployment);
+            return BlueprintRegistry.Find(inputs.BlueprintKey, inputs.BlueprintVersion) is { } blueprint
+                && inputs.Values.TryGetValue(blueprint.InstanceField, out var instance) && instance is not null
+                ? new DeploymentStackTarget(inputs.Scope, StackName.For(inputs.ProjectKey, inputs.EnvironmentId, blueprint.Key, instance))
+                : null;
+        }
+        catch (Domain.Common.DomainException)
+        {
+            return null;
+        }
     }
 }
 
@@ -105,21 +178,27 @@ public sealed class PlatformRunResults(
     IUnitOfWork unitOfWork, IAuditEntryRepository audit, IChangeRequestRepository requests, PlatformRunQueuing queue, IJobActor actor, IRequestEventPublisher events, TimeProvider time)
 {
     /// <returns>The run's version after the write, or the one given when another write came first.</returns>
-    public async Task<int> MarkSentAsync(int platformRunId, int expectedVersion, CancellationToken cancellationToken)
+    public async Task<int> MarkSentAsync(ClaimedPlatformRun claimed, CancellationToken cancellationToken)
     {
-        var version = expectedVersion;
+        ArgumentNullException.ThrowIfNull(claimed);
+        var version = claimed.Version;
         await unitOfWork.ExecuteInTransactionAsync(
             async ct =>
             {
-                version = expectedVersion;
-                var run = await queue.GetForUpdateAsync(platformRunId, ct).ConfigureAwait(false);
-                if (run is { Status: PlatformRunStatus.Running, DeploymentSentAtUtc: null } && run.Version == expectedVersion)
+                version = claimed.Version;
+                var run = await queue.GetForUpdateAsync(claimed.PlatformRunId, ct).ConfigureAwait(false);
+                if (run is { Status: PlatformRunStatus.Running, DeploymentSentAtUtc: null } && run.Version == claimed.Version)
                 {
                     run.MarkSent(run.Version, time.GetUtcNow());
                     version = run.Version;
                 }
             },
             cancellationToken).ConfigureAwait(false);
+        if (version != claimed.Version)
+        {
+            events.PublishVerificationChanged(claimed.ChangeRequestId);
+        }
+
         return version;
     }
 

@@ -21,9 +21,10 @@ internal sealed class PlatformRunRepository(PlatformDbContext db) : IPlatformRun
             .OrderBy(r => r.Id)
             .FirstOrDefaultAsync(cancellationToken);
 
-    public Task<bool> AnyOpenForRequestAsync(int changeRequestId, CancellationToken cancellationToken) =>
+    public Task<bool> AnyOpenForRequestAsync(int changeRequestId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
         db.Set<PlatformRun>().AnyAsync(
-            r => r.ChangeRequestId == changeRequestId && (r.Status == PlatformRunStatus.Queued || r.Status == PlatformRunStatus.Running), cancellationToken);
+            r => r.ChangeRequestId == changeRequestId && (r.Status == PlatformRunStatus.Queued || r.Status == PlatformRunStatus.Running) && r.ExpiresAtUtc > nowUtc,
+            cancellationToken);
 
     public Task<DateTimeOffset?> GetEarliestOpenExpiryAsync(CancellationToken cancellationToken) =>
         db.Set<PlatformRun>()

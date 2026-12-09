@@ -85,7 +85,9 @@ public static class DependencyInjection
             Executions.ExecutionIdentityOptions.ServiceKey,
             (sp, _) => PreviewCredentialFactory.Create(sp.GetRequiredService<IOptions<Executions.ExecutionIdentityOptions>>().Value));
         // Singleton: ArmClient is thread-safe and reuses its HTTP pipeline; this one signs in only as the execution identity.
-        services.AddKeyedSingleton(Executions.ExecutionIdentityOptions.ServiceKey, (sp, key) => new ArmClient(sp.GetRequiredKeyedService<TokenCredential>(key)));
+        services.AddKeyedSingleton(
+            Executions.ExecutionIdentityOptions.ServiceKey,
+            (sp, key) => new ArmClient(sp.GetRequiredKeyedService<TokenCredential>(key), defaultSubscriptionId: null, Executions.ArmDeploymentStackExecutor.ClientOptions()));
         // Singleton: stateless wrapper over the execution identity's Singleton ArmClient.
         services.AddSingleton<Application.Azure.Executions.IDeploymentExecutor, Executions.ArmDeploymentStackExecutor>();
 

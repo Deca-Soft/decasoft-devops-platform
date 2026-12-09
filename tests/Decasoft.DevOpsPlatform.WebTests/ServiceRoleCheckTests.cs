@@ -529,7 +529,7 @@ public sealed class ServiceRoleCheckTests
 
         public Task StartAsync(ApprovalBundle bundle, Guid runKey, CancellationToken cancellationToken) => Refuse<bool>();
 
-        public Task<DeploymentProgress?> ReadAsync(ApprovalBundle bundle, Guid runKey, CancellationToken cancellationToken) => Refuse<DeploymentProgress?>();
+        public Task<DeploymentProgress?> ReadAsync(DeploymentStackTarget target, Guid runKey, CancellationToken cancellationToken) => Refuse<DeploymentProgress?>();
 
         public Task<PreviewResult> PreviewAsync(PreparedDeployment deployment, CancellationToken cancellationToken) => Refuse<PreviewResult>();
 
@@ -558,7 +558,7 @@ public sealed class ServiceRoleCheckTests
 
         public Task<PlatformRun?> GetNextToTakeForUpdateAsync(IReadOnlyCollection<int> skippedIds, CancellationToken cancellationToken) => Counted<PlatformRun?>(null);
 
-        public Task<bool> AnyOpenForRequestAsync(int changeRequestId, CancellationToken cancellationToken) => Counted(false);
+        public Task<bool> AnyOpenForRequestAsync(int changeRequestId, DateTimeOffset nowUtc, CancellationToken cancellationToken) => Counted(false);
 
         public Task<DateTimeOffset?> GetEarliestOpenExpiryAsync(CancellationToken cancellationToken) => Counted<DateTimeOffset?>(null);
 

@@ -149,7 +149,10 @@ public sealed class PlatformRun
         Version++;
     }
 
-    /// <param name="outcome">How it ended: a <see cref="PlatformRunCodes"/> code of the run's end, never a refusal of Run itself.</param>
+    /// <param name="outcome">
+    /// How it ended: a <see cref="PlatformRunCodes"/> code of the run's end, never a refusal of Run itself. Once the deployment was
+    /// sent, one that says nothing reached Azure is stored as <see cref="PlatformRunCodes.ResultUnknown"/>, for its check to settle.
+    /// </param>
     /// <param name="azureErrorCode">Kept only when it reads as an Azure error code.</param>
     public void Finish(int expectedVersion, string outcome, string? azureErrorCode, DateTimeOffset nowUtc)
     {
@@ -159,6 +162,12 @@ public sealed class PlatformRun
             or PlatformRunCodes.IdentityUnavailable or PlatformRunCodes.BundleChanged or PlatformRunCodes.ResultUnknown))
         {
             throw new DomainException(PlatformRunCodes.ReferenceInvalid, DomainErrorKind.Validation, "A platform run ends with one of its own outcomes.");
+        }
+
+        if (DeploymentSentAtUtc is not null && PlatformRunCodes.LeftAzureUnchanged(outcome))
+        {
+            End(PlatformRunStatus.Finished, PlatformRunCodes.ResultUnknown, azureErrorCode: null, nowUtc);
+            return;
         }
 
         End(PlatformRunStatus.Finished, outcome, PreviewRun.AzureErrorCodeOrNull(azureErrorCode), nowUtc);

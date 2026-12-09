@@ -26,10 +26,23 @@ public interface IDeploymentExecutor
     /// </exception>
     Task StartAsync(ApprovalBundle bundle, Guid runKey, CancellationToken cancellationToken);
 
-    /// <summary>The bundle's stack as Azure holds it now: a GET, safe to repeat.</summary>
+    /// <summary>The stack as Azure holds it now: a GET, safe to repeat.</summary>
     /// <returns>Null when Azure has no such stack, or its last deployment is not <paramref name="runKey"/>'s.</returns>
-    /// <exception cref="ExecutionFailedException"><see cref="PlatformRunCodes.IdentityUnavailable"/> or <see cref="PlatformRunCodes.AzureUnavailable"/>.</exception>
-    Task<DeploymentProgress?> ReadAsync(ApprovalBundle bundle, Guid runKey, CancellationToken cancellationToken);
+    /// <exception cref="ExecutionFailedException">
+    /// <see cref="PlatformRunCodes.AzureRefused"/> when Azure refused the read itself (a missing role);
+    /// <see cref="PlatformRunCodes.IdentityUnavailable"/>; <see cref="PlatformRunCodes.AzureUnavailable"/> for an answer that may change.
+    /// </exception>
+    Task<DeploymentProgress?> ReadAsync(DeploymentStackTarget target, Guid runKey, CancellationToken cancellationToken);
+}
+
+/// <summary>Where a run's stack is: enough to read it back without rebuilding its bundle.</summary>
+public sealed record DeploymentStackTarget(ResourceGroupScope Scope, Domain.Deployments.StackName StackName)
+{
+    public static DeploymentStackTarget Of(ApprovalBundle bundle)
+    {
+        ArgumentNullException.ThrowIfNull(bundle);
+        return new DeploymentStackTarget(bundle.Scope, bundle.StackName);
+    }
 }
 
 /// <param name="ProvisioningState">Azure's provisioning state of the stack, such as <c>deploying</c> or <c>succeeded</c>.</param>

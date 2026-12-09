@@ -152,7 +152,26 @@ public sealed partial class RequestPagesTests
     }
 
     [TestMethod]
-    [DataRow(PlatformRunCodes.AzureRefused, ChangeRequestStatus.Approved, "AuthorizationFailed", "Azure refused the deployment of v1 before changing anything (AuthorizationFailed)")]
+    public void TheJobTakingTheRunMovesAnOpenPageFromQueuedToSendingWithoutARefresh()
+    {
+        Decides(true);
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(status: ChangeRequestStatus.Run, mayMarkRun: true));
+        Runner.Answer<ChangeRequestPlatformRuns, PlatformRunAccess>(new PlatformRunAccess(
+            ExecutionOn: true, MayRun: false, LatestRun: new PlatformRunDto(1, 1, PlatformRunStatus.Queued, DeploymentSent: false, Outcome: null, AzureErrorCode: null)));
+        using var context = CreateContext();
+        var page = RenderDetail(context);
+        Assert.StartsWith("The platform's run of v1 is queued.", page.Find($"[data-testid={TestIds.RequestPlatformRunState}]").TextContent.Trim());
+        Runner.Answer<ChangeRequestPlatformRuns, PlatformRunAccess>(new PlatformRunAccess(
+            ExecutionOn: true, MayRun: false, LatestRun: new PlatformRunDto(1, 1, PlatformRunStatus.Running, DeploymentSent: false, Outcome: null, AzureErrorCode: null)));
+
+        RequestEvents.PublishVerificationChanged(RequestId);
+
+        page.WaitForAssertion(() => Assert.StartsWith(
+            "The platform is sending v1 to Azure.", page.Find($"[data-testid={TestIds.RequestPlatformRunState}]").TextContent.Trim()));
+    }
+
+    [TestMethod]
+    [DataRow(PlatformRunCodes.AzureRefused, ChangeRequestStatus.Approved, "AuthorizationFailed","Azure refused the deployment of v1 before changing anything (AuthorizationFailed)")]
     [DataRow(PlatformRunCodes.IdentityUnavailable, ChangeRequestStatus.Approved, null, "The platform's deployment identity couldn't sign in, so nothing reached Azure")]
     [DataRow(PlatformRunCodes.DeploymentFailed, ChangeRequestStatus.Failed, "QuotaExceeded", "The deployment of v1 failed in Azure (QuotaExceeded).")]
     public void ARunThatDidNotSucceedIsSaidInAnErrorBarNeverTheSuccessOne(string outcome, ChangeRequestStatus status, string? azureCode, string said)

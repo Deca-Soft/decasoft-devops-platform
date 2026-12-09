@@ -59,8 +59,8 @@ internal sealed class InMemoryPlatformRuns : IPlatformRunRepository
     public Task<PlatformRun?> GetNextToTakeForUpdateAsync(IReadOnlyCollection<int> skippedIds, CancellationToken cancellationToken) =>
         Locked(() => _runs.Where(r => r.Status == PlatformRunStatus.Queued || (r.Status == PlatformRunStatus.Running && !skippedIds.Contains(r.Id))).OrderBy(r => r.Id).FirstOrDefault());
 
-    public Task<bool> AnyOpenForRequestAsync(int changeRequestId, CancellationToken cancellationToken) =>
-        Locked(() => _runs.Any(r => r.ChangeRequestId == changeRequestId && IsOpen(r)));
+    public Task<bool> AnyOpenForRequestAsync(int changeRequestId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+        Locked(() => _runs.Any(r => r.ChangeRequestId == changeRequestId && IsOpen(r) && r.ExpiresAtUtc > nowUtc));
 
     public Task<DateTimeOffset?> GetEarliestOpenExpiryAsync(CancellationToken cancellationToken) =>
         Locked(() => _runs.Where(IsOpen).Select(r => (DateTimeOffset?)r.ExpiresAtUtc).Min());

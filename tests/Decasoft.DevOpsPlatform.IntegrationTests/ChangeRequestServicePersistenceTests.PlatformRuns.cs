@@ -214,7 +214,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
 
         if (step.SentNow)
         {
-            await InScopeAsync<PlatformRunResults>(results => results.MarkSentAsync(claimed.PlatformRunId, claimed.Version, TestContext.CancellationToken));
+            await InScopeAsync<PlatformRunResults>(results => results.MarkSentAsync(claimed, TestContext.CancellationToken));
         }
 
         if (step.Progress is { Ended: true } progress)
@@ -267,7 +267,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
             return Task.CompletedTask;
         }
 
-        public Task<DeploymentProgress?> ReadAsync(ApprovalBundle bundle, Guid runKey, CancellationToken cancellationToken) =>
+        public Task<DeploymentProgress?> ReadAsync(DeploymentStackTarget target, Guid runKey, CancellationToken cancellationToken) =>
             Task.FromResult(_stacks.TryGetValue(runKey, out var state) ? new DeploymentProgress(state, AzureErrorCode: null) : null);
 
         public void End()

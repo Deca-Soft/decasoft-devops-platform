@@ -26,8 +26,6 @@ public sealed class PlatformRunQueuing(IPlatformRunRepository runs, Verification
 
     public Task<PlatformRun?> GetForUpdateAsync(int platformRunId, CancellationToken cancellationToken) => runs.GetForUpdateAsync(platformRunId, cancellationToken);
 
-    public Task<bool> AnyOpenAsync(int changeRequestId, CancellationToken cancellationToken) => runs.AnyOpenForRequestAsync(changeRequestId, cancellationToken);
-
     /// <summary>The request's newest platform run as it reads now; the caller already decided the reader sees the request.</summary>
     public async Task<PlatformRunDto?> ReadLatestAsync(int changeRequestId, CancellationToken cancellationToken)
     {

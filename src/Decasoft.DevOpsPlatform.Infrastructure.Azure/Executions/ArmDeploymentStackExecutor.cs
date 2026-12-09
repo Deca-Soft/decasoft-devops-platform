@@ -1,5 +1,6 @@
 using System.ClientModel.Primitives;
 using System.Text.Json;
+using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Executions;
 using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Previews;
@@ -33,6 +34,8 @@ internal sealed partial class ArmDeploymentStackExecutor(
     public const string RunTag = "devopsapp-platform-run";
 
     private const int NotFound = 404;
+    private const int RequestTimeout = 408;
+    private const int TooManyRequests = 429;
 
     private static readonly TokenRequestContext ArmToken = new(["https://management.azure.com/.default"]);
 
@@ -54,7 +57,7 @@ internal sealed partial class ArmDeploymentStackExecutor(
         ArgumentNullException.ThrowIfNull(bundle);
         try
         {
-            await arm.GetDeploymentStacks(GroupOf(bundle))
+            await arm.GetDeploymentStacks(GroupOf(bundle.Scope))
                 .CreateOrUpdateAsync(WaitUntil.Started, bundle.StackName.Value, StackData(bundle, runKey), cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -70,13 +73,13 @@ internal sealed partial class ArmDeploymentStackExecutor(
         }
     }
 
-    public async Task<DeploymentProgress?> ReadAsync(ApprovalBundle bundle, Guid runKey, CancellationToken cancellationToken)
+    public async Task<DeploymentProgress?> ReadAsync(DeploymentStackTarget target, Guid runKey, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(bundle);
+        ArgumentNullException.ThrowIfNull(target);
         DeploymentStackData stack;
         try
         {
-            stack = (await arm.GetDeploymentStackAsync(GroupOf(bundle), bundle.StackName.Value, cancellationToken).ConfigureAwait(false)).Value.Data;
+            stack = (await arm.GetDeploymentStackAsync(GroupOf(target.Scope), target.StackName.Value, cancellationToken).ConfigureAwait(false)).Value.Data;
         }
         catch (RequestFailedException error) when (error.Status == NotFound)
         {
@@ -84,7 +87,7 @@ internal sealed partial class ArmDeploymentStackExecutor(
         }
         catch (RequestFailedException error)
         {
-            throw new ExecutionFailedException(PlatformRunCodes.AzureUnavailable, error.ErrorCode);
+            throw new ExecutionFailedException(Refusal(error.Status), PreviewRun.AzureErrorCodeOrNull(error.ErrorCode));
         }
         catch (AuthenticationFailedException)
         {
@@ -99,9 +102,21 @@ internal sealed partial class ArmDeploymentStackExecutor(
             ? new DeploymentProgress(PreviewRun.AzureErrorCodeOrNull(stack.ProvisioningState?.ToString()), PreviewRun.AzureErrorCodeOrNull(stack.Error?.Code))
             : null;
 
-    // A 4xx answers the request itself, before Azure starts a deployment: it changed nothing. Anything else may have been accepted.
+    // A 4xx answers the request itself, before Azure starts a deployment, and the client never resends (ClientOptions), so it
+    // changed nothing. A timeout or a throttle may pass on its own, and anything else may have been accepted.
     internal static string Refusal(int status) =>
-        status is >= 400 and < 500 ? PlatformRunCodes.AzureRefused : PlatformRunCodes.AzureUnavailable;
+        status is >= 400 and < 500 and not RequestTimeout and not TooManyRequests ? PlatformRunCodes.AzureRefused : PlatformRunCodes.AzureUnavailable;
+
+    /// <summary>
+    /// The execution client's options: no retries, so a PUT goes once and a 4xx answers that one send
+    /// (https://learn.microsoft.com/dotnet/api/azure.core.retryoptions.maxretries).
+    /// </summary>
+    internal static ArmClientOptions ClientOptions()
+    {
+        var options = new ArmClientOptions();
+        options.Retry.MaxRetries = 0;
+        return options;
+    }
 
     internal static DeploymentStackData StackData(ApprovalBundle bundle, Guid runKey)
     {
@@ -156,8 +171,8 @@ internal sealed partial class ArmDeploymentStackExecutor(
         _ => DeploymentStackDenySettingsMode.None,
     };
 
-    private static ResourceIdentifier GroupOf(ApprovalBundle bundle) =>
-        new($"/subscriptions/{bundle.Scope.SubscriptionId}/resourceGroups/{bundle.Scope.ResourceGroupName}");
+    private static ResourceIdentifier GroupOf(ResourceGroupScope scope) =>
+        new($"/subscriptions/{scope.SubscriptionId}/resourceGroups/{scope.ResourceGroupName}");
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Azure did not start the deployment of stack {StackName}: status {Status}, Azure code {AzureErrorCode}.")]
     private static partial void LogNotStarted(ILogger logger, string stackName, int status, string? azureErrorCode);

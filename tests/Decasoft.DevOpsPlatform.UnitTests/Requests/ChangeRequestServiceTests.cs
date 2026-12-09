@@ -772,7 +772,7 @@ public sealed partial class ChangeRequestServiceTests
                 Results,
                 new VerificationExecution(BlueprintFiles.Gate(), Reader),
                 new JobLeases(Leases, Leases, Time),
-                new PlatformRunJobRuns(Store, Store, Store, Time),
+                new PlatformRunJobRuns(Store, Store, Store, Events, Time),
                 new PlatformRunExecution(BlueprintFiles.Gate(), Azure),
                 new PlatformRunResults(Store, Store, Store, PlatformRunQueue, Actor, Events, Time));
             var verifications = new VerificationWorker(runner, Time, WorkerLogs);

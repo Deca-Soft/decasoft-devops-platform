@@ -481,7 +481,7 @@ internal sealed class NoPlatformRuns : DevOpsPlatform.Domain.Requests.IPlatformR
     public Task<DevOpsPlatform.Domain.Requests.PlatformRun?> GetNextToTakeForUpdateAsync(IReadOnlyCollection<int> skippedIds, CancellationToken cancellationToken) =>
         Task.FromResult<DevOpsPlatform.Domain.Requests.PlatformRun?>(null);
 
-    public Task<bool> AnyOpenForRequestAsync(int changeRequestId, CancellationToken cancellationToken) => Task.FromResult(false);
+    public Task<bool> AnyOpenForRequestAsync(int changeRequestId, DateTimeOffset nowUtc, CancellationToken cancellationToken) => Task.FromResult(false);
 
     public Task<DateTimeOffset?> GetEarliestOpenExpiryAsync(CancellationToken cancellationToken) => Task.FromResult<DateTimeOffset?>(null);
 

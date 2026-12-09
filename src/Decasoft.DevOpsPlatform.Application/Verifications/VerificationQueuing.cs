@@ -36,11 +36,14 @@ public sealed class VerificationQueuing(IRunVerificationRepository verifications
         return null;
     }
 
-    /// <summary>While a platform run of the request is queued or deploying, only the check after it reads Azure (DOP-170).</summary>
+    /// <summary>
+    /// While a platform run of the request is queued or deploying, only the check after it reads Azure (DOP-170). A run past its
+    /// expiry no longer holds it, as the page reads it; the check its end queues replaces one queued meanwhile.
+    /// </summary>
     /// <exception cref="DomainException"><see cref="PlatformRunCodes.RunInProgress"/>.</exception>
     public async Task RequireNoPlatformRunAsync(int changeRequestId, CancellationToken cancellationToken)
     {
-        if (await platformRuns.AnyOpenForRequestAsync(changeRequestId, cancellationToken).ConfigureAwait(false))
+        if (await platformRuns.AnyOpenForRequestAsync(changeRequestId, time.GetUtcNow(), cancellationToken).ConfigureAwait(false))
         {
             throw new DomainException(PlatformRunCodes.RunInProgress, DomainErrorKind.Rule, "A platform run of the request is in progress; its own check follows it.");
         }

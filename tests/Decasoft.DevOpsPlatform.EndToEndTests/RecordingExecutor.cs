@@ -21,6 +21,6 @@ internal sealed class RecordingExecutor : IDeploymentExecutor
         return Task.CompletedTask;
     }
 
-    public Task<DeploymentProgress?> ReadAsync(ApprovalBundle bundle, Guid runKey, CancellationToken cancellationToken) =>
+    public Task<DeploymentProgress?> ReadAsync(DeploymentStackTarget target, Guid runKey, CancellationToken cancellationToken) =>
         Task.FromResult(_sent.ContainsKey(runKey) ? new DeploymentProgress("succeeded", AzureErrorCode: null) : null);
 }

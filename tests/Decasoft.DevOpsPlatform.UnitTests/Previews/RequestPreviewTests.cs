@@ -731,7 +731,7 @@ public sealed partial class RequestPreviewTests
         public PreviewWorker Worker(IPreviewService preview) =>
             Worker(new FakeOperationRunner(
                 Runs, new PreviewExecution(BlueprintFiles.Gate(), preview, new FakeVerificationReader()), new VerificationRuns(new NoVerifications(), Store, Store, Events, Time), new JobLeases(Leases, Leases, Time),
-                new PlatformRunJobRuns(new NoPlatformRuns(), Store, Store, Time)));
+                new PlatformRunJobRuns(new NoPlatformRuns(), Store, Store, Events, Time)));
 
         private PreviewWorker Worker(FakeOperationRunner runner) =>
             new(runner, Events, new VerificationWorker(runner, Time, NullLogger<VerificationWorker>.Instance), new PlatformRunWorker(runner, Time, NullLogger<PlatformRunWorker>.Instance), Time, Log);

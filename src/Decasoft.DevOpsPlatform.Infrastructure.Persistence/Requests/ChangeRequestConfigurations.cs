@@ -159,7 +159,6 @@ internal sealed class ChangeRequestRunConfiguration : IEntityTypeConfiguration<C
         builder.HasKey(r => r.Id);
 
         builder.Property(r => r.BundleHash).HasMaxLength(ChangeRequestVersion.BundleHashLength).IsFixedLength().IsUnicode(false).IsRequired();
-        // Every run before DOP-170 was marked by hand.
 
         builder.HasIndex(r => r.CreationKey).IsUnique().HasDatabaseName("UX_ChangeRequestRuns_CreationKey");
         builder.HasIndex(r => new { r.ChangeRequestId, r.VersionNumber, r.Attempt }).IsUnique().HasDatabaseName("UX_ChangeRequestRuns_ChangeRequestId_VersionNumber_Attempt");

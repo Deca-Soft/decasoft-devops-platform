@@ -41,12 +41,13 @@ public sealed partial class PlatformRunWorker(IBackgroundOperationRunner runner,
             await lease.EnsureHeldAsync(cancellationToken).ConfigureAwait(false);
             step = await runner.RunAsync<PlatformRunExecution, PlatformRunStep>((execution, ct) => execution.StepAsync(claimed, ct), call.Token).ConfigureAwait(false);
         }
-        catch (ExecutionFailedException error) when (!cancellationToken.IsCancellationRequested && error.FailureCode != PlatformRunCodes.AzureUnavailable)
+        // Once sent, no failure says Azure is unchanged: the run is followed until Azure ends it or its expiry leaves it to its check.
+        catch (ExecutionFailedException error) when (!cancellationToken.IsCancellationRequested && !claimed.DeploymentSent && error.FailureCode != PlatformRunCodes.AzureUnavailable)
         {
             LogNotDeployed(logger, claimed.PlatformRunId, error.FailureCode, error.AzureErrorCode);
             return await FinishAsync(claimed, error.FailureCode, error.AzureErrorCode, lease, cancellationToken).ConfigureAwait(false);
         }
-        catch (DomainException error) when (!cancellationToken.IsCancellationRequested && error.Code == PlatformRunCodes.BundleChanged)
+        catch (DomainException error) when (!cancellationToken.IsCancellationRequested && !claimed.DeploymentSent && error.Code == PlatformRunCodes.BundleChanged)
         {
             LogNotDeployed(logger, claimed.PlatformRunId, error.Code, azureErrorCode: null);
             return await FinishAsync(claimed, error.Code, azureErrorCode: null, lease, cancellationToken).ConfigureAwait(false);
@@ -74,7 +75,7 @@ public sealed partial class PlatformRunWorker(IBackgroundOperationRunner runner,
             await lease.EnsureHeldAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                await runner.RunAsync<PlatformRunResults, int>((results, ct) => results.MarkSentAsync(claimed.PlatformRunId, claimed.Version, ct), cancellationToken).ConfigureAwait(false);
+                await runner.RunAsync<PlatformRunResults, int>((results, ct) => results.MarkSentAsync(claimed, ct), cancellationToken).ConfigureAwait(false);
                 LogSent(logger, claimed.PlatformRunId);
             }
             catch (Exception error) when (!cancellationToken.IsCancellationRequested && !JobRunLease.IsLost(error))
@@ -86,7 +87,7 @@ public sealed partial class PlatformRunWorker(IBackgroundOperationRunner runner,
 
         return step.Progress switch
         {
-            // The stack holds another deployment now: what this run left in Azure is for its check to say.
+            // The stack holds another deployment now, or can't be found: what this run left in Azure is for its check to say.
             null => await FinishAsync(claimed, PlatformRunCodes.ResultUnknown, azureErrorCode: null, lease, cancellationToken).ConfigureAwait(false),
             { Ended: true, Succeeded: true } => await FinishAsync(claimed, PlatformRunCodes.Succeeded, azureErrorCode: null, lease, cancellationToken).ConfigureAwait(false),
             { Ended: true } failed => await FinishAsync(claimed, PlatformRunCodes.DeploymentFailed, failed.AzureErrorCode, lease, cancellationToken).ConfigureAwait(false),

@@ -453,15 +453,21 @@ the previews, [background tasks with hosted services](https://learn.microsoft.co
 sends the stack with `WaitUntil.Started`, tagged with the run's key, and reads its `provisioningState` every 15 seconds until
 Azure ends it ([CreateOrUpdateAsync](https://learn.microsoft.com/dotnet/api/azure.resourcemanager.resources.deploymentstacks.deploymentstackcollection.createorupdateasync),
 [ProvisioningState](https://learn.microsoft.com/dotnet/api/azure.resourcemanager.resources.deploymentstacks.deploymentstackdata.provisioningstate)).
-A restarted job finds its deployment by that tag and follows it instead of sending it again. The page shows each step as it
-happens:
+A restarted job finds its deployment by that tag and follows it instead of sending it again. The deployment client sends each
+call once, without the SDK's retries ([RetryOptions.MaxRetries](https://learn.microsoft.com/dotnet/api/azure.core.retryoptions.maxretries)),
+and a send that fails is checked against the tag before it counts as refused. Once sent, the run is only followed: a platform
+release that changes what the version would rebuild to, or a read that fails, never ends it as "nothing reached Azure". The page
+shows each step as it happens, pushed to it: queued, sending, Azure deploying, and the end:
 
 | Azure's answer | The request |
 | --- | --- |
 | The deployment succeeded | Run; the check after the run follows, as after Mark as run |
 | The deployment ran and failed | Failed, with Azure's error code; Retry and the fix path apply |
-| Azure refused the send (a 4xx such as `AuthorizationFailed`), or the identity couldn't sign in | Approved again; nothing reached Azure, and Run or Mark as run is offered again |
+| Before the send, Azure refused the read or the send (a 4xx such as `AuthorizationFailed` from a missing role), or the identity couldn't sign in | Approved again at once; nothing reached Azure, and Run or Mark as run is offered again |
 | No answer before the run's two hours end | Approved if no pass of the job took the run; otherwise Run, and the check after it settles what Azure holds |
+
+Verify again is not offered while the run is queued or deploying; once its two hours end, it is offered again even before the job
+records the end, and the check the run's end queues then replaces that check if it is still open.
 
 **Pending (DOP-216): the setup script doesn't create this identity or grant its role yet, and Claude doesn't create either.**
 Sebs, or the Admin who runs the setup, does it once per environment, in the subscription of the environment's resource group:

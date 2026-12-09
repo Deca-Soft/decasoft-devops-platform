@@ -24,7 +24,8 @@ public enum PreviewPassEnd
 /// </param>
 /// <param name="Verified">Verifications this pass took, counted as <paramref name="Previewed"/> counts runs.</param>
 /// <param name="Deployed">Steps this pass took of platform runs (DOP-170): each sent, read or finished a run.</param>
-public sealed record PreviewPassResult(PreviewPassEnd End, int Previewed, DateTimeOffset? RetryAtUtc, int Verified = 0, int Deployed = 0);
+/// <param name="FollowsDeployment"><paramref name="RetryAtUtc"/> is when a platform run this pass left open is stepped again, not an expiry.</param>
+public sealed record PreviewPassResult(PreviewPassEnd End, int Previewed, DateTimeOffset? RetryAtUtc, int Verified = 0, int Deployed = 0, bool FollowsDeployment = false);
 
 /// <summary>
 /// One pass of the preview job: under the job lease, takes queued runs, and running runs a stopped pass left, oldest first until
@@ -108,7 +109,8 @@ public sealed partial class PreviewWorker(
                         await verifications.GetEarliestOpenExpiryAsync(cancellationToken).ConfigureAwait(false),
                         await platformRuns.GetEarliestOpenExpiryAsync(cancellationToken).ConfigureAwait(false),
                         deploying.Count == 0 ? null : deploying.Values.Min());
-                    return new PreviewPassResult(PreviewPassEnd.Ran, previewed, firstExpiry, verified, deployed);
+                    var following = deploying.Count > 0 && firstExpiry == deploying.Values.Min();
+                    return new PreviewPassResult(PreviewPassEnd.Ran, previewed, firstExpiry, verified, deployed, following);
                 }
 
                 unfinishedVerifications[verification.RunVerificationId] = verification.ExpiresAtUtc;
