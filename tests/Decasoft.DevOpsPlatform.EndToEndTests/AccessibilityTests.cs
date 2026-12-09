@@ -24,6 +24,8 @@ public sealed class AccessibilityTests : BrowserTest
     [DataRow(Screen.InventoryEmpty, PhoneWidth)]
     [DataRow(Screen.Projects, DesktopWidth)]
     [DataRow(Screen.Projects, PhoneWidth)]
+    [DataRow(Screen.Settings, DesktopWidth)]
+    [DataRow(Screen.Settings, PhoneWidth)]
     [DataRow(Screen.ProjectsDialog, DesktopWidth)]
     [DataRow(Screen.ProjectsDialog, PhoneWidth)]
     [DataRow(Screen.ProjectsMemberSearch, DesktopWidth)]
