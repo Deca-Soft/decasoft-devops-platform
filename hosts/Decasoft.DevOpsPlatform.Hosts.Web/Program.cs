@@ -3,6 +3,7 @@ using Decasoft.DevOpsPlatform.Application.Conversations;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Application.Previews;
+using Decasoft.DevOpsPlatform.Application.Secrets;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Hosts.Web;
@@ -244,6 +245,8 @@ InternalAgentAuthentication.ThrowIfInvalid(app.Services);
 _ = app.Services.GetRequiredService<Decasoft.DevOpsPlatform.Application.Conversations.Tools.AgentToolCatalog>();
 await TestAuthenticationGuard.ThrowIfTestSchemeOutsideTestingAsync(app.Services, builder.Services, app.Environment);
 EntraCheckStartup.LogIfOff(app.Services);
+// Before the host serves: F1 has no Always On, so otherwise the first scan after every start or idle unload pays for compiling the scanner.
+await app.Services.GetRequiredService<SecretScannerWarmUp>().RunAsync(CancellationToken.None);
 
 app.MapDefaultEndpoints();
 
