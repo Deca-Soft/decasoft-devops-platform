@@ -2,7 +2,6 @@ using Decasoft.DevOpsPlatform.Web.UI.Requests;
 
 namespace Decasoft.DevOpsPlatform.ComponentTests;
 
-// DOP-235: the fixed text of a finding whose version holds another value than the person's later message asks for.
 [TestClass]
 public sealed class SubmitCheckWordingTests : ComponentTest
 {

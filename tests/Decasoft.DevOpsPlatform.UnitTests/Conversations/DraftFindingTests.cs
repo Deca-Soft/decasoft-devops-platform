@@ -135,6 +135,36 @@ public sealed class DraftFindingTests
         Assert.IsTrue(Stored(conversation).Draft!.Targets.All(t => !t.IsConfirmed));
     }
 
+    [TestMethod]
+    public async Task AChoiceTypedAfterTheSaveKeepsTheProvenanceTheSubmitCheckGivesIt()
+    {
+        var savedAt = Now.AddMinutes(-10);
+        var conversation = Saved();
+        Message(conversation, 1, MessageRole.User, MessageOrigin.UserTyped, "I need a private storage account for billing, dev environment.", savedAt.AddMinutes(-5));
+        Message(conversation, 2, MessageRole.Assistant, MessageOrigin.ModelResponse, "The SKU can be Standard_LRS or Standard_ZRS.", savedAt.AddMinutes(-4));
+        SavedRequest(savedAt);
+        var before = Provenance(await GetAsync(conversation), "sku");
+
+        Message(conversation, 3, MessageRole.User, MessageOrigin.UserTyped, "sku Standard_LRS", savedAt.AddMinutes(1));
+        var after = Provenance(await GetAsync(conversation), "sku");
+
+        Assert.AreEqual("assistant", before);
+        Assert.AreEqual(before, after);
+    }
+
+    [TestMethod]
+    public async Task AChoiceTypedBeforeTheSaveIsNamedByTheRequesterInDraftsGet()
+    {
+        var savedAt = Now.AddMinutes(-10);
+        var conversation = Saved();
+        Message(conversation, 1, MessageRole.User, MessageOrigin.UserTyped, "I need a private storage account for billing, dev environment.", savedAt.AddMinutes(-5));
+        Message(conversation, 2, MessageRole.Assistant, MessageOrigin.ModelResponse, "The SKU can be Standard_LRS or Standard_ZRS.", savedAt.AddMinutes(-4));
+        Message(conversation, 3, MessageRole.User, MessageOrigin.UserTyped, "sku Standard_LRS", savedAt.AddMinutes(-3));
+        SavedRequest(savedAt);
+
+        Assert.AreEqual("named_by_requester", Provenance(await GetAsync(conversation), "sku"));
+    }
+
     private async Task<JsonNode> ExplainAsync(int conversationId, string findingId)
     {
         var tool = new DraftsExplainFindingTool(_store, _requests, _time);
@@ -161,6 +191,25 @@ public sealed class DraftFindingTests
         conversation.RecordDraftSaved(1, RequestId, requestVersion: 1, Owner);
         return _store.Add(conversation);
     }
+
+    private void Message(int conversationId, int sequence, MessageRole role, MessageOrigin origin, string text, DateTimeOffset atUtc) =>
+        _store.AddMessage(
+            conversationId,
+            ConversationMessage.Record(Guid.NewGuid(), conversationId, sequence, role, origin, JsonSerializer.Serialize(new object[] { new { type = "text", text } }), inContext: true, atUtc));
+
+    private void SavedRequest(DateTimeOffset savedAtUtc)
+    {
+        var project = Decasoft.DevOpsPlatform.Domain.Projects.Project.Create(Guid.NewGuid(), "billing", "Billing");
+        FakeRequestStore.SetId(project, 2);
+        var request = Decasoft.DevOpsPlatform.Domain.Requests.ChangeRequest.Create(Guid.NewGuid(), project, 20, "storage-private", "billingdata01", Owner);
+        FakeRequestStore.SetId(request, RequestId);
+        request.AddVersion(request.Version, Guid.NewGuid(), Owner, new string('a', 64), [], savedAtUtc);
+        _requests.Requests.Add(request);
+        _requests.Members.Add((2, new Owner7().ObjectId));
+    }
+
+    private static string? Provenance(JsonNode result, string field) =>
+        result["draft"]!["parameters"]!.AsArray().Single(p => p!["name"]!.GetValue<string>() == field)!["provenance"]!.GetValue<string>();
 
     private Conversation Stored(int id) => _store.Conversations.Single(c => _store.IdOf(c) == id);
 

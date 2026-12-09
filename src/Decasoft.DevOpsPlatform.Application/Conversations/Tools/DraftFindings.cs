@@ -43,7 +43,7 @@ public static class DraftFindings
 {
     public const string NotChecked = "not_checked";
     public const string DeleteCode = "previews.delete";
-    public const string NoExplanation = "The platform has no explanation for this code. Tell the person the code and that the platform could not explain it.";
+    public const string NoExplanation = "The platform has no explanation for this code.";
 
     /// <summary>The Delete changes a summary names, each a finding; the counts cover the rest.</summary>
     public const int MaxDeleteFindings = 20;
@@ -55,12 +55,12 @@ public static class DraftFindings
     /// <summary>The fixed English text per code (docs/23 §4.2): never the model's or Azure's.</summary>
     public static readonly FrozenDictionary<string, string> Explanations = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        [DeleteCode] = "The preview says the deployment would delete this resource. Ask the person whether the deletion is intended before they save or submit.",
+        [DeleteCode] = "The preview says the deployment would delete this resource. Whether the deletion is intended is the person's decision, before they save or submit.",
         [PreviewFailureCodes.AzureError] = "Azure refused the preview. The request can't be submitted until a preview succeeds; the detail is Azure's own code.",
         [PreviewFailureCodes.IdentityUnavailable] = "The platform's preview identity could not sign in to Azure. Nothing is wrong with the draft; an Admin has to fix the identity.",
         [PreviewFailureCodes.TimedOut] = "The preview did not finish in time. Nothing was checked; the person can run the preview again.",
         [PreviewFailureCodes.BundleChanged] = "The deployment no longer matches the saved version. The person saves the draft again.",
-        [PreviewFailureCodes.DeletesWhatTheBlueprintKeeps] = "The deployment would delete a resource this blueprint keeps, such as a database whose name changed. Keep the earlier value.",
+        [PreviewFailureCodes.DeletesWhatTheBlueprintKeeps] = "The deployment would delete a resource this blueprint keeps, such as a database whose name changed. The earlier value keeps the resource.",
         [PreviewFailureCodes.Error] = "The preview failed in the platform. Nothing was checked; the person can run the preview again.",
         [PreviewNotFinishedReasons.NotStarted] = "No preview pass took the run before it expired. Nothing was checked; the person can run the preview again.",
         [PreviewNotFinishedReasons.Interrupted] = "The preview stopped before it finished. Nothing was checked; the person can run the preview again.",
@@ -78,8 +78,7 @@ public static class DraftFindings
         [DraftErrorCodes.TargetOutsideEnvironment] = "A target is not in the draft's environment.",
         [DraftErrorCodes.RequestMismatch] =
             "This conversation drafts the next version of one request, which keeps its environment and its stack, and the resource name sets the stack. "
-            + "This change needs a new request: tell the person so in one or two plain sentences, ask them to press \"New conversation\" and ask for it there, "
-            + "and say the old request can be cancelled from its page. Never say the change was made.",
+            + "The change needs a new request in a new conversation, which \"New conversation\" starts. The old request can be cancelled from its page. Nothing was changed.",
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     internal static readonly Expression<Func<PreviewRun, PreviewSummaryRow>> Summary = r => new PreviewSummaryRow(

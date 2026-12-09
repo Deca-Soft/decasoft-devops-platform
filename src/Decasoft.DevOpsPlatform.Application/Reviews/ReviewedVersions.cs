@@ -156,7 +156,7 @@ public sealed class ReviewedVersions(
                     ParameterProvenance.BlueprintDefault => CheckedValueSource.BlueprintDefault,
                     _ => CheckedValueSource.Assistant,
                 },
-                provenance == ParameterProvenance.Person || field is ChoiceField ? SavedAfterSequence(rows, editedAt) : null,
+                provenance == ParameterProvenance.Person || field is ChoiceField ? DraftProvenance.SequenceAt(rows, editedAt) : null,
                 (field as ChoiceField)?.AllowedValues,
                 field?.IsSecuritySensitive ?? false));
         }
@@ -168,10 +168,6 @@ public sealed class ReviewedVersions(
         await previews.GetLatestForVersionAsync(changeRequestId, versionNumber, r => r.Deployment, cancellationToken).ConfigureAwait(false) is { } deployment
             ? Values(deployment)
             : new Dictionary<string, string?>(StringComparer.Ordinal);
-
-    // The conversation's last sequence when the version was saved: what the transcript held before the edit or the save.
-    private static int SavedAfterSequence(List<StoredRow> rows, DateTimeOffset savedAtUtc) =>
-        rows.Where(r => r.CreatedAtUtc <= savedAtUtc).Select(r => r.Sequence).DefaultIfEmpty(0).Max();
 
     private static Dictionary<string, string?> Values(string deployment) =>
         new(PreviewDeployment.Read(deployment).Inputs.Values, StringComparer.Ordinal);

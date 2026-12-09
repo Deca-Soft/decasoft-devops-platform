@@ -210,7 +210,7 @@ public sealed class DraftToolTests
         Assert.Contains("needs a new request", explanation!);
         Assert.Contains("\"New conversation\"", explanation!);
         Assert.Contains("cancel", explanation!);
-        Assert.Contains("Never say the change was made", explanation!);
+        Assert.Contains("Nothing was changed", explanation!);
     }
 
     [TestMethod]
