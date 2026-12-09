@@ -4,7 +4,8 @@ namespace Decasoft.DevOpsPlatform.Domain.Conversations;
 
 /// <summary>A conversation tracked for a Send, with the facts its rules need, read in one query.</summary>
 /// <param name="UserMessages">The messages the person typed; notices and tool results don't count.</param>
-public sealed record ConversationForSend(Conversation Conversation, int UserMessages, int LastSequence, bool AnswerActive);
+/// <param name="ReviewActive">Whether the active turn is a step of the draft's submit check, which refuses Send with its own message.</param>
+public sealed record ConversationForSend(Conversation Conversation, int UserMessages, int LastSequence, bool AnswerActive, bool ReviewActive = false);
 
 /// <summary>What a Send's keys already stored: its message, in a conversation, and its turn.</summary>
 public sealed record SendKeyUse(Guid ConversationPublicId, int OwnerUserId, MessageOrigin Origin, int? TurnId);
@@ -45,6 +46,15 @@ public interface IConversationRepository
 
     /// <returns>Null for a conversation that doesn't exist and for one <paramref name="ownerUserId"/> doesn't own alike.</returns>
     Task<TResult?> GetOwnedAsync<TResult>(Guid publicId, int ownerUserId, Expression<Func<Conversation, TResult>> selector, CancellationToken cancellationToken);
+
+    /// <returns>Null for a conversation that doesn't exist and for one <paramref name="ownerUserId"/> doesn't own alike.</returns>
+    Task<TResult?> GetOwnedByIdAsync<TResult>(int conversationId, int ownerUserId, Expression<Func<Conversation, TResult>> selector, CancellationToken cancellationToken);
+
+    /// <returns>The public id of the owner's newest open conversation bound to the request, or null ("Create v2 with the assistant").</returns>
+    Task<Guid?> FindOpenForRequestAsync(int ownerUserId, int changeRequestId, CancellationToken cancellationToken);
+
+    /// <summary>The conversations of any status bound to the request, newest first, at most <see cref="Conversation.BoundToRequestMaxCount"/>.</summary>
+    Task<IReadOnlyList<TResult>> ListBoundToRequestAsync<TResult>(int changeRequestId, Expression<Func<Conversation, TResult>> selector, CancellationToken cancellationToken);
 
     /// <summary>The content length of the owner's messages after <paramref name="afterSequence"/>, in sequence order, at most <paramref name="maxCount"/>.</summary>
     Task<IReadOnlyList<MessageLength>> ListOwnedMessageLengthsAsync(int conversationId, int ownerUserId, int afterSequence, int maxCount, CancellationToken cancellationToken);

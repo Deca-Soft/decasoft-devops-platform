@@ -3,6 +3,7 @@ using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Application.Notifications;
 using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Application.Requests;
+using Decasoft.DevOpsPlatform.Application.Reviews;
 using Decasoft.DevOpsPlatform.Application.Secrets;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Application.Users;
@@ -696,7 +697,7 @@ public sealed partial class ChangeRequestServiceTests
         {
             var authorizer = new RoleAuthorizer(user);
             return new ChangeRequestDrafts(
-                Store, Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, new TokenRoleGuard(user), new VisibleScopeResolver(user), user, DraftNotices, NameChecks(user), Time);
+                Store, Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, new TokenRoleGuard(user), new VisibleScopeResolver(user), user, DraftNotices, NameChecks(user), new SubmitCheckGate(new NoReviews(), Store, Store, Time), Time);
         }
 
         /// <param name="entraRoles">The app roles Entra ID assigns the account now, whatever its token still holds.</param>
@@ -706,7 +707,7 @@ public sealed partial class ChangeRequestServiceTests
             var guard = new EntraActionGuard(
                 authorizer, user, new ListedRoles(entraRoles), new UserSessions(new NoUsers(), Store, new SessionEndNotifier(NullLogger<SessionEndNotifier>.Instance), Time), new EntraCheckSettings(EntraApp),
                 new StepUpCheck(new FakeStepUpEvidence(proof: null), Time), NullLogger<EntraActionGuard>.Instance);
-            return new ChangeRequestDrafts(Store, Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, guard, new VisibleScopeResolver(user), user, DraftNotices, NameChecks(user), Time);
+            return new ChangeRequestDrafts(Store, Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, guard, new VisibleScopeResolver(user), user, DraftNotices, NameChecks(user), new SubmitCheckGate(new NoReviews(), Store, Store, Time), Time);
         }
 
         public ChangeRequestApprovals Approvals(RequestUser user, ISecretScanner? secrets = null)

@@ -8,14 +8,14 @@ namespace Decasoft.DevOpsPlatform.Web.UI.Requests;
 /// <summary>A confirmation, or a decision that needs a reason, shown in <see cref="RequestDialog"/>.</summary>
 public sealed class RequestDialogForm
 {
-    public const int ReasonMaxLength = ChangeRequestApprovals.ReasonMaxLength;
-
     public required string Title { get; init; }
 
     public required string Message { get; init; }
 
     /// <summary>Null for a dialog without a reason field.</summary>
     public string? ReasonLabel { get; init; }
+
+    public int ReasonMaxLength { get; init; } = ChangeRequestApprovals.ReasonMaxLength;
 
     /// <summary>Who reads the reason, under its field.</summary>
     public string ReasonHint { get; init; } = "The requester sees this in the request's history.";

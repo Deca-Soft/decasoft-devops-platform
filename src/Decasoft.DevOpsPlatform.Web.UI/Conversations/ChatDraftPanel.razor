@@ -1,0 +1,71 @@
+@using Decasoft.DevOpsPlatform.Application.Conversations.Tools
+
+<section class="panel" aria-labelledby="chat-draft-title" data-testid="@TestIds.ChatDraftPanel">
+    <h2 id="chat-draft-title" class="panel-title">Proposal</h2>
+    @if (error is not null)
+    {
+        <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" role="alert" data-testid="@TestIds.ChatDraftError">@error</FluentMessageBar>
+    }
+    @if (shown?.Draft.Draft is not { } draft)
+    {
+        <p class="note" data-testid="@TestIds.ChatDraftEmpty">The proposal builds here as you answer.</p>
+    }
+    else
+    {
+        <p class="caption">@draft.ProjectKey · @draft.Environment@(draft.IsProduction ? " · Production" : null) · @draft.BlueprintKey</p>
+        <ul class="values">
+            @foreach (var parameter in draft.Parameters)
+            {
+                <li data-testid="@TestIds.ChatDraftParameter"><span class="mono">@parameter.Name</span> = <span class="mono">@parameter.Value</span> <span class="meta">· @Provenance(parameter.Provenance)@(parameter.MatchesAzureText ? " · matches Azure text" : null)</span></li>
+            }
+        </ul>
+        @foreach (var target in draft.Targets)
+        {
+            <div class="target" data-testid="@TestIds.ChatDraftTarget">
+                <span>@(target.Name ?? "A resource you can no longer see")<span class="meta">@(target.Type is null ? null : $" · {target.Type}")</span></span>
+                @if (target.Confirmed)
+                {
+                    <span class="meta">Confirmed</span>
+                }
+                else
+                {
+                    <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Outline" Disabled="@(busy || TurnActive)" OnClick="() => ConfirmAsync(target)" data-testid="@TestIds.ChatDraftConfirm">Confirm this resource</FluentButton>
+                }
+            </div>
+        }
+        @if (draft.WrittenByAssistant is { } written && (written.Summary.Length > 0 || written.OpenQuestions.Count > 0))
+        {
+            <div class="written" data-testid="@TestIds.ChatDraftWritten">
+                <h3 class="meta">Written by the assistant</h3>
+                @if (written.Summary.Length > 0)
+                {
+                    <p class="model-text">@written.Summary</p>
+                }
+                @if (written.OpenQuestions.Count > 0)
+                {
+                    <ul class="model-text">
+                        @foreach (var question in written.OpenQuestions)
+                        {
+                            <li>@question</li>
+                        }
+                    </ul>
+                }
+            </div>
+        }
+        @if (saved is { } requestId)
+        {
+            <p class="note" role="status" data-testid="@TestIds.ChatDraftSaved">@SavedLead(requestId) Its preview is running in Azure; <a href="@($"/requests/{requestId}")">open the request</a> to submit it when it finishes.</p>
+        }
+        @if (shown?.ReviewRunning == true)
+        {
+            <p class="note" role="status" data-testid="@TestIds.ChatDraftReviewRunning">The AI check is still running. Wait for it to finish.</p>
+        }
+        else if (TurnActive)
+        {
+            <p class="note" role="status" data-testid="@TestIds.ChatDraftTurnActive">Wait for the assistant to finish, then save.</p>
+        }
+        <div class="actions">
+            <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Primary" Disabled="@(busy || TurnActive || draft.Targets.Any(t => !t.Confirmed))" OnClick="SaveDraftAsync" data-testid="@TestIds.ChatDraftSave">Save draft</FluentButton>
+        </div>
+    }
+</section>

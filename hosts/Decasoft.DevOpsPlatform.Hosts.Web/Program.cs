@@ -104,6 +104,8 @@ builder.Services.AddOptions<TranscriptRetentionOptions>()
 builder.Services.AddSingleton<IValidateOptions<TranscriptRetentionOptions>, TranscriptRetentionOptionsValidator>();
 // Singleton, as every hosted service: one loop for the app's lifetime.
 builder.Services.AddHostedService<TranscriptRetentionJob>();
+// Singleton, as every hosted service: one loop for the app's lifetime.
+builder.Services.AddHostedService<ReviewSweepJob>();
 
 builder.Services.AddOptions<AgentLimits>()
     .BindConfiguration(AgentLimits.SectionName)

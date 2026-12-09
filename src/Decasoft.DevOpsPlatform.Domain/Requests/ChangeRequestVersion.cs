@@ -3,10 +3,12 @@ using Decasoft.DevOpsPlatform.Domain.Common;
 
 namespace Decasoft.DevOpsPlatform.Domain.Requests;
 
-/// <summary>Who gave a parameter its value (docs/23 §4.4). Only a person fills one today; the chat adds its own sources.</summary>
+/// <summary>Who gave a parameter its value (docs/23 §4.4); the submit check derives the rest from the transcript.</summary>
 public enum ParameterProvenance
 {
     Person = 1,
+    Assistant = 2,
+    BlueprintDefault = 3,
 }
 
 /// <summary>A blueprint parameter of a new version and where its value came from; the value itself is in the bundle.</summary>

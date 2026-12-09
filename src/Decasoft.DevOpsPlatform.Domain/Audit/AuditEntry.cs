@@ -151,8 +151,15 @@ public sealed class AuditEntry
 
     public string? OutcomeCode { get; private set; }
 
-    /// <summary>A review step's reviewer prompt version (docs/23 §7); no entry writes it before increment 9.</summary>
     public string? ReviewerPromptVersion { get; private set; }
+
+    public int? ReviewChainId { get; private set; }
+
+    public byte? ReviewStep { get; private set; }
+
+    public int? ReviewFindingId { get; private set; }
+
+    public string? ReviewOutcome { get; private set; }
 
     public static AuditEntry RequestCreated(Guid creationKey, int actorUserId, ChangeRequest request, DateTimeOffset occurredAtUtc) =>
         Request(creationKey, ChangeRequestCreated, actorUserId, request, occurredAtUtc);
@@ -296,7 +303,7 @@ public sealed class AuditEntry
     /// <summary>An agent chat entry; <see cref="AgentAuditEntries"/> checks its values first.</summary>
     internal static AuditEntry Agent(
         Guid creationKey, string action, int actorUserId, int? conversationId, int? agentTurnId, string? outcomeCode, string? changeJson, DateTimeOffset occurredAtUtc,
-        AgentToolCallKey? toolCall = null) =>
+        AgentToolCallKey? toolCall = null, AgentReviewColumns? review = null) =>
         new()
         {
             CreationKey = creationKey,
@@ -312,6 +319,11 @@ public sealed class AuditEntry
             ToolName = toolCall?.ToolName,
             ArgumentsSha256 = toolCall?.ArgumentsSha256,
             ResultSha256 = toolCall?.ResultSha256,
+            ReviewChainId = review?.ChainId,
+            ReviewStep = review?.Step,
+            ReviewFindingId = review?.FindingId,
+            ReviewOutcome = review?.Outcome?.ToString(),
+            ReviewerPromptVersion = review?.PromptVersion,
         };
 
     private static Guid ApprovalUseKey(Guid approvalKey, int inventoryRunId)

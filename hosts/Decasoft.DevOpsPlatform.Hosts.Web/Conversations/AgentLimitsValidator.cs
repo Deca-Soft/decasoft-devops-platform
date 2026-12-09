@@ -21,6 +21,12 @@ internal sealed class AgentLimitsValidator : IValidateOptions<AgentLimits>
         Duration(failures, nameof(AgentLimits.MessageDeadline), options.MessageDeadline, AgentLimits.MessageDeadlineCeiling);
         Duration(failures, nameof(AgentLimits.ToolTimeout), options.ToolTimeout, AgentLimits.ToolTimeoutCeiling);
         Duration(failures, nameof(AgentLimits.ClaimWait), options.ClaimWait, AgentLimits.ClaimWaitCeiling);
+        Duration(failures, nameof(AgentLimits.ReviewStepDeadline), options.ReviewStepDeadline, AgentLimits.ReviewStepDeadlineCeiling);
+        Count(failures, nameof(AgentLimits.ReviewMaxInputBytes), options.ReviewMaxInputBytes, AgentLimits.ReviewMaxInputBytesCeiling);
+        Count(failures, nameof(AgentLimits.ReviewRecentMessages), options.ReviewRecentMessages, AgentLimits.ReviewRecentMessagesCeiling);
+        Count(failures, nameof(AgentLimits.ReviewMaxTokens), options.ReviewMaxTokens, AgentLimits.ReviewMaxTokensCeiling);
+        Count(failures, nameof(AgentLimits.MaxSubmitChecksPerConversation), options.MaxSubmitChecksPerConversation, AgentLimits.SubmitChecksPerConversationCeiling);
+        Count(failures, nameof(AgentLimits.MaxReviewChainsPerUserPerDay), options.MaxReviewChainsPerUserPerDay, AgentLimits.ReviewChainsPerUserPerDayCeiling);
         Lease(failures, options);
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }

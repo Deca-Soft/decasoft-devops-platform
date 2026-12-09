@@ -184,6 +184,12 @@
     overflow-wrap: anywhere;
 }
 
+.submit-status {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacingHorizontalXS);
+}
+
 .mono {
     font-family: var(--fontFamilyMonospace);
     font-size: var(--fontSizeBase200);

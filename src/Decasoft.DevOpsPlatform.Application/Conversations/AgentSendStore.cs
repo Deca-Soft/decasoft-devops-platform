@@ -32,6 +32,11 @@ public sealed class AgentSendStore(
                 {
                     var target = await conversations.GetOwnedForSendAsync(publicId, ownerUserId, ct).ConfigureAwait(false) ?? throw Conversation.NotFoundError();
                     await newTurn.DemandAsync(target.Conversation.PromptVersion, ct).ConfigureAwait(false);
+                    if (target.ReviewActive)
+                    {
+                        throw AgentErrors.ReviewRunningError();
+                    }
+
                     target.Conversation.AcceptUserMessage(target.UserMessages, limits.MaxUserMessages, target.AnswerActive, now);
                     conversation = target.Conversation;
                     lastSequence = target.LastSequence;

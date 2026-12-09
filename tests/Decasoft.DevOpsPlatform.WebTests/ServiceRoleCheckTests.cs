@@ -15,6 +15,7 @@ using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Application.Projects;
 using Decasoft.DevOpsPlatform.Application.Requests;
+using Decasoft.DevOpsPlatform.Application.Reviews;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Application.Settings;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
@@ -30,6 +31,7 @@ using Decasoft.DevOpsPlatform.Domain.Notifications;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
+using Decasoft.DevOpsPlatform.Domain.Reviews;
 using Decasoft.DevOpsPlatform.Domain.Settings;
 using Decasoft.DevOpsPlatform.Domain.Users;
 using Microsoft.Extensions.DependencyInjection;
@@ -48,6 +50,10 @@ public sealed class ServiceRoleCheckTests
     {
         [typeof(InventoryItemFilter)] = new InventoryItemFilter(),
         [typeof(PageRequest<InventoryItemSort>)] = new PageRequest<InventoryItemSort>(0, null, InventoryItemSort.Name, Descending: false),
+        [typeof(IReadOnlyDictionary<string, Domain.Requests.ParameterProvenance>)] = new Dictionary<string, Domain.Requests.ParameterProvenance>(StringComparer.Ordinal),
+        [typeof(ConfirmDraftTargetCommand)] = new ConfirmDraftTargetCommand(Guid.NewGuid(), 1, 1),
+        [typeof(SaveDraftCommand)] = new SaveDraftCommand(Guid.NewGuid(), 1),
+        [typeof(StartDraftForRequestCommand)] = new StartDraftForRequestCommand(Guid.NewGuid(), 1, 1),
         [typeof(int)] = 1,
         [typeof(bool)] = true,
         [typeof(Guid)] = Guid.Parse("00000000-0000-0000-0000-0000000000b1"),
@@ -79,6 +85,10 @@ public sealed class ServiceRoleCheckTests
         [typeof(SendMessage)] = new SendMessage(null, Guid.Parse("00000000-0000-0000-0000-0000000000ce"), "Hello."),
         [typeof(SettingDefinition<bool>)] = SampleSetting,
         [typeof(ChangeSettingCommand<bool>)] = new ChangeSettingCommand<bool>(SampleSetting, Guid.Parse("00000000-0000-0000-0000-0000000000cf"), 0, true, "Turned on."),
+        [typeof(StartSubmitCheckCommand)] = new StartSubmitCheckCommand(Guid.Parse("00000000-0000-0000-0000-0000000000d2"), 1),
+        [typeof(OpenForReviewCommand)] = new OpenForReviewCommand(Guid.Parse("00000000-0000-0000-0000-0000000000d6"), 1),
+        [typeof(AnswerFindingCommand)] = new AnswerFindingCommand(Guid.Parse("00000000-0000-0000-0000-0000000000d3"), 1, 1, "Mine.", YesProduction: false),
+        [typeof(AcknowledgeFindingsCommand)] = new AcknowledgeFindingsCommand(Guid.Parse("00000000-0000-0000-0000-0000000000d4"), 1, 1),
         [typeof(RunRequestCommand)] = new RunRequestCommand(Guid.Parse("00000000-0000-0000-0000-0000000000d0"), 1, 0, new string('a', 64)),
     };
 
@@ -111,6 +121,8 @@ public sealed class ServiceRoleCheckTests
         typeof(IRunVerificationRepository),
         typeof(IPlatformRunRepository),
         typeof(IPlatformSettingRepository),
+        typeof(IReviewRepository),
+        typeof(IInventoryToolReads),
         typeof(IDeploymentExecutor),
         typeof(IPreviewService),
         typeof(IRunVerificationReader),
@@ -133,6 +145,9 @@ public sealed class ServiceRoleCheckTests
     private static readonly HashSet<Type> CountedThroughTheirPorts =
         [typeof(InventoryGroups), typeof(RequestNotifications), typeof(RequestDraftNotices), typeof(NotificationItems), typeof(RequestRunRecorder), typeof(RequestRetries), typeof(ApprovedScripts), typeof(RequestNameChecks),
         typeof(AgentNewTurnCheck), typeof(AgentMessageGate), typeof(AgentSendStore), typeof(VerificationQueuing), typeof(SettingStore), typeof(AgentChat),
+        typeof(SubmitCheckGate), typeof(RequesterChains), typeof(SubmitChecks), typeof(SubmitCheckAnswers), typeof(ReviewChainStarter), typeof(ReviewedVersions),
+        typeof(ReviewStepEnds), typeof(ReviewStepInputs), typeof(Application.Conversations.Tools.DraftsGetTool), typeof(ChatDraftTargets), typeof(ChatDraftRequests), typeof(ChatDraftStarts),
+        typeof(ChangeRequestDrafts), typeof(Application.Previews.RequestPreviews),
         typeof(PlatformRunChecks), typeof(PlatformRunRecorder), typeof(PlatformRunQueuing), typeof(PreviewExecution)];
 
     // Closed list (docs/17 "Security patterns in code"): job-only services that take IAuthorizer to ask it for the internal API
@@ -163,6 +178,7 @@ public sealed class ServiceRoleCheckTests
         Assert.Contains(typeof(NotificationInbox), services);
         Assert.Contains(typeof(AgentChat), services);
         Assert.Contains(typeof(PlatformSettings), services);
+        Assert.Contains(typeof(SubmitCheckViews), services);
     }
 
     [TestMethod]
@@ -197,6 +213,8 @@ public sealed class ServiceRoleCheckTests
         var verifications = new CountingVerifications();
         var platformRuns = new CountingPlatformRuns();
         var settings = new CountingSettings();
+        var (reviewPort, reviews) = CountingPort.Create<IReviewRepository>();
+        var (toolReadPort, toolReads) = CountingPort.Create<IInventoryToolReads>();
         var azure = new CountingAzureCalls();
         using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
         await using var factory = new WebHostFactory(localEntra: entra, configureServices: services =>
@@ -225,6 +243,10 @@ public sealed class ServiceRoleCheckTests
             services.AddSingleton<IPlatformRunRepository>(platformRuns);
             services.RemoveAll<IPlatformSettingRepository>();
             services.AddSingleton<IPlatformSettingRepository>(settings);
+            services.RemoveAll<IReviewRepository>();
+            services.AddSingleton(reviewPort);
+            services.RemoveAll<IInventoryToolReads>();
+            services.AddSingleton(toolReadPort);
             azure.Replace(services);
             unitOfWork.Wrap(services);
         });
@@ -254,6 +276,8 @@ public sealed class ServiceRoleCheckTests
         Assert.AreEqual(0, verifications.Calls, "No verification is read or queued before the role check.");
         Assert.AreEqual(0, platformRuns.Calls, "No platform run is read or queued before the role check.");
         Assert.AreEqual(0, settings.Calls, "No setting is read or written before the role check.");
+        Assert.AreEqual(0, reviews.Calls, "No submit check is read or written before the role check.");
+        Assert.AreEqual(0, toolReads.Calls, "No inventory row is read for a check before the role check.");
         Assert.AreEqual(0, azure.Calls, "Azure is neither asked nor written to before the role check.");
         Assert.AreEqual(unitOfWorkTouchesBefore, unitOfWork.Touches, "Signing in saves the user; the refused call must save nothing.");
     }
@@ -603,6 +627,14 @@ public sealed class ServiceRoleCheckTests
 
         public Task<TResult?> GetOwnedAsync<TResult>(Guid publicId, int ownerUserId, Expression<Func<Conversation, TResult>> selector, CancellationToken cancellationToken) =>
             Counted<TResult?>(default);
+
+        public Task<TResult?> GetOwnedByIdAsync<TResult>(int conversationId, int ownerUserId, Expression<Func<Conversation, TResult>> selector, CancellationToken cancellationToken) =>
+            Counted<TResult?>(default);
+
+        public Task<Guid?> FindOpenForRequestAsync(int ownerUserId, int changeRequestId, CancellationToken cancellationToken) => Counted<Guid?>(null);
+
+        public Task<IReadOnlyList<TResult>> ListBoundToRequestAsync<TResult>(int changeRequestId, Expression<Func<Conversation, TResult>> selector, CancellationToken cancellationToken) =>
+            Counted<IReadOnlyList<TResult>>([]);
 
         public Task<IReadOnlyList<MessageLength>> ListOwnedMessageLengthsAsync(int conversationId, int ownerUserId, int afterSequence, int maxCount, CancellationToken cancellationToken) =>
             Counted<IReadOnlyList<MessageLength>>([]);

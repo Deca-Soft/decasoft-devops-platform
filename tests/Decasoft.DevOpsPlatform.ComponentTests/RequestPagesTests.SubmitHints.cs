@@ -30,8 +30,6 @@ public sealed partial class RequestPagesTests
     }
 
     [TestMethod]
-    [DataRow(PreviewRunStatus.Queued, "Submit for approval becomes available when the preview finishes.")]
-    [DataRow(PreviewRunStatus.Running, "Submit for approval becomes available when the preview finishes.")]
     [DataRow(PreviewRunStatus.NotFinished, "The preview didn't finish. Use Preview again.")]
     public void ADraftWhosePreviewHasNotSucceededSaysWhenSubmitComes(PreviewRunStatus status, string hint)
     {
@@ -90,6 +88,49 @@ public sealed partial class RequestPagesTests
         var page = RenderDetail(context);
 
         Assert.IsEmpty(page.FindAll(SubmitHint));
+    }
+
+    [TestMethod]
+    [DataRow(PreviewRunStatus.Queued)]
+    [DataRow(PreviewRunStatus.Running)]
+    public void WhileARequestersDraftIsPreviewingTheActionBarSaysSubmitOpensWhenItFinishes(PreviewRunStatus status)
+    {
+        Decides(false);
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(isMine: true, status: ChangeRequestStatus.Draft, previewStatus: status));
+        using var context = CreateContext();
+
+        var page = RenderDetail(context);
+
+        var pending = page.Find($"[data-testid={TestIds.RequestActions}] [data-testid={TestIds.RequestSubmitPending}]");
+        Assert.AreEqual("Previewing v1 in Azure. Submit for approval opens when it finishes.", pending.TextContent.Trim());
+        Assert.AreEqual("status", pending.GetAttribute("role"));
+        Assert.IsTrue(pending.ClassList.Contains("pending"), "The page's pending-note style.");
+        Assert.IsEmpty(page.FindAll($"[data-testid={TestIds.RequestSubmit}]"));
+        Assert.IsEmpty(page.FindAll(SubmitHint), "The status in the action bar replaces the hint below it.");
+    }
+
+    [TestMethod]
+    [DataRow(true, PreviewRunStatus.Failed)]
+    [DataRow(true, PreviewRunStatus.NotFinished)]
+    [DataRow(true, PreviewRunStatus.Succeeded)]
+    [DataRow(false, PreviewRunStatus.Queued)]
+    public void NoPreviewingStatusInTheActionBarOnceThePreviewEndedOrOnSomeoneElsesRequest(bool isMine, PreviewRunStatus status)
+    {
+        Decides(!isMine);
+        var draft = Page(isMine: isMine, status: ChangeRequestStatus.Draft, previewStatus: status == PreviewRunStatus.Failed ? PreviewRunStatus.Succeeded : status);
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(status == PreviewRunStatus.Failed ? WithPreview(draft, Failed("InvalidTemplateDeployment")) : draft);
+        using var context = CreateContext();
+
+        var page = RenderDetail(context);
+
+        Assert.IsEmpty(page.FindAll($"[data-testid={TestIds.RequestSubmitPending}]"));
+        if (status == PreviewRunStatus.Failed)
+        {
+            Assert.Contains(
+                "Azure refused the preview (InvalidTemplateDeployment). Change the parameters and preview again.",
+                page.Find($"[data-testid={TestIds.RequestPreviewFailed}]").TextContent,
+                "A failed preview still shows its error.");
+        }
     }
 
     [TestMethod]

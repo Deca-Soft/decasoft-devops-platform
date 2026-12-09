@@ -3,20 +3,30 @@ using Decasoft.DevOpsPlatform.Domain.Users;
 
 namespace Decasoft.DevOpsPlatform.Domain.Conversations;
 
-/// <summary>A Running turn and its lease, with what its ticket names: the conversation's owner and what the Send acted with.</summary>
+/// <summary>A Running turn and its lease, with what its ticket names: the conversation's owner, or for a review step the user who started its chain, and what the Send acted with.</summary>
 public sealed record LeasedTurn(
     int TurnId,
     int ConversationId,
-    int OwnerUserId,
-    Guid OwnerObjectId,
+    int UserId,
+    Guid ObjectId,
     UserRoles SenderRoles,
     DateTimeOffset? SenderSessionIssuedAtUtc,
     Guid LeaseOwner,
     DateTimeOffset LeaseExpiresAtUtc,
     DateTimeOffset DeadlineUtc,
-    byte Attempt);
+    byte Attempt,
+    int? ChainId = null,
+    string? ReviewerRole = null);
 
-public sealed record EndedTurn(int TurnId, int ConversationId);
+/// <summary>A review turn as it ended: its step's outcome and the next step's turn are written from it (docs/23 §4.4).</summary>
+public sealed record EndedReviewTurn(
+    int ChainId, int Step, string? PromptVersion, AgentTurnStatus Status, string? ErrorCode, UserRoles SenderRoles, DateTimeOffset? SenderSessionIssuedAtUtc);
+
+/// <param name="Review">Null for a chat turn.</param>
+public sealed record EndedTurn(int TurnId, int ConversationId, EndedReviewTurn? Review = null);
+
+/// <summary>A reviewer prompt version the Agents host offers at a claim, per role (docs/23 §4.4 "Claim filter").</summary>
+public sealed record ReviewerOffer(string ReviewerRole, string PromptVersion);
 
 /// <summary>
 /// The turn as a job row (docs/23 §6): every write but a lifecycle save is one conditional UPDATE that also raises
@@ -41,7 +51,20 @@ public interface IAgentTurnRepository
     /// <returns>The conversations it made ReadOnly.</returns>
     Task<IReadOnlyList<int>> RetireConversationsAsync(string role, DateTimeOffset idleSinceUtc, int maxCount, CancellationToken cancellationToken);
 
-    /// <summary>Fails with <see cref="AgentErrors.PromptVersionRetired"/> at most <paramref name="maxCount"/> Queued turns of ReadOnly conversations.</summary>
+    /// <summary>
+    /// Fails with <see cref="AgentErrors.PromptVersionRetired"/> at most <paramref name="maxCount"/> review turns no worker runs
+    /// (Queued, or Running with an expired lease) whose stamped version of their role last claimed before
+    /// <paramref name="idleSinceUtc"/> while another version of that role claimed since (docs/23 §4.4 "Claim filter").
+    /// </summary>
+    Task<IReadOnlyList<EndedTurn>> FailReviewsOfRetiredAsync(DateTimeOffset nowUtc, DateTimeOffset idleSinceUtc, int maxCount, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Takes the lowest claimable review turn whose role <paramref name="offers"/> names and whose prompt version is null or the
+    /// offered one for that role, as <see cref="TryTakeAsync"/> takes a chat turn, stamping the offered version.
+    /// </summary>
+    Task<bool> TryTakeReviewAsync(Guid claimKey, IReadOnlyList<ReviewerOffer> offers, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, CancellationToken cancellationToken);
+
+    /// <summary>Fails with <see cref="AgentErrors.PromptVersionRetired"/> at most <paramref name="maxCount"/> Queued chat turns of ReadOnly conversations.</summary>
     /// <returns>The turns it ended.</returns>
     Task<IReadOnlyList<EndedTurn>> FailQueuedOfRetiredAsync(int maxCount, CancellationToken cancellationToken);
 

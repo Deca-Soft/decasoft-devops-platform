@@ -219,8 +219,8 @@ public sealed partial class ChangeRequestServicePersistenceTests
     [TestMethod]
     public async Task TheAttemptsMigrationAppliesAsASqlScriptWithQuotedIdentifierOffOverARunAlreadyStored()
     {
-        await InScopeAsync<PlatformDbContext>(db => db.Database.MigrateAsync(MigrationBeforeAttempts, TestContext.CancellationToken));
         var requestId = await ApprovedAsync();
+        await InScopeAsync<PlatformDbContext>(db => db.Database.MigrateAsync(MigrationBeforeAttempts, TestContext.CancellationToken));
         var hash = (await DetailAsync(requestId)).Versions.Single().BundleHash;
         await SqlAsync(
             "INSERT INTO [ChangeRequestRuns] ([ChangeRequestId], [CreationKey], [VersionNumber], [BundleHash], [Attempt], [MarkedByUserId], [MarkedAtUtc]) "

@@ -1,0 +1,181 @@
+@using Decasoft.DevOpsPlatform.Application.Operations
+@using Decasoft.DevOpsPlatform.Application.Reviews
+@using Decasoft.DevOpsPlatform.Domain.Reviews
+@inject IOperationRunner Runner
+
+@if (Check.State != SubmitCheckState.NotStarted)
+{
+    <section class="panel" id="@SubmitCheckWording.Anchor" aria-label="AI check" data-testid="@TestIds.RequestCheck">
+        <h2 class="panel-title">AI check</h2>
+        @if (Check.State == SubmitCheckState.Running)
+        {
+            <p class="note pending" role="status" data-testid="@TestIds.RequestCheckRunning">@SubmitCheckWording.Running</p>
+        }
+        else
+        {
+            @if (Check.CapReached)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false" data-testid="@TestIds.RequestCheckCapReached">The AI check limit for this conversation is reached.</FluentMessageBar>
+            }
+            else if (Check.Unavailable)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false" data-testid="@TestIds.RequestCheckUnavailable">The AI check is unavailable. You can still submit; the approver will see that it did not run.</FluentMessageBar>
+            }
+            else if (Check.Findings.Count == 0)
+            {
+                <p class="note" data-testid="@TestIds.RequestCheckClean">The draft matches what you asked.</p>
+            }
+            @if (MustAnswer.Count > 0)
+            {
+                <h3 class="list-title" data-testid="@TestIds.RequestCheckMustAnswerTitle">Answer before you submit@(Left > 0 ? $" ({Left} left)" : null)</h3>
+                <ul class="findings">
+                    @foreach (var finding in MustAnswer)
+                    {
+                        <li class="finding" data-testid="@TestIds.RequestCheckFinding">
+                            @Mark(SubmitCheckWording.NeedsAnswer(finding), "Needs your answer", "Answered")
+                            @Describe(finding)
+                            @if (finding.AnswerKind is not null)
+                            {
+                                <span class="answer">@Answer(finding)</span>
+                            }
+                            else if (ReviewFindingCodes.IsProduction(finding.Code))
+                            {
+                                <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Outline" Disabled="Busy" OnClick="() => YesProductionAsync(finding)"
+                                              data-testid="@TestIds.RequestCheckYesProduction">Yes, production</FluentButton>
+                            }
+                            else
+                            {
+                                <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Outline" Disabled="Busy" OnClick="() => ConfirmAsync(finding)"
+                                              data-testid="@TestIds.RequestCheckConfirm">Confirm</FluentButton>
+                            }
+                        </li>
+                    }
+                </ul>
+            }
+            @if (Informational.Count > 0)
+            {
+                <div class="panel-head">
+                    <h3 class="list-title">For your information</h3>
+                    @if (Check.NeedsAcknowledgement)
+                    {
+                        <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Outline" Disabled="Busy" OnClick="AcknowledgeAsync"
+                                      data-testid="@TestIds.RequestCheckAcknowledge">Acknowledge all</FluentButton>
+                    }
+                    else
+                    {
+                        <span class="answer">Acknowledged</span>
+                    }
+                </div>
+                <ul class="findings">
+                    @foreach (var finding in Informational)
+                    {
+                        <li class="finding" data-testid="@TestIds.RequestCheckFinding">
+                            @Mark(Check.NeedsAcknowledgement, "To acknowledge", "Acknowledged")
+                            @Describe(finding)
+                            @if (finding.AnswerKind is not null)
+                            {
+                                <span class="answer">@Answer(finding)</span>
+                            }
+                        </li>
+                    }
+                </ul>
+            }
+        }
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public required SubmitCheckDto Check { get; set; }
+
+    [Parameter, EditorRequired]
+    public int ChangeRequestId { get; set; }
+
+    [Parameter]
+    public bool Busy { get; set; }
+
+    [Parameter, EditorRequired]
+    public required Func<string, RequestDialogForm, string, Task> OpenDialog { get; set; }
+
+    [Parameter, EditorRequired]
+    public required Func<Func<Task<string>>, Task<string?>> Send { get; set; }
+
+    private List<SubmitCheckFindingDto> MustAnswer => [.. Check.Findings.Where(f => f.Tier == ReviewFindingTier.MustAnswer)];
+
+    private List<SubmitCheckFindingDto> Informational => [.. Check.Findings.Where(f => f.Tier != ReviewFindingTier.MustAnswer)];
+
+    private int Left => SubmitCheckWording.Unanswered(Check);
+
+    private static RenderFragment Mark(bool needsAction, string toDo, string done) => needsAction
+        ? @<FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Warning" Class="attn" IconStart="@(new Icons.Regular.Size12.Warning())" Content="@toDo" data-testid="@TestIds.RequestCheckFindingMark" />
+        : @<FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Success" IconStart="@(new Icons.Regular.Size12.Checkmark())" Content="@done" data-testid="@TestIds.RequestCheckFindingMark" />;
+
+    private RenderFragment Describe(SubmitCheckFindingDto finding) =>
+        @<span class="finding-text">
+            @SubmitCheckWording.Finding(finding.Code)
+            <span class="meta">Field <span class="mono">@finding.Field</span>@if (finding.Value is not null)
+                {
+                    <text> = </text><span class="mono" data-testid="@TestIds.RequestCheckFindingValue">@finding.Value</span>
+                } · @SubmitCheckWording.Step(finding.Step)@(finding.Disputed ? " · Reviewer 3 disagreed" : null)@if (MessageLink(finding) is { } link)
+                {
+                    <text> · </text><a href="@link" data-testid="@TestIds.RequestCheckFindingLink">See the message</a>
+                }</span>
+        </span>;
+
+    private string? MessageLink(SubmitCheckFindingDto finding) =>
+        Check.ConversationPublicId is { } conversation && finding.MessageSequence is { } sequence
+            ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"/requests/new?conversation={conversation}#msg-{sequence}")
+            : null;
+
+    private static string Answer(SubmitCheckFindingDto finding) =>
+        (finding.AnswerKind == ReviewAnswerKind.ProductionConfirmed ? "Confirmed: yes, production" : $"Confirmed: {finding.AnswerReason}")
+        + (finding.AnsweredOnVersion is { } version ? $" · answered on version {version}" : null);
+
+    private Task ConfirmAsync(SubmitCheckFindingDto finding)
+    {
+        var changeRequestId = ChangeRequestId;
+        return OpenDialog("Confirm", new RequestDialogForm
+        {
+            Title = "Confirm the value",
+            Message = $"{SubmitCheckWording.Finding(finding.Code)} Say why the value in {finding.Field} is right. The approver sees your answer.",
+            ReasonLabel = "Why it is right",
+            ReasonHint = "The approver sees this beside the finding.",
+            ReasonMissing = "Write why the value is right.",
+            ReasonMaxLength = ReviewFindingAnswer.ReasonMaxLength,
+            SaveAsync = reason =>
+            {
+                var command = new AnswerFindingCommand(Guid.NewGuid(), changeRequestId, finding.FindingId, reason, YesProduction: false);
+                return Send(async () =>
+                {
+                    await Runner.RunAsync<SubmitCheckViews>((s, ct) => s.AnswerAsync(command, ct), CancellationToken.None);
+                    return "Finding confirmed.";
+                });
+            },
+        }, "Cancel");
+    }
+
+    private Task YesProductionAsync(SubmitCheckFindingDto finding)
+    {
+        var command = new AnswerFindingCommand(Guid.NewGuid(), ChangeRequestId, finding.FindingId, Reason: null, YesProduction: true);
+        return Send(async () =>
+        {
+            await Runner.RunAsync<SubmitCheckViews>((s, ct) => s.AnswerAsync(command, ct), CancellationToken.None);
+            return "Production confirmed.";
+        });
+    }
+
+    private Task AcknowledgeAsync()
+    {
+        if (Check.ChainId is not { } chainId)
+        {
+            return Task.CompletedTask;
+        }
+
+        var command = new AcknowledgeFindingsCommand(Guid.NewGuid(), ChangeRequestId, chainId);
+        return Send(async () =>
+        {
+            await Runner.RunAsync<SubmitCheckViews>((s, ct) => s.AcknowledgeAsync(command, ct), CancellationToken.None);
+            return "Findings acknowledged.";
+        });
+    }
+}

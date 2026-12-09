@@ -15,21 +15,22 @@
         {
             <p class="chat-empty">Ask about your projects and their environments, the blueprints you can request, the resources in the inventory, or how two environments differ.</p>
         }
+        @{ var anchored = new HashSet<int>(); }
         @foreach (var line in lines)
         {
             @switch (line.Kind)
             {
                 case ChatLineKind.Person:
-                    <div class="msg msg-person" data-testid="@TestIds.ChatMessage"><span class="visually-hidden">You: </span>@line.Text</div>
+                    <div class="msg msg-person" id="@Anchor(anchored, line)" data-testid="@TestIds.ChatMessage"><span class="visually-hidden">You: </span>@line.Text</div>
                     break;
                 case ChatLineKind.Assistant:
-                    <div class="msg msg-assistant" data-testid="@TestIds.ChatMessage"><span class="visually-hidden">Assistant: </span>@line.Text</div>
+                    <div class="msg msg-assistant" id="@Anchor(anchored, line)" data-testid="@TestIds.ChatMessage"><span class="visually-hidden">Assistant: </span>@line.Text</div>
                     break;
                 case ChatLineKind.Status:
-                    <div class="msg-status" data-testid="@TestIds.ChatStatus"><FluentIcon Value="@(new Icons.Regular.Size16.Search())" aria-hidden="true" /><span>@line.Text</span></div>
+                    <div class="msg-status" id="@Anchor(anchored, line)" data-testid="@TestIds.ChatStatus"><FluentIcon Value="@(new Icons.Regular.Size16.Search())" aria-hidden="true" /><span>@line.Text</span></div>
                     break;
                 default:
-                    <div class="msg-status" data-testid="@TestIds.ChatStatus"><FluentIcon Value="@(new Icons.Regular.Size16.Info())" aria-hidden="true" /><span>@line.Text</span></div>
+                    <div class="msg-status" id="@Anchor(anchored, line)" data-testid="@TestIds.ChatStatus"><FluentIcon Value="@(new Icons.Regular.Size16.Info())" aria-hidden="true" /><span>@line.Text</span></div>
                     break;
             }
         }

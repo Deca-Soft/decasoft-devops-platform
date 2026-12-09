@@ -31,7 +31,8 @@ internal sealed class ConversationRepository(PlatformDbContext db) : IConversati
                 c,
                 messages.Count(m => m.ConversationId == c.Id && m.Origin == MessageOrigin.UserTyped),
                 messages.Where(m => m.ConversationId == c.Id).Max(m => (int?)m.Sequence) ?? 0,
-                turns.Any(t => t.ConversationId == c.Id && (t.Status == AgentTurnStatus.Queued || t.Status == AgentTurnStatus.Running))))
+                turns.Any(t => t.ConversationId == c.Id && (t.Status == AgentTurnStatus.Queued || t.Status == AgentTurnStatus.Running)),
+                turns.Any(t => t.ConversationId == c.Id && t.Kind == AgentTurnKind.Review && (t.Status == AgentTurnStatus.Queued || t.Status == AgentTurnStatus.Running))))
             .FirstOrDefaultAsync(cancellationToken);
     }
 
@@ -81,7 +82,7 @@ internal sealed class ConversationRepository(PlatformDbContext db) : IConversati
 
     public async Task<int> RequestStopAsync(int turnId, int conversationId, CancellationToken cancellationToken) =>
         await db.Set<AgentTurn>()
-            .Where(t => t.Id == turnId && t.ConversationId == conversationId && !t.CancelRequested
+            .Where(t => t.Id == turnId && t.ConversationId == conversationId && t.Kind == AgentTurnKind.Chat && !t.CancelRequested
                 && (t.Status == AgentTurnStatus.Queued || t.Status == AgentTurnStatus.Running))
             .ExecuteUpdateAsync(
                 set => set
@@ -99,6 +100,39 @@ internal sealed class ConversationRepository(PlatformDbContext db) : IConversati
             .Where(c => c.PublicId == publicId && c.OwnerUserId == ownerUserId)
             .Select(selector)
             .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async Task<TResult?> GetOwnedByIdAsync<TResult>(int conversationId, int ownerUserId, Expression<Func<Conversation, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        return await db.Set<Conversation>()
+            .AsNoTracking()
+            .Where(c => c.Id == conversationId && c.OwnerUserId == ownerUserId)
+            .Select(selector)
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async Task<Guid?> FindOpenForRequestAsync(int ownerUserId, int changeRequestId, CancellationToken cancellationToken) =>
+        await db.Set<Conversation>()
+            .AsNoTracking()
+            .Where(c => c.OwnerUserId == ownerUserId && c.DraftChangeRequestId == changeRequestId && c.Status == ConversationStatus.Open)
+            .OrderByDescending(c => c.Id)
+            .Select(c => (Guid?)c.PublicId)
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+    public async Task<IReadOnlyList<TResult>> ListBoundToRequestAsync<TResult>(int changeRequestId, Expression<Func<Conversation, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        return await db.Set<Conversation>()
+            .AsNoTracking()
+            .Where(c => c.DraftChangeRequestId == changeRequestId)
+            .OrderByDescending(c => c.Id)
+            .Take(Conversation.BoundToRequestMaxCount)
+            .Select(selector)
+            .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
     }
 

@@ -98,7 +98,8 @@ public sealed partial class AgentConversationStorageTests
         Assert.AreEqual("1,1,1,1,1,1", string.Join(',', await CountsAsync(linked.ConversationId)));
     }
 
-    // The insert-only list the architecture test checks in code is the list the database denies, and nothing else is denied.
+    // The insert-only list the architecture test checks in code is the list the database denies, and nothing else is denied but
+    // DELETE on the daily cap's counter, whose only change is its conditional UPDATE (docs/23 §4.4).
     [TestMethod]
     public async Task TheRuntimeRoleIsDeniedUpdateAndDeleteOnExactlyTheInsertOnlyEntitiesTables()
     {
@@ -106,7 +107,7 @@ public sealed partial class AgentConversationStorageTests
 
         var expected = await InScopeAsync<PlatformDbContext, string>(db => Task.FromResult(string.Join(
             ',',
-            InsertOnlyEntities.Types.Select(t => $"{db.Model.FindEntityType(t)!.GetTableName()}:DELETE+UPDATE").Order(StringComparer.Ordinal))));
+            InsertOnlyEntities.Types.Select(t => $"{db.Model.FindEntityType(t)!.GetTableName()}:DELETE+UPDATE").Append("ReviewChainStarts:DELETE").Order(StringComparer.Ordinal))));
         var denied = await ScalarAsync<string>(
             $"""
             SELECT STRING_AGG(CONCAT(t.[Name], N':', t.[Permissions]), N',') AS [Value]

@@ -39,6 +39,9 @@ public sealed class InventoryToolReadsTests
         services.AddTestStepUpEvidence();
         services.AddPersistence($"{TestSqlServer.ConnectionString};Database=DevopsAppTest_{Guid.NewGuid():N}");
         services.AddScoped<ICurrentUser>(_ => _user);
+        // The catalog's draft tools take the guard, which needs Entra; these tests read only, with the check off as in Development.
+        services.AddSingleton<Application.Security.IEntraDirectory>(new WebTests.EntitledEntraDirectory());
+        services.AddSingleton(new Application.Security.EntraCheckSettings(Application: null));
         _services = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         await InScopeAsync(db => db.Database.MigrateAsync(TestContext.CancellationToken));
         await using (var registration = _services.CreateAsyncScope())

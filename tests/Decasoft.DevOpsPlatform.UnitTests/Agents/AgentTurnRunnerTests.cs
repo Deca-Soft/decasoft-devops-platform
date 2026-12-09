@@ -5,6 +5,7 @@ using Decasoft.DevOpsPlatform.Application.Conversations;
 using Decasoft.DevOpsPlatform.Application.Conversations.Agent;
 using Decasoft.DevOpsPlatform.Application.Conversations.Tools;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
+using Decasoft.DevOpsPlatform.Domain.Reviews;
 using Decasoft.DevOpsPlatform.Hosts.Agents;
 using ClaimedTurn = Decasoft.DevOpsPlatform.Hosts.Agents.ClaimedTurn;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -218,10 +219,54 @@ public sealed class AgentTurnRunnerTests
         Assert.AreEqual("1|5", $"{start.FirstSequence}|{start.LastSequence}");
     }
 
-    private static AgentTurnRunner Runner(ScriptedWebHost web, IAgentModel model, TimeSpan? renewAfter = null, TimeProvider? time = null, IInternalApiToken? token = null) =>
+    [TestMethod]
+    public async Task AReviewTurnRunsItsRoleOnTheClaimsInputAndCompletesWithTheStructuredOutputWhichEndsTheTurn()
+    {
+        var web = new ScriptedWebHost();
+        var reviewer = new ScriptedReviewer(new ReviewModelResult(
+            ModelTurnEnding.Completed, JsonDocument.Parse("""{"findings":[],"disputes":[]}""").RootElement.Clone(), JsonDocument.Parse("""{"output_tokens":40}""").RootElement.Clone(), "claude-opus-5-5"));
+
+        await Runner(web, new ScriptedModel(_ => throw new AssertFailedException("A review turn never runs the chat engine.")), reviewer: reviewer)
+            .RunAsync(ReviewTurn("Requester2", """{"draft":{}}""", null), TestContext.CancellationToken);
+
+        Assert.AreEqual("reserve 1/1 after 0,complete 1/1", string.Join(',', web.Calls), "The Web host ends a review turn with its complete; the runner sends no finish.");
+        Assert.AreEqual($"{ReviewerRole.Requester2}|{{\"draft\":{{}}}}|8000", $"{reviewer.Input?.Role}|{reviewer.Input?.InputJson}|{reviewer.Input?.MaxOutputTokens}");
+        Assert.AreEqual("""{"findings":[],"disputes":[]}""", web.CompletedContent);
+    }
+
+    [TestMethod]
+    public async Task AReviewTurnWhoseInputCouldNotBeBuiltFailsWithTheClaimsCodeWithoutRunningTheModel()
+    {
+        var web = new ScriptedWebHost();
+        var reviewer = new ScriptedReviewer(new ReviewModelResult(ModelTurnEnding.Completed, null, null, null));
+
+        await Runner(web, new ScriptedModel(_ => throw new AssertFailedException("never")), reviewer: reviewer)
+            .RunAsync(ReviewTurn("Requester1", null, ReviewErrorCodes.InputTooLarge), TestContext.CancellationToken);
+
+        Assert.AreEqual($"finish Failed {ReviewErrorCodes.InputTooLarge}", string.Join(',', web.Calls));
+        Assert.IsNull(reviewer.Input);
+    }
+
+    [TestMethod]
+    [DataRow(ModelTurnEnding.Failed, ReviewErrorCodes.OutputMissing, DisplayName = "no usable structured_output")]
+    [DataRow(ModelTurnEnding.Completed, ReviewErrorCodes.OutputMissing, DisplayName = "completed with no output")]
+    [DataRow(ModelTurnEnding.Busy, AgentErrors.Busy, DisplayName = "busy")]
+    [DataRow(ModelTurnEnding.CredentialRejected, AgentErrors.CredentialRejected, DisplayName = "sign-in refused")]
+    public async Task AReviewerWithNoOutputFailsTheStepWithItsCode(ModelTurnEnding ending, string code)
+    {
+        var web = new ScriptedWebHost();
+
+        await Runner(web, new ScriptedModel(_ => throw new AssertFailedException("never")), reviewer: new ScriptedReviewer(new ReviewModelResult(ending, null, null, null)))
+            .RunAsync(ReviewTurn("Requester1", """{"draft":{}}""", null), TestContext.CancellationToken);
+
+        Assert.AreEqual($"reserve 1/1 after 0,finish Failed {code}", string.Join(',', web.Calls));
+    }
+
+    private static AgentTurnRunner Runner(ScriptedWebHost web, IAgentModel model, TimeSpan? renewAfter = null, TimeProvider? time = null, IInternalApiToken? token = null, IReviewModel? reviewer = null) =>
         new(
             new InternalAgentApiClient(new HttpClient(web) { BaseAddress = new Uri("https://web.test/") }, token ?? new FixedToken()),
             model,
+            reviewer ?? new ScriptedReviewer(new ReviewModelResult(ModelTurnEnding.Failed, null, null, null)),
             Options.Create(new AgentLimits { LeaseRenewAfter = renewAfter ?? TimeSpan.FromMinutes(5) }),
             time ?? TimeProvider.System,
             NullLogger<AgentTurnRunner>.Instance);
@@ -233,6 +278,22 @@ public sealed class AgentTurnRunnerTests
         new(sequence, origin is Typed or "ToolResults" ? "User" : "Assistant", origin, origin == Typed ? JsonSerializer.Serialize(new[] { new { type = "text", text } }) : text);
 
     private static ModelMessage Message(string content) => new(JsonDocument.Parse(content).RootElement.Clone(), null, "end_turn", "claude-opus-5-5");
+
+    private static ClaimedTurn ReviewTurn(string role, string? input, string? inputError) =>
+        new(7, 3, Guid.NewGuid(), DateTimeOffset.UtcNow.AddMinutes(3), DateTimeOffset.UtcNow.AddMinutes(4), 1, "ticket", [], OlderMessages: false, "Review", role, input, inputError);
+
+    private sealed class ScriptedReviewer(ReviewModelResult result) : IReviewModel
+    {
+        public ReviewModelInput? Input { get; private set; }
+
+        public string SettingsJson => "{}";
+
+        public Task<ReviewModelResult> RunReviewAsync(ReviewModelInput input, CancellationToken cancellationToken)
+        {
+            Input = input;
+            return Task.FromResult(result);
+        }
+    }
 
     private sealed class FixedToken : IInternalApiToken
     {
@@ -292,6 +353,8 @@ public sealed class AgentTurnRunnerTests
 
         public bool CancelRequested { get; init; }
 
+        public string? CompletedContent { get; private set; }
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Assert.AreEqual("Bearer layer-1", request.Headers.Authorization?.ToString());
@@ -299,6 +362,11 @@ public sealed class AgentTurnRunnerTests
             var path = request.RequestUri!.AbsolutePath.Replace("/internal/v1/agent/turns/7/", string.Empty, StringComparison.Ordinal);
             JsonElement? body = request.Content is null ? null : JsonDocument.Parse(await request.Content.ReadAsStringAsync(cancellationToken)).RootElement;
             var parts = path.Split('/');
+            if (parts[0] == "model-calls" && parts[3] == "complete")
+            {
+                CompletedContent = body?.GetProperty("content").GetRawText();
+            }
+
             lock (Calls)
             {
                 Calls.Add(parts[0] switch

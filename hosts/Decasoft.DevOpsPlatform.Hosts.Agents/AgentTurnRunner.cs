@@ -2,6 +2,7 @@ using System.Net;
 using Decasoft.DevOpsPlatform.Application.Conversations;
 using Decasoft.DevOpsPlatform.Application.Conversations.Agent;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
+using Decasoft.DevOpsPlatform.Domain.Reviews;
 using Microsoft.Extensions.Options;
 
 namespace Decasoft.DevOpsPlatform.Hosts.Agents;
@@ -14,7 +15,7 @@ internal sealed record TurnOutcome(string Outcome, string? ErrorCode);
 /// <c>complete</c>, each tool call through the Web host, then <c>finish</c>. A turn this worker can no longer prove it
 /// holds, or one stopped by the host shutting down, is left to its lease, so another claim resumes it (invariant 17).
 /// </summary>
-internal sealed partial class AgentTurnRunner(InternalAgentApiClient api, IAgentModel model, IOptions<AgentLimits> limits, TimeProvider time, ILogger<AgentTurnRunner> logger)
+internal sealed partial class AgentTurnRunner(InternalAgentApiClient api, IAgentModel model, IReviewModel reviewer, IOptions<AgentLimits> limits, TimeProvider time, ILogger<AgentTurnRunner> logger)
 {
     /// <summary>Consecutive failed heartbeats after which the worker can no longer prove it holds the lease.</summary>
     public const int MaxHeartbeatFailures = 3;
@@ -25,6 +26,12 @@ internal sealed partial class AgentTurnRunner(InternalAgentApiClient api, IAgent
     public async Task RunAsync(ClaimedTurn turn, CancellationToken stopping)
     {
         ArgumentNullException.ThrowIfNull(turn);
+        if (turn.Kind == ReviewKind)
+        {
+            await RunReviewAsync(turn, stopping).ConfigureAwait(false);
+            return;
+        }
+
         var start = TurnPrompt.Build(turn.Messages, turn.OlderMessages);
         var state = new TurnState(start.FirstSequence, start.LastSequence);
         using var deadline = new CancellationTokenSource(Remaining(turn), time);
@@ -65,6 +72,69 @@ internal sealed partial class AgentTurnRunner(InternalAgentApiClient api, IAgent
         }
     }
 
+    private const string ReviewKind = nameof(AgentTurnKind.Review);
+
+    /// <summary>
+    /// A submit-check step (docs/23 §4.4): one reserved model call on the claim's input, under the heartbeat and the deadline.
+    /// Its <c>complete</c> ends the turn on the Web host; every other ending goes through <c>finish</c>.
+    /// </summary>
+    private async Task RunReviewAsync(ClaimedTurn turn, CancellationToken stopping)
+    {
+        var state = new TurnState(nextSequence: 1, lastSequence: 0);
+        if (turn.ReviewInput is not { } input || !Enum.TryParse<ReviewerRole>(turn.ReviewerRole, ignoreCase: false, out var role))
+        {
+            state.FailureCode = turn.ReviewInputError ?? ReviewErrorCodes.VersionUnreadable;
+            await FinishAsync(turn, Outcome(state, null, deadlinePassed: false, hostStopping: false)!).ConfigureAwait(false);
+            return;
+        }
+
+        using var deadline = new CancellationTokenSource(Remaining(turn), time);
+        using var run = CancellationTokenSource.CreateLinkedTokenSource(stopping, deadline.Token);
+        using var heartbeatStop = new CancellationTokenSource();
+        var heartbeat = HeartbeatAsync(turn, state, run, heartbeatStop.Token);
+        var sink = new Sink(api, logger, turn, state, run);
+        try
+        {
+            if (await sink.ReserveAsync(state.NextSequence, run.Token).ConfigureAwait(false) is { } maxTokens)
+            {
+                var result = await reviewer.RunReviewAsync(new ReviewModelInput(role, input, maxTokens), run.Token).ConfigureAwait(false);
+                if (result is { Ending: ModelTurnEnding.Completed, Output: { } output }
+                    && await sink.OnMessageAsync(new ModelMessage(output, result.Usage, StopReason: null, result.ServedModel), run.Token).ConfigureAwait(false))
+                {
+                    return;
+                }
+
+                state.FailureCode = result.Ending switch
+                {
+                    ModelTurnEnding.Busy => AgentErrors.Busy,
+                    ModelTurnEnding.CredentialRejected => AgentErrors.CredentialRejected,
+                    _ => ReviewErrorCodes.OutputMissing,
+                };
+            }
+        }
+        catch (OperationCanceledException) when (run.IsCancellationRequested)
+        {
+        }
+#pragma warning disable CA1031 // A model engine failure must end the step as failed, never stop the worker.
+        catch (Exception error)
+#pragma warning restore CA1031
+        {
+            LogModelThrew(logger, turn.TurnId, error.GetType().Name);
+            state.LeaseLost |= IsCallFailure(error);
+            state.FailureCode = ReviewErrorCodes.OutputMissing;
+        }
+        finally
+        {
+            await heartbeatStop.CancelAsync().ConfigureAwait(false);
+            await heartbeat.ConfigureAwait(false);
+        }
+
+        if (Outcome(state, null, deadline.IsCancellationRequested, stopping.IsCancellationRequested) is { } outcome)
+        {
+            await FinishAsync(turn, outcome).ConfigureAwait(false);
+        }
+    }
+
     /// <returns>Null when this worker must not finish the turn: the Web host ended it, the lease is gone, or the host is stopping.</returns>
     internal static TurnOutcome? Outcome(TurnState state, ModelTurnEnding? ending, bool deadlinePassed, bool hostStopping)
     {
@@ -92,6 +162,11 @@ internal sealed partial class AgentTurnRunner(InternalAgentApiClient api, IAgent
         if (state.LimitReached)
         {
             return Failed(AgentErrors.LimitRefused);
+        }
+
+        if (state.FailureCode is { } failure)
+        {
+            return Failed(failure);
         }
 
         return ending switch
@@ -213,6 +288,9 @@ internal sealed partial class AgentTurnRunner(InternalAgentApiClient api, IAgent
         public bool LimitReached { get; set; }
 
         public bool EndedByWebHost { get; set; }
+
+        /// <summary>The code a review step fails with when its model gave no output to complete.</summary>
+        public string? FailureCode { get; set; }
 
         /// <summary>The model call already reserved before the engine started; its message is not reserved again.</summary>
         public int? Reserved { get; set; }

@@ -1,5 +1,7 @@
 using System.Linq.Expressions;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
+using Decasoft.DevOpsPlatform.Domain.Requests;
+using Decasoft.DevOpsPlatform.Domain.Reviews;
 using Decasoft.DevOpsPlatform.Domain.Users;
 using Microsoft.EntityFrameworkCore;
 
@@ -21,17 +23,27 @@ internal sealed class AgentTurnRepository(PlatformDbContext db) : IAgentTurnRepo
             .AsNoTracking()
             .Where(t => t.LeaseOwner == claimKey && t.Status == AgentTurnStatus.Running && t.LeaseExpiresAtUtc > now)
             .Join(db.Set<Conversation>(), t => t.ConversationId, c => c.Id, (t, c) => new { Turn = t, c.OwnerUserId })
-            .Join(db.Set<User>(), tc => tc.OwnerUserId, u => u.Id, (tc, u) => new LeasedTurn(
+            // A review step runs for whoever started its chain: the approver on the approver side (docs/23 §4.4 "Ticket").
+            .Select(tc => new
+            {
+                tc.Turn,
+                UserId = tc.Turn.ChainId == null
+                    ? tc.OwnerUserId
+                    : db.Set<ReviewChain>().Where(r => r.Id == tc.Turn.ChainId).Select(r => r.StartedByUserId).First(),
+            })
+            .Join(db.Set<User>(), tc => tc.UserId, u => u.Id, (tc, u) => new LeasedTurn(
                 tc.Turn.Id,
                 tc.Turn.ConversationId,
-                tc.OwnerUserId,
+                tc.UserId,
                 u.ObjectId,
                 tc.Turn.SenderRoles,
                 tc.Turn.SenderSessionIssuedAtUtc,
                 claimKey,
                 tc.Turn.LeaseExpiresAtUtc!.Value,
                 tc.Turn.DeadlineUtc,
-                tc.Turn.Attempt))
+                tc.Turn.Attempt,
+                tc.Turn.ChainId,
+                tc.Turn.ReviewerRole))
             .FirstOrDefaultAsync(cancellationToken);
     }
 
@@ -84,13 +96,33 @@ internal sealed class AgentTurnRepository(PlatformDbContext db) : IAgentTurnRepo
     public Task<IReadOnlyList<EndedTurn>> FailQueuedOfRetiredAsync(int maxCount, CancellationToken cancellationToken)
     {
         var readOnly = db.Set<Conversation>().Where(c => c.Status == ConversationStatus.ReadOnly).Select(c => c.Id);
-        return EndAsync(t => t.Status == AgentTurnStatus.Queued && readOnly.Contains(t.ConversationId), AgentTurnStatus.Failed, AgentErrors.PromptVersionRetired, maxCount, cancellationToken);
+        return EndAsync(
+            db,
+            t => t.Kind == AgentTurnKind.Chat && t.Status == AgentTurnStatus.Queued && readOnly.Contains(t.ConversationId), AgentTurnStatus.Failed, AgentErrors.PromptVersionRetired, maxCount, cancellationToken);
+    }
+
+    public Task<IReadOnlyList<EndedTurn>> FailReviewsOfRetiredAsync(DateTimeOffset nowUtc, DateTimeOffset idleSinceUtc, int maxCount, CancellationToken cancellationToken)
+    {
+        var now = nowUtc.ToUniversalTime();
+        var idleSince = idleSinceUtc.ToUniversalTime();
+        var versions = db.Set<AgentPromptVersion>();
+        return EndAsync(
+            db,
+            t => t.Kind == AgentTurnKind.Review
+                && (t.Status == AgentTurnStatus.Queued || (t.Status == AgentTurnStatus.Running && t.LeaseExpiresAtUtc <= now))
+                && versions.Any(v => v.PromptVersion == t.PromptVersion && v.Role == t.ReviewerRole && (v.LastClaimUtc == null || v.LastClaimUtc < idleSince)
+                    && versions.Any(w => w.Role == v.Role && w.PromptVersion != v.PromptVersion && w.LastClaimUtc >= idleSince)),
+            AgentTurnStatus.Failed,
+            AgentErrors.PromptVersionRetired,
+            maxCount,
+            cancellationToken);
     }
 
     public Task<IReadOnlyList<EndedTurn>> CancelStoppedAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken)
     {
         var now = nowUtc.ToUniversalTime();
         return EndAsync(
+            db,
             t => t.CancelRequested && (t.Status == AgentTurnStatus.Queued || (t.Status == AgentTurnStatus.Running && t.LeaseExpiresAtUtc <= now)),
             AgentTurnStatus.Cancelled,
             errorCode: null,
@@ -102,6 +134,7 @@ internal sealed class AgentTurnRepository(PlatformDbContext db) : IAgentTurnRepo
     {
         var now = nowUtc.ToUniversalTime();
         return EndAsync(
+            db,
             t => t.DeadlineUtc <= now && (t.Status == AgentTurnStatus.Queued || (t.Status == AgentTurnStatus.Running && t.LeaseExpiresAtUtc <= now)),
             AgentTurnStatus.Interrupted,
             AgentErrors.TurnInterrupted,
@@ -113,6 +146,7 @@ internal sealed class AgentTurnRepository(PlatformDbContext db) : IAgentTurnRepo
     {
         var now = nowUtc.ToUniversalTime();
         return EndAsync(
+            db,
             t => t.Status == AgentTurnStatus.Running && t.LeaseExpiresAtUtc <= now && t.DeadlineUtc > now && t.Attempt >= AgentTurn.MaxAttempts,
             AgentTurnStatus.Failed,
             AgentErrors.TurnAbandoned,
@@ -163,6 +197,52 @@ internal sealed class AgentTurnRepository(PlatformDbContext db) : IAgentTurnRepo
                             .SetProperty(c => c.Version, c => c.Version + 1),
                         cancellationToken)
                     .ConfigureAwait(false);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public async Task<bool> TryTakeReviewAsync(Guid claimKey, IReadOnlyList<ReviewerOffer> offers, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, CancellationToken cancellationToken)
+    {
+        var now = nowUtc.ToUniversalTime();
+        var expires = leaseExpiresAtUtc.ToUniversalTime();
+        var roles = offers.Select(o => o.ReviewerRole).ToList();
+        var stamped = offers.Select(o => o.ReviewerRole + "|" + o.PromptVersion).ToList();
+        Expression<Func<AgentTurn, bool>> claimable = t => t.Kind == AgentTurnKind.Review
+            && !t.CancelRequested
+            && (t.Status == AgentTurnStatus.Queued || (t.Status == AgentTurnStatus.Running && t.LeaseExpiresAtUtc <= now))
+            && t.DeadlineUtc > now
+            && t.Attempt < AgentTurn.MaxAttempts
+            && roles.Contains(t.ReviewerRole!)
+            && (t.PromptVersion == null || stamped.Contains(t.ReviewerRole + "|" + t.PromptVersion));
+        var candidates = await db.Set<AgentTurn>()
+            .Where(claimable)
+            .OrderBy(t => t.Id)
+            .Take(TakeCandidates)
+            .Select(t => new { t.Id, t.ReviewerRole })
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        foreach (var candidate in candidates)
+        {
+            // The first claim stamps the version, so a resumed step runs under the prompt it started with (docs/23 §4.4).
+            var version = offers.First(o => o.ReviewerRole == candidate.ReviewerRole).PromptVersion;
+            var taken = await db.Set<AgentTurn>()
+                .Where(claimable)
+                .Where(t => t.Id == candidate.Id)
+                .ExecuteUpdateAsync(
+                    set => set
+                        .SetProperty(t => t.Status, AgentTurnStatus.Running)
+                        .SetProperty(t => t.LeaseOwner, claimKey)
+                        .SetProperty(t => t.LeaseExpiresAtUtc, expires)
+                        .SetProperty(t => t.PromptVersion, version)
+                        .SetProperty(t => t.Attempt, t => (byte)(t.Attempt + 1))
+                        .SetProperty(t => t.Version, t => t.Version + 1),
+                    cancellationToken)
+                .ConfigureAwait(false);
+            if (taken == 1)
+            {
                 return true;
             }
         }
@@ -285,7 +365,7 @@ internal sealed class AgentTurnRepository(PlatformDbContext db) : IAgentTurnRepo
     }
 
 
-    private async Task<IReadOnlyList<EndedTurn>> EndAsync(Expression<Func<AgentTurn, bool>> condition, AgentTurnStatus status, string? errorCode, int maxCount, CancellationToken cancellationToken)
+    internal static async Task<IReadOnlyList<EndedTurn>> EndAsync(PlatformDbContext db, Expression<Func<AgentTurn, bool>> condition, AgentTurnStatus status, string? errorCode, int maxCount, CancellationToken cancellationToken)
     {
         var ids = await db.Set<AgentTurn>().Where(condition).OrderBy(t => t.Id).Take(maxCount).Select(t => t.Id).ToListAsync(cancellationToken).ConfigureAwait(false);
         if (ids.Count == 0)
@@ -306,7 +386,12 @@ internal sealed class AgentTurnRepository(PlatformDbContext db) : IAgentTurnRepo
         return await db.Set<AgentTurn>()
             .Where(t => ids.Contains(t.Id) && t.Status == status && t.ErrorCode == errorCode)
             .OrderBy(t => t.Id)
-            .Select(t => new EndedTurn(t.Id, t.ConversationId))
+            .Select(t => new EndedTurn(
+                t.Id,
+                t.ConversationId,
+                t.Kind == AgentTurnKind.Review
+                    ? new EndedReviewTurn(t.ChainId!.Value, t.Step!.Value, t.PromptVersion, t.Status, t.ErrorCode, t.SenderRoles, t.SenderSessionIssuedAtUtc)
+                    : null))
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
     }

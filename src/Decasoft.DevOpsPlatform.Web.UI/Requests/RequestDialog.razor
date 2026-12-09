@@ -14,7 +14,7 @@
             {
                 <div class="field">
                     <label for="@ReasonId">@Form.ReasonLabel</label>
-                    <textarea id="@ReasonId" class="reason" rows="4" maxlength="@RequestDialogForm.ReasonMaxLength" autofocus
+                    <textarea id="@ReasonId" class="reason" rows="4" maxlength="@Form.ReasonMaxLength" autofocus
                               aria-describedby="@HintId" aria-invalid="@(Form.ReasonError is null ? null : "true")"
                               @bind="Form.Reason" @bind:event="oninput" data-testid="@TestIds.RequestDialogReason"></textarea>
                     <span id="@HintId" class="@(Form.ReasonError is null ? "note" : "error")">@(Form.ReasonError ?? Form.ReasonHint)</span>

@@ -4,10 +4,12 @@ using Decasoft.DevOpsPlatform.Application.Blueprints;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
 using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Conversations;
 using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
+using Decasoft.DevOpsPlatform.Domain.Reviews;
 using Decasoft.DevOpsPlatform.Domain.Settings;
 using Decasoft.DevOpsPlatform.Domain.Verifications;
 using Decasoft.DevOpsPlatform.Web.UI.Requests;
@@ -60,6 +62,22 @@ public static class DomainErrorTranslator
         [ChangeRequestErrorCodes.ReasonRequired] = "Write a reason for the requester.",
         [ChangeRequestErrorCodes.ReasonTooLong] = "A reason is at most 500 characters. Shorten it and try again.",
         [ChangeRequestErrorCodes.ReasonHoldsSecret] = "The reason holds text that looks like a secret. Remove it and try again.",
+        [AgentErrors.ReviewRunning] = "The AI check is still running. Wait for it to finish.",
+        [AgentErrors.TurnActive] = "The assistant is still answering in this request's conversation. Wait for it to finish, then submit.",
+        [ReviewErrorCodes.NotDraftedByAssistant] = "This version wasn't drafted with the assistant, so the assistant can't check it or make its next version. Use the form.",
+        [DraftErrorCodes.RequestMismatch] = "This conversation drafts another request. Start a new conversation for this one.",
+        [DraftErrorCodes.Invalid] = "The draft isn't complete yet. Ask the assistant to finish it, then save again.",
+        [DraftErrorCodes.EnvironmentNotAllowed] = "The draft's blueprint can't be used in its environment. Ask the assistant for another environment.",
+        [DraftErrorCodes.TurnActive] = "Wait for the assistant to finish, then save.",
+        [DraftErrorCodes.RequestEditedElsewhere] = "The request has a newer version made outside this conversation. Open the request and choose Create v2 with the assistant.",
+        [DraftErrorCodes.VersionConflict] = "The draft changed in another tab. Reload to see the latest version.",
+        [DraftErrorCodes.TargetsUnconfirmed] = "Confirm every resource the draft changes before you save it.",
+        [DraftErrorCodes.NoDraft] = "There is no draft to save yet.",
+        [DraftErrorCodes.TargetNotFound] = "That resource is no longer part of the draft. Reload to see the latest version.",
+        [ReviewErrorCodes.CheckRequired] = "The draft is checked before it is submitted. Use Submit for approval to start the AI check.",
+        [ReviewErrorCodes.AnswersMissing] = "Answer every finding of the AI check, and acknowledge the ones for your information, before you submit.",
+        [ReviewErrorCodes.AlreadyAnswered] = "This finding already has another answer. Reload the page to see it.",
+        [ReviewErrorCodes.AnswerInvalid] = "The AI check changed since the page showed it. Reload the page and answer again.",
         [ChangeRequestErrorCodes.ReasonScanTooLong] = "The check for secrets in the reason couldn't finish because the reason is too long for it. Shorten it and try again.",
         [ChangeRequestErrorCodes.ReasonScanOutOfTime] = "The check for secrets in the reason couldn't finish because it ran out of time. Try again.",
         [ChangeRequestErrorCodes.ScriptUnavailable] = "The scripts are ready once the latest version has a preview.",

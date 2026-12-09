@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Decasoft.DevOpsPlatform.Application.Reviews;
 using Decasoft.DevOpsPlatform.Infrastructure.Claude;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Agents;
@@ -34,6 +35,31 @@ public sealed class ClaudeCliSettingsTests
         Assert.AreEqual(Path.Combine(Folder, "system-prompt.md"), After(arguments, "--system-prompt-file"));
         Assert.AreEqual("claude-opus-5-5|medium", $"{After(arguments, "--model")}|{After(arguments, "--effort")}");
         CollectionAssert.IsSubsetOf(AlwaysOn, arguments.ToList());
+    }
+
+    [TestMethod]
+    public void AReviewerRunsWithExactlyTheseArgumentsEveryBuiltInToolDeniedByNameAndNoPermissionPrompt()
+    {
+        var arguments = ClaudeCliSettings.ReviewArguments(Folder, new ClaudeCliOptions());
+
+        string[] expected =
+        [
+            "--print",
+            "--output-format", "json",
+            "--json-schema", ReviewOutputSchema.Json,
+            "--no-session-persistence",
+            "--setting-sources", string.Empty,
+            "--settings", Path.Combine(Folder, "settings.json"),
+            "--strict-mcp-config",
+            "--disallowedTools",
+            "Agent,Task,AskUserQuestion,Bash,BashOutput,KillShell,Edit,MultiEdit,Write,Read,NotebookEdit,NotebookRead,Glob,Grep,LS,LSP,WebFetch,WebSearch,"
+                + "TodoWrite,Skill,SlashCommand,ToolSearch,ExitPlanMode,EnterPlanMode,PowerShell,Monitor,TaskOutput,TaskStop,SendMessage,EnterWorktree,ExitWorktree",
+            "--permission-prompts", "none",
+            "--system-prompt-file", Path.Combine(Folder, "system-prompt.md"),
+            "--model", "claude-opus-5-5",
+            "--effort", "medium",
+        ];
+        CollectionAssert.AreEqual(expected, arguments.ToList());
     }
 
     [TestMethod]

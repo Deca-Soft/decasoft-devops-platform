@@ -50,6 +50,7 @@ public static class DependencyInjection
         services.AddScoped<IConversationRepository, Conversations.ConversationRepository>();
         services.AddScoped<IAgentTurnRepository, Conversations.AgentTurnRepository>();
         services.AddScoped<IAgentToolCallRepository, Conversations.AgentToolCallRepository>();
+        services.AddScoped<Domain.Reviews.IReviewRepository, Reviews.ReviewRepository>();
         services.AddScoped<IInventoryToolReads, Inventory.InventoryToolReads>();
         services.AddScoped<IPlatformSettingRepository, Settings.PlatformSettingRepository>();
         return services;

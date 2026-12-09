@@ -1,6 +1,7 @@
 @page "/requests"
 @attribute [Authorize(Roles = RequestRoles.Drafting)]
 @implements IDisposable
+@using Decasoft.DevOpsPlatform.Application.Conversations
 @using Decasoft.DevOpsPlatform.Application.Operations
 @using Decasoft.DevOpsPlatform.Application.Requests
 @using Decasoft.DevOpsPlatform.Domain.Common
@@ -12,6 +13,7 @@
 @inject IUserTimeZone TimeZone
 @inject IRequestEvents RequestEvents
 @inject ILogger<MyRequests> Logger
+@inject NavigationManager Navigation
 
 <PageTitle>My requests · Decasoft Agentic DevOps Platform</PageTitle>
 
@@ -67,7 +69,7 @@ else
     }
     else
     {
-        <RequestList Items="items" Href="RequestText.Href" Label="My requests" TestId="@TestIds.MyRequestsList" TimeZoneId="@TimeZone.TimeZoneId" />
+        <RequestList Items="items" Href="RequestText.Href" Label="My requests" TestId="@TestIds.MyRequestsList" TimeZoneId="@TimeZone.TimeZoneId" ItemAction="CreateV2Action" />
     }
 }
 
@@ -82,13 +84,66 @@ else
     private bool moreThanListed;
     private string? error;
     private UserMessage? blocked;
+    private HashSet<int> takesNewVersion = [];
+    private bool chatOffered;
+    private bool starting;
 
     public MyRequests() => reads = new CoalescedReads(LoadAndRenderAsync);
 
     // Before the first load: a change committed while it reads is read again.
     protected override void OnInitialized() => eventSubscription = RequestEvents.Subscribe(OnRequestEvent);
 
-    protected override Task OnInitializedAsync() => reads.ReadAsync();
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            chatOffered = await Runner.RunAsync<AgentChatOffers, ChatOffer>((s, ct) => Task.FromResult(s.Get()), CancellationToken.None) is ChatOffer.Available;
+        }
+#pragma warning disable CA1031 // Without this answer the page only hides Create v2 with the assistant.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            RequestsLog.LoadFailed(Logger, exception.GetType().Name);
+        }
+
+        await reads.ReadAsync();
+    }
+
+    private RenderFragment? CreateV2Action(RequestListItem item) => chatOffered && takesNewVersion.Contains(item.ChangeRequestId)
+        ? @<FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Outline" Disabled="starting" OnClick="() => CreateV2Async(item.ChangeRequestId, item.VersionCount)" data-testid="@TestIds.RequestCreateV2" data-request="@item.ChangeRequestId">Create v2 with the assistant</FluentButton>
+        : null;
+
+    private async Task CreateV2Async(int changeRequestId, int versionNumber)
+    {
+        if (starting)
+        {
+            return;
+        }
+
+        starting = true;
+        try
+        {
+            var command = new StartDraftForRequestCommand(Guid.NewGuid(), changeRequestId, versionNumber);
+            var conversation = await Runner.RunAsync<ChatDraftViews, Guid>((s, ct) => s.StartForRequestAsync(command, ct), CancellationToken.None);
+            Navigation.NavigateTo($"/requests/new?conversation={conversation}");
+        }
+        catch (DomainException exception)
+        {
+            RequestsLog.Refused(Logger, exception.Code);
+            error = DomainErrorTranslator.Translate(exception)?.Text ?? DomainErrorTranslator.Describe(exception.Code) ?? "The assistant couldn't start. Try again in a moment.";
+        }
+#pragma warning disable CA1031 // An exception escaping a handler would end the user's circuit.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            RequestsLog.LoadFailed(Logger, exception.GetType().Name);
+            error = "The assistant couldn't start. Try again in a moment.";
+        }
+        finally
+        {
+            starting = false;
+        }
+    }
 
     public void Dispose()
     {
@@ -137,6 +192,7 @@ else
             var names = new RequestNames(await Runner.RunAsync<ChangeRequestViews, RequestListNamesDto>((s, ct) => s.GetListNamesAsync(environmentIds, ct), CancellationToken.None));
             items = [.. listed.Requests.Select(names.Item)];
             listedVersions = listed.Requests.ToDictionary(r => r.ChangeRequestId, r => r.Version);
+            takesNewVersion = [.. listed.Requests.Where(ChatDraftStarts.Offered).Select(r => r.ChangeRequestId)];
             readerUserId = listed.UserId;
             moreThanListed = listed.MoreThanListed;
             error = null;

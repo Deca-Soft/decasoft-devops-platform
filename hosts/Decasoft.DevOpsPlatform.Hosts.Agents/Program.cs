@@ -48,6 +48,8 @@ internal static class AgentsProgram
         // Singleton: computed once at start-up; every claim sends it.
         builder.Services.AddSingleton(sp => new AgentPromptStamp(
             sp.GetRequiredService<IAgentModel>(), ChatPrompt.SystemPrompt, new AgentToolCatalog(AgentToolServices.Catalog).Definitions));
+        // Singleton: computed once at start-up, where a reviewer prompt over its bound stops the host.
+        builder.Services.AddSingleton(sp => new ReviewerPromptStamps(sp.GetRequiredService<IReviewModel>(), ReviewerPrompts.SystemPrompt));
         builder.Services.AddScoped<AgentTurnRunner>();
         builder.Services.AddHostedService<AgentWorker>();
 

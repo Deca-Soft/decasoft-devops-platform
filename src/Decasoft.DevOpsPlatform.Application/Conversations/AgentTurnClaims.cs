@@ -1,6 +1,7 @@
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
+using Decasoft.DevOpsPlatform.Domain.Reviews;
 using Decasoft.DevOpsPlatform.Domain.Users;
 
 namespace Decasoft.DevOpsPlatform.Application.Conversations;
@@ -20,13 +21,16 @@ public sealed record AgentTicket(
     public static AgentTicket For(LeasedTurn turn, TimeSpan leaseDuration)
     {
         ArgumentNullException.ThrowIfNull(turn);
-        return new(turn.OwnerUserId, turn.OwnerObjectId, turn.SenderRoles, turn.ConversationId, turn.TurnId, turn.LeaseOwner, turn.SenderSessionIssuedAtUtc, turn.DeadlineUtc + leaseDuration);
+        return new(turn.UserId, turn.ObjectId, turn.SenderRoles, turn.ConversationId, turn.TurnId, turn.LeaseOwner, turn.SenderSessionIssuedAtUtc, turn.DeadlineUtc + leaseDuration);
     }
 }
 
 /// <param name="ClaimKey">Kept by the Agents host until a reply arrives: a claim whose reply was lost is answered with the same lease.</param>
 /// <param name="PromptVersion">The SHA-256 the Agents host computes over its prompt, tools and model settings (docs/23 §6.1).</param>
-public sealed record ClaimRequest(Guid ClaimKey, string PromptVersion, int PromptBytes, string? FallbackModels);
+/// <param name="Reviewers">The reviewer prompt versions the host runs, one per role at most; none when it runs no reviews (docs/23 §4.4 "Claim filter").</param>
+public sealed record ClaimRequest(Guid ClaimKey, string PromptVersion, int PromptBytes, string? FallbackModels, IReadOnlyList<ReviewerPrompt>? Reviewers = null);
+
+public sealed record ReviewerPrompt(string ReviewerRole, string PromptVersion, int PromptBytes);
 
 /// <param name="Messages">
 /// The conversation's newest in-context messages, the ones the turn answers, in order: at most <see cref="ConversationMessage.ReadMaxCount"/>.
@@ -40,7 +44,7 @@ public sealed record ClaimedTurn(LeasedTurn Turn, AgentTicket Ticket, IReadOnlyL
 /// prompt version, retires conversations of a version no longer claiming, and takes one turn. Job-only: no page runs it.
 /// </summary>
 public sealed class AgentTurnClaims(
-    IAgentTurnRepository turns, IUnitOfWork unitOfWork, AgentNewTurnCheck newTurn, AgentTurnSignal signal, Tools.AgentToolResults toolResults, AgentLimits limits, TimeProvider time)
+    IAgentTurnRepository turns, IUnitOfWork unitOfWork, AgentNewTurnCheck newTurn, AgentTurnSignal signal, AgentTurnEnds ends, AgentLimits limits, TimeProvider time)
 {
     /// <summary>Turns, and conversations, one claim ends at most for each reason; the next claim goes on.</summary>
     public const int MaxEndedPerClaim = 20;
@@ -143,17 +147,23 @@ public sealed class AgentTurnClaims(
             return held;
         }
 
-        if (!await turns.PromptVersionExistsAsync(request.PromptVersion, cancellationToken).ConfigureAwait(false))
+        var reviewers = request.Reviewers ?? [];
+        foreach (var (version, role, bytes) in reviewers.Select(r => (r.PromptVersion, r.ReviewerRole, r.PromptBytes)).Prepend((request.PromptVersion, ChatRole, request.PromptBytes)))
         {
-            turns.AddPromptVersion(AgentPromptVersion.Register(request.PromptVersion, ChatRole, request.PromptBytes, request.FallbackModels));
-            await unitOfWork.SaveAsync(cancellationToken).ConfigureAwait(false);
+            if (!await turns.PromptVersionExistsAsync(version, cancellationToken).ConfigureAwait(false))
+            {
+                turns.AddPromptVersion(AgentPromptVersion.Register(version, role, bytes, request.FallbackModels));
+                await unitOfWork.SaveAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            await turns.MarkPromptVersionClaimedAsync(version, now, cancellationToken).ConfigureAwait(false);
         }
 
-        await turns.MarkPromptVersionClaimedAsync(request.PromptVersion, now, cancellationToken).ConfigureAwait(false);
         changed.UnionWith(await turns.RetireConversationsAsync(ChatRole, now - AgentNewTurnCheck.RetiredAfter, MaxEndedPerClaim, cancellationToken).ConfigureAwait(false));
         changed.UnionWith((await turns.FailQueuedOfRetiredAsync(MaxEndedPerClaim, cancellationToken).ConfigureAwait(false)).Select(turn => turn.ConversationId));
         List<EndedTurn> ended =
         [
+            .. await turns.FailReviewsOfRetiredAsync(now, now - AgentNewTurnCheck.RetiredAfter, MaxEndedPerClaim, cancellationToken).ConfigureAwait(false),
             .. await turns.CancelStoppedAsync(now, MaxEndedPerClaim, cancellationToken).ConfigureAwait(false),
             .. await turns.InterruptExpiredAsync(now, MaxEndedPerClaim, cancellationToken).ConfigureAwait(false),
             .. await turns.AbandonExpiredAsync(now, MaxEndedPerClaim, cancellationToken).ConfigureAwait(false),
@@ -161,12 +171,16 @@ public sealed class AgentTurnClaims(
         foreach (var turn in ended)
         {
             changed.Add(turn.ConversationId);
-            await toolResults.ClosePendingAsync(turn.ConversationId, turn.TurnId, cancellationToken).ConfigureAwait(false);
+            await ends.EndedAsync(turn, cancellationToken).ConfigureAwait(false);
         }
 
-        return await turns.TryTakeAsync(request.ClaimKey, request.PromptVersion, now, now + limits.LeaseDuration, cancellationToken).ConfigureAwait(false)
-            ? await turns.FindLeasedAsync(request.ClaimKey, now, cancellationToken).ConfigureAwait(false)
-            : null;
+        var lease = now + limits.LeaseDuration;
+
+        // A review step blocks its requester's Submit and has its own deadline, so it goes before a chat turn.
+        var taken = (reviewers.Count > 0
+                && await turns.TryTakeReviewAsync(request.ClaimKey, [.. reviewers.Select(r => new ReviewerOffer(r.ReviewerRole, r.PromptVersion))], now, lease, cancellationToken).ConfigureAwait(false))
+            || await turns.TryTakeAsync(request.ClaimKey, request.PromptVersion, now, lease, cancellationToken).ConfigureAwait(false);
+        return taken ? await turns.FindLeasedAsync(request.ClaimKey, now, cancellationToken).ConfigureAwait(false) : null;
     }
 
     private static void Unheard(int conversationId)
@@ -180,6 +194,15 @@ public sealed class AgentTurnClaims(
             || request.FallbackModels?.Length > AgentPromptVersion.FallbackModelsMaxLength)
         {
             throw new DomainException(ConversationErrorCodes.ReferenceInvalid, DomainErrorKind.Validation, "A claim needs its key, a prompt version, its size and at most 512 characters of fallback models.");
+        }
+
+        var reviewers = request.Reviewers ?? [];
+        if (reviewers.Any(r => r is null || !Enum.TryParse<ReviewerRole>(r.ReviewerRole, ignoreCase: false, out var role) || !Enum.IsDefined(role) || r.ReviewerRole != role.ToString()
+                || !AgentPromptVersion.IsPromptVersion(r.PromptVersion) || r.PromptBytes < 1 || r.PromptVersion == request.PromptVersion)
+            || reviewers.Select(r => r.ReviewerRole).Distinct(StringComparer.Ordinal).Count() != reviewers.Count
+            || reviewers.Select(r => r.PromptVersion).Distinct(StringComparer.Ordinal).Count() != reviewers.Count)
+        {
+            throw new DomainException(ConversationErrorCodes.ReferenceInvalid, DomainErrorKind.Validation, "Each reviewer is a known role, once, with its own prompt version and size.");
         }
     }
 }

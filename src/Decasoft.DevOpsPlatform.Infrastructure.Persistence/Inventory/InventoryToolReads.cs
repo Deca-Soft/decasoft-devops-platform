@@ -21,7 +21,8 @@ internal sealed class InventoryToolReads(PlatformDbContext db) : IInventoryToolR
             .Join(db.Set<Project>(), e => e.ProjectId, p => p.Id, (e, p) => new { Environment = e, p.Key })
             .Where(x => x.Key == projectKey && x.Environment.Name == environment)
             .OrderBy(x => x.Environment.Id)
-            .Select(x => new ScopedEnvironment(x.Key, x.Environment.Name, x.Environment.Kind, x.Environment.SubscriptionId, x.Environment.ResourceGroupKey, visible.Contains(x.Environment.Id)))
+            .Select(x => new ScopedEnvironment(
+                x.Key, x.Environment.Name, x.Environment.Kind, x.Environment.SubscriptionId, x.Environment.ResourceGroupKey, visible.Contains(x.Environment.Id), x.Environment.Id, x.Environment.ProjectId, x.Environment.IsProduction))
             .FirstOrDefaultAsync(cancellationToken)
             .ConfigureAwait(false);
     }

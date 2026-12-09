@@ -26,6 +26,10 @@
                     }
                 </span>
             </a>
+            @if (ItemAction?.Invoke(item) is { } action)
+            {
+                <div class="item-action">@action</div>
+            }
         </li>
     }
 </ul>
@@ -48,4 +52,8 @@
 
     [Parameter]
     public string? TimeZoneId { get; set; }
+
+    // Beside the link, never inside it: a button inside a link is invalid, and a click would open the request too.
+    [Parameter]
+    public Func<RequestListItem, RenderFragment?>? ItemAction { get; set; }
 }
