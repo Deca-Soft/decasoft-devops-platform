@@ -1,6 +1,7 @@
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Changes;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
+using Decasoft.DevOpsPlatform.Application.Azure.Names;
 using Decasoft.DevOpsPlatform.Application.Azure.Previews;
 using Decasoft.DevOpsPlatform.Application.Azure.Verifications;
 using Decasoft.DevOpsPlatform.Application.Security;
@@ -17,7 +18,7 @@ using Microsoft.Extensions.Options;
 namespace Decasoft.DevOpsPlatform.Infrastructure.Azure;
 
 /// <summary>
-/// Registration of the Azure adapters (inventory, subscription and group lists, previews, change feed, Entra ID account check
+/// Registration of the Azure adapters (inventory, subscription and group lists, name checks, previews, change feed, Entra ID account check
 /// and people search).
 /// Azure SDK clients are Singletons and never go through IHttpClientFactory (docs/17, "HTTP clients").
 /// </summary>
@@ -46,6 +47,8 @@ public static class DependencyInjection
         services.AddSingleton<IResourceGraphClient, ArmResourceGraphClient>();
         services.AddScoped<IInventoryReader, ResourceGraphInventoryReader>();
         services.AddScoped<IAzureScopeDirectory, ResourceGraphScopeDirectory>();
+        // Singleton: stateless wrapper over the same lazily built ArmClient.
+        services.AddSingleton<IAzureNameCheck, Names.ArmNameCheck>();
 
         // Singleton: holds thread-safe queue clients, created on first use.
         services.AddSingleton<IChangeFeed, StorageQueueChangeFeed>();

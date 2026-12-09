@@ -28,4 +28,10 @@ public interface IRunVerificationRepository
 
     /// <summary>The request's newest verification, of any run.</summary>
     Task<TResult?> GetLatestForRequestAsync<TResult>(int changeRequestId, Expression<Func<RunVerification, TResult>> selector, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The newest verification of each run of the request, the latest run first (by version, then attempt); at most
+    /// <see cref="Requests.ChangeRequest.ListMaxCount"/>.
+    /// </summary>
+    Task<IReadOnlyList<TResult>> ListLatestPerRunAsync<TResult>(int changeRequestId, Expression<Func<RunVerification, TResult>> selector, CancellationToken cancellationToken);
 }

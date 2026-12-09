@@ -27,15 +27,15 @@
       },
       "Azure.Core": {
         "type": "Transitive",
-        "resolved": "1.62.0",
-        "contentHash": "C0ijs91ZW2uhF/VwGLXeayb+RwTWhDxKnrsmqPWg5HkYtPQ93mzaydyMCjAzE0AG5yHc1bpaPc+NPlZUgz3w8g==",
+        "resolved": "1.63.0",
+        "contentHash": "5egODg5yWcRV0kkAv22jQL7YmsfupX7intDYbxZMu8giASSQVfG5+mwC+BdJOWvhFT1Y+9KzuvbUGqAVEBzsfw==",
         "dependencies": {
           "Microsoft.Bcl.AsyncInterfaces": "10.0.10",
           "Microsoft.Extensions.Configuration.Abstractions": "10.0.10",
           "Microsoft.Extensions.Hosting.Abstractions": "10.0.10",
-          "Microsoft.Identity.Client": "4.84.2",
-          "Microsoft.Identity.Client.Extensions.Msal": "4.84.2",
-          "System.ClientModel": "1.15.0",
+          "Microsoft.Identity.Client": "4.90.0",
+          "Microsoft.Identity.Client.Extensions.Msal": "4.90.0",
+          "System.ClientModel": "1.16.0",
           "System.Memory.Data": "10.0.10"
         }
       },
@@ -516,10 +516,10 @@
       },
       "Microsoft.Identity.Client.Extensions.Msal": {
         "type": "Transitive",
-        "resolved": "4.84.2",
-        "contentHash": "+D98LaU3dOu/Nzs6kgbBJapMvH7iwYcAeC99XwSkpmEadsPv6rozecOl9P6m4A3RfpOuPt9e6J6TwwUUp3+M4w==",
+        "resolved": "4.90.0",
+        "contentHash": "/L7b+fNF+ITSw3SPlbgE7ax2MqVg/a60kHsDooKUbjYDdX88COTTwE20qRPT84fykehBTSmP7LSxh6b5hwIEOw==",
         "dependencies": {
-          "Microsoft.Identity.Client": "4.84.2",
+          "Microsoft.Identity.Client": "4.90.0",
           "System.Security.Cryptography.ProtectedData": "4.5.0"
         }
       },
@@ -836,13 +836,13 @@
       },
       "System.ClientModel": {
         "type": "Transitive",
-        "resolved": "1.15.0",
-        "contentHash": "y6zQLInrpX+oGL1gXM04DrUSu1O1esWxt4rD/zrujTnzIFChn/noD1OiVVpTrU8ZvglwqO2Uw038svUR3SiAOg==",
+        "resolved": "1.16.0",
+        "contentHash": "vLljZON+8lXDUtsPP8uwsPvsBSQaUHhh8NvB+D9TQsXu5n622RLtuLyZAcyIFc98b8ixrwD0AhzUQhtg2NwJnQ==",
         "dependencies": {
-          "Microsoft.Extensions.Configuration.Abstractions": "10.0.9",
-          "Microsoft.Extensions.Hosting.Abstractions": "10.0.9",
-          "Microsoft.Extensions.Logging.Abstractions": "10.0.9",
-          "System.Memory.Data": "10.0.9"
+          "Microsoft.Extensions.Configuration.Abstractions": "10.0.10",
+          "Microsoft.Extensions.Hosting.Abstractions": "10.0.10",
+          "Microsoft.Extensions.Logging.Abstractions": "10.0.10",
+          "System.Memory.Data": "10.0.10"
         }
       },
       "System.Configuration.ConfigurationManager": {
@@ -938,9 +938,13 @@
         "type": "Project",
         "dependencies": {
           "Azure.Identity": "[1.21.0, )",
+          "Azure.ResourceManager.AppService": "[1.5.0, )",
+          "Azure.ResourceManager.KeyVault": "[1.5.0, )",
           "Azure.ResourceManager.ResourceGraph": "[1.1.1, )",
           "Azure.ResourceManager.Resources.DeploymentStacks": "[1.0.1, )",
           "Azure.ResourceManager.Resources.Deployments": "[1.0.0, )",
+          "Azure.ResourceManager.Sql": "[1.4.0, )",
+          "Azure.ResourceManager.Storage": "[1.8.0, )",
           "Azure.Storage.Queues": "[12.28.2, )",
           "Decasoft.DevOpsPlatform.Application": "[1.0.0, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
@@ -999,6 +1003,26 @@
           "Azure.Core": "1.53.0"
         }
       },
+      "Azure.ResourceManager.AppService": {
+        "type": "CentralTransitive",
+        "requested": "[1.5.0, )",
+        "resolved": "1.5.0",
+        "contentHash": "yIwk7dzYuInJhQSxcf3Q4IfGYngZqwhYZ1XVfSSPp1W2DBtZ2AKAQ51yxybL9v8rL6GW1YG1SW/1ZjQLX5kC3w==",
+        "dependencies": {
+          "Azure.Core": "1.57.0",
+          "Azure.ResourceManager": "1.14.0"
+        }
+      },
+      "Azure.ResourceManager.KeyVault": {
+        "type": "CentralTransitive",
+        "requested": "[1.5.0, )",
+        "resolved": "1.5.0",
+        "contentHash": "2KcQHULxkbiCAn5P6I1Uf1TN2sZdfLEsc80u4w4HfVi2T+cn2/p99ngmHn3YOSmC+3XbHex+COOVtpdrmplEXQ==",
+        "dependencies": {
+          "Azure.Core": "1.63.0",
+          "Azure.ResourceManager": "1.14.0"
+        }
+      },
       "Azure.ResourceManager.ResourceGraph": {
         "type": "CentralTransitive",
         "requested": "[1.1.1, )",
@@ -1026,6 +1050,26 @@
         "contentHash": "/rN4ioGmMAHXceWm5/FeLaiCwAwvBmpwlVEYRpmMMlgOv/uo90AZIEJ3nmJ0VDedew/6l32o13GXryzw87f1nw==",
         "dependencies": {
           "Azure.Core": "1.60.0",
+          "Azure.ResourceManager": "1.14.0"
+        }
+      },
+      "Azure.ResourceManager.Sql": {
+        "type": "CentralTransitive",
+        "requested": "[1.4.0, )",
+        "resolved": "1.4.0",
+        "contentHash": "Hq1+GrnTXosB4OAFRGdFmEeGQsFV1yTMV0WzufnYE6M1X46TzUrv1yBucpIcTHNjmnQTD7GViq4L2XIS9ToxFA==",
+        "dependencies": {
+          "Azure.Core": "1.52.0",
+          "Azure.ResourceManager": "1.14.0"
+        }
+      },
+      "Azure.ResourceManager.Storage": {
+        "type": "CentralTransitive",
+        "requested": "[1.8.0, )",
+        "resolved": "1.8.0",
+        "contentHash": "ozOgUBcdTqKLkc081Fa/2FLk6/rbNbRcJnuD+uJhNDNe9E91q9Ofyf3zMFvOPpWJ0cJPgWZ3oBMNUK6ebEciLA==",
+        "dependencies": {
+          "Azure.Core": "1.62.0",
           "Azure.ResourceManager": "1.14.0"
         }
       },

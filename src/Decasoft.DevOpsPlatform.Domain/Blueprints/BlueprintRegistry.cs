@@ -35,6 +35,7 @@ public static class BlueprintRegistry
             new ChoiceField("sku", ["Standard_LRS", "Standard_ZRS"], isSecuritySensitive: false),
         ],
         InstanceField = "accountName",
+        GlobalInstanceName = GlobalNameKind.StorageAccount,
         AllowList = new([new("Microsoft.Storage/storageAccounts", "2025-06-01")], []),
         TemplateSha256 = "9dc6143041192587d5c13382f7f5f25293e33fa5f09c83a74bd8646fd5f956c3",
     };
@@ -62,6 +63,7 @@ public static class BlueprintRegistry
             new TextField("sqlDatabaseName", minLength: 1, maxLength: 128, LettersDigitsHyphensAndUnderscores, isSecuritySensitive: false),
         ],
         InstanceField = "appName",
+        GlobalInstanceName = GlobalNameKind.WebApp,
         KeptFields = ["planName"],
         AllowList = new(
             [
@@ -92,6 +94,7 @@ public static class BlueprintRegistry
             new AddressListField("allowedAddresses", MaxAllowedAddresses),
         ],
         InstanceField = "serverName",
+        GlobalInstanceName = GlobalNameKind.SqlServer,
         KeptFields = ["databaseName"],
         DeletedWhenRemoved = ["Microsoft.Sql/servers/firewallRules"],
         AllowList = new(
@@ -124,6 +127,7 @@ public static class BlueprintRegistry
             new AddressListField("allowedAddresses", MaxAllowedAddresses),
         ],
         InstanceField = "vaultName",
+        GlobalInstanceName = GlobalNameKind.KeyVault,
         AllowList = new([new("Microsoft.KeyVault/vaults", "2026-02-01")], []),
         TemplateSha256 = "9712c2e9f4633edb55a76cae5d9f2c715ebce44590db9f4083e691c37a05e15a",
     };

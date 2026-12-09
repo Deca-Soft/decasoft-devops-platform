@@ -130,5 +130,10 @@ internal sealed class RequestSeeds(InMemoryRequests requests, InMemoryInventory 
             request.MarkVerified(request.Version);
             audit.Add(AuditEntry.RequestVerified(Guid.NewGuid(), markedByUserId, request, at.AddSeconds(20)));
         }
+        else if (verification.Status == VerificationStatus.Differences)
+        {
+            request.MarkFailed(request.Version);
+            audit.Add(AuditEntry.RequestFailed(Guid.NewGuid(), markedByUserId, request, at.AddSeconds(20)));
+        }
     }
 }

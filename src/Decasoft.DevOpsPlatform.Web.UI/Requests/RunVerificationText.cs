@@ -1,12 +1,17 @@
 using System.Globalization;
+using Decasoft.DevOpsPlatform.Application.Requests;
 using Decasoft.DevOpsPlatform.Application.Verifications;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Domain.Verifications;
+using Microsoft.FluentUI.AspNetCore.Components;
 
 namespace Decasoft.DevOpsPlatform.Web.UI.Requests;
 
-/// <summary>What the run panel says about a verification after a run (DOP-191). Azure's text never reaches it: only codes and IDs.</summary>
+/// <summary>
+/// What the run panel says about a verification after a run (DOP-191), and the run history about each attempt (DOP-193). Azure's
+/// text never reaches it: only codes and IDs.
+/// </summary>
 public static class RunVerificationText
 {
     /// <param name="requestStatus">"Nothing was marked failed" is said only of a request still in Run.</param>
@@ -92,6 +97,44 @@ public static class RunVerificationText
             ? "Azure has no deployment stack of this request."
             : $"Deployment stack: {verification.StackProvisioningState ?? "state unknown"} · {verification.AppliedCount.ToString(CultureInfo.InvariantCulture)} applied · "
                 + $"{verification.FailedCount.ToString(CultureInfo.InvariantCulture)} failed.";
+    }
+
+    public static string Attempt(RunHistoryEntryDto run)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        return string.Create(CultureInfo.InvariantCulture, $"Version {run.VersionNumber} · attempt {run.Attempt}");
+    }
+
+    /// <summary>Only the requester and the approvers mark a request as run, so anyone else who did is an approver.</summary>
+    public static string Marked(RunHistoryEntryDto run)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        return run.MarkedBy switch
+        {
+            null when run.Waiting => "Waiting to be marked as run",
+            null => "Not marked as run",
+            RequestActor.You => "Marked as run by you",
+            RequestActor.Requester => "Marked as run by the requester",
+            _ => "Marked as run by an approver",
+        };
+    }
+
+    /// <summary>What the attempt's newest check found; only a finished check is green or red.</summary>
+    public static RequestBadge Result(RunHistoryEntryDto run)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        return run.Verification switch
+        {
+            VerificationStatus.Verified => new("Verified", BadgeColor.Success, NeedsAttention: false),
+            VerificationStatus.Differences => new("Differences found", BadgeColor.Danger, NeedsAttention: false),
+            VerificationStatus.CouldNotVerify => new("Couldn't be checked", BadgeColor.Informative, NeedsAttention: false),
+            VerificationStatus.NotFinished => new("Check not finished", BadgeColor.Informative, NeedsAttention: false),
+            VerificationStatus.Queued => new("Check waiting", BadgeColor.Informative, NeedsAttention: false),
+            VerificationStatus.Running => new("Checking", BadgeColor.Informative, NeedsAttention: false),
+            _ when run.MarkedBy is null && run.Waiting => new("Not run yet", BadgeColor.Informative, NeedsAttention: false),
+            _ when run.MarkedBy is null => new("Not run", BadgeColor.Informative, NeedsAttention: false),
+            _ => new("Not checked", BadgeColor.Informative, NeedsAttention: false),
+        };
     }
 
     public const string TemplateHashNotChecked = "Template hash not checked: the platform can't read it from the deployment yet.";

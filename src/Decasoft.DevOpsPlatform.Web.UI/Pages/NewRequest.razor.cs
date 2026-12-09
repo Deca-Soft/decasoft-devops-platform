@@ -196,7 +196,7 @@ public partial class NewRequest
         {
             RequestsLog.Refused(Logger, exception.Code);
             NewKeysAfterRefusal();
-            error = DomainErrorTranslator.Describe(exception.Code) ?? DomainErrorTranslator.Translate(exception)?.Text ?? "The request couldn't be saved. Try again in a moment.";
+            error = InstanceNameCheck.Refusal(values, exception);
         }
 #pragma warning disable CA1031 // An exception escaping an event handler would end the user's circuit.
         catch (Exception exception)

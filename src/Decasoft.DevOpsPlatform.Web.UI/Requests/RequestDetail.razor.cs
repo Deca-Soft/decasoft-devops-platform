@@ -11,6 +11,7 @@ using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Web.UI.Time;
 using Microsoft.AspNetCore.Components;
+using Microsoft.JSInterop;
 using Microsoft.FluentUI.AspNetCore.Components;
 
 namespace Decasoft.DevOpsPlatform.Web.UI.Requests;
@@ -89,6 +90,31 @@ public partial class RequestDetail
         }
     }
 
+    // Where Submit would be, the requester's draft says why it isn't there yet; nobody else submits.
+    private string? SubmitHint => page is { IsMine: true, Request.Summary.Status: ChangeRequestStatus.Draft } && !PreviewSucceeded
+        ? page.LatestPreview?.Status switch
+        {
+            PreviewRunStatus.Failed when AzureErrorCodes.IsNameTaken(page.LatestPreview.AzureErrorCode) =>
+                "Submit for approval becomes available once a preview succeeds. The name can't change in a request: cancel it and start a new request with a different name.",
+            PreviewRunStatus.Failed when FixInParameters =>
+                "Submit for approval becomes available once a preview succeeds. Fix the cause in the preview below with Edit parameters, which saves a new version and previews it.",
+            PreviewRunStatus.Failed when AzureRefusalText.IsMissingPermission(page.LatestPreview.AzureErrorCode) =>
+                "Submit for approval becomes available once a preview succeeds. An Admin must grant the access the preview below names, then use Preview again.",
+            PreviewRunStatus.Failed when page.LatestPreview.FailureCode == PreviewFailureCodes.IdentityUnavailable =>
+                "Submit for approval becomes available once a preview succeeds. The preview couldn't sign in to Azure: use Preview again later.",
+            PreviewRunStatus.Failed => "Submit for approval becomes available once a preview succeeds. Use Preview again.",
+            PreviewRunStatus.Queued or PreviewRunStatus.Running => "Submit for approval becomes available when the preview finishes.",
+            PreviewRunStatus.NotFinished => "The preview didn't finish. Use Preview again.",
+            _ => null,
+        }
+        : null;
+
+    // A refusal a new version can fix; a missing permission, a taken name (the request keeps it) or an unreachable Azure is not.
+    private bool FixInParameters => page is { IsMine: true, Request.Summary.Status: ChangeRequestStatus.Draft, LatestPreview: { Status: PreviewRunStatus.Failed } failed }
+        && failed.FailureCode is PreviewFailureCodes.AzureError or PreviewFailureCodes.BundleChanged
+        && !AzureErrorCodes.IsNameTaken(failed.AzureErrorCode)
+        && !AzureRefusalText.IsMissingPermission(failed.AzureErrorCode);
+
     private List<RenderFragment> Actions
     {
         get
@@ -114,7 +140,7 @@ public partial class RequestDetail
 
             if (page.IsMine && open && page.Blueprint is not null && page.Target is not null && !editing)
             {
-                actions.Add(Button("Edit parameters", ButtonAppearance.Default, StartEditing, TestIds.RequestEditParameters));
+                actions.Add(Button("Edit parameters", FixInParameters ? ButtonAppearance.Primary : ButtonAppearance.Default, StartEditing, TestIds.RequestEditParameters));
             }
 
             if (page.IsMine && open && !PreviewPending && !PreviewSucceeded && unpreviewed is null && page.Deployment is { Values.Count: > 0, BlueprintKey.Length: > 0 })
@@ -173,6 +199,20 @@ public partial class RequestDetail
         if (firstRender && await TimeZone.ReadAfterFirstRenderAsync(errorType => RequestsLog.TimeZoneReadFailed(Logger, errorType)) && !disposed)
         {
             StateHasChanged();
+        }
+
+        // focus() also scrolls the editor into view, as it isn't told to prevent scrolling.
+        if (focusEditor && editing && !disposed)
+        {
+            focusEditor = false;
+            try
+            {
+                await editor.FocusAsync(preventScroll: false);
+            }
+            catch (JSDisconnectedException)
+            {
+                // The page closed before the editor could take focus.
+            }
         }
 
         // Back from the verification Approve asked for: the approver confirms again what the page now shows.
@@ -435,6 +475,9 @@ public partial class RequestDetail
         }
     }
 
+    private ElementReference editor;
+    private bool focusEditor;
+
     private bool KeepsValues => page?.Deployment is { Values.Count: > 0 };
 
     private Task StartEditing()
@@ -443,6 +486,7 @@ public partial class RequestDetail
         {
             editValues = new RequestFieldValues(blueprint, page.Deployment?.Values, page.InstanceName);
             editing = true;
+            focusEditor = true;
             notice = null;
         }
 

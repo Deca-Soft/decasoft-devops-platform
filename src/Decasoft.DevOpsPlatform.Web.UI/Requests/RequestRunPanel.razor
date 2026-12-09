@@ -15,10 +15,25 @@
                 <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size16.CheckmarkCircle())"
                               Disabled="Busy" OnClick="MarkRunAsync" data-testid="@TestIds.RequestMarkRun">Mark as run</FluentButton>
             }
-            else if (MayVerifyAgain)
+            else if (MayVerifyAgain || MayRetry || MayFix)
             {
-                <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Outline" IconStart="@(new Icons.Regular.Size16.ArrowSync())"
-                              Disabled="Busy" OnClick="VerifyAgainAsync" data-testid="@TestIds.RequestVerifyAgain">Verify again</FluentButton>
+                <div class="row-buttons">
+                    @if (MayRetry)
+                    {
+                        <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size16.ArrowRepeatAll())"
+                                      Disabled="Busy" OnClick="RetryAsync" data-testid="@TestIds.RequestRetry">Retry</FluentButton>
+                    }
+                    @if (MayFix)
+                    {
+                        <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Outline" IconStart="@(new Icons.Regular.Size16.Edit())"
+                                      Disabled="Busy" OnClick="FixAsync" data-testid="@TestIds.RequestFixVersion">Fix as new version</FluentButton>
+                    }
+                    @if (MayVerifyAgain)
+                    {
+                        <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Outline" IconStart="@(new Icons.Regular.Size16.ArrowSync())"
+                                      Disabled="Busy" OnClick="VerifyAgainAsync" data-testid="@TestIds.RequestVerifyAgain">Verify again</FluentButton>
+                    }
+                </div>
             }
         </div>
         @if (Markable)
@@ -90,7 +105,16 @@
     [Parameter, EditorRequired]
     public required Func<Func<Task<string>>, Task<string?>> Send { get; set; }
 
+    /// <summary>Opens the page's parameter editor, whose save adds the next version: Fix as new version.</summary>
+    [Parameter]
+    public EventCallback StartFix { get; set; }
+
     private ChangeRequestSummaryDto Request => Page.Request.Summary;
+
+    private bool MayRetry => Page.MayMarkRun && Request.Status == ChangeRequestStatus.Failed;
+
+    // Only the requester adds versions; the editor needs the blueprint and the environment as they are now.
+    private bool MayFix => StartFix.HasDelegate && Page.IsMine && Request.Status == ChangeRequestStatus.Failed && Page is { Blueprint: not null, Target: not null };
 
     private bool Markable => Page.MayMarkRun && Request.Status == ChangeRequestStatus.Approved;
 
@@ -132,6 +156,35 @@
             },
         }, "Cancel");
     }
+
+    private Task RetryAsync()
+    {
+        if (!MayRetry)
+        {
+            return Task.CompletedTask;
+        }
+
+        var changeRequestId = Request.ChangeRequestId;
+        var expectedVersion = Request.Version;
+        var versionNumber = Request.VersionCount;
+        return OpenDialog("Retry", new RequestDialogForm
+        {
+            Title = $"Retry {RequestText.Code(changeRequestId)} {RequestText.Version(versionNumber)}",
+            Message = $"Version {versionNumber} is approved again with no new approval, as a new attempt. Then run its scripts again and mark the request as run, "
+                + "which checks it again.",
+            SaveAsync = _ =>
+            {
+                var command = new ChangeRequestStepCommand(Guid.NewGuid(), changeRequestId, expectedVersion);
+                return Send(async () =>
+                {
+                    await Runner.RunAsync<ChangeRequestRuns>((s, ct) => s.RetryAsync(command, ct), CancellationToken.None);
+                    return "Ready to run again.";
+                });
+            },
+        }, "Cancel");
+    }
+
+    private Task FixAsync() => MayFix ? StartFix.InvokeAsync() : Task.CompletedTask;
 
     private Task VerifyAgainAsync()
     {

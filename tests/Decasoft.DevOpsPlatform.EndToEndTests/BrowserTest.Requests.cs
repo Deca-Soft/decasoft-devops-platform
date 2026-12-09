@@ -71,6 +71,15 @@ public abstract partial class BrowserTest
     internal async Task ApproveSeededAsync(ChangeRequest request) =>
         Seeds.Approve(request, Inventory.Projects.Environments.Single(e => e.ResourceGroup == DevResourceGroup), await UserIdOfAsync(ApproverObjectId), RequestsSeededAt.AddMinutes(10));
 
+    /// <summary>Approved, marked as run by the requester, and failed by a check that found the account's TLS setting changed.</summary>
+    internal async Task FailedSeededAsync(ChangeRequest request)
+    {
+        await ApproveSeededAsync(request);
+        Seeds.RunAndVerify(
+            request, await UserIdOfAsync(RequesterObjectId), RequestsSeededAt.AddMinutes(20),
+            new ComparedChange(VerifiedAccountId, PreviewChangeKind.Modify, [new("properties.minimumTlsVersion", PropertyChangeKind.Modify)]));
+    }
+
     internal static ILocator ReadyToRunItems(IPage page) => page.GetByTestId(TestIds.ApprovalsRunList).GetByTestId(TestIds.RequestListItem);
 
     internal static async Task OpenNotificationsAsync(IPage page)
@@ -158,6 +167,20 @@ public abstract partial class BrowserTest
                 await Expect(page.GetByTestId(TestIds.RequestVerification)).ToHaveAttributeAsync("data-status", "Verified");
                 await page.GetByTestId(TestIds.RequestRun).EvaluateAsync("e => e.scrollIntoView({ block: 'center' })");
                 break;
+            case Screen.RequestFailed:
+                await FailedSeededAsync(dev);
+                await SignInAsync(page, "requester");
+                await GoToAsync(page, $"/requests/{dev.Id}");
+                await Expect(page.GetByTestId(TestIds.RequestRetry)).ToBeVisibleAsync();
+                await page.GetByTestId(TestIds.RequestRun).EvaluateAsync("e => e.scrollIntoView({ block: 'center' })");
+                break;
+            case Screen.RequestPreviewFailed:
+                var failedDraft = Seeds.PreviewFailed(
+                    Platform, Inventory.Projects.Environments.Single(e => e.ResourceGroup == DevResourceGroup), await UserIdOfAsync(RequesterObjectId), "stplatformdraft04", RequestsSeededAt.AddMinutes(50));
+                await SignInAsync(page, "requester");
+                await GoToAsync(page, $"/requests/{failedDraft.Id}");
+                await Expect(page.GetByTestId(TestIds.RequestSubmitHint)).ToBeVisibleAsync();
+                break;
             case Screen.Approvals:
                 await SignInAsync(page, "approver");
                 await GoToAsync(page, "/approvals");
@@ -183,10 +206,35 @@ public abstract partial class BrowserTest
                 // The pointer is left on the bell; its hover background would enter the image.
                 await page.Mouse.MoveAsync(0, 0);
                 break;
+            case Screen.Execution:
+                await FailedSeededAsync(dev);
+                await SeedExecutionGroupsAsync();
+                await SignInAsync(page, "approver");
+                await GoToAsync(page, $"/execution?request={dev.Id}");
+                await Expect(ExecutionItems(page, TestIds.ExecutionFailed)).ToHaveCountAsync(1);
+                await Expect(page.GetByTestId(TestIds.RequestRunHistory)).ToBeVisibleAsync();
+                await Expect(page.GetByTestId(TestIds.RequestChanges)).ToBeVisibleAsync();
+                break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(screen), screen, null);
         }
 
         await WaitForLocalTimesAsync(page);
     }
+
+    /// <summary>Two more of the Requester's dev requests, approved by the Approver: one ready to run, and one run and verified.</summary>
+    internal async Task<(ChangeRequest Ready, ChangeRequest Verified)> SeedExecutionGroupsAsync()
+    {
+        var environment = Inventory.Projects.Environments.Single(e => e.ResourceGroup == DevResourceGroup);
+        var requester = await UserIdOfAsync(RequesterObjectId);
+        var approver = await UserIdOfAsync(ApproverObjectId);
+        var ready = Seeds.Submitted(Platform, environment, requester, "stplatformready03", RequestsSeededAt.AddMinutes(30));
+        Seeds.Approve(ready, environment, approver, RequestsSeededAt.AddMinutes(35));
+        var verified = Seeds.Submitted(Platform, environment, requester, "stplatformdone04", RequestsSeededAt.AddMinutes(40));
+        Seeds.Approve(verified, environment, approver, RequestsSeededAt.AddMinutes(45));
+        Seeds.RunAndVerify(verified, requester, RequestsSeededAt.AddMinutes(50), new ComparedChange(VerifiedAccountId, PreviewChangeKind.NoChange, []));
+        return (ready, verified);
+    }
+
+    internal static ILocator ExecutionItems(IPage page, string group) => page.GetByTestId(group).GetByTestId(TestIds.RequestListItem);
 }

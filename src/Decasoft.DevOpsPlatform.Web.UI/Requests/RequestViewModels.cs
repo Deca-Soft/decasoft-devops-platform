@@ -18,8 +18,10 @@ public sealed record PreviewNote(string Text, string TestId);
 
 /// <summary>A request in a list: what the list and inbox show, every name already looked up.</summary>
 /// <param name="IsProduction">Null when the environment couldn't be read: the list then claims neither.</param>
+/// <param name="ChangedAtUtc">The time a list ordered by last change shows instead of the creation time.</param>
 public sealed record RequestListItem(
-    int ChangeRequestId, string Code, string Title, string Where, int VersionCount, RequestBadge Status, bool? IsProduction, DateTimeOffset CreatedAtUtc);
+    int ChangeRequestId, string Code, string Title, string Where, int VersionCount, RequestBadge Status, bool? IsProduction, DateTimeOffset CreatedAtUtc,
+    DateTimeOffset? ChangedAtUtc = null);
 
 /// <summary>The names a list needs: a request's project and environment by id, and its blueprint's title.</summary>
 public sealed class RequestNames
@@ -157,6 +159,8 @@ public static class RequestText
     public static string PreviewFailure(string? failureCode, string? azureErrorCode) => failureCode switch
     {
         PreviewFailureCodes.AzureError when AzureRefusalText.IsMissingPermission(azureErrorCode) => AzureRefusalText.Sentence(azureErrorCode!),
+        PreviewFailureCodes.AzureError when AzureErrorCodes.IsNameTaken(azureErrorCode) =>
+            "This name is already in use in Azure: the names of this kind of resource are unique across Azure. A request keeps its name, so cancel this request and start a new one with a different name.",
         PreviewFailureCodes.AzureError when azureErrorCode is not null => $"Azure refused the preview ({azureErrorCode}). Change the parameters and preview again.",
         PreviewFailureCodes.AzureError => "Azure refused the preview. Change the parameters and preview again.",
         PreviewFailureCodes.IdentityUnavailable => "The preview couldn't sign in to Azure. Try again later; an Admin may need to check the preview identity.",
@@ -223,6 +227,7 @@ public static class RequestText
             AuditEntry.ChangeRequestVerified => "The verification found no difference: the run is verified",
             AuditEntry.ChangeRequestFailed => "The verification found differences: the run failed",
             AuditEntry.ChangeRequestVerificationQueued => $"{who} asked to verify the run again",
+            AuditEntry.ChangeRequestRetried => $"{who} retried{version}: it is approved again as a new attempt",
             _ => $"{who} changed the request",
         };
     }
@@ -233,7 +238,8 @@ public static class RequestText
         RequestActor.Requester => "The requester",
         _ => entry.Action switch
         {
-            AuditEntry.ChangeRequestApproved or AuditEntry.ChangeRequestRejected or AuditEntry.ChangeRequestMarkedRun or AuditEntry.ChangeRequestVerificationQueued => "An approver",
+            AuditEntry.ChangeRequestApproved or AuditEntry.ChangeRequestRejected or AuditEntry.ChangeRequestMarkedRun or AuditEntry.ChangeRequestVerificationQueued
+                or AuditEntry.ChangeRequestRetried => "An approver",
             AuditEntry.ChangeRequestCancelled => "An Admin",
             _ => "Someone else",
         },

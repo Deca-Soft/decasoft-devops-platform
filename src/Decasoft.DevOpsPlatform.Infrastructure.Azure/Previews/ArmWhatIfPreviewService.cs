@@ -40,7 +40,7 @@ internal sealed class ArmWhatIfPreviewService([FromKeyedServices(PreviewIdentity
         }
         catch (RequestFailedException error)
         {
-            throw Refused(error.ErrorCode);
+            throw Refused(AzureNameCodes.TakenIn(error.GetRawResponse()?.Content) ?? error.ErrorCode);
         }
         catch (AuthenticationFailedException)
         {

@@ -61,6 +61,7 @@ internal static class ScreenChecks
         Screen.HomeApprover => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NotificationBell, TestIds.HomeTitle, TestIds.HomeDecideList, TestIds.HomeQuickActions],
         Screen.HomeRequester => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NotificationBell, TestIds.HomeTitle, TestIds.HomeMineList, TestIds.HomeActivityEmpty, TestIds.HomeQuickActions],
         Screen.HomeViewer => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NotificationBell, TestIds.HomeTitle, TestIds.HomeQuickActions, TestIds.HomeHowItWorks],
+        Screen.Execution => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NotificationBell, TestIds.ExecutionTitle, TestIds.ExecutionReady],
         _ => throw new ArgumentOutOfRangeException(nameof(screen), screen, null),
     };
 

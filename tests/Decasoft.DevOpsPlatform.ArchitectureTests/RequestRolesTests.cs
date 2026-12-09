@@ -17,4 +17,8 @@ public sealed class RequestRolesTests
     [DataRow(RequestRoles.Reading, AppAction.ReadRequests)]
     public void EachPageRoleListIsExactlyItsActionsRow(string roles, AppAction action) =>
         CollectionAssert.AreEquivalent(AuthorizationTable.Rows[action].ToArray(), roles.Split(','));
+
+    [TestMethod]
+    public void TheScopedRoleListIsExactlyTheRolesWhoseRequestScopeSeesRequests() =>
+        CollectionAssert.AreEquivalent(VisibilityTable.RequestRows.Keys.ToArray(), RequestRoles.Scoped.Split(','));
 }

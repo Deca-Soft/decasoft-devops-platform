@@ -8,10 +8,14 @@
     <PackageVersion Include="Aspire.Hosting.AppHost" Version="17.0.1" />
     <PackageVersion Include="Aspire.Hosting.Dotnet" Version="17.0.1" />
     <PackageVersion Include="Azure.Identity" Version="1.21.0" />
+    <PackageVersion Include="Azure.ResourceManager.AppService" Version="1.5.0" />
+    <PackageVersion Include="Azure.ResourceManager.KeyVault" Version="1.5.0" />
     <PackageVersion Include="Azure.ResourceManager.ResourceGraph" Version="1.1.1" />
     <PackageVersion Include="Azure.ResourceManager.Resources.Deployments" Version="1.0.0" />
     <PackageVersion Include="Azure.ResourceManager.Resources.DeploymentStacks" Version="1.0.1" />
     <PackageVersion Include="Azure.ResourceManager.Resources" Version="1.12.0" />
+    <PackageVersion Include="Azure.ResourceManager.Sql" Version="1.4.0" />
+    <PackageVersion Include="Azure.ResourceManager.Storage" Version="1.8.0" />
     <PackageVersion Include="Azure.Storage.Queues" Version="12.28.2" />
     <PackageVersion Include="bunit" Version="2.15.2" />
     <PackageVersion Include="Deque.AxeCore.Playwright" Version="4.14.0" />

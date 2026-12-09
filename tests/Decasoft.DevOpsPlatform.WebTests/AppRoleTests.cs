@@ -23,6 +23,25 @@ public sealed class AppRoleTests
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
     }
 
+    // A Viewer's request scope sees no request (VisibilityTable.RequestRows), so it gets the access-denied answer other request pages give it.
+    [TestMethod]
+    [DataRow("Requester", true)]
+    [DataRow("Approver", true)]
+    [DataRow("BackupApprover", true)]
+    [DataRow("Admin", true)]
+    [DataRow("Viewer", false)]
+    public async Task OnlyARoleWhoseRequestScopeSeesRequestsReachesTheExecutionPage(string role, bool reaches)
+    {
+        await using var factory = new WebHostFactory(useTestAuthentication: true, testRoles: [role]);
+        using var client = factory.CreateHttpsClient();
+
+        using var execution = await client.GetAsync(new Uri("/execution", UriKind.Relative), TestContext.CancellationToken);
+
+        Assert.AreEqual(
+            reaches ? "200|" : "302|/access-denied",
+            $"{(int)execution.StatusCode}|{(execution.StatusCode == HttpStatusCode.Redirect ? execution.Headers.Location!.AbsolutePath : string.Empty)}");
+    }
+
     [TestMethod]
     [DataRow("")]
     [DataRow("Guest")]
