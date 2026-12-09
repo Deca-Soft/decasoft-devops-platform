@@ -32,6 +32,18 @@ public partial class RequestDetail
             _ => Button("Submit for approval", ButtonAppearance.Primary, SubmitAsync, TestIds.RequestSubmit, disabled: true),
         };
 
+    // Shown in exactly the states that disable Submit above, so the two never disagree.
+    private RenderFragment? SubmitCheckStatus => !IsAssistantDraft
+        ? null
+        : check switch
+        {
+            { State: SubmitCheckState.Running } => CheckRunningStatus,
+            { State: SubmitCheckState.Finished, CanSubmit: false } finished => CheckMissingStatus(SubmitCheckWording.WhatSubmitWaitsFor(finished)),
+            _ => null,
+        };
+
+    private string CheckAnchor => $"{Navigation.ToBaseRelativePath(Navigation.Uri).Split('#')[0]}#{SubmitCheckWording.Anchor}";
+
     private async Task LoadCheckAsync()
     {
         if (canDecide && page is { IsMine: false, Request.Summary: { Status: ChangeRequestStatus.Submitted, Origin: ChangeRequestOrigin.Assistant } })

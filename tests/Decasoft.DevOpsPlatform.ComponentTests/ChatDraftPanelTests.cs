@@ -125,6 +125,23 @@ public sealed class ChatDraftPanelTests : ComponentTest
     }
 
     [TestMethod]
+    public void SaveDraftSaysWhichVersionItSavedAndThatItsPreviewIsRunning()
+    {
+        var reads = 0;
+        Runner.AnswerWith<ChatDraftViews, ChatDraftPanelDto>(() => Task.FromResult(Interlocked.Increment(ref reads) > 1 ? SavedAs(1042, requestVersion: 2) : Draft(confirmed: true)));
+        Runner.Answer<ChatDraftViews, int>(1042);
+        using var context = CreateContext();
+        var panel = Render(context);
+
+        panel.WaitForElement($"[data-testid={TestIds.ChatDraftSave}]").Click();
+
+        panel.WaitForAssertion(() => Assert.AreEqual(
+            "Saved as v2. Its preview is running in Azure; open the request to submit it when it finishes.",
+            panel.Find($"[data-testid={TestIds.ChatDraftSaved}]").TextContent.Trim()));
+        Assert.AreEqual("/requests/1042", panel.Find($"[data-testid={TestIds.ChatDraftSaved}] a").GetAttribute("href"));
+    }
+
+    [TestMethod]
     public void ASaveOnADraftThatChangedInAnotherTabSaysSo()
     {
         Runner.Answer<ChatDraftViews, ChatDraftPanelDto>(Draft(confirmed: true));
@@ -161,6 +178,12 @@ public sealed class ChatDraftPanelTests : ComponentTest
 
     private static IRenderedComponent<ChatDraftPanel> Render(BunitContext context) =>
         context.Render<ChatDraftPanel>(p => p.Add(c => c.ConversationPublicId, PublicId));
+
+    private static ChatDraftPanelDto SavedAs(int requestId, int requestVersion)
+    {
+        var draft = Draft(confirmed: true);
+        return draft with { Draft = draft.Draft with { Request = new DraftRequestState(requestId, requestVersion, null, DraftVersion, requestVersion) } };
+    }
 
     private static ChatDraftPanelDto Draft(bool confirmed, WrittenByAssistant? written = null) => new(
         ConversationId,

@@ -58,6 +58,11 @@ public sealed partial class ChatDraftPanel : IDisposable
         await LoadAsync();
     }
 
+    private string SavedLead(int requestId) =>
+        shown?.Draft.Request is { SavedAsRequestVersion: { } number } request && request.ChangeRequestId == requestId
+            ? $"Saved as {Requests.RequestText.Version(number)}."
+            : "Saved.";
+
     private static string Provenance(string provenance) => provenance switch
     {
         "edited_by_requester" => "edited by you",

@@ -108,7 +108,6 @@ public partial class RequestDetail
             PreviewRunStatus.Failed when page.LatestPreview.FailureCode == PreviewFailureCodes.IdentityUnavailable =>
                 "Submit for approval becomes available once a preview succeeds. The preview couldn't sign in to Azure: use Preview again later.",
             PreviewRunStatus.Failed => "Submit for approval becomes available once a preview succeeds. Use Preview again.",
-            PreviewRunStatus.Queued or PreviewRunStatus.Running => "Submit for approval becomes available when the preview finishes.",
             PreviewRunStatus.NotFinished => "The preview didn't finish. Use Preview again.",
             _ => null,
         }
@@ -141,6 +140,14 @@ public partial class RequestDetail
             if (page.IsMine && request.Status == ChangeRequestStatus.Draft && PreviewSucceeded && SubmitAction is { } submit)
             {
                 actions.Add(submit);
+                if (SubmitCheckStatus is { } waiting)
+                {
+                    actions.Add(waiting);
+                }
+            }
+            else if (page.IsMine && request.Status == ChangeRequestStatus.Draft && PreviewPending)
+            {
+                actions.Add(SubmitPending(request.VersionCount));
             }
 
             if (page.IsMine && open && page.Blueprint is not null && page.Target is not null && !editing)

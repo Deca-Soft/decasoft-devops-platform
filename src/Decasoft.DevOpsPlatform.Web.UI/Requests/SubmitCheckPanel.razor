@@ -5,11 +5,11 @@
 
 @if (Check.State != SubmitCheckState.NotStarted)
 {
-    <section class="panel" aria-label="AI check" data-testid="@TestIds.RequestCheck">
+    <section class="panel" id="@SubmitCheckWording.Anchor" aria-label="AI check" data-testid="@TestIds.RequestCheck">
         <h2 class="panel-title">AI check</h2>
         @if (Check.State == SubmitCheckState.Running)
         {
-            <p class="note pending" role="status" data-testid="@TestIds.RequestCheckRunning">Checking the draft against what you asked…</p>
+            <p class="note pending" role="status" data-testid="@TestIds.RequestCheckRunning">@SubmitCheckWording.Running</p>
         }
         else
         {
@@ -27,11 +27,12 @@
             }
             @if (MustAnswer.Count > 0)
             {
-                <h3 class="list-title">Answer before you submit</h3>
+                <h3 class="list-title" data-testid="@TestIds.RequestCheckMustAnswerTitle">Answer before you submit@(Left > 0 ? $" ({Left} left)" : null)</h3>
                 <ul class="findings">
                     @foreach (var finding in MustAnswer)
                     {
                         <li class="finding" data-testid="@TestIds.RequestCheckFinding">
+                            @Mark(SubmitCheckWording.NeedsAnswer(finding), "Needs your answer", "Answered")
                             @Describe(finding)
                             @if (finding.AnswerKind is not null)
                             {
@@ -69,6 +70,7 @@
                     @foreach (var finding in Informational)
                     {
                         <li class="finding" data-testid="@TestIds.RequestCheckFinding">
+                            @Mark(Check.NeedsAcknowledgement, "To acknowledge", "Acknowledged")
                             @Describe(finding)
                             @if (finding.AnswerKind is not null)
                             {
@@ -101,6 +103,12 @@
     private List<SubmitCheckFindingDto> MustAnswer => [.. Check.Findings.Where(f => f.Tier == ReviewFindingTier.MustAnswer)];
 
     private List<SubmitCheckFindingDto> Informational => [.. Check.Findings.Where(f => f.Tier != ReviewFindingTier.MustAnswer)];
+
+    private int Left => SubmitCheckWording.Unanswered(Check);
+
+    private static RenderFragment Mark(bool needsAction, string toDo, string done) => needsAction
+        ? @<FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Warning" Class="attn" IconStart="@(new Icons.Regular.Size12.Warning())" Content="@toDo" data-testid="@TestIds.RequestCheckFindingMark" />
+        : @<FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Success" IconStart="@(new Icons.Regular.Size12.Checkmark())" Content="@done" data-testid="@TestIds.RequestCheckFindingMark" />;
 
     private RenderFragment Describe(SubmitCheckFindingDto finding) =>
         @<span class="finding-text">

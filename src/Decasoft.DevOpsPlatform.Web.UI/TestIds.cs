@@ -138,6 +138,7 @@ public static class TestIds
     public const string RequestRejection = "request-rejection";
     public const string RequestActions = "request-actions";
     public const string RequestSubmitHint = "request-submit-hint";
+    public const string RequestSubmitPending = "request-submit-pending";
     public const string RequestInstanceField = "request-instance-field";
     public const string RequestApprove = "request-approve";
     public const string RequestReject = "request-reject";
@@ -154,6 +155,9 @@ public static class TestIds
     public const string RequestCheckConfirm = "request-check-confirm";
     public const string RequestCheckYesProduction = "request-check-yes-production";
     public const string RequestCheckAcknowledge = "request-check-acknowledge";
+    public const string RequestCheckMustAnswerTitle = "request-check-must-answer-title";
+    public const string RequestCheckFindingMark = "request-check-finding-mark";
+    public const string RequestSubmitCheckStatus = "request-submit-check-status";
     public const string RequestApproverCheck = "request-approver-check";
     public const string RequestApproverCheckCounts = "request-approver-check-counts";
     public const string RequestApproverCheckFinding = "request-approver-check-finding";

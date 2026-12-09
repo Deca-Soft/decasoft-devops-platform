@@ -20,6 +20,39 @@ public static class SubmitCheckWording
 
     public static string Step(int step) => step == 0 ? "platform check" : $"reviewer {step}";
 
+    public const string Running = "Checking the draft against what you asked…";
+
+    public const string Anchor = "request-ai-check";
+
+    public static bool NeedsAnswer(SubmitCheckFindingDto finding)
+    {
+        ArgumentNullException.ThrowIfNull(finding);
+        return finding.Tier == ReviewFindingTier.MustAnswer && finding.AnswerKind is null;
+    }
+
+    public static int Unanswered(SubmitCheckDto check)
+    {
+        ArgumentNullException.ThrowIfNull(check);
+        return check.Findings.Count(NeedsAnswer);
+    }
+
+    public static int ToAcknowledge(SubmitCheckDto check)
+    {
+        ArgumentNullException.ThrowIfNull(check);
+        return check.NeedsAcknowledgement ? check.Findings.Count(f => f.Tier != ReviewFindingTier.MustAnswer) : 0;
+    }
+
+    /// <summary>What a finished check that keeps Submit closed still needs, read from the same findings and acknowledgement that close it.</summary>
+    public static string WhatSubmitWaitsFor(SubmitCheckDto check) => (Unanswered(check), ToAcknowledge(check)) switch
+    {
+        ( > 0 and var answer, > 0 and var acknowledge) => $"Answer {Findings(answer)} and acknowledge {acknowledge} to submit.",
+        ( > 0 and var answer, _) => $"Answer {Findings(answer)} to submit.",
+        (_, > 0 and var acknowledge) => $"Acknowledge {Findings(acknowledge)} to submit.",
+        _ => "Review the AI check to submit.",
+    };
+
+    private static string Findings(int count) => count == 1 ? "1 finding" : $"{count} findings";
+
     public static string ForApprover(string code) => code switch
     {
         ReviewFindingCodes.TargetNotNamed => "The requester never named this target.",

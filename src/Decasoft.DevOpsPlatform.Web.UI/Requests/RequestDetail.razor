@@ -295,6 +295,15 @@ else
     private RenderFragment Button(string text, ButtonAppearance appearance, Func<Task> onClick, string testId, bool disabled = false) =>
         @<FluentButton Type="ButtonType.Button" Appearance="appearance" Disabled="busy || disabled" OnClick="onClick" data-testid="@testId">@text</FluentButton>;
 
+    private static RenderFragment SubmitPending(int versionCount) =>
+        @<p class="note pending" role="status" data-testid="@TestIds.RequestSubmitPending">Previewing @RequestText.Version(versionCount) in Azure. Submit for approval opens when it finishes.</p>;
+
+    private static RenderFragment CheckRunningStatus =>
+        @<p class="note pending" role="status" data-testid="@TestIds.RequestSubmitCheckStatus">@SubmitCheckWording.Running</p>;
+
+    private RenderFragment CheckMissingStatus(string text) =>
+        @<p class="note attn submit-status" role="status" data-testid="@TestIds.RequestSubmitCheckStatus"><FluentIcon Value="@(new Icons.Regular.Size16.Warning())" aria-hidden="true" /><a href="@CheckAnchor">@text</a></p>;
+
     private RenderFragment PreviewBody => page!.LatestPreview switch
     {
         null when !page.ShowsDeployment => @<p class="note">Only the requester and the approvers see this request's preview.</p>,
