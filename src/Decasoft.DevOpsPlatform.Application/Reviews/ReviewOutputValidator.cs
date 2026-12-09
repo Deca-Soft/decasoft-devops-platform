@@ -51,7 +51,8 @@ public static class ReviewOutputValidator
                 var field = finding.GetProperty("field").GetString()!;
                 var refs = finding.GetProperty("evidenceRefs");
                 if (ReviewFindingCodes.ReviewerCodes.Contains(code, StringComparer.Ordinal) && context.Fields.Contains(field) && RefsValid(refs, role, context)
-                    && (refs.GetArrayLength() > 0 || ReviewFindingCodes.IsAbsence(code)))
+                    && (refs.GetArrayLength() > 0 || ReviewFindingCodes.IsAbsence(code))
+                    && (!ReviewFindingCodes.NeedsRequesterMessage(code) || refs.EnumerateArray().Any(r => r.GetProperty("kind").GetString() == "user_message")))
                 {
                     findings.Add(new ValidatedFinding(code, field, refs.GetRawText()));
                 }

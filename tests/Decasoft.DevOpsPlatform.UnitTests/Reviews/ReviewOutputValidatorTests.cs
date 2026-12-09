@@ -64,6 +64,38 @@ public sealed class ReviewOutputValidatorTests
     }
 
     [TestMethod]
+    public void ALaterMessageFindingThatCitesThePersonsMessageIsKept()
+    {
+        var check = ReviewOutputValidator.Validate(
+            """{"findings":[{"code":"later_message_differs","field":"owner","evidenceRefs":[{"kind":"user_message","sequence":5,"toolUseId":null,"path":null},{"kind":"draft_field","sequence":null,"toolUseId":null,"path":"owner"}]}],"disputes":[]}""",
+            ReviewerRole.Requester2,
+            Context);
+
+        Assert.AreEqual("later_message_differs owner|0", $"{check.Findings.Single().Code} {check.Findings.Single().Field}|{check.RefusedCount}");
+    }
+
+    [TestMethod]
+    [DataRow(ReviewerRole.Requester2, "", DisplayName = "no evidence")]
+    [DataRow(ReviewerRole.Requester2, """{"kind":"draft_field","sequence":null,"toolUseId":null,"path":"owner"}""", DisplayName = "only the draft field")]
+    [DataRow(ReviewerRole.Approver2, """{"kind":"draft_field","sequence":null,"toolUseId":null,"path":"owner"}""", DisplayName = "the approver side, which never gets the person's words")]
+    public void ALaterMessageFindingThatCitesNoMessageOfThePersonIsRefused(ReviewerRole role, string refs)
+    {
+        var check = ReviewOutputValidator.Validate($$"""{"findings":[{"code":"later_message_differs","field":"owner","evidenceRefs":[{{refs}}]}],"disputes":[]}""", role, Context);
+
+        Assert.AreEqual("0|1", $"{check.Findings.Count}|{check.RefusedCount}");
+    }
+
+    [TestMethod]
+    public void TheOutputSchemaOffersExactlyTheCodesAReviewerMayReport()
+    {
+        var offered = System.Text.Json.Nodes.JsonNode.Parse(ReviewOutputSchema.Json)!["properties"]!["findings"]!["items"]!["properties"]!["code"]!["enum"]!.AsArray()
+            .Select(c => c!.GetValue<string>()).ToList();
+
+        CollectionAssert.AreEquivalent(ReviewFindingCodes.ReviewerCodes.ToList(), offered);
+        Assert.Contains("later_message_differs", offered);
+    }
+
+    [TestMethod]
     public void OnlyReviewer3DisputesAndOnlyAReviewer2Finding()
     {
         const string Disputes = """{"findings":[],"disputes":[{"findingId":30,"evidenceRefs":[{"kind":"user_message","sequence":5,"toolUseId":null,"path":null}]},{"findingId":1,"evidenceRefs":[]}]}""";

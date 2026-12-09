@@ -193,6 +193,27 @@ public sealed class DraftToolTests
     }
 
     [TestMethod]
+    public async Task ARefusalForAnotherStackTellsTheModelThatTheRenameNeedsANewRequestInANewConversation()
+    {
+        var store = new FakeConversationStore();
+        _conversationId = store.Add(Decasoft.DevOpsPlatform.Domain.Conversations.Conversation.StartForRequest(Guid.NewGuid(), Owner, 31, versionCount: 1, Now));
+        var project = Decasoft.DevOpsPlatform.Domain.Projects.Project.Create(Guid.NewGuid(), "billing", "Billing");
+        FakeRequestStore.SetId(project, 1);
+        var request = Decasoft.DevOpsPlatform.Domain.Requests.ChangeRequest.Create(Guid.NewGuid(), project, 1, "storage-private", "billingdata01", Owner);
+        FakeRequestStore.SetId(request, 31);
+        _requests.Requests.Add(request);
+
+        var renamed = await ProposeAsync(Input(0, accountName: "billingdata02"), "toolu_01", store: store);
+
+        var explanation = JsonNode.Parse(renamed.Content)!["validationFindings"]!.AsArray().Single()!["explanation"]?.GetValue<string>();
+        Assert.AreEqual(DraftFindings.Explanations[DraftErrorCodes.RequestMismatch], explanation);
+        Assert.Contains("needs a new request", explanation!);
+        Assert.Contains("\"New conversation\"", explanation!);
+        Assert.Contains("cancel", explanation!);
+        Assert.Contains("Never say the change was made", explanation!);
+    }
+
+    [TestMethod]
     public async Task DraftsGetIsTheOwnersOnlyAndSaysWhatTheAssistantWrote()
     {
         await ProposeAsync(Input(0, summary: "A storage account.", questions: ["Which SKU?"]));

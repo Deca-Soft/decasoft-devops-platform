@@ -115,7 +115,7 @@
 
     private RenderFragment Describe(SubmitCheckFindingDto finding) =>
         @<span class="finding-text">
-            @SubmitCheckWording.Finding(finding.Code)
+            @SubmitCheckWording.Finding(finding.Code, finding.Value)
             <span class="meta">Field <span class="mono">@finding.Field</span>@if (finding.Value is not null)
                 {
                     <text> = </text><span class="mono" data-testid="@TestIds.RequestCheckFindingValue">@finding.Value</span>
@@ -140,7 +140,7 @@
         return OpenDialog("Confirm", new RequestDialogForm
         {
             Title = "Confirm the value",
-            Message = $"{SubmitCheckWording.Finding(finding.Code)} Say why the value in {finding.Field} is right. The approver sees your answer.",
+            Message = $"{SubmitCheckWording.Finding(finding.Code, finding.Value)} Say why the value in {finding.Field} is right. The approver sees your answer.",
             ReasonLabel = "Why it is right",
             ReasonHint = "The approver sees this beside the finding.",
             ReasonMissing = "Write why the value is right.",

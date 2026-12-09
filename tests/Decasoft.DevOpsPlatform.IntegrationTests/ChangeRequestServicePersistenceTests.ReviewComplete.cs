@@ -42,6 +42,25 @@ public sealed partial class ChangeRequestServicePersistenceTests
     }
 
     [TestMethod]
+    public async Task TheDatabaseStoresAReviewersFindingThatALaterMessageAsksForAnotherValue()
+    {
+        var chain = await ChainAtStep0Async("strcp06");
+        var finding = ReviewFinding.Record(
+            chain.ChainId, 2, ReviewFindingCodes.LaterMessageDiffers, ReviewFindingTier.MustAnswer, "accountName",
+            ReviewSubject.Hash(ReviewFindingCodes.LaterMessageDiffers, "accountName", "strcp06"), """[{"kind":"user_message","sequence":1,"toolUseId":null,"path":null}]""");
+
+        await InScopeAsync<PlatformDbContext>(db =>
+        {
+            db.Add(finding);
+            return db.SaveChangesAsync(TestContext.CancellationToken);
+        });
+
+        Assert.AreEqual(
+            $"{ReviewFindingCodes.LaterMessageDiffers}|accountName|{ReviewFindingTier.MustAnswer}",
+            string.Join(',', (await FindingRowsAsync(chain.ChainId)).Where(f => f.Step == 2).Select(f => $"{f.Code}|{f.Field}|{f.Tier}")));
+    }
+
+    [TestMethod]
     [DataRow("""{"findings":[]}""")]
     [DataRow("""{"findings":[{"code":"parameter_not_from_requester","field":"accountName"}],"disputes":[]}""")]
     [DataRow("""[]""")]

@@ -6,7 +6,7 @@ namespace Decasoft.DevOpsPlatform.Web.UI.Requests;
 /// <summary>The platform's fixed text for each submit-check finding (docs/23 §4.4); a reviewer's own words are never shown.</summary>
 public static class SubmitCheckWording
 {
-    public static string Finding(string code) => code switch
+    public static string Finding(string code, string? value = null) => code switch
     {
         ReviewFindingCodes.TargetNotNamed => "You never named this target yourself.",
         ReviewFindingCodes.ParameterNotFromRequester => "You didn't give this value: the assistant chose it.",
@@ -15,8 +15,12 @@ public static class SubmitCheckWording
         ReviewFindingCodes.ProductionEnvironment => "The draft's environment is production.",
         ReviewFindingCodes.ProductionTarget => "A target is in a production environment.",
         ReviewFindingCodes.SecuritySensitiveField => "This field affects security: network, access, identity or firewall.",
+        ReviewFindingCodes.LaterMessageDiffers => $"Your {LaterMessage(value)}",
         _ => "The check flagged this field.",
     };
+
+    private static string LaterMessage(string? value) =>
+        value is null ? "later message asks for a different value than this version holds." : $"later message asks for a different value; this version has {value}.";
 
     public static string Step(int step) => step == 0 ? "platform check" : $"reviewer {step}";
 
@@ -53,13 +57,14 @@ public static class SubmitCheckWording
 
     private static string Findings(int count) => count == 1 ? "1 finding" : $"{count} findings";
 
-    public static string ForApprover(string code) => code switch
+    public static string ForApprover(string code, string? value = null) => code switch
     {
         ReviewFindingCodes.TargetNotNamed => "The requester never named this target.",
         ReviewFindingCodes.ParameterNotFromRequester => "The requester didn't give this value: the assistant chose it.",
         ReviewFindingCodes.ChangeLargerThanAsked => "The change goes further than what the requester asked.",
         ReviewFindingCodes.ProductionEnvironment => "The request's environment is production.",
-        _ => Finding(code),
+        ReviewFindingCodes.LaterMessageDiffers => $"The requester's {LaterMessage(value)}",
+        _ => Finding(code, value),
     };
 
     public static string Side(ReviewSide side) => side == ReviewSide.Approver ? "Approver side" : "Requester side";
