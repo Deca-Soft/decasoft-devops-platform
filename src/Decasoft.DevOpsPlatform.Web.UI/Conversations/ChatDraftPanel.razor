@@ -33,6 +33,25 @@
                 }
             </div>
         }
+        @if (draft.WrittenByAssistant is { } written && (written.Summary.Length > 0 || written.OpenQuestions.Count > 0))
+        {
+            <div class="written" data-testid="@TestIds.ChatDraftWritten">
+                <h3 class="meta">Written by the assistant</h3>
+                @if (written.Summary.Length > 0)
+                {
+                    <p class="model-text">@written.Summary</p>
+                }
+                @if (written.OpenQuestions.Count > 0)
+                {
+                    <ul class="model-text">
+                        @foreach (var question in written.OpenQuestions)
+                        {
+                            <li>@question</li>
+                        }
+                    </ul>
+                }
+            </div>
+        }
         @if (saved is { } requestId)
         {
             <p class="note" role="status" data-testid="@TestIds.ChatDraftSaved">Saved. <a href="@($"/requests/{requestId}")">Open the request</a> to preview it and submit it for approval.</p>

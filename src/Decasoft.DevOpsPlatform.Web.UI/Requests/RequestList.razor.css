@@ -67,3 +67,7 @@
     gap: var(--spacingHorizontalXS);
     margin-top: var(--spacingVerticalXXS);
 }
+
+.item-action {
+    padding: 0 var(--spacingHorizontalL) var(--spacingVerticalM);
+}

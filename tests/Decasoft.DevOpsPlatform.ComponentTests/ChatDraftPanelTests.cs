@@ -18,6 +18,21 @@ public sealed class ChatDraftPanelTests : ComponentTest
     private static readonly Guid PublicId = Guid.Parse("5c0d8a4e-8f1b-4d63-9c1e-7a2b3c4d5e6f");
 
     [TestMethod]
+    public void TheAssistantsSummaryAndOpenQuestionsShowUnderWrittenByTheAssistantAsText()
+    {
+        Runner.Answer<ChatDraftViews, ChatDraftPanelDto>(Draft(confirmed: true, new WrittenByAssistant("Adds <i>the owner</i> tag.", ["Which <a href=x>team</a>?", "Keep the SKU?"])));
+        using var context = CreateContext();
+
+        var panel = Render(context);
+
+        var written = panel.WaitForElement($"[data-testid={TestIds.ChatDraftWritten}]");
+        Assert.AreEqual(
+            "Written by the assistant|Adds <i>the owner</i> tag.|Which <a href=x>team</a>?|Keep the SKU?",
+            string.Join('|', written.Children.SelectMany(c => c.TagName == "UL" ? c.Children.AsEnumerable() : [c]).Select(e => e.TextContent.Trim())));
+        Assert.IsEmpty(written.QuerySelectorAll("i, a"), "Model-authored text is never markup.");
+    }
+
+    [TestMethod]
     public void BeforeTheFirstProposalThePanelSaysTheProposalBuildsAsThePersonAnswers()
     {
         Runner.Answer<ChatDraftViews, ChatDraftPanelDto>(new ChatDraftPanelDto(ConversationId, new DraftGetResult(0, null, null)));
@@ -119,7 +134,7 @@ public sealed class ChatDraftPanelTests : ComponentTest
     private static IRenderedComponent<ChatDraftPanel> Render(BunitContext context) =>
         context.Render<ChatDraftPanel>(p => p.Add(c => c.ConversationPublicId, PublicId));
 
-    private static ChatDraftPanelDto Draft(bool confirmed) => new(
+    private static ChatDraftPanelDto Draft(bool confirmed, WrittenByAssistant? written = null) => new(
         ConversationId,
         new DraftGetResult(
             DraftVersion,
@@ -131,7 +146,7 @@ public sealed class ChatDraftPanelTests : ComponentTest
                 IsProduction: false,
                 [new DraftParameterState("owner", "<b>team-payments</b>", "assistant", MatchesAzureText: true), new DraftParameterState("accountName", "stbilling01", "named_by_requester", false)],
                 [new DraftTargetState(ResourceRef, "stbilling01", "Microsoft.Storage/storageAccounts", confirmed, confirmed ? DraftVersion : null)],
-                new WrittenByAssistant("Adds the owner tag.", []),
+                written ?? new WrittenByAssistant("Adds the owner tag.", []),
                 DraftFindings.NotSaved),
             null));
 }

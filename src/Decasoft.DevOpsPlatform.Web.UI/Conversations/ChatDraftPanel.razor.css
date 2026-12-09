@@ -57,3 +57,28 @@
     font-family: var(--fontFamilyMonospace);
     overflow-wrap: anywhere;
 }
+
+.written {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacingVerticalXS);
+    padding-top: var(--spacingVerticalS);
+    border-top: var(--strokeWidthThin) solid var(--colorNeutralStroke3);
+}
+
+.written h3 {
+    margin: 0;
+    font-weight: var(--fontWeightRegular);
+}
+
+.model-text {
+    margin: 0;
+    font-size: var(--fontSizeBase300);
+    line-height: var(--lineHeightBase300);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+ul.model-text {
+    padding-left: var(--spacingHorizontalL);
+}
