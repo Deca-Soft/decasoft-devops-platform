@@ -55,6 +55,26 @@ public sealed partial class RequestFlowTests
         Assert.AreEqual(requesterId, Inventory.Audit.Single(e => e.Action == AuditEntry.ChangeRequestVerified && e.ChangeRequestId == dev.Id).ActorUserId);
     }
 
+    // DOP-232: with nothing awaiting a decision no request is open, so the first click creates the request pane.
+    [TestMethod]
+    public async Task WithNothingToDecideTheFirstClickOnARequestReadyToRunOpensIt()
+    {
+        var approver = await OpenAsync(DesktopWidth);
+        var dev = AddDevEnvironment();
+        var ready = Seeds.Submitted(Platform, dev, await UserIdOfAsync(RequesterObjectId), "stplatformlogs01", RequestsSeededAt);
+        await ApproveSeededAsync(ready);
+        await SignInAsync(approver, "approver");
+        await GoToAsync(approver, "/approvals");
+        await Expect(ReadyToRunItems(approver)).ToHaveCountAsync(1);
+        await Expect(approver.GetByTestId(TestIds.RequestStatus)).ToHaveCountAsync(0);
+
+        await ReadyToRunItems(approver).GetByRole(AriaRole.Link).ClickAsync();
+
+        await ExpectStatusAsync(approver, "Approved");
+        Assert.EndsWith($"/approvals?request={ready.Id}", approver.Url);
+        await Expect(approver.Locator("#blazor-error-ui")).ToBeHiddenAsync();
+    }
+
     [TestMethod]
     [DataRow(DesktopWidth)]
     [DataRow(PhoneWidth)]

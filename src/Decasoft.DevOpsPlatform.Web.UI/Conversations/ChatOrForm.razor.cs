@@ -24,7 +24,7 @@ public sealed partial class ChatOrForm
     public bool Blocked { get; set; }
 
     /// <summary>The assistant's conversation, kept in the address so a reload or a second tab opens it again.</summary>
-    [SupplyParameterFromQuery(Name = "conversation")]
+    [Parameter]
     public Guid? ConversationPublicId { get; set; }
 
     [Inject]

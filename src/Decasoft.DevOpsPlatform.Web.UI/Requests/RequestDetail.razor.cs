@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Web;
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Application.Previews;
@@ -63,9 +64,9 @@ public partial class RequestDetail
     [Parameter]
     public EventCallback Changed { get; set; }
 
-    /// <summary>Set by the web host on the way back from a step-up verification (<see cref="StepUpLink"/>).</summary>
-    [SupplyParameterFromQuery(Name = StepUpLink.OutcomeParameter)]
-    public string? StepUpOutcome { get; set; }
+    // Set by the web host on the way back from a step-up verification (StepUpLink). Read from the address, not with
+    // [SupplyParameterFromQuery]: the inbox creates this child during a query change, and the provider fails that navigation (DOP-232).
+    private string? StepUpOutcome => HttpUtility.ParseQueryString(new Uri(Navigation.Uri).Query)[StepUpLink.OutcomeParameter];
 
     private ApprovalStepUp StepUp => field ??= new(Navigation);
 
