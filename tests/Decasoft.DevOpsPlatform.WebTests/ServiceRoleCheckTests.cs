@@ -12,6 +12,7 @@ using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Application.Projects;
 using Decasoft.DevOpsPlatform.Application.Requests;
 using Decasoft.DevOpsPlatform.Application.Security;
+using Decasoft.DevOpsPlatform.Application.Settings;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
@@ -25,6 +26,7 @@ using Decasoft.DevOpsPlatform.Domain.Notifications;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
+using Decasoft.DevOpsPlatform.Domain.Settings;
 using Decasoft.DevOpsPlatform.Domain.Users;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -36,6 +38,8 @@ namespace Decasoft.DevOpsPlatform.WebTests;
 [TestClass]
 public sealed class ServiceRoleCheckTests
 {
+    private static readonly SettingDefinition<bool> SampleSetting = new("test.flag", defaultValue: false);
+
     private static readonly Dictionary<Type, object> SampleArguments = new()
     {
         [typeof(InventoryItemFilter)] = new InventoryItemFilter(),
@@ -69,6 +73,8 @@ public sealed class ServiceRoleCheckTests
         [typeof(ChangeRequestStepCommand)] = new ChangeRequestStepCommand(Guid.Parse("00000000-0000-0000-0000-0000000000cc"), 1, 0),
         [typeof(DecideRequestCommand)] = new DecideRequestCommand(Guid.Parse("00000000-0000-0000-0000-0000000000cd"), 1, 0, new string('a', 64)),
         [typeof(SendMessage)] = new SendMessage(null, Guid.Parse("00000000-0000-0000-0000-0000000000ce"), "Hello."),
+        [typeof(SettingDefinition<bool>)] = SampleSetting,
+        [typeof(ChangeSettingCommand<bool>)] = new ChangeSettingCommand<bool>(SampleSetting, Guid.Parse("00000000-0000-0000-0000-0000000000cf"), 0, true, "Turned on."),
     };
 
     // "Touches nothing" holds only for ports this test replaces with a counting fake.
@@ -97,6 +103,7 @@ public sealed class ServiceRoleCheckTests
         typeof(IUserRepository),
         typeof(IConversationRepository),
         typeof(IRunVerificationRepository),
+        typeof(IPlatformSettingRepository),
     ];
 
     // Hold no data a role check protects: the signed-in user the authorizer itself reads, the scope the role table gives
@@ -113,7 +120,7 @@ public sealed class ServiceRoleCheckTests
     // Reach data only through what they take, which this test checks in turn.
     private static readonly HashSet<Type> CountedThroughTheirPorts =
         [typeof(InventoryGroups), typeof(RequestNotifications), typeof(RequestDraftNotices), typeof(NotificationItems), typeof(RequestRunRecorder),
-        typeof(AgentNewTurnCheck), typeof(AgentMessageGate), typeof(AgentSendStore), typeof(VerificationQueuing)];
+        typeof(AgentNewTurnCheck), typeof(AgentMessageGate), typeof(AgentSendStore), typeof(VerificationQueuing), typeof(SettingStore)];
 
     // Closed list (docs/17 "Security patterns in code"): job-only services that take IAuthorizer to ask it for the internal API
     // ticket's roles; no page runs them, which OperationAuthorizationTests holds with the same list.
@@ -141,6 +148,7 @@ public sealed class ServiceRoleCheckTests
         Assert.Contains(typeof(ChangeRequestRuns), services);
         Assert.Contains(typeof(NotificationInbox), services);
         Assert.Contains(typeof(AgentChat), services);
+        Assert.Contains(typeof(PlatformSettings), services);
     }
 
     [TestMethod]
@@ -156,7 +164,7 @@ public sealed class ServiceRoleCheckTests
     public async Task EveryServiceMethodRunFromACircuitWithoutAnAppRoleIsForbiddenAndTouchesNothing(string service, string method)
     {
         var serviceType = ServicesTakingTheAuthorizer().Single(type => type.FullName == service);
-        var methodInfo = PublicMethods(serviceType).Single(candidate => Signature(candidate) == method);
+        var methodInfo = Closed(PublicMethods(serviceType).Single(candidate => Signature(candidate) == method));
         AssertEveryDependencyIsCounted(serviceType);
         var awaitResult = AwaiterFor(methodInfo);
         var arguments = ArgumentsFor(methodInfo, TestContext.CancellationToken);
@@ -172,6 +180,7 @@ public sealed class ServiceRoleCheckTests
         var users = new CountingUsers(new InMemoryUserRepository());
         var conversations = new CountingConversations();
         var verifications = new CountingVerifications();
+        var settings = new CountingSettings();
         using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
         await using var factory = new WebHostFactory(localEntra: entra, configureServices: services =>
         {
@@ -193,6 +202,8 @@ public sealed class ServiceRoleCheckTests
             services.AddSingleton<IConversationRepository>(conversations);
             services.RemoveAll<IRunVerificationRepository>();
             services.AddSingleton<IRunVerificationRepository>(verifications);
+            services.RemoveAll<IPlatformSettingRepository>();
+            services.AddSingleton<IPlatformSettingRepository>(settings);
             unitOfWork.Wrap(services);
         });
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken, withoutRoles: true);
@@ -218,6 +229,7 @@ public sealed class ServiceRoleCheckTests
         Assert.AreEqual(0, users.Listings, "No approver is looked up before the role check.");
         Assert.AreEqual(0, conversations.Calls, "No conversation is read before the role check.");
         Assert.AreEqual(0, verifications.Calls, "No verification is read or queued before the role check.");
+        Assert.AreEqual(0, settings.Calls, "No setting is read or written before the role check.");
         Assert.AreEqual(unitOfWorkTouchesBefore, unitOfWork.Touches, "Signing in saves the user; the refused call must save nothing.");
     }
 
@@ -278,6 +290,10 @@ public sealed class ServiceRoleCheckTests
 
         return [.. uncounted.Distinct(StringComparer.Ordinal)];
     }
+
+    // A generic method runs with bool for each type argument; SampleArguments holds its bool forms.
+    private static MethodInfo Closed(MethodInfo method) =>
+        method.IsGenericMethodDefinition ? method.MakeGenericMethod([.. method.GetGenericArguments().Select(_ => typeof(bool))]) : method;
 
     private static Func<object?, Task> AwaiterFor(MethodInfo method)
     {
@@ -444,6 +460,29 @@ public sealed class ServiceRoleCheckTests
 
         public Task<TResult?> GetLatestForRequestAsync<TResult>(int changeRequestId, Expression<Func<RunVerification, TResult>> selector, CancellationToken cancellationToken) =>
             Counted<TResult?>(default);
+
+        private Task<T> Counted<T>(T value)
+        {
+            Interlocked.Increment(ref _calls);
+            return Task.FromResult(value);
+        }
+    }
+
+    private sealed class CountingSettings : IPlatformSettingRepository
+    {
+        private int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public Task<TResult?> GetAsync<TResult>(string name, Expression<Func<PlatformSetting, TResult>> selector, CancellationToken cancellationToken) =>
+            Counted<TResult?>(default);
+
+        public Task<TResult?> GetInForceAtAsync<TResult>(string name, DateTimeOffset atUtc, Expression<Func<PlatformSetting, TResult>> selector, CancellationToken cancellationToken) =>
+            Counted<TResult?>(default);
+
+        public Task<PlatformSetting?> GetForUpdateAsync(string name, CancellationToken cancellationToken) => Counted<PlatformSetting?>(null);
+
+        public void Add(PlatformSetting setting) => Interlocked.Increment(ref _calls);
 
         private Task<T> Counted<T>(T value)
         {
