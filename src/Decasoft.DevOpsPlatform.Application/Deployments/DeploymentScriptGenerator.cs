@@ -37,7 +37,7 @@ public sealed class GeneratedDeployment
 
 /// <summary>
 /// Builds the approval bundle and renders the docs/06 steps for bash and PowerShell from one step list. Every value in a
-/// script is a GUID (or GUIDs separated by spaces), a validated name or a hash, single-quoted for its shell; parameter values
+/// script is a GUID (or GUIDs separated by spaces), a validated name, a hash or the stack's ID built from them, single-quoted for its shell; parameter values
 /// stay in <c>params.json</c>. Nothing is deployed until the operator, having read the preview, types <c>deploy</c>.
 /// </summary>
 public sealed partial class DeploymentScriptGenerator(ISecretScanner secrets)
@@ -122,16 +122,17 @@ public sealed partial class DeploymentScriptGenerator(ISecretScanner secrets)
                 "A resource group whose name starts with a hyphen or holds parentheses can't be deployed by script: the Azure CLI would not receive the name whole.");
         }
 
-        // az deployment group what-if ignores --action-on-unmanage (docs/08-review C11), so a mode that deletes would reach Azure
-        // unpreviewed until the stack what-if comes.
-        if (settings.ActionOnUnmanage != ActionOnUnmanage.DetachAll)
+        // A stack deletes only as its blueprint asks: the preview reads the stack to show those deletes and refuses any other.
+        if (settings.ActionOnUnmanage != ActionOnUnmanage.DetachAll && settings.ActionOnUnmanage != prepared.Blueprint.StackSettings.ActionOnUnmanage)
         {
             throw new DomainException(
                 DeploymentErrorCodes.UnmanageModeNotPreviewable,
                 DomainErrorKind.Rule,
-                "Only detachAll can be deployed for now: no preview shows what deleteResources or deleteAll would delete.");
+                "Only a blueprint that names what its stack may delete deploys with deleteResources; every other one detaches.");
         }
     }
+
+    private static bool Deletes(ActionOnUnmanage action) => action != ActionOnUnmanage.DetachAll;
 
     internal static string RenderBash(ScriptInput input)
     {
@@ -267,21 +268,54 @@ public sealed partial class DeploymentScriptGenerator(ISecretScanner secrets)
     }
 
     // docs/06 "Script shape" at resource group scope. Every call names its subscription instead of `az account set`, whose
-    // default is shared by every shell of the operator. The stack what-if needs a stored stack ID, so it is left out for now.
+    // default is shared by every shell of the operator. az deployment group what-if ignores --action-on-unmanage (docs/08-review
+    // C11), so a stack that deletes is previewed with the stack what-if, which shows each delete; its result is kept for a day.
     private static List<Step> Steps(ScriptInput input)
     {
-        Argument[] whatIf =
+        List<Argument> stackSettings =
         [
-            Word("az"), Word("deployment"), Word("group"), Word("what-if"),
-            Word("--subscription"), Value(input.SubscriptionId),
-            Word("--resource-group"), Value(input.ResourceGroup),
-            Word("--template-file"), Word(PreparedDeployment.TemplateFileName),
-            Word("--parameters"), new(ArgumentKind.FileReference, "@" + PreparedDeployment.ParametersFileName),
-            Word("--validation-level"), Word("ProviderNoRbac"),
+            Word("--action-on-unmanage"), Word(StackTokens.Of(input.ActionOnUnmanage)),
+            Word("--deny-settings-mode"), Word(StackTokens.Of(input.DenySettingsMode)),
         ];
+        if (input.ApplyToChildScopes)
+        {
+            stackSettings.Add(Word("--deny-settings-apply-to-child-scopes"));
+        }
+
+        // az splits this one value on spaces
+        // (https://learn.microsoft.com/azure/azure-resource-manager/bicep/deployment-stacks#protect-managed-resources).
+        if (input.ExcludedPrincipals.Count > 0)
+        {
+            stackSettings.Add(Word("--deny-settings-excluded-principals"));
+            stackSettings.Add(Value(string.Join(' ', input.ExcludedPrincipals)));
+        }
+
+        Argument[] whatIf = Deletes(input.ActionOnUnmanage)
+            ?
+            [
+                Word("az"), Word("stack-whatif"), Word("group"), Word("create"),
+                Word("--subscription"), Value(input.SubscriptionId),
+                Word("--resource-group"), Value(input.ResourceGroup),
+                Word("--name"), Value($"whatif-{input.BundleSha256}"),
+                Word("--stack-id"), Value($"/subscriptions/{input.SubscriptionId}/resourceGroups/{input.ResourceGroup}/providers/Microsoft.Resources/deploymentStacks/{input.StackName}"),
+                Word("--template-file"), Word(PreparedDeployment.TemplateFileName),
+                Word("--parameters"), new(ArgumentKind.FileReference, "@" + PreparedDeployment.ParametersFileName),
+                .. stackSettings,
+                Word("--retention-interval"), Word("P1D"),
+                Word("--validation-level"), Word("ProviderNoRbac"),
+            ]
+            :
+            [
+                Word("az"), Word("deployment"), Word("group"), Word("what-if"),
+                Word("--subscription"), Value(input.SubscriptionId),
+                Word("--resource-group"), Value(input.ResourceGroup),
+                Word("--template-file"), Word(PreparedDeployment.TemplateFileName),
+                Word("--parameters"), new(ArgumentKind.FileReference, "@" + PreparedDeployment.ParametersFileName),
+                Word("--validation-level"), Word("ProviderNoRbac"),
+            ];
 
         // No --yes: az's own confirmation shows too when the stack already exists.
-        List<Argument> deploy =
+        Argument[] deploy =
         [
             Word("az"), Word("stack"), Word("group"), Word("create"),
             Word("--subscription"), Value(input.SubscriptionId),
@@ -289,21 +323,8 @@ public sealed partial class DeploymentScriptGenerator(ISecretScanner secrets)
             Word("--name"), Value(input.StackName),
             Word("--template-file"), Word(PreparedDeployment.TemplateFileName),
             Word("--parameters"), new(ArgumentKind.FileReference, "@" + PreparedDeployment.ParametersFileName),
-            Word("--action-on-unmanage"), Word(StackTokens.Of(input.ActionOnUnmanage)),
-            Word("--deny-settings-mode"), Word(StackTokens.Of(input.DenySettingsMode)),
+            .. stackSettings,
         ];
-        if (input.ApplyToChildScopes)
-        {
-            deploy.Add(Word("--deny-settings-apply-to-child-scopes"));
-        }
-
-        // az splits this one value on spaces
-        // (https://learn.microsoft.com/azure/azure-resource-manager/bicep/deployment-stacks#protect-managed-resources).
-        if (input.ExcludedPrincipals.Count > 0)
-        {
-            deploy.Add(Word("--deny-settings-excluded-principals"));
-            deploy.Add(Value(string.Join(' ', input.ExcludedPrincipals)));
-        }
 
         return
         [

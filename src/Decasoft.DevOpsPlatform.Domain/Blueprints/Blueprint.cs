@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 
 namespace Decasoft.DevOpsPlatform.Domain.Blueprints;
@@ -28,6 +29,8 @@ public sealed class Blueprint
 {
     internal const string ResourcePrefix = "Blueprints/";
 
+    private static readonly StackSettings DeleteRemoved = new(ActionOnUnmanage.DeleteResources, DenySettingsMode.None);
+
     internal Blueprint()
     {
     }
@@ -45,6 +48,20 @@ public sealed class Blueprint
 
     /// <summary>The <see cref="TextField"/> whose value names the instance: its stack is <c>stack-&lt;project&gt;.e&lt;environment ID&gt;.&lt;blueprint&gt;.&lt;value&gt;</c> (docs/06).</summary>
     public required string InstanceField { get; init; }
+
+    /// <summary>
+    /// The <see cref="TextField"/>s a new version of a request keeps, as it keeps the instance: each names a resource the stack
+    /// manages, which another value would replace.
+    /// </summary>
+    public IReadOnlyList<string> KeptFields { get; init; } = [];
+
+    /// <summary>
+    /// The only resource types the stack may delete once a new version no longer has them; a preview that would delete any
+    /// other fails. Empty, the stack detaches what it no longer has and never deletes (docs/06).
+    /// </summary>
+    public IReadOnlyList<string> DeletedWhenRemoved { get; init; } = [];
+
+    public StackSettings StackSettings => DeletedWhenRemoved.Count == 0 ? StackSettings.Default : DeleteRemoved;
 
     public required TemplateAllowList AllowList { get; init; }
 

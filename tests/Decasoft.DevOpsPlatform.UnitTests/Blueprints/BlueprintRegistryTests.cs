@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
+using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Blueprints;
@@ -140,16 +141,22 @@ public sealed partial class BlueprintRegistryTests
         foreach (var field in blueprint.Fields)
         {
             var parameter = parameters[field.Name];
-            Assert.AreEqual("string", parameter.GetProperty("type").GetString(), field.Name);
             Assert.IsFalse(parameter.TryGetProperty("defaultValue", out _), $"{field.Name} must come from the requester, never a template default.");
             switch (field)
             {
                 case TextField text:
+                    Assert.AreEqual("string", parameter.GetProperty("type").GetString(), field.Name);
                     Assert.AreEqual(text.MinLength, parameter.GetProperty("minLength").GetInt32(), field.Name);
                     Assert.AreEqual(text.MaxLength, parameter.GetProperty("maxLength").GetInt32(), field.Name);
                     break;
                 case ChoiceField choice:
+                    Assert.AreEqual("string", parameter.GetProperty("type").GetString(), field.Name);
                     CollectionAssert.AreEqual(choice.AllowedValues.ToList(), parameter.GetProperty("allowedValues").EnumerateArray().Select(value => value.GetString()).ToList(), field.Name);
+                    break;
+                case AddressListField addresses:
+                    Assert.AreEqual("array", parameter.GetProperty("type").GetString(), field.Name);
+                    Assert.IsFalse(parameter.TryGetProperty("minLength", out _), $"{field.Name} may be empty: no address is allowed then.");
+                    Assert.AreEqual(addresses.MaxAddresses, parameter.GetProperty("maxLength").GetInt32(), field.Name);
                     break;
                 default:
                     Assert.Fail($"{field.Name} is a field kind this test does not know.");
@@ -167,6 +174,64 @@ public sealed partial class BlueprintRegistryTests
         var result = BlueprintFiles.Gate().Check(blueprint.ReadTemplateJson(), blueprint.AllowList);
 
         Assert.IsEmpty(result.Findings, string.Join(", ", result.Findings));
+    }
+
+    // The gate already refuses a type the list lacks; this keeps the list from allowing one the template doesn't hold.
+    [TestMethod]
+    [DynamicData(nameof(Blueprints))]
+    public void EachAllowListNamesExactlyTheTypesAndApiVersionsItsTemplateUses(string key, int version)
+    {
+        var blueprint = Find(key, version);
+        using var template = JsonDocument.Parse(blueprint.ReadTemplateJson());
+
+        var used = template.RootElement.GetProperty("resources").EnumerateArray()
+            .Select(resource => new ResourceTypeVersion(resource.GetProperty("type").GetString()!, resource.GetProperty("apiVersion").GetString()!))
+            .Distinct()
+            .ToList();
+
+        CollectionAssert.AreEquivalent(used, blueprint.AllowList.Resources.ToList());
+        Assert.IsEmpty(blueprint.AllowList.RoleDefinitionIds);
+    }
+
+    // Only a blueprint that names what its stack may delete deletes anything; every other one detaches (docs/06).
+    [TestMethod]
+    [DynamicData(nameof(Blueprints))]
+    public void EachStackDeletesOnlyWhenItsBlueprintNamesWhatItMayDelete(string key, int version)
+    {
+        var blueprint = Find(key, version);
+
+        var expected = blueprint.DeletedWhenRemoved.Count == 0 ? ActionOnUnmanage.DetachAll : ActionOnUnmanage.DeleteResources;
+        Assert.AreEqual(expected, blueprint.StackSettings.ActionOnUnmanage);
+        foreach (var type in blueprint.DeletedWhenRemoved)
+        {
+            Assert.IsTrue(blueprint.AllowList.Resources.Any(resource => resource.ResourceType == type), type);
+        }
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(Blueprints))]
+    public void EachKeptFieldIsATextFieldOtherThanTheInstance(string key, int version)
+    {
+        var blueprint = Find(key, version);
+
+        foreach (var name in blueprint.KeptFields)
+        {
+            Assert.IsInstanceOfType<TextField>(blueprint.Fields.SingleOrDefault(field => field.Name == name), name);
+            Assert.AreNotEqual(blueprint.InstanceField, name);
+        }
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(Blueprints))]
+    public void EachAddressListIsSecuritySensitiveAndNeverTheInstance(string key, int version)
+    {
+        var blueprint = Find(key, version);
+
+        foreach (var addresses in blueprint.Fields.OfType<AddressListField>())
+        {
+            Assert.IsTrue(addresses.IsSecuritySensitive, addresses.Name);
+            Assert.AreNotEqual(blueprint.InstanceField, addresses.Name);
+        }
     }
 
     [TestMethod]

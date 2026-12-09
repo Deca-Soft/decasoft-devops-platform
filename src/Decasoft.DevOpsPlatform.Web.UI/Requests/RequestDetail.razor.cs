@@ -4,6 +4,7 @@ using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Application.Requests;
 using Decasoft.DevOpsPlatform.Application.Security;
+using Decasoft.DevOpsPlatform.Domain.Blueprints;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Previews;
@@ -434,6 +435,8 @@ public partial class RequestDetail
         }
     }
 
+    private bool KeepsValues => page?.Deployment is { Values.Count: > 0 };
+
     private Task StartEditing()
     {
         if (page?.Blueprint is { } blueprint)
@@ -461,9 +464,10 @@ public partial class RequestDetail
 
         var inputs = Inputs(target, blueprint.Key, blueprint.Version, editValues.Values);
         var command = new AddRequestVersionCommand(Guid.NewGuid(), ChangeRequestId, page.Request.Summary.Version);
+        var settings = BlueprintRegistry.StackSettingsFor(blueprint.Key, blueprint.Version);
         var added = 0;
         var saved = await SendAsync(
-            async () => added = await Runner.RunAsync<ChangeRequestDrafts, int>((s, ct) => s.AddVersionAsync(command, inputs, StackSettings.Default, ct), CancellationToken.None),
+            async () => added = await Runner.RunAsync<ChangeRequestDrafts, int>((s, ct) => s.AddVersionAsync(command, inputs, settings, ct), CancellationToken.None),
             notice: null,
             reload: false);
         if (!saved)
@@ -498,7 +502,8 @@ public partial class RequestDetail
         }
 
         var command = new QueuePreviewCommand(ChangeRequestId, waiting.VersionNumber, Guid.NewGuid());
-        if (await SendAsync(() => Runner.RunAsync<RequestPreviews, int>((s, ct) => s.QueueAsync(command, waiting.Inputs, StackSettings.Default, ct), CancellationToken.None), done))
+        var settings = BlueprintRegistry.StackSettingsFor(waiting.Inputs.BlueprintKey, waiting.Inputs.BlueprintVersion);
+        if (await SendAsync(() => Runner.RunAsync<RequestPreviews, int>((s, ct) => s.QueueAsync(command, waiting.Inputs, settings, ct), CancellationToken.None), done))
         {
             unpreviewed = null;
         }

@@ -17,6 +17,7 @@ using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.UnitTests.Blueprints;
 using Decasoft.DevOpsPlatform.UnitTests.Deployments;
 using Decasoft.DevOpsPlatform.UnitTests.Inventory;
+using Decasoft.DevOpsPlatform.UnitTests.Requests;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
@@ -728,7 +729,7 @@ public sealed partial class RequestPreviewTests
 
         public PreviewWorker Worker(IPreviewService preview) =>
             Worker(new FakeOperationRunner(
-                Runs, new PreviewExecution(BlueprintFiles.Gate(), preview), new VerificationRuns(new NoVerifications(), Store, Store, Events, Time), new JobLeases(Leases, Leases, Time)));
+                Runs, new PreviewExecution(BlueprintFiles.Gate(), preview, new FakeVerificationReader()), new VerificationRuns(new NoVerifications(), Store, Store, Events, Time), new JobLeases(Leases, Leases, Time)));
 
         private PreviewWorker Worker(FakeOperationRunner runner) =>
             new(runner, Events, new VerificationWorker(runner, Time, NullLogger<VerificationWorker>.Instance), Time, Log);

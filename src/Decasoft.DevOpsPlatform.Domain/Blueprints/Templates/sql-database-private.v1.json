@@ -1,0 +1,125 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.47.16.16243",
+      "templateHash": "11673528975542230190"
+    }
+  },
+  "parameters": {
+    "serverName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 63
+    },
+    "databaseName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "adminGroupObjectId": {
+      "type": "string",
+      "minLength": 36,
+      "maxLength": 36
+    },
+    "adminGroupName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "allowedAddresses": {
+      "type": "array",
+      "maxLength": 128
+    },
+    "projectKey": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 32
+    },
+    "environmentName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "requestId": {
+      "type": "int",
+      "minValue": 1
+    }
+  },
+  "variables": {
+    "tags": {
+      "project": "[parameters('projectKey')]",
+      "environment": "[parameters('environmentName')]",
+      "createdBy": "devopsapp",
+      "requestId": "[string(parameters('requestId'))]"
+    }
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Sql/servers",
+      "apiVersion": "2025-01-01",
+      "name": "[parameters('serverName')]",
+      "location": "[resourceGroup().location]",
+      "tags": "[variables('tags')]",
+      "identity": {
+        "type": "SystemAssigned"
+      },
+      "properties": {
+        "version": "12.0",
+        "minimalTlsVersion": "1.2",
+        "publicNetworkAccess": "[if(empty(parameters('allowedAddresses')), 'Disabled', 'Enabled')]",
+        "administrators": {
+          "administratorType": "ActiveDirectory",
+          "principalType": "Group",
+          "login": "[parameters('adminGroupName')]",
+          "sid": "[parameters('adminGroupObjectId')]",
+          "tenantId": "[subscription().tenantId]",
+          "azureADOnlyAuthentication": true
+        }
+      }
+    },
+    {
+      "type": "Microsoft.Sql/servers/databases",
+      "apiVersion": "2025-01-01",
+      "name": "[format('{0}/{1}', parameters('serverName'), parameters('databaseName'))]",
+      "location": "[resourceGroup().location]",
+      "tags": "[variables('tags')]",
+      "sku": {
+        "name": "GP_S_Gen5",
+        "tier": "GeneralPurpose",
+        "family": "Gen5",
+        "capacity": 2
+      },
+      "properties": {
+        "useFreeLimit": true,
+        "freeLimitExhaustionBehavior": "AutoPause",
+        "maxSizeBytes": 34359738368,
+        "requestedBackupStorageRedundancy": "Local",
+        "zoneRedundant": false
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Sql/servers', parameters('serverName'))]"
+      ]
+    },
+    {
+      "copy": {
+        "name": "firewallRules",
+        "count": "[length(parameters('allowedAddresses'))]",
+        "mode": "serial",
+        "batchSize": 1
+      },
+      "type": "Microsoft.Sql/servers/firewallRules",
+      "apiVersion": "2025-01-01",
+      "name": "[format('{0}/{1}', parameters('serverName'), format('allow-{0}', replace(parameters('allowedAddresses')[copyIndex()], '.', '-')))]",
+      "properties": {
+        "startIpAddress": "[parameters('allowedAddresses')[copyIndex()]]",
+        "endIpAddress": "[parameters('allowedAddresses')[copyIndex()]]"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Sql/servers', parameters('serverName'))]"
+      ]
+    }
+  ]
+}
