@@ -6,7 +6,7 @@ public static class ReviewOutputSchema
     public const string Json = """
         {"type":"object","additionalProperties":false,"required":["findings","disputes"],"properties":{
         "findings":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["code","field","evidenceRefs"],"properties":{
-        "code":{"type":"string","enum":["target_not_named","parameter_not_from_requester","value_from_azure_text","change_larger_than_asked","production_environment","production_target","security_sensitive_field"]},
+        "code":{"type":"string","enum":["target_not_named","parameter_not_from_requester","value_from_azure_text","change_larger_than_asked"]},
         "field":{"type":"string"},"evidenceRefs":{"$ref":"#/$defs/refs"}}}},
         "disputes":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["findingId","evidenceRefs"],"properties":{
         "findingId":{"type":"integer"},"evidenceRefs":{"$ref":"#/$defs/refs"}}}}},

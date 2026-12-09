@@ -14,6 +14,9 @@ public static class ReviewFindingCodes
     public static IReadOnlyList<string> All { get; } =
         [TargetNotNamed, ParameterNotFromRequester, ValueFromAzureText, ChangeLargerThanAsked, ProductionEnvironment, ProductionTarget, SecuritySensitiveField];
 
+    /// <summary>The codes a reviewer may report; production and security-sensitive findings come only from step 0.</summary>
+    public static IReadOnlyList<string> ReviewerCodes { get; } = [TargetNotNamed, ParameterNotFromRequester, ValueFromAzureText, ChangeLargerThanAsked];
+
     /// <summary>Codes whose evidence is that the requester's words do not hold the value, so they may cite none.</summary>
     public static bool IsAbsence(string code) => code is TargetNotNamed or ParameterNotFromRequester;
 
