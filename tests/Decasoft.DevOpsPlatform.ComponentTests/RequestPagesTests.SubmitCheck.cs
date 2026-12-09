@@ -25,6 +25,7 @@ public sealed partial class RequestPagesTests
         Decides(decides);
         Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(origin: origin));
         Runner.Answer<SubmitCheckViews, SubmitCheckStarted?>(new SubmitCheckStarted(9, 1, Started: true));
+        Runner.Answer<ApproverCheckViews, ApproverCheckDto?>(null);
         using var context = CreateContext();
 
         RenderDetail(context);

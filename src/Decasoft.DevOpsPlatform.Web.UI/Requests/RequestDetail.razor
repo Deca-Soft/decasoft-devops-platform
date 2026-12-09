@@ -131,7 +131,7 @@ else
         {
             <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false" data-testid="@TestIds.RequestNoAiCheck">Created from the form: no AI check. Review the parameters and the preview yourself.</FluentMessageBar>
         }
-        else if (!page.IsMine && request.Origin == ChangeRequestOrigin.Assistant)
+        else if (!page.IsMine && request.Origin == ChangeRequestOrigin.Assistant && approverCheck is not { Chains.Count: > 0 })
         {
             <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false" data-testid="@TestIds.RequestNoAiCheck">Drafted with the assistant: no AI check ran on it. Review the parameters and the preview yourself.</FluentMessageBar>
         }
@@ -150,6 +150,10 @@ else
                 Rejected: <span class="quote">@rejection.Reason</span>
             </FluentMessageBar>
         }
+        @if (approverCheckReadFailed)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" role="alert" data-testid="@TestIds.RequestCheckError">The AI check couldn't be read. Reload the page to try again.</FluentMessageBar>
+        }
         @if (checkReadFailed)
         {
             <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" role="alert" data-testid="@TestIds.RequestCheckError">The AI check couldn't be read, so Submit for approval isn't shown. Reload the page to try again.</FluentMessageBar>
@@ -159,6 +163,10 @@ else
     @if (check is not null)
     {
         <SubmitCheckPanel Check="check" ChangeRequestId="request.ChangeRequestId" Busy="busy" OpenDialog="OpenDialogAsync" Send="DecideAsync" />
+    }
+    @if (approverCheck is { Chains.Count: > 0 })
+    {
+        <ApproverCheckPanel Check="approverCheck" />
     }
 
     <div class="columns">

@@ -64,9 +64,13 @@ public sealed class DraftsGetTool(
 
     public override AppAction Action => ToolAction;
 
-    protected override async Task<object> RunAsync(NoInput input, ToolScope scope, CancellationToken cancellationToken)
+    protected override async Task<object> RunAsync(NoInput input, ToolScope scope, CancellationToken cancellationToken) =>
+        await GetAsync(scope.ConversationId, scope.UserId, cancellationToken).ConfigureAwait(false);
+
+    /// <summary>The draft as its owner reads it, for the tool and for the proposal panel alike.</summary>
+    public async Task<DraftGetResult> GetAsync(int conversationId, int userId, CancellationToken cancellationToken)
     {
-        var own = await conversations.GetOwnedByIdAsync(scope.ConversationId, scope.UserId, c => new OwnDraft(c.DraftVersion, c.DraftJson, c.DraftChangeRequestId), cancellationToken)
+        var own = await conversations.GetOwnedByIdAsync(conversationId, userId, c => new OwnDraft(c.DraftVersion, c.DraftJson, c.DraftChangeRequestId), cancellationToken)
             .ConfigureAwait(false) ?? throw Conversation.NotFoundError();
         var draft = ConversationDraft.Read(own.DraftJson);
         var request = own.ChangeRequestId is { } requestId ? await RequestAsync(requestId, draft?.Saved, cancellationToken).ConfigureAwait(false) : null;
@@ -83,7 +87,7 @@ public sealed class DraftsGetTool(
             targets.Add(new DraftTargetState(target.ResourceRef, row?.Name, row?.Type, target.IsConfirmed, target.ConfirmedAtDraftVersion));
         }
 
-        var rows = await DraftProvenance.ReadRowsAsync(conversations, scope.ConversationId, scope.UserId, cancellationToken).ConfigureAwait(false);
+        var rows = await DraftProvenance.ReadRowsAsync(conversations, conversationId, userId, cancellationToken).ConfigureAwait(false);
         var projectName = await projects.GetAsync(draft.ProjectId, p => p.Name, cancellationToken).ConfigureAwait(false) ?? draft.ProjectKey;
         var fields = DraftProvenance.Check(draft, projectName, rows.ConvertAll(r => new TranscriptRow(r.Sequence, r.Origin, r.ContentJson)));
         var saved = draft.Saved is { } s && s.DraftVersion == own.DraftVersion ? s : null;

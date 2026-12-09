@@ -76,7 +76,7 @@ public sealed class ChatDraftRequests(
     /// <see cref="ChangeRequestDrafts.CreateAsync"/>, <see cref="ChangeRequestDrafts.AddVersionAsync(AddRequestVersionCommand, DeploymentInputs, StackSettings, CancellationToken)"/>
     /// and <see cref="RequestPreviews.QueueAsync"/>.
     /// </exception>
-    public async Task<int> SaveAsync(SaveDraftCommand command, CancellationToken cancellationToken)
+    public async Task<int> SaveDraftAsync(SaveDraftCommand command, CancellationToken cancellationToken)
     {
         await guard.DemandAsync(AppAction.DraftRequest, cancellationToken).ConfigureAwait(false);
         ArgumentNullException.ThrowIfNull(command);

@@ -44,19 +44,19 @@ public sealed class ReviewStepInputs(IReviewRepository reviews, ReviewedVersions
         var step = role.Step();
         var findings = await reviews.ListFindingsAsync(chainId, cancellationToken).ConfigureAwait(false);
         var fields = StepZero.Run(version.StepZero).Fields;
+        var evidence = step == ReviewChainRules.LastStep ? await reviews.ListEvidenceAsync(chainId, cancellationToken).ConfigureAwait(false) : null;
         if (chain.Side == ReviewSide.Approver)
         {
             var (requesterFindings, answers) = await RequesterSideAsync(chain, cancellationToken).ConfigureAwait(false);
             // Step 0 runs on both sides of a version: the requester side's step 0 findings, which its answers cite, stand for both.
             var approverEarlier = findings
                 .Where(f => f.Step < step && !f.IsDispute && (f.Step > 0 || requesterFindings.Count == 0))
-                .Select(f => new ReviewInputFinding(f.Id, f.Step, f.Code, f.Tier, f.Field))
+                .Select(f => new ReviewInputFinding(f.Id, f.Step, f.Code, f.Tier, f.Field, f.Step == 2 ? evidence?.GetValueOrDefault(f.Id) : null))
                 .ToList();
             return new ReviewStepInput(
                 ApproverReviewInput.Build(role, version.Draft, fields, requesterFindings, approverEarlier, answers, limits.ReviewMaxInputBytes), version, fields, findings);
         }
 
-        var evidence = step == ReviewChainRules.LastStep ? await reviews.ListEvidenceAsync(chainId, cancellationToken).ConfigureAwait(false) : null;
         var earlier = findings
             .Where(f => f.Step < step && !f.IsDispute)
             .Select(f => new ReviewInputFinding(f.Id, f.Step, f.Code, f.Tier, f.Field, f.Step == 2 ? evidence?.GetValueOrDefault(f.Id) : null))

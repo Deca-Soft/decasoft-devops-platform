@@ -92,6 +92,7 @@ public sealed partial class RequestPagesTests : ComponentTest
         Decides(true);
         Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(origin: ChangeRequestOrigin.Assistant));
         Runner.Answer<SubmitCheckViews, SubmitCheckStarted?>(null);
+        Runner.Answer<ApproverCheckViews, ApproverCheckDto?>(null);
         using var context = CreateContext();
 
         var page = RenderDetail(context);

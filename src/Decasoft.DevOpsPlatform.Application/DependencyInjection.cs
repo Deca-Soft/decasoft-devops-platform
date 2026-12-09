@@ -91,6 +91,8 @@ public static class DependencyInjection
         services.AddScoped<Conversations.ChatDraftTargets>();
         services.AddScoped<Conversations.ChatDraftRequests>();
         services.AddScoped<Conversations.ChatDraftStarts>();
+        services.AddScoped<Conversations.Tools.DraftsGetTool>();
+        services.AddScoped<Conversations.ChatDraftViews>();
         services.AddScoped<Conversations.AgentChatOffers>();
         services.AddScoped<Conversations.AgentTurnClaims>();
         services.AddScoped<Conversations.AgentTurnLeases>();
@@ -106,6 +108,7 @@ public static class DependencyInjection
         services.AddScoped<Reviews.SubmitCheckAnswers>();
         services.AddScoped<Reviews.SubmitCheckGate>();
         services.AddScoped<Reviews.SubmitCheckViews>();
+        services.AddScoped<Reviews.ApproverCheckViews>();
         services.AddScoped<Conversations.IReviewTurnEnds>(sp => sp.GetRequiredService<Reviews.ReviewStepEnds>());
         services.AddScoped<Conversations.IModelCallBudget, Conversations.UnmeteredModelCallBudget>();
         services.AddScoped<Conversations.AgentOutputCheck>();

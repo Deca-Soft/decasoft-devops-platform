@@ -48,7 +48,7 @@ public static class ApproverReviewInput
                 policyPrediction = draft.PolicyPrediction,
             },
             ["provenance"] = provenance.Select(f => new { field = f.Field, provenance = f.Provenance.WireName(), matchesAzureText = f.MatchesAzureText }),
-            ["findings"] = requesterFindings.Select(f => Finding("requester", f)).Concat(approverFindings.Select(f => Finding("approver", f))),
+            ["findings"] = requesterFindings.Select(f => Finding(role, "requester", f)).Concat(approverFindings.Select(f => Finding(role, "approver", f))),
         };
         if (role == ReviewerRole.Approver1)
         {
@@ -63,13 +63,22 @@ public static class ApproverReviewInput
         return Encoding.UTF8.GetByteCount(json) > maxInputBytes ? new ReviewInput(null, 0) : new ReviewInput(json, 0);
     }
 
-    private static object Finding(string side, ReviewInputFinding finding) => new
+    private static Dictionary<string, object?> Finding(ReviewerRole role, string side, ReviewInputFinding finding)
     {
-        id = finding.Id,
-        side,
-        step = finding.Step,
-        code = finding.Code,
-        tier = finding.Tier == ReviewFindingTier.MustAnswer ? "must_answer" : "informational",
-        field = finding.Field,
-    };
+        var rendered = new Dictionary<string, object?>
+        {
+            ["id"] = finding.Id,
+            ["side"] = side,
+            ["step"] = finding.Step,
+            ["code"] = finding.Code,
+            ["tier"] = finding.Tier == ReviewFindingTier.MustAnswer ? "must_answer" : "informational",
+            ["field"] = finding.Field,
+        };
+        if (role == ReviewerRole.Approver3 && side == "approver" && finding.Step == ReviewerRole.Approver2.Step() && finding.EvidenceRefsJson is { } refs)
+        {
+            rendered["evidenceRefs"] = JsonSerializer.Deserialize<JsonElement>(refs);
+        }
+
+        return rendered;
+    }
 }

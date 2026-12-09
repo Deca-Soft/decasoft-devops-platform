@@ -48,6 +48,9 @@ public sealed class ServiceRoleCheckTests
         [typeof(InventoryItemFilter)] = new InventoryItemFilter(),
         [typeof(PageRequest<InventoryItemSort>)] = new PageRequest<InventoryItemSort>(0, null, InventoryItemSort.Name, Descending: false),
         [typeof(IReadOnlyDictionary<string, Domain.Requests.ParameterProvenance>)] = new Dictionary<string, Domain.Requests.ParameterProvenance>(StringComparer.Ordinal),
+        [typeof(ConfirmDraftTargetCommand)] = new ConfirmDraftTargetCommand(Guid.NewGuid(), 1, 1),
+        [typeof(SaveDraftCommand)] = new SaveDraftCommand(Guid.NewGuid(), 1),
+        [typeof(StartDraftForRequestCommand)] = new StartDraftForRequestCommand(Guid.NewGuid(), 1),
         [typeof(int)] = 1,
         [typeof(bool)] = true,
         [typeof(Guid)] = Guid.Parse("00000000-0000-0000-0000-0000000000b1"),
@@ -135,7 +138,8 @@ public sealed class ServiceRoleCheckTests
         [typeof(InventoryGroups), typeof(RequestNotifications), typeof(RequestDraftNotices), typeof(NotificationItems), typeof(RequestRunRecorder), typeof(RequestRetries), typeof(ApprovedScripts), typeof(RequestNameChecks),
         typeof(AgentNewTurnCheck), typeof(AgentMessageGate), typeof(AgentSendStore), typeof(VerificationQueuing), typeof(SettingStore), typeof(AgentChat),
         typeof(SubmitCheckGate), typeof(RequesterChains), typeof(SubmitChecks), typeof(SubmitCheckAnswers), typeof(ReviewChainStarter), typeof(ReviewedVersions),
-        typeof(ReviewStepEnds), typeof(ReviewStepInputs)];
+        typeof(ReviewStepEnds), typeof(ReviewStepInputs), typeof(Application.Conversations.Tools.DraftsGetTool), typeof(ChatDraftTargets), typeof(ChatDraftRequests), typeof(ChatDraftStarts),
+        typeof(ChangeRequestDrafts), typeof(Application.Previews.RequestPreviews)];
 
     // Closed list (docs/17 "Security patterns in code"): job-only services that take IAuthorizer to ask it for the internal API
     // ticket's roles; no page runs them, which OperationAuthorizationTests holds with the same list.

@@ -33,6 +33,33 @@ public sealed class ApproverReviewInputTests
     }
 
     [TestMethod]
+    [DataRow(ReviewerRole.Approver3, 1)]
+    [DataRow(ReviewerRole.Approver2, 0)]
+    [DataRow(ReviewerRole.Approver1, 0)]
+    public void OnlyReviewer3ReadsTheApproverSideReviewer2sEvidenceRefs(ReviewerRole role, int shown)
+    {
+        const string Refs = """[{"kind":"draft_field","sequence":null,"toolUseId":null,"path":"owner"}]""";
+
+        var json = ApproverReviewInput.Build(
+            role,
+            Draft(),
+            [],
+            [new ReviewInputFinding(1, 2, ReviewFindingCodes.ValueFromAzureText, ReviewFindingTier.MustAnswer, "owner", Refs)],
+            [
+                new ReviewInputFinding(2, 1, ReviewFindingCodes.ValueFromAzureText, ReviewFindingTier.Informational, "owner", Refs),
+                new ReviewInputFinding(3, 2, ReviewFindingCodes.TargetNotNamed, ReviewFindingTier.MustAnswer, "accountName", Refs),
+            ],
+            [],
+            61_440).Json!;
+
+        Assert.AreEqual(shown, CountOf(json, "evidenceRefs"), "Only the approver side's reviewer 2 findings carry refs, and only to reviewer 3.");
+        if (shown == 1)
+        {
+            Assert.Contains("""{"id":3,"side":"approver","step":2,"code":"target_not_named","tier":"must_answer","field":"accountName","evidenceRefs":""" + Refs + "}", json);
+        }
+    }
+
+    [TestMethod]
     public void ARequesterSideRoleIsRefused() =>
         Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => ApproverReviewInput.Build(ReviewerRole.Requester1, Draft(), [], [], [], [], 61_440));
 

@@ -15,6 +15,8 @@ public partial class RequestDetail
     private readonly Dictionary<int, IDisposable> checkSubscriptions = [];
     private SubmitCheckDto? check;
     private bool checkReadFailed;
+    private ApproverCheckDto? approverCheck;
+    private bool approverCheckReadFailed;
     private int checkLoads;
 
     private bool IsAssistantDraft =>
@@ -35,8 +37,14 @@ public partial class RequestDetail
         if (canDecide && page is { IsMine: false, Request.Summary: { Status: ChangeRequestStatus.Submitted, Origin: ChangeRequestOrigin.Assistant } })
         {
             await OpenForReviewAsync();
+            check = null;
+            checkReadFailed = false;
+            await LoadApproverCheckAsync();
+            return;
         }
 
+        approverCheck = null;
+        approverCheckReadFailed = false;
         if (!IsAssistantDraft || !PreviewSucceeded)
         {
             check = null;
@@ -78,7 +86,48 @@ public partial class RequestDetail
                 return;
             }
 
-            if (!ListenToCheck(check))
+            if (!ListenToCheck(check.State == SubmitCheckState.Running, check.ConversationIds))
+            {
+                return;
+            }
+        }
+    }
+
+    private async Task LoadApproverCheckAsync()
+    {
+        var requestId = ChangeRequestId;
+        for (var round = 0; round < 2; round++)
+        {
+            var load = ++checkLoads;
+            try
+            {
+                var read = await Runner.RunAsync<ApproverCheckViews, ApproverCheckDto?>((s, ct) => s.GetAsync(requestId, ct), CancellationToken.None);
+                if (load != checkLoads || disposed)
+                {
+                    return;
+                }
+
+                approverCheck = read;
+                approverCheckReadFailed = false;
+            }
+            catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
+            {
+                RequestsLog.Refused(Logger, exception.Code);
+                Block(message);
+                return;
+            }
+#pragma warning disable CA1031 // An exception escaping a lifecycle method or handler would end the user's circuit.
+            catch (Exception exception)
+#pragma warning restore CA1031
+            {
+                RequestsLog.LoadFailed(Logger, exception.GetType().Name);
+                approverCheck = null;
+                approverCheckReadFailed = true;
+                StopListeningToCheck();
+                return;
+            }
+
+            if (!ListenToCheck(approverCheck is { Running: true }, approverCheck?.ConversationIds ?? []))
             {
                 return;
             }
@@ -86,16 +135,16 @@ public partial class RequestDetail
     }
 
     /// <returns>Whether a conversation was added: the page then reads the check once more.</returns>
-    private bool ListenToCheck(SubmitCheckDto shown)
+    private bool ListenToCheck(bool running, IReadOnlyList<int> conversationIds)
     {
-        if (shown.State != SubmitCheckState.Running)
+        if (!running)
         {
             StopListeningToCheck();
             return false;
         }
 
         var added = false;
-        foreach (var conversationId in shown.ConversationIds.Where(id => !checkSubscriptions.ContainsKey(id)))
+        foreach (var conversationId in conversationIds.Where(id => !checkSubscriptions.ContainsKey(id)))
         {
             checkSubscriptions[conversationId] = ChatEvents.Subscribe(conversationId, OnCheckEvent);
             added = true;
@@ -119,7 +168,7 @@ public partial class RequestDetail
 
     private async Task HearCheckAsync()
     {
-        if (disposed || blocked is not null || check is not { State: SubmitCheckState.Running })
+        if (disposed || blocked is not null || (check is not { State: SubmitCheckState.Running } && approverCheck is not { Running: true }))
         {
             return;
         }

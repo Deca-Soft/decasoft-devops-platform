@@ -145,7 +145,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
         });
 
     private Task<int> SaveAsync(int userId, Guid publicId, int draftVersion) =>
-        AsAsync<ChatDraftRequests, int>(userId, [AppRoles.Requester], s => s.SaveAsync(new(publicId, draftVersion), TestContext.CancellationToken));
+        AsAsync<ChatDraftRequests, int>(userId, [AppRoles.Requester], s => s.SaveDraftAsync(new(publicId, draftVersion), TestContext.CancellationToken));
 
     private Task<Guid> StartV2Async(int userId, int requestId, string[]? roles = null, Guid? key = null) =>
         AsAsync<ChatDraftStarts, Guid>(userId, roles ?? [AppRoles.Requester], s => s.StartAsync(new(key ?? Guid.NewGuid(), requestId), TestContext.CancellationToken));

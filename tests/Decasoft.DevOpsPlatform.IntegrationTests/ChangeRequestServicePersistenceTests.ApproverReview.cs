@@ -77,6 +77,50 @@ public sealed partial class ChangeRequestServicePersistenceTests
         Assert.IsTrue(parsed.RootElement.GetProperty("findings").EnumerateArray().Any(f => f.GetProperty("side").GetString() == "requester"), $"Chain {chainId}'s findings reach the approver side.");
     }
 
+    [TestMethod]
+    [DataRow(true, ReviewSide.Approver, "stapr06")]
+    [DataRow(false, ReviewSide.Requester, "stapr07")]
+    public async Task AnApproverStartWhoseCommitAnswerWasLostLeavesOneChainOneTurnAndOneCount(bool reviewersRan, ReviewSide side, string accountName)
+    {
+        var requestId = await SubmittedAfterCheckAsync(accountName, reviewersRan);
+        var turnsBefore = (await ReviewTurnsAsync()).Count;
+        var key = Guid.NewGuid();
+
+        _commits.LoseNextAnswer();
+        var first = await AsAsync<SubmitChecks, SubmitCheckStarted?>(_approverId, [AppRoles.Approver], s => s.OpenForReviewAsync(new OpenForReviewCommand(key, requestId), TestContext.CancellationToken));
+        var again = await AsAsync<SubmitChecks, SubmitCheckStarted?>(_approverId, [AppRoles.Approver], s => s.OpenForReviewAsync(new OpenForReviewCommand(key, requestId), TestContext.CancellationToken));
+
+        Assert.AreEqual(1, _commits.Lost);
+        Assert.IsTrue(first!.Started, "The retried write finds its own key and reports the start it made.");
+        var started = await InScopeAsync<PlatformDbContext, List<int>>(db => db.Set<ReviewChain>()
+            .Where(c => c.ChangeRequestId == requestId && c.Side == side && c.StartedByUserId == _approverId).Select(c => c.Id).ToListAsync(TestContext.CancellationToken));
+        Assert.AreEqual($"{started.Single()}|{(side == ReviewSide.Approver ? (int?)started.Single() : null)}", $"{first!.ChainId}|{again?.ChainId}", "Opened again while the rerun is running, the page gets nothing new.");
+        Assert.AreEqual($"{turnsBefore + 1}|1", $"{(await ReviewTurnsAsync()).Count}|{await ChainStartsOfAsync(_approverId)}");
+        var entries = (await LedgerAsync()).Where(a => a.ReviewChainId == started.Single()).Select(a => $"{a.Action}|{a.ReviewStep}|{a.OutcomeCode}|{a.ReviewOutcome}|{a.AgentTurnId}").ToList();
+        Assert.IsTrue(entries.Count > 0 && entries.Distinct().Count() == entries.Count, $"Each step entry is written once: {string.Join(", ", entries)}");
+    }
+
+    [TestMethod]
+    public async Task Reviewer3OnTheApproverSideReadsTheEvidenceRefsOfThatSidesReviewer2()
+    {
+        const string Refs = """[{"kind":"draft_field","sequence":null,"toolUseId":null,"path":"owner"}]""";
+        var requestId = await SubmittedAfterCheckAsync("stapr05", reviewersRan: true);
+        var approverChain = (await OpenForReviewAsync(_approverId, requestId))!.ChainId;
+        var finding = ReviewFinding.Record(approverChain, 2, ReviewFindingCodes.ValueFromAzureText, ReviewFindingTier.MustAnswer, "owner", ReviewSubject.Hash(ReviewFindingCodes.ValueFromAzureText, "owner", "stapr05"), Refs);
+        await InScopeAsync<PlatformDbContext>(db =>
+        {
+            db.Add(finding);
+            return db.SaveChangesAsync(TestContext.CancellationToken);
+        });
+
+        using var reviewer3 = JsonDocument.Parse(await InputOfAsync(approverChain, ReviewerRole.Approver3));
+        var reviewer2 = await InputOfAsync(approverChain, ReviewerRole.Approver2);
+
+        var shown = reviewer3.RootElement.GetProperty("findings").EnumerateArray().Single(f => f.GetProperty("id").GetInt32() == finding.Id);
+        Assert.AreEqual("owner", shown.GetProperty("evidenceRefs")[0].GetProperty("path").GetString());
+        Assert.DoesNotContain("evidenceRefs", reviewer2);
+    }
+
     private async Task<int> SubmittedAfterCheckAsync(string accountName, bool reviewersRan)
     {
         var draft = await SavedDraftAsync(accountName);
