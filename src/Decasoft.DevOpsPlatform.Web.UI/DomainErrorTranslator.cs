@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using Decasoft.DevOpsPlatform.Application.Azure.Names;
 using Decasoft.DevOpsPlatform.Application.Blueprints;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
@@ -7,6 +8,8 @@ using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
+using Decasoft.DevOpsPlatform.Domain.Verifications;
+using Decasoft.DevOpsPlatform.Web.UI.Requests;
 
 namespace Decasoft.DevOpsPlatform.Web.UI;
 
@@ -42,6 +45,12 @@ public static class DomainErrorTranslator
         [ChangeRequestErrorCodes.EnvironmentNotFound] = "That environment doesn't exist, or you can't make requests for it.",
         [ChangeRequestErrorCodes.NotRequester] = "Only the person who made the request can change it.",
         [ChangeRequestErrorCodes.StackHasOpenRequest] = "Another open request already changes this instance. Finish or cancel that request first.",
+        [ChangeRequestErrorCodes.NameInUse] = "This name is already in use in Azure. Choose a different one.",
+        [ChangeRequestErrorCodes.NameNotChecked] = "The name couldn't be checked in Azure, so the request wasn't created. Try again in a moment.",
+        [NameCheckFailureCodes.PermissionMissing] = NameCheckText.Refusals[NameCheckFailureCodes.PermissionMissing],
+        [NameCheckFailureCodes.IdentityUnavailable] = NameCheckText.Refusals[NameCheckFailureCodes.IdentityUnavailable],
+        [NameCheckFailureCodes.AzureRefused] = NameCheckText.Refusals[NameCheckFailureCodes.AzureRefused],
+        [NameCheckFailureCodes.NameNotAccepted] = NameCheckText.Refusals[NameCheckFailureCodes.NameNotAccepted],
         [ChangeRequestErrorCodes.PreviewRequired] = "The latest version needs a successful preview first. Preview it, then try again.",
         [ChangeRequestErrorCodes.CreationKeyInUse] = "The change couldn't be saved. Reload the page and try again.",
         [ChangeRequestErrorCodes.DeploymentMismatch] = "The environment changed since you opened the request. Reload and save the version again.",
@@ -56,6 +65,9 @@ public static class DomainErrorTranslator
         [ChangeRequestErrorCodes.ScriptsNotApproved] = "Scripts are downloaded once the request is approved. Until then, read them on this page.",
         [ChangeRequestErrorCodes.DownloadTokenInvalid] = "That download link has expired or was already used. Download the scripts again from the request page.",
         [ChangeRequestErrorCodes.ApprovalsMissing] = "The approved version has fewer approvals than its environment needs now: production needs two approvers. The requester can save a new version and have it approved again.",
+        [ChangeRequestErrorCodes.TooManyRuns] = "This version was run as many times as a version may be. Fix it as a new version, which needs a new approval.",
+        [ChangeRequestErrorCodes.NewerRunOnStack] = "Another request was run on this instance after this one. Running this version again would undo it, so it can't be retried. Fix it as a new version instead.",
+        [VerificationErrorCodes.OpenExists] = "A check of an earlier run is still running. Mark the request as run once it finishes.",
         [RequestScope.MemberRequiredCode] = "Your account has no Microsoft Entra object ID, so the requests you may see can't be worked out. Sign in again; if this keeps happening, tell an Admin.",
         [PreviewErrorCodes.CreationKeyRequired] = "The preview couldn't be queued. Reload the page and try again.",
         [PreviewErrorCodes.ReferenceInvalid] = "The preview couldn't be queued. Reload the page and try again.",

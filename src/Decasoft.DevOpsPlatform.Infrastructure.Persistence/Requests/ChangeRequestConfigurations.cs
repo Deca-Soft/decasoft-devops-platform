@@ -36,6 +36,7 @@ internal sealed class ChangeRequestConfiguration : IEntityTypeConfiguration<Chan
         builder.HasIndex(r => new { r.ProjectId, r.Id }).HasDatabaseName("IX_ChangeRequests_ProjectId_Id");
         builder.HasIndex(r => new { r.Status, r.Id }).HasDatabaseName("IX_ChangeRequests_Status_Id");
         builder.HasIndex(r => new { r.RequesterUserId, r.Id }).HasDatabaseName("IX_ChangeRequests_RequesterUserId_Id");
+        builder.HasIndex(r => new { r.Status, r.ModifiedAtUtc, r.Id }).HasDatabaseName("IX_ChangeRequests_Status_ModifiedAtUtc_Id");
 
         // The open-stack index below is filtered, so it serves neither the environment's foreign key nor a check across statuses.
         builder.HasIndex(r => new { r.EnvironmentId, r.ProjectId }).HasDatabaseName("IX_ChangeRequests_EnvironmentId_ProjectId");
@@ -150,6 +151,9 @@ internal sealed class ChangeRequestRunConfiguration : IEntityTypeConfiguration<C
         {
             table.HasCheckConstraint("CK_ChangeRequestRuns_Attempt", $"[Attempt] BETWEEN 1 AND {ChangeRequestRun.MaxAttemptsPerVersion}");
             table.HasCheckConstraint("CK_ChangeRequestRuns_BundleHash", BundleHashColumn.IsLowerHex("BundleHash"));
+            // An attempt a Retry added is not run yet: who marked it and when come together.
+            table.HasCheckConstraint(
+                "CK_ChangeRequestRuns_Marked", "([MarkedByUserId] IS NULL AND [MarkedAtUtc] IS NULL) OR ([MarkedByUserId] IS NOT NULL AND [MarkedAtUtc] IS NOT NULL)");
         });
         builder.HasKey(r => r.Id);
 

@@ -58,6 +58,12 @@ public enum Screen
     RequestApproved,
     RequestVerified,
 
+    /// <summary>The Requester's dev request whose check after the run found a difference, with Retry and Fix as new version offered.</summary>
+    RequestFailed,
+
+    /// <summary>The Requester's draft whose preview Azure refused: the actions and the reason Submit is missing under the header.</summary>
+    RequestPreviewFailed,
+
     /// <summary>The Approver's inbox with both seeded requests, the oldest open.</summary>
     Approvals,
 
@@ -78,6 +84,12 @@ public enum Screen
 
     /// <summary>The Viewer's Home: no request sections.</summary>
     HomeViewer,
+
+    /// <summary>
+    /// The Approver's Execution page: a dev request ready to run, the seeded dev request failed after its run and open beside the
+    /// lists with its run history, and another verified.
+    /// </summary>
+    Execution,
 }
 
 /// <summary>
@@ -510,8 +522,8 @@ public abstract partial class BrowserTest : IAsyncDisposable
                 await WaitForPathAsync(page, "/signed-out");
                 await Assertions.Expect(page.GetByTestId(TestIds.SignedOutTitle)).ToBeVisibleAsync();
                 break;
-            case Screen.MyRequests or Screen.NewRequest or Screen.RequestRequester or Screen.RequestApproved or Screen.RequestVerified or Screen.Approvals or Screen.ApprovalsReadyToRun
-                or Screen.Notifications:
+            case Screen.MyRequests or Screen.NewRequest or Screen.RequestRequester or Screen.RequestApproved or Screen.RequestVerified or Screen.RequestFailed or Screen.RequestPreviewFailed or Screen.Approvals or Screen.ApprovalsReadyToRun
+                or Screen.Notifications or Screen.Execution:
                 await OpenRequestScreenAsync(page, screen);
                 break;
             case Screen.HomeApprover or Screen.HomeRequester or Screen.HomeViewer:

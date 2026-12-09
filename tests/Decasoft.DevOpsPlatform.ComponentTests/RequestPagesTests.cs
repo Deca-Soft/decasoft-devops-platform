@@ -1040,6 +1040,7 @@ public sealed partial class RequestPagesTests : ComponentTest
         bool previewed = true,
         string? previewRefusalCode = null,
         bool mayMarkRun = false,
+        RequestRunHistoryDto? runHistory = null,
         ChangeRequestOrigin origin = ChangeRequestOrigin.Form)
     {
         var versionCount = superseded ? 2 : 1;
@@ -1072,7 +1073,8 @@ public sealed partial class RequestPagesTests : ComponentTest
             [new RequestHistoryEntryDto(AuditEntry.ChangeRequestCreated, isMine ? RequestActor.You : RequestActor.Requester, Now, null, null)],
             MoreHistoryThanListed: false,
             previewRefusalCode,
-            mayMarkRun);
+            mayMarkRun,
+            RunHistory: runHistory);
     }
 
     // Each list read waits until the test answers it by its number, so a test sees which reads overlap.

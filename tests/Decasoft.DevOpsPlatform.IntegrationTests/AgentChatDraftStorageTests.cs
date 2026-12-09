@@ -17,7 +17,7 @@ namespace Decasoft.DevOpsPlatform.IntegrationTests;
 [CIOptInCondition(TestSqlServer.EnabledVariable)]
 public sealed class AgentChatDraftStorageTests
 {
-    private const string PreviousMigration = "20261208234326_PlatformSettings";
+    private const string PreviousMigration = "20261209011629_RequestsByLastChange";
     private const string ThisMigration = "AgentChatDrafts";
     private const int CheckConstraintViolation = 547;
 

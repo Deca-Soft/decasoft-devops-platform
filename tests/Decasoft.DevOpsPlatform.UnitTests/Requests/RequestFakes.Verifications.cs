@@ -46,6 +46,12 @@ internal sealed partial class FakeRequestStore
     public Task<TResult?> GetLatestForRequestAsync<TResult>(int changeRequestId, Expression<Func<RunVerification, TResult>> selector, CancellationToken cancellationToken) =>
         Task.FromResult(Verifications.Where(v => v.ChangeRequestId == changeRequestId).OrderByDescending(v => v.Id).AsQueryable().Select(selector).FirstOrDefault());
 
+    public Task<IReadOnlyList<TResult>> ListLatestPerRunAsync<TResult>(int changeRequestId, Expression<Func<RunVerification, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>([.. Verifications
+            .Where(v => v.ChangeRequestId == changeRequestId
+                && !Verifications.Any(newer => newer.ChangeRequestId == v.ChangeRequestId && newer.VersionNumber == v.VersionNumber && newer.Attempt == v.Attempt && newer.Id > v.Id))
+            .OrderByDescending(v => v.VersionNumber).ThenByDescending(v => v.Attempt).Take(DevOpsPlatform.Domain.Requests.ChangeRequest.ListMaxCount).AsQueryable().Select(selector)]);
+
     private static bool IsOpenRow(RunVerification verification) => verification.Status is VerificationStatus.Queued or VerificationStatus.Running;
 
     private void SaveVerifications()

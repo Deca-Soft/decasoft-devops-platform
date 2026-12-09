@@ -7,7 +7,7 @@
             <a href="@Href(item.ChangeRequestId)" aria-current="@(selected ? "true" : null)">
                 <span class="item-top">
                     <span>@item.Code · @RequestText.Version(item.VersionCount)</span>
-                    <LocalTime Value="@LocalTimeFormatter.Format(item.CreatedAtUtc, TimeZoneId)" />
+                    <LocalTime Value="@LocalTimeFormatter.Format(item.ChangedAtUtc ?? item.CreatedAtUtc, TimeZoneId)" />
                 </span>
                 <span class="item-title">@item.Title</span>
                 <span class="item-meta">@item.Where</span>

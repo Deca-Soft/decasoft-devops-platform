@@ -6,7 +6,7 @@ using Decasoft.DevOpsPlatform.Domain.Requests;
 namespace Decasoft.DevOpsPlatform.UnitTests.Requests;
 
 [TestClass]
-public sealed class ChangeRequestDomainTests
+public sealed partial class ChangeRequestDomainTests
 {
     private const int Requester = 7;
     private const int Approver = 9;
@@ -173,7 +173,6 @@ public sealed class ChangeRequestDomainTests
     [DataRow(ChangeRequestStatus.Cancelled)]
     [DataRow(ChangeRequestStatus.Run)]
     [DataRow(ChangeRequestStatus.Verified)]
-    [DataRow(ChangeRequestStatus.Failed)]
     public void AClosedRequestRefusesEveryChange(ChangeRequestStatus closed)
     {
         var request = InStatus(closed);
@@ -187,18 +186,13 @@ public sealed class ChangeRequestDomainTests
             Code(() => request.Reject(version, Guid.NewGuid(), Approver, HashA, isProduction: false, At)),
             Code(() => request.Cancel(version)),
             Code(() => request.MarkRun(version, Guid.NewGuid(), Requester, approvals: 1, isProduction: false, At)),
+            Code(() => request.Retry(version, Guid.NewGuid(), approvals: 1, isProduction: false)),
         };
 
-        // A run request is closed to the request's own changes; only its check, verified or failed, follows (DOP-100). Verify again
-        // may still turn a failed request verified (DOP-191).
+        // A run request is closed to the request's own changes; only its check, verified or failed, follows (DOP-100).
         if (closed != ChangeRequestStatus.Run)
         {
-            codes = [.. codes, Code(() => request.MarkFailed(version))];
-        }
-
-        if (closed is not (ChangeRequestStatus.Run or ChangeRequestStatus.Failed))
-        {
-            codes = [.. codes, Code(() => request.MarkVerified(version))];
+            codes = [.. codes, Code(() => request.MarkFailed(version)), Code(() => request.MarkVerified(version))];
         }
 
         Assert.IsTrue(codes.All(code => code == ChangeRequestErrorCodes.NotAllowedInStatus), string.Join(", ", codes));
@@ -249,7 +243,7 @@ public sealed class ChangeRequestDomainTests
 
         var run = request.MarkRun(request.Version, key, Approver, approvals: 1, isProduction: false, At.ToOffset(TimeSpan.FromHours(-3)));
 
-        Assert.AreEqual($"{key}|1|{HashA}|1|{Approver}|{At}|{TimeSpan.Zero}", $"{run.CreationKey}|{run.VersionNumber}|{run.BundleHash}|{run.Attempt}|{run.MarkedByUserId}|{run.MarkedAtUtc}|{run.MarkedAtUtc.Offset}");
+        Assert.AreEqual($"{key}|1|{HashA}|1|{Approver}|{At}|{TimeSpan.Zero}", $"{run.CreationKey}|{run.VersionNumber}|{run.BundleHash}|{run.Attempt}|{run.MarkedByUserId}|{run.MarkedAtUtc}|{run.MarkedAtUtc?.Offset}");
         Assert.AreEqual(1, request.LatestVersionRuns);
         Assert.AreSame(run, Assert.ContainsSingle(request.Runs));
     }

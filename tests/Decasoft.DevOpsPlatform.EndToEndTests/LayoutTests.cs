@@ -57,6 +57,8 @@ public sealed class LayoutTests : BrowserTest
     [DataRow(Screen.HomeRequester, PhoneWidth)]
     [DataRow(Screen.HomeViewer, DesktopWidth)]
     [DataRow(Screen.HomeViewer, PhoneWidth)]
+    [DataRow(Screen.Execution, DesktopWidth)]
+    [DataRow(Screen.Execution, PhoneWidth)]
     public async Task EachScreenFitsItsWidthWithItsKeyElementsVisibleAndApart(Screen screen, int width)
     {
         var page = await OpenScreenAsync(screen, width);

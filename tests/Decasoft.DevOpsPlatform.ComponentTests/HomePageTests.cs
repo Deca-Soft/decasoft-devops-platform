@@ -630,6 +630,22 @@ public sealed class HomePageTests : ComponentTest
     }
 
     [TestMethod]
+    [DataRow(AppRoles.Requester)]
+    [DataRow(AppRoles.Approver)]
+    public void AFailedRequestTheReaderMayRetryWaitsForThemToChooseHowToRecover(string role)
+    {
+        AnswerReads(recover: new FailedRequestListDto([Request(15, ChangeRequestStatus.Failed)], MoreThanListed: false));
+        using var context = CreateContext();
+
+        var home = RenderHome(context, role);
+
+        var item = Assert.ContainsSingle(home.FindAll($"[data-testid={TestIds.HomeRecoverList}] [data-testid={TestIds.RequestListItem}]"));
+        Assert.AreEqual("/requests/15", item.QuerySelector("a")!.GetAttribute("href"));
+        Assert.Contains("Choose how to recover", home.Find($"[data-testid={TestIds.HomeWaiting}]").TextContent);
+        Assert.IsEmpty(home.FindAll($"[data-testid={TestIds.HomeWaitingEmpty}]"));
+    }
+
+    [TestMethod]
     [DataRow(AppRoles.Approver, "/approvals", "See all in Approvals")]
     [DataRow(AppRoles.Requester, "/requests", "See all in My requests")]
     public void MoreApprovedRequestsReadyToRunThanShownLinkToTheFullList(string role, string href, string text)
@@ -722,11 +738,13 @@ public sealed class HomePageTests : ComponentTest
         ChangeRequestListDto? mine = null,
         NotificationListDto? activity = null,
         IReadOnlyList<RequestPreviewStatusDto>? previews = null,
-        ChangeRequestListDto? ready = null)
+        ChangeRequestListDto? ready = null,
+        FailedRequestListDto? recover = null)
     {
         Runner.Answer<ChangeRequestApprovals, ChangeRequestListDto>(deciding ?? Listed());
         Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(mine ?? Listed());
         Runner.Answer<ChangeRequestRuns, ChangeRequestListDto>(ready ?? Listed());
+        Runner.Answer<ChangeRequestRuns, FailedRequestListDto>(recover ?? new FailedRequestListDto([], MoreThanListed: false));
         Runner.Answer<RequestPreviews, IReadOnlyList<RequestPreviewStatusDto>>(previews ?? []);
         Runner.Answer<ChangeRequestViews, RequestListNamesDto>(new RequestListNamesDto([new NamedEnvironmentDto(2, 1, "Billing", "dev", IsProduction: false)], [Blueprint()]));
         Runner.Answer<NotificationInbox, NotificationListDto>(activity ?? new NotificationListDto(Reader, [], MoreThanListed: false));

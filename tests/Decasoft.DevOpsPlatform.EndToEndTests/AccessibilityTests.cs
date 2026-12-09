@@ -52,6 +52,8 @@ public sealed class AccessibilityTests : BrowserTest
     [DataRow(Screen.HomeRequester, PhoneWidth)]
     [DataRow(Screen.HomeViewer, DesktopWidth)]
     [DataRow(Screen.HomeViewer, PhoneWidth)]
+    [DataRow(Screen.Execution, DesktopWidth)]
+    [DataRow(Screen.Execution, PhoneWidth)]
     public async Task EachScreenHasNoWcag21AaViolations(Screen screen, int width)
     {
         var page = await OpenScreenAsync(screen, width);

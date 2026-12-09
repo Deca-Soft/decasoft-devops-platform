@@ -62,12 +62,15 @@ public static class DependencyInjection
 
         services.AddScoped<Deployments.DeploymentScriptGenerator>();
         services.AddScoped<Requests.ChangeRequestDrafts>();
+        services.AddScoped<Requests.RequestNameChecks>();
         services.AddScoped<Requests.RequestDraftNotices>();
         services.AddScoped<Requests.ChangeRequestApprovals>();
         services.AddScoped<Requests.ChangeRequestViews>();
         services.AddScoped<Requests.ChangeRequestDownloads>();
         services.AddScoped<Requests.ChangeRequestRuns>();
         services.AddScoped<Requests.RequestRunRecorder>();
+        services.AddScoped<Requests.RequestRetries>();
+        services.AddScoped<Requests.ApprovedScripts>();
         // Singleton: a token issued in the circuit's scope is redeemed in the download request's scope. In memory, so a token
         // reaching another process or outliving a restart is refused: the user clicks Download again.
         services.AddSingleton<Requests.ScriptDownloadTokens>();
