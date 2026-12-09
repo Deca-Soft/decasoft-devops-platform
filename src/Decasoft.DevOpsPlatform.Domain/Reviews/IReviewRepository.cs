@@ -2,9 +2,15 @@ using System.Linq.Expressions;
 
 namespace Decasoft.DevOpsPlatform.Domain.Reviews;
 
+/// <summary>A chain with its outcomes so far: whether it is finished, completed or may run again (docs/23 §4.4).</summary>
+public sealed record ChainState(int Id, Guid CreationKey, int RequestVersion, int Run, int StartedByUserId, IReadOnlyList<StepEnd> Outcomes);
+
 /// <summary>The submit check's insert-only records (docs/23 §4.4 "Storage"); writes are saved by the unit of work.</summary>
 public interface IReviewRepository
 {
+    /// <summary>The most chains one request version and side keeps: re-runs happen only after a chain in which no reviewer ran.</summary>
+    public const int MaxChainsPerRequest = 200;
+
     void AddChain(ReviewChain chain);
 
     void AddStepStart(ReviewStepStart start);
@@ -17,6 +23,9 @@ public interface IReviewRepository
 
     Task<ReviewChain?> FindChainByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken);
 
+    /// <returns>The request's chains of the side, oldest first, each with its outcomes, at most <see cref="MaxChainsPerRequest"/>.</returns>
+    Task<IReadOnlyList<ChainState>> ListChainsAsync(int changeRequestId, ReviewSide side, CancellationToken cancellationToken);
+
     /// <returns>The chain's outcomes, one per step at most, in step order.</returns>
     Task<IReadOnlyList<StepEnd>> ListOutcomesAsync(int chainId, CancellationToken cancellationToken);
 
@@ -25,4 +34,11 @@ public interface IReviewRepository
 
     /// <returns>The evidence refs of the chain's findings by id, for reviewer 3's input.</returns>
     Task<IReadOnlyDictionary<int, string>> ListEvidenceAsync(int chainId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The daily cap (docs/23 §4.4 "Limits"): creates the user's row for the day by its natural key when missing, then raises it
+    /// with one conditional UPDATE while it is under <paramref name="max"/>. Runs only inside the chain start's transaction.
+    /// </summary>
+    /// <returns>Whether the start was counted; false past the cap.</returns>
+    Task<bool> TryCountChainStartAsync(int userId, DateOnly day, int max, CancellationToken cancellationToken);
 }

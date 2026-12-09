@@ -31,7 +31,8 @@ internal sealed class ConversationRepository(PlatformDbContext db) : IConversati
                 c,
                 messages.Count(m => m.ConversationId == c.Id && m.Origin == MessageOrigin.UserTyped),
                 messages.Where(m => m.ConversationId == c.Id).Max(m => (int?)m.Sequence) ?? 0,
-                turns.Any(t => t.ConversationId == c.Id && (t.Status == AgentTurnStatus.Queued || t.Status == AgentTurnStatus.Running))))
+                turns.Any(t => t.ConversationId == c.Id && (t.Status == AgentTurnStatus.Queued || t.Status == AgentTurnStatus.Running)),
+                turns.Any(t => t.ConversationId == c.Id && t.Kind == AgentTurnKind.Review && (t.Status == AgentTurnStatus.Queued || t.Status == AgentTurnStatus.Running))))
             .FirstOrDefaultAsync(cancellationToken);
     }
 
@@ -81,7 +82,7 @@ internal sealed class ConversationRepository(PlatformDbContext db) : IConversati
 
     public async Task<int> RequestStopAsync(int turnId, int conversationId, CancellationToken cancellationToken) =>
         await db.Set<AgentTurn>()
-            .Where(t => t.Id == turnId && t.ConversationId == conversationId && !t.CancelRequested
+            .Where(t => t.Id == turnId && t.ConversationId == conversationId && t.Kind == AgentTurnKind.Chat && !t.CancelRequested
                 && (t.Status == AgentTurnStatus.Queued || t.Status == AgentTurnStatus.Running))
             .ExecuteUpdateAsync(
                 set => set

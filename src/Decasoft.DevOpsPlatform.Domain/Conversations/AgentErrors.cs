@@ -13,6 +13,7 @@ public static class AgentErrors
     public const string MessageScanOutOfTime = "agent.message_scan_out_of_time";
     public const string MessageEmpty = "agent.message_empty";
     public const string TurnActive = "agent.turn_active";
+    public const string ReviewRunning = "agent.review_running";
     public const string ConversationClosed = "agent.conversation_closed";
     public const string CreationKeyInUse = "agent.creation_key_in_use";
     public const string TurnInterrupted = "agent.turn_interrupted";
@@ -72,6 +73,10 @@ public static class AgentErrors
 
     public static DomainException TurnActiveError() =>
         new(TurnActive, DomainErrorKind.Conflict, "The assistant is already answering in another tab. Wait for it to finish.");
+
+    /// <summary>Send and every panel write while the draft's submit check is not finished (docs/23 §4.4).</summary>
+    public static DomainException ReviewRunningError() =>
+        new(ReviewRunning, DomainErrorKind.Conflict, "The draft is being checked. Wait for the check to finish.");
 
     public static DomainException ConversationClosedError() =>
         new(ConversationClosed, DomainErrorKind.Rule, "This conversation is closed. Start a new conversation.");

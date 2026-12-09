@@ -50,6 +50,7 @@ public sealed class ChatDraftTargets(IConversationRepository conversations, IAud
                     return;
                 }
 
+                await ReviewRunning.DemandNoneAsync(conversations, id, ct).ConfigureAwait(false);
                 var conversation = await conversations.GetForUpdateAsync(id, ct).ConfigureAwait(false) ?? throw Conversation.NotFoundError();
                 var now = time.GetUtcNow();
                 if (conversation.ConfirmDraftTarget(command.DraftVersion, command.ResourceRef, actor, now))
@@ -82,6 +83,7 @@ public sealed class ChatDraftRequests(
         var actor = user.UserId;
         var own = await conversations.GetOwnedAsync(command.ConversationPublicId, actor, c => new OwnedDraft(c.Id, c.DraftVersion, c.DraftJson, c.DraftChangeRequestId), cancellationToken)
             .ConfigureAwait(false) ?? throw Conversation.NotFoundError();
+        await ReviewRunning.DemandNoneAsync(conversations, own.Id, cancellationToken).ConfigureAwait(false);
         if (own.DraftVersion != command.DraftVersion)
         {
             throw Conversation.DraftVersionConflictError();
@@ -186,4 +188,20 @@ public sealed class ChatDraftStarts(IConversationRepository conversations, IChan
     }
 
     private sealed record StartFacts(int RequesterUserId, ChangeRequestStatus Status);
+}
+
+internal sealed record LatestTurnState(AgentTurnKind Kind, AgentTurnStatus Status);
+
+/// <summary>While the draft's submit check is not finished, its next step's turn is active: Send and panel writes wait (docs/23 §4.4).</summary>
+internal static class ReviewRunning
+{
+    // A conversation has one active turn at most, and none starts while it is active, so the newest turn is the active one.
+    public static async Task DemandNoneAsync(IConversationRepository conversations, int conversationId, CancellationToken cancellationToken)
+    {
+        var latest = await conversations.GetLatestTurnAsync(conversationId, t => new LatestTurnState(t.Kind, t.Status), cancellationToken).ConfigureAwait(false);
+        if (latest is { Kind: AgentTurnKind.Review, Status: AgentTurnStatus.Queued or AgentTurnStatus.Running })
+        {
+            throw AgentErrors.ReviewRunningError();
+        }
+    }
 }

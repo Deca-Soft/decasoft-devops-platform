@@ -16,7 +16,7 @@ namespace Decasoft.DevOpsPlatform.Application.Reviews;
 /// </summary>
 /// <param name="PreviewStatus">The version's newest preview; null when none ran.</param>
 public sealed record ReviewedVersion(
-    int ConversationId, int OwnerUserId, IReadOnlyList<TranscriptRow> Rows, StepZeroInput StepZero, ReviewDraft Draft, PreviewRunStatus? PreviewStatus);
+    int ConversationId, int OwnerUserId, IReadOnlyList<TranscriptRow> Rows, StepZeroInput StepZero, ReviewDraft Draft, PreviewRunStatus? PreviewStatus, string? PreviewBundleHash);
 
 internal sealed record BoundConversation(int Id, int OwnerUserId, string? DraftJson);
 
@@ -28,9 +28,7 @@ internal sealed record PlatformName(string Key, string Name);
 
 internal sealed record EnvironmentFacts(string Name, bool IsProduction);
 
-internal sealed record ReviewedPreview(PreviewRunStatus Status, string Deployment, int Create, int Delete, int Deploy, int Modify, int NoChange, List<string> Deletes);
-
-internal sealed record StoredRow(int Sequence, MessageOrigin Origin, string ContentJson, DateTimeOffset CreatedAtUtc);
+internal sealed record ReviewedPreview(PreviewRunStatus Status, DateTimeOffset ExpiresAtUtc, string BundleHash, string Deployment, int Create, int Delete, int Deploy, int Modify, int NoChange, List<string> Deletes);
 
 /// <summary>Loads a <see cref="ReviewedVersion"/>. Job and page alike: it reads with no person's scope, so callers authorize first.</summary>
 public sealed class ReviewedVersions(
@@ -39,18 +37,16 @@ public sealed class ReviewedVersions(
     IProjectRepository projects,
     IProjectEnvironmentRepository environments,
     IPreviewRunRepository previews,
-    IInventoryToolReads inventory)
+    IInventoryToolReads inventory,
+    TimeProvider time)
 {
-    /// <summary>Rows read per conversation: 40 typed messages with their model calls and tool results stay far below it.</summary>
-    public const int MaxTranscriptRows = 2_000;
-
     /// <summary>Earlier versions read to tell a value the requester re-saved unchanged from one they edited.</summary>
     public const int MaxEarlierVersions = 10;
 
     public const string NotChecked = "not_checked";
 
     private static readonly Expression<Func<PreviewRun, ReviewedPreview>> PreviewSelector = r => new ReviewedPreview(
-        r.Status, r.Deployment, r.CreateCount, r.DeleteCount, r.DeployCount, r.ModifyCount, r.NoChangeCount,
+        r.Status, r.ExpiresAtUtc, r.BundleHash, r.Deployment, r.CreateCount, r.DeleteCount, r.DeployCount, r.ModifyCount, r.NoChangeCount,
         r.Changes.Where(c => c.Kind == PreviewChangeKind.Delete).OrderBy(c => c.Id).Select(c => c.ResourceId).Take(ConversationDraft.MaxTargets * 10).ToList());
 
     /// <returns>Null when the version does not exist or no conversation of the request drafted it.</returns>
@@ -78,7 +74,7 @@ public sealed class ReviewedVersions(
         }
 
         var (conversation, draft) = picked;
-        var stored = await RowsAsync(conversation, cancellationToken).ConfigureAwait(false);
+        var stored = await DraftProvenance.ReadRowsAsync(conversations, conversation.Id, conversation.OwnerUserId, cancellationToken).ConfigureAwait(false);
         var rows = stored.ConvertAll(r => new TranscriptRow(r.Sequence, r.Origin, r.ContentJson));
         var project = await projects.GetAsync(facts.ProjectId, p => new PlatformName(p.Key, p.Name), cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException("A request's project is never deleted while the request exists.");
@@ -94,7 +90,8 @@ public sealed class ReviewedVersions(
             targets.Add(new CheckedTarget(target.ResourceRef, name ?? string.Empty, facts.EnvironmentId, environment.IsProduction));
         }
 
-        var changes = preview is { Status: PreviewRunStatus.Succeeded } ? preview.Deletes.ConvertAll(id => new CheckedPreviewChange(PreviewChangeKind.Delete, id, null)) : [];
+        var status = preview is null ? (PreviewRunStatus?)null : PreviewRun.StatusAt(preview.Status, preview.ExpiresAtUtc, time.GetUtcNow());
+        var changes = preview is not null && status == PreviewRunStatus.Succeeded ? preview.Deletes.ConvertAll(id => new CheckedPreviewChange(PreviewChangeKind.Delete, id, null)) : [];
         var stepZero = new StepZeroInput(
             SubmitCheckTranscript.Read(rows), project.Key, project.Name, facts.EnvironmentId, environment.Name, environment.IsProduction, parameters, targets, changes);
         var reviewDraft = new ReviewDraft(
@@ -106,7 +103,7 @@ public sealed class ReviewedVersions(
             NotChecked,
             draft.Summary,
             draft.OpenQuestions);
-        return new ReviewedVersion(conversation.Id, conversation.OwnerUserId, rows, stepZero, reviewDraft, preview?.Status);
+        return new ReviewedVersion(conversation.Id, conversation.OwnerUserId, rows, stepZero, reviewDraft, status, preview?.BundleHash);
     }
 
     // The conversation whose draft was saved as this version; for a version made on the request page, the one that saved the newest earlier version.
@@ -119,25 +116,6 @@ public sealed class ReviewedVersions(
             .ThenByDescending(c => c.Conversation.Id)
             .FirstOrDefault();
         return drafted.Conversation is null ? null : (drafted.Conversation, drafted.Draft!);
-    }
-
-    private async Task<List<StoredRow>> RowsAsync(BoundConversation conversation, CancellationToken cancellationToken)
-    {
-        var rows = new List<StoredRow>();
-        while (rows.Count < MaxTranscriptRows)
-        {
-            var after = rows.Count == 0 ? 0 : rows[^1].Sequence;
-            var page = await conversations.ListOwnedMessagesAsync(
-                conversation.Id, conversation.OwnerUserId, after, int.MaxValue, ConversationMessage.ReadMaxCount, m => new StoredRow(m.Sequence, m.Origin, m.ContentJson, m.CreatedAtUtc), cancellationToken)
-                .ConfigureAwait(false);
-            rows.AddRange(page);
-            if (page.Count < ConversationMessage.ReadMaxCount)
-            {
-                break;
-            }
-        }
-
-        return rows;
     }
 
     // A value the requester saved unchanged keeps the provenance it had: only a different value is an edit (docs/23 §4.4).

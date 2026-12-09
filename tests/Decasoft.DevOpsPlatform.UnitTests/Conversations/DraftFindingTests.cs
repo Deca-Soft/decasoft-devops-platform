@@ -150,7 +150,7 @@ public sealed class DraftFindingTests
 
     private async Task<JsonNode> GetAsync(int conversationId)
     {
-        var tool = new DraftsGetTool(_store, new InventoryToolTests.FakeInventoryReads(), new VisibleScopeResolver(new Owner7()), _requests, _requests, _time);
+        var tool = new DraftsGetTool(_store, new InventoryToolTests.FakeInventoryReads(), new VisibleScopeResolver(new Owner7()), _requests, _requests, _requests, _time);
         return JsonNode.Parse(JsonSerializer.Serialize(await tool.RunAsync(new NoInput(), new ToolScope(conversationId, Owner), TestContext.CancellationToken), Web))!;
     }
 

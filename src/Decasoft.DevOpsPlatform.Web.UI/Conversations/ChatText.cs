@@ -47,6 +47,7 @@ public static class ChatText
     public static string Refused(string code) => code switch
     {
         AgentErrors.TurnActive => "The assistant is already answering in another tab. Wait for it to finish.",
+        AgentErrors.ReviewRunning => "The draft is being checked. Wait for the check to finish.",
         AgentErrors.LimitRefused => LimitReached,
         AgentErrors.SecretBlocked => "Your message looks like it holds a password, key or other secret, so it wasn't sent. Remove it and send again.",
         AgentErrors.MessageScanTooLong or AgentErrors.MessageScanOutOfTime => "The check for secrets in your message couldn't finish. Shorten it and send again.",

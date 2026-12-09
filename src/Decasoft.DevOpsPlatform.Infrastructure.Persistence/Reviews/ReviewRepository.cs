@@ -26,6 +26,44 @@ internal sealed class ReviewRepository(PlatformDbContext db) : IReviewRepository
     public Task<ReviewChain?> FindChainByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) =>
         db.Set<ReviewChain>().AsNoTracking().FirstOrDefaultAsync(c => c.CreationKey == creationKey, cancellationToken);
 
+    public async Task<IReadOnlyList<ChainState>> ListChainsAsync(int changeRequestId, ReviewSide side, CancellationToken cancellationToken)
+    {
+        var outcomes = db.Set<ReviewStepOutcomeRecord>();
+        var rows = await db.Set<ReviewChain>()
+            .AsNoTracking()
+            .Where(c => c.ChangeRequestId == changeRequestId && c.Side == side)
+            .OrderBy(c => c.Id)
+            .Take(IReviewRepository.MaxChainsPerRequest)
+            .Select(c => new
+            {
+                c.Id,
+                c.CreationKey,
+                c.RequestVersion,
+                c.Run,
+                c.StartedByUserId,
+                Outcomes = outcomes.Where(o => o.ChainId == c.Id).OrderBy(o => o.Step).Select(o => new StepEnd(o.Step, o.Outcome, o.ReasonCode)).ToList(),
+            })
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        return [.. rows.Select(c => new ChainState(c.Id, c.CreationKey, c.RequestVersion, c.Run, c.StartedByUserId, c.Outcomes))];
+    }
+
+    // Both statements lock the user's row for the day: two starts at once count one after the other, never past the cap.
+    public async Task<bool> TryCountChainStartAsync(int userId, DateOnly day, int max, CancellationToken cancellationToken)
+    {
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"""
+            INSERT INTO [ReviewChainStarts] ([UserId], [Day], [Count])
+            SELECT {userId}, {day}, 0
+            WHERE NOT EXISTS (SELECT 1 FROM [ReviewChainStarts] WITH (UPDLOCK, HOLDLOCK) WHERE [UserId] = {userId} AND [Day] = {day});
+            """,
+            cancellationToken).ConfigureAwait(false);
+        return await db.Set<ReviewChainStart>()
+            .Where(s => s.UserId == userId && s.Day == day && s.Count < max)
+            .ExecuteUpdateAsync(set => set.SetProperty(s => s.Count, s => s.Count + 1), cancellationToken)
+            .ConfigureAwait(false) == 1;
+    }
+
     // Tracked rows count too: an outcome added earlier in the same transaction has not been saved yet.
     public async Task<IReadOnlyList<StepEnd>> ListOutcomesAsync(int chainId, CancellationToken cancellationToken)
     {

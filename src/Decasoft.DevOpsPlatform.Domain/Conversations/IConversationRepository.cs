@@ -4,7 +4,8 @@ namespace Decasoft.DevOpsPlatform.Domain.Conversations;
 
 /// <summary>A conversation tracked for a Send, with the facts its rules need, read in one query.</summary>
 /// <param name="UserMessages">The messages the person typed; notices and tool results don't count.</param>
-public sealed record ConversationForSend(Conversation Conversation, int UserMessages, int LastSequence, bool AnswerActive);
+/// <param name="ReviewActive">Whether the active turn is a step of the draft's submit check, which refuses Send with its own message.</param>
+public sealed record ConversationForSend(Conversation Conversation, int UserMessages, int LastSequence, bool AnswerActive, bool ReviewActive = false);
 
 /// <summary>What a Send's keys already stored: its message, in a conversation, and its turn.</summary>
 public sealed record SendKeyUse(Guid ConversationPublicId, int OwnerUserId, MessageOrigin Origin, int? TurnId);

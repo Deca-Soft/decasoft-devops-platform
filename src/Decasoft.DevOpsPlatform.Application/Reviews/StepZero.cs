@@ -6,6 +6,9 @@ namespace Decasoft.DevOpsPlatform.Application.Reviews;
 /// <summary>The deterministic checks of the submit check (docs/23 §4.4 "Step 0"): no model; they set the minimum no reviewer can lower.</summary>
 public static class StepZero
 {
+    /// <summary>The project and environment, which come first in <see cref="StepZeroResult.Fields"/>, before the parameters.</summary>
+    public const int PlatformFieldCount = 2;
+
     public static StepZeroResult Run(StepZeroInput input)
     {
         ArgumentNullException.ThrowIfNull(input);

@@ -17,6 +17,11 @@ public static class ReviewErrorCodes
     /// <summary>The chain's version or the conversation that drafted it can no longer be read.</summary>
     public const string VersionUnreadable = "agent.review_version_unreadable";
 
+    /// <summary>The conversation's completed chains reached <c>Agent:MaxSubmitChecksPerConversation</c>: step 0 only.</summary>
+    public const string ChecksPerConversation = "agent.submit_checks_per_conversation";
+
+    public const string NotDraftedByAssistant = "review.not_drafted_by_assistant";
+
     /// <summary>The turn ended without <c>complete</c> storing a valid output.</summary>
     public const string OutputMissing = "agent.review_output_missing";
 }

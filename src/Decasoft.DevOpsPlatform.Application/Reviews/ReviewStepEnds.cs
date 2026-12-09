@@ -74,7 +74,9 @@ public sealed class ReviewStepEnds(IReviewRepository reviews, IConversationRepos
             }
 
             await unitOfWork.SaveAsync(cancellationToken).ConfigureAwait(false);
-            if (next.NextStep is not { } step)
+
+            // A chain started past a cap has its reviewers' outcomes before step 0's: nothing is queued for them.
+            if (next.NextStep is not { } step || outcomes.Any(o => o.Step == step))
             {
                 return;
             }

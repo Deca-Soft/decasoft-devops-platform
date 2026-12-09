@@ -1,14 +1,18 @@
 using Decasoft.DevOpsPlatform.Application.Previews;
+using Decasoft.DevOpsPlatform.Application.Reviews;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Previews;
+using Decasoft.DevOpsPlatform.Domain.Projects;
+using Decasoft.DevOpsPlatform.Domain.Reviews;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 
 namespace Decasoft.DevOpsPlatform.Application.Conversations.Tools;
 
-/// <param name="Provenance">As stored: <c>assistant</c>, <c>edited_by_requester</c> or <c>blueprint_default</c>.</param>
-public sealed record DraftParameterState(string Name, string Value, string Provenance);
+/// <param name="Provenance">As the submit check computes it from the stored rows (docs/23 §4.4 "Provenance").</param>
+/// <param name="MatchesAzureText">The value appears in Azure text a tool result held; where it matched is not said.</param>
+public sealed record DraftParameterState(string Name, string Value, string Provenance, bool MatchesAzureText);
 
 /// <param name="Name">Null when the resource is no longer visible to the person or no longer in the inventory.</param>
 public sealed record DraftTargetState(int ResourceRef, string? Name, string? Type, bool Confirmed, int? ConfirmedOnDraftVersion);
@@ -43,7 +47,7 @@ internal sealed record RequestVersions(int VersionCount);
 
 /// <summary><c>drafts_get_v1</c>: the conversation's draft, its owner's only (docs/23 §4.2).</summary>
 public sealed class DraftsGetTool(
-    IConversationRepository conversations, IInventoryToolReads reads, IVisibleScopeResolver scopes, IChangeRequestRepository requests, IPreviewRunRepository previews, TimeProvider time)
+    IConversationRepository conversations, IInventoryToolReads reads, IVisibleScopeResolver scopes, IChangeRequestRepository requests, IPreviewRunRepository previews, IProjectRepository projects, TimeProvider time)
     : ConversationTool<NoInput>, IAgentToolDescription
 {
     public const string NotSaved = "not_saved";
@@ -79,6 +83,9 @@ public sealed class DraftsGetTool(
             targets.Add(new DraftTargetState(target.ResourceRef, row?.Name, row?.Type, target.IsConfirmed, target.ConfirmedAtDraftVersion));
         }
 
+        var rows = await DraftProvenance.ReadRowsAsync(conversations, scope.ConversationId, scope.UserId, cancellationToken).ConfigureAwait(false);
+        var projectName = await projects.GetAsync(draft.ProjectId, p => p.Name, cancellationToken).ConfigureAwait(false) ?? draft.ProjectKey;
+        var fields = DraftProvenance.Check(draft, projectName, rows.ConvertAll(r => new TranscriptRow(r.Sequence, r.Origin, r.ContentJson)));
         var saved = draft.Saved is { } s && s.DraftVersion == own.DraftVersion ? s : null;
         var preview = saved is null
             ? DraftFindings.NotSaved
@@ -91,7 +98,7 @@ public sealed class DraftsGetTool(
                 draft.ProjectKey,
                 draft.EnvironmentName,
                 draft.IsProduction,
-                [.. draft.Parameters.Select(p => new DraftParameterState(p.Name, p.Value, ProvenanceName(p.Source)))],
+                [.. draft.Parameters.Select((p, i) => new DraftParameterState(p.Name, p.Value, fields[i].Provenance.WireName(), fields[i].MatchesAzureText))],
                 targets,
                 new WrittenByAssistant(draft.Summary, draft.OpenQuestions),
                 preview),

@@ -46,6 +46,8 @@ public sealed class LoneWriteTests
         ["AgentTurnRepository.cs:TryTakeReviewAsync"] = "Called only inside the claim's operation, whose re-run first finds the turn its claim key took.",
         ["ReviewStepEnds.cs:RecordAsync"] = "Called only inside the operations that end a turn (finish, claim, review sweep): a re-run finds the step's outcome and returns before writing anything.",
         ["ReviewStepEnds.cs:EnqueueAsync"] = "Called only from RecordAsync, in the same operation: the next step's turn is saved first so its start row can name it.",
+        ["SubmitChecks.cs:StartInTransactionAsync"] = "Called only inside the chain start's operation, whose re-run first finds the chain by its creation key and returns it.",
+        ["ReviewRepository.cs:TryCountChainStartAsync"] = "Called only inside the chain start's operation: an insert on the natural key (UserId, Day) when missing, and one conditional UPDATE; a re-run finds the chain first and counts nothing.",
         ["AgentTurnRepository.cs:FenceAsync"] = "Called only inside the tool-call operations of AgentToolResults, whose re-run first finds the answer it stored; a repeat raises Version once more.",
         ["AgentTurnRepository.cs:CountToolCallAsync"] = "Called only inside step 7's operation, and only while the call has no start row; the re-run finds the start and counts nothing more.",
         ["AgentToolResults.cs:AppendIfAnsweredAsync"] = "Called only inside an operation of AgentToolResults; looks for the ToolResults message first, and its unique (ConversationId, ForAssistantSequence) key refuses a second.",
