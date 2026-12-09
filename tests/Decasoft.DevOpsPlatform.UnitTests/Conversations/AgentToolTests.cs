@@ -203,6 +203,20 @@ public sealed class AgentToolTests
     }
 
     [TestMethod]
+    public async Task BlueprintsListSummarizesATextPatternAndAnAddressListAsTheBlueprintChecksThem()
+    {
+        var result = (BlueprintsResult)await new BlueprintsListTool().RunAsync(new NoInput(), TestContext.CancellationToken);
+
+        var sql = Assert.ContainsSingle(result.Blueprints.Where(b => b.Key == "sql-database-private"));
+        Assert.AreEqual(
+            $"Text of 1 to 63 characters from \"{BlueprintRegistry.LowerCaseLettersDigitsAndHyphens}\". {BlueprintRegistry.NoEdgeHyphenHint}",
+            sql.Parameters.Single(p => p.Name == "serverName").Summary);
+        Assert.AreEqual(
+            $"Up to {BlueprintRegistry.MaxAllowedAddresses} public IPv4 addresses separated by commas, with no spaces. Empty allows none.",
+            sql.Parameters.Single(p => p.Name == "allowedAddresses").Summary);
+    }
+
+    [TestMethod]
     public void AnAgentLedgerEntryWithAHashThatIsNot32BytesIsRefused()
     {
         var error = Assert.ThrowsExactly<DomainException>(() => AgentAuditEntries.ToolCall(
