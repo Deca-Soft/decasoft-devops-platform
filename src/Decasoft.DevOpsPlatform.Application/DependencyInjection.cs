@@ -102,6 +102,10 @@ public static class DependencyInjection
         services.AddScoped<Reviews.ReviewStepComplete>();
         services.AddScoped<Reviews.ReviewChainStarter>();
         services.AddScoped<Reviews.SubmitChecks>();
+        services.AddScoped<Reviews.RequesterChains>();
+        services.AddScoped<Reviews.SubmitCheckAnswers>();
+        services.AddScoped<Reviews.SubmitCheckGate>();
+        services.AddScoped<Reviews.SubmitCheckViews>();
         services.AddScoped<Conversations.IReviewTurnEnds>(sp => sp.GetRequiredService<Reviews.ReviewStepEnds>());
         services.AddScoped<Conversations.IModelCallBudget, Conversations.UnmeteredModelCallBudget>();
         services.AddScoped<Conversations.AgentOutputCheck>();

@@ -19,6 +19,18 @@ public interface IReviewRepository
 
     void AddFinding(ReviewFinding finding);
 
+    void AddAnswer(ReviewFindingAnswer answer);
+
+    void AddInformationalAck(ReviewInformationalAck acknowledgement);
+
+    /// <returns>The answers to the request's findings on the side, any chain, newest first, at most <see cref="MaxAnswersPerRequest"/>.</returns>
+    Task<IReadOnlyList<RecordedAnswer>> ListAnswersAsync(int changeRequestId, ReviewSide side, CancellationToken cancellationToken);
+
+    Task<bool> IsAcknowledgedAsync(int chainId, CancellationToken cancellationToken);
+
+    /// <summary>Enough for every must-answer finding of the chains a request keeps in practice; older answers only stop carrying.</summary>
+    public const int MaxAnswersPerRequest = 2_048;
+
     Task<TResult?> GetChainAsync<TResult>(int chainId, Expression<Func<ReviewChain, TResult>> selector, CancellationToken cancellationToken);
 
     Task<ReviewChain?> FindChainByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken);

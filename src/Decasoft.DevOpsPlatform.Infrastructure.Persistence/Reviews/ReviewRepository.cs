@@ -17,6 +17,27 @@ internal sealed class ReviewRepository(PlatformDbContext db) : IReviewRepository
 
     public void AddFinding(ReviewFinding finding) => db.Set<ReviewFinding>().Add(finding);
 
+    public void AddAnswer(ReviewFindingAnswer answer) => db.Set<ReviewFindingAnswer>().Add(answer);
+
+    public void AddInformationalAck(ReviewInformationalAck acknowledgement) => db.Set<ReviewInformationalAck>().Add(acknowledgement);
+
+    public async Task<IReadOnlyList<RecordedAnswer>> ListAnswersAsync(int changeRequestId, ReviewSide side, CancellationToken cancellationToken) =>
+        await (from a in db.Set<ReviewFindingAnswer>().AsNoTracking()
+               join f in db.Set<ReviewFinding>() on a.FindingId equals f.Id
+               join c in db.Set<ReviewChain>() on f.ChainId equals c.Id
+               where c.ChangeRequestId == changeRequestId && c.Side == side
+               orderby a.Id descending
+               select new RecordedAnswer(
+                   a.Id, a.UserId, a.Kind, a.Reason, a.CarriedFromAnswerId,
+                   new ChainFinding(f.Id, f.Step, f.Code, f.Tier, f.Field, f.SubjectSha256, f.DuplicateOfFindingId, f.DisputesFindingId),
+                   c.Id, c.RequestVersion))
+            .Take(IReviewRepository.MaxAnswersPerRequest)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+    public Task<bool> IsAcknowledgedAsync(int chainId, CancellationToken cancellationToken) =>
+        db.Set<ReviewInformationalAck>().AsNoTracking().AnyAsync(a => a.ChainId == chainId, cancellationToken);
+
     public async Task<TResult?> GetChainAsync<TResult>(int chainId, Expression<Func<ReviewChain, TResult>> selector, CancellationToken cancellationToken)
     {
         ReadSelectorGuard.EnsureNoEntity(db.Model, selector);

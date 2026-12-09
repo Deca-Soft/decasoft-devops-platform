@@ -47,6 +47,7 @@ public sealed class LoneWriteTests
         ["ReviewStepEnds.cs:RecordAsync"] = "Called only inside the operations that end a turn (finish, claim, review sweep): a re-run finds the step's outcome and returns before writing anything.",
         ["ReviewStepEnds.cs:EnqueueAsync"] = "Called only from RecordAsync, in the same operation: the next step's turn is saved first so its start row can name it.",
         ["SubmitChecks.cs:StartInTransactionAsync"] = "Called only inside the chain start's operation, whose re-run first finds the chain by its creation key and returns it.",
+        ["SubmitCheckGate.cs:DemandReadyAsync"] = "Called only inside Submit's step, whose re-run first finds Submit's own ledger entry by its key and returns; its rows commit with that entry.",
         ["ReviewRepository.cs:TryCountChainStartAsync"] = "Called only inside the chain start's operation: an insert on the natural key (UserId, Day) when missing, and one conditional UPDATE; a re-run finds the chain first and counts nothing.",
         ["AgentTurnRepository.cs:FenceAsync"] = "Called only inside the tool-call operations of AgentToolResults, whose re-run first finds the answer it stored; a repeat raises Version once more.",
         ["AgentTurnRepository.cs:CountToolCallAsync"] = "Called only inside step 7's operation, and only while the call has no start row; the re-run finds the start and counts nothing more.",

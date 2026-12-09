@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Reviews;
 
 namespace Decasoft.DevOpsPlatform.Domain.Audit;
 
@@ -20,6 +21,10 @@ public static class AgentAuditEntries
     public const string ToolCallFailedAction = "agent.tool_call.failed";
 
     public const string TargetConfirmedAction = "agent.target_confirmed";
+
+    public const string SubmitCheckAnsweredAction = "agent.submit_check.answered";
+    public const string SubmitCheckInformationalAckAction = "agent.submit_check.informational_ack";
+    public const string SubmitCheckUnavailableSubmitAction = "agent.submit_check.unavailable_submit";
 
     private static readonly HashSet<string> ToolCallActions = new(StringComparer.Ordinal) { ToolCallStartedAction, ToolCallDeniedAction, ToolCallCompletedAction, ToolCallFailedAction };
 
@@ -88,6 +93,47 @@ public static class AgentAuditEntries
         return Entry(creationKey, ModelRefusedAction, actorUserId, conversationId, code, JsonSerializer.Serialize(new { counted }), occurredAtUtc, agentTurnId);
     }
 
+    /// <summary>The requester answered a must-answer finding, or Submit stored an earlier chain's answer for it (docs/23 §7).</summary>
+    /// <param name="reasonSha256">The reason's hash, never its text; null for <b>Yes, production</b>.</param>
+    public static AuditEntry SubmitCheckAnswered(
+        Guid creationKey, int actorUserId, SubmitCheckSubject subject, int findingId, string kind, byte[]? reasonSha256, int? carriedFromAnswerId, DateTimeOffset occurredAtUtc)
+    {
+        ArgumentNullException.ThrowIfNull(subject);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(findingId);
+        var change = JsonSerializer.Serialize(new
+        {
+            changeRequestId = subject.ChangeRequestId,
+            draftVersion = subject.RequestVersion,
+            chainId = subject.ChainId,
+            findingId,
+            reasonSha256 = reasonSha256 is null ? null : Convert.ToHexStringLower(reasonSha256),
+            carriedFromAnswerId,
+        });
+        return Entry(creationKey, SubmitCheckAnsweredAction, actorUserId, conversationId: null, kind, change, occurredAtUtc);
+    }
+
+    public static AuditEntry SubmitCheckInformationalAck(Guid creationKey, int actorUserId, SubmitCheckSubject subject, int count, DateTimeOffset occurredAtUtc)
+    {
+        ArgumentNullException.ThrowIfNull(subject);
+        var change = JsonSerializer.Serialize(new { changeRequestId = subject.ChangeRequestId, draftVersion = subject.RequestVersion, chainId = subject.ChainId, count });
+        return Entry(creationKey, SubmitCheckInformationalAckAction, actorUserId, conversationId: null, "ok", change, occurredAtUtc);
+    }
+
+    /// <param name="steps">The reviewer steps that did not run, each with its outcome and reason code.</param>
+    public static AuditEntry SubmitCheckUnavailableSubmit(Guid creationKey, int actorUserId, SubmitCheckSubject subject, IReadOnlyList<StepEnd> steps, DateTimeOffset occurredAtUtc)
+    {
+        ArgumentNullException.ThrowIfNull(subject);
+        ArgumentNullException.ThrowIfNull(steps);
+        var change = JsonSerializer.Serialize(new
+        {
+            changeRequestId = subject.ChangeRequestId,
+            draftVersion = subject.RequestVersion,
+            chainId = subject.ChainId,
+            steps = steps.Select(s => new { step = s.Step, outcome = s.Outcome.ToString(), reason = s.ReasonCode }),
+        });
+        return Entry(creationKey, SubmitCheckUnavailableSubmitAction, actorUserId, conversationId: null, "ok", change, occurredAtUtc);
+    }
+
     private static AuditEntry Entry(
         Guid creationKey, string action, int actorUserId, int? conversationId, string outcomeCode, string? changeJson, DateTimeOffset occurredAtUtc, int? agentTurnId = null)
     {
@@ -103,6 +149,9 @@ public static class AgentAuditEntries
     private static bool IsCode(string? value) =>
         !string.IsNullOrEmpty(value) && value.Length <= AuditEntry.OutcomeCodeMaxLength && value.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c is '.' or '_');
 }
+
+/// <summary>The checked version a submit-check entry names; the request's own columns stay empty so its history lists only request actions.</summary>
+public sealed record SubmitCheckSubject(int ChangeRequestId, int RequestVersion, int ChainId);
 
 /// <summary>The tool call a ledger entry names (docs/23 §7): its natural key, the conversation's <c>tool_use.id</c> per turn attempt.</summary>
 public sealed record AgentToolCallKey(byte TurnAttempt, string ToolUseId, string? ToolName, byte[]? ArgumentsSha256, byte[]? ResultSha256);

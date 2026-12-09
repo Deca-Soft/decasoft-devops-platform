@@ -82,6 +82,27 @@ public sealed class ReviewFindingAnswer
         };
     }
 
+    /// <returns>Null unless <paramref name="earlier"/> is a typed reason to a finding with the same subject.</returns>
+    public static ReviewFindingAnswer? CarriedFrom(ChainFinding finding, RecordedAnswer earlier, DateTimeOffset nowUtc)
+    {
+        ArgumentNullException.ThrowIfNull(earlier);
+        Demand(finding, earlier.UserId);
+        if (earlier.Kind != ReviewAnswerKind.Reason || earlier.Reason is null || !finding.Subject.AsSpan().SequenceEqual(earlier.Finding.Subject))
+        {
+            return null;
+        }
+
+        return new ReviewFindingAnswer
+        {
+            FindingId = finding.Id,
+            UserId = earlier.UserId,
+            Kind = ReviewAnswerKind.Reason,
+            Reason = earlier.Reason,
+            CarriedFromAnswerId = earlier.CarriedFromAnswerId ?? earlier.Id,
+            AnsweredAtUtc = nowUtc.ToUniversalTime(),
+        };
+    }
+
     private static void Demand(ChainFinding finding, int userId)
     {
         ArgumentNullException.ThrowIfNull(finding);

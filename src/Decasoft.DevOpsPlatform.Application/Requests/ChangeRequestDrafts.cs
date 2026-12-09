@@ -40,6 +40,7 @@ public sealed class ChangeRequestDrafts(
     ICurrentUser user,
     RequestDraftNotices notices,
     RequestNameChecks names,
+    Reviews.SubmitCheckGate submitChecks,
     TimeProvider time)
 {
     /// <returns>The request's id; the same id for a command repeated with its key.</returns>
@@ -231,6 +232,7 @@ public sealed class ChangeRequestDrafts(
     /// <exception cref="DomainException">
     /// <see cref="ChangeRequestErrorCodes.NotFound"/>; <see cref="ChangeRequestErrorCodes.NotRequester"/>;
     /// <see cref="ChangeRequestErrorCodes.PreviewRequired"/> unless the latest preview of the current version succeeded;
+    /// for an assistant's draft, the refusals of <see cref="Reviews.SubmitCheckGate"/>;
     /// <see cref="ChangeRequestErrorCodes.CreationKeyInUse"/> for a key another command used.
     /// </exception>
     public async Task SubmitAsync(ChangeRequestStepCommand command, CancellationToken cancellationToken)
@@ -255,6 +257,7 @@ public sealed class ChangeRequestDrafts(
                         ChangeRequestErrorCodes.PreviewRequired, DomainErrorKind.Rule, "A version is submitted once its latest preview has succeeded (docs/23 §4.4).");
                 }
 
+                await submitChecks.DemandReadyAsync(request, command.CommandKey, user.UserId, ct).ConfigureAwait(false);
                 return AuditEntry.RequestSubmitted(command.CommandKey, user.UserId, request, time.GetUtcNow());
             },
             notices.AddApprovalNeededAsync,

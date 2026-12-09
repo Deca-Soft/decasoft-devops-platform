@@ -27,6 +27,15 @@ public static class ReviewErrorCodes
 
     /// <summary>The output reached <c>complete</c> but failed the schema as a whole.</summary>
     public const string OutputInvalid = "agent.review_output_invalid";
+
+    /// <summary>The finding already has an answer that differs from this one.</summary>
+    public const string AlreadyAnswered = "review.already_answered";
+
+    /// <summary>Submit before every must-answer finding is answered and the informational ones acknowledged.</summary>
+    public const string AnswersMissing = "review.answers_missing";
+
+    /// <summary>Submit of an assistant's draft whose current version has no submit check yet.</summary>
+    public const string CheckRequired = "review.check_required";
 }
 
 /// <summary>A finding as the chain keeps it: step 0's or a reviewer's, a duplicate sharing an earlier one's answer, or reviewer 3's dispute of one.</summary>
