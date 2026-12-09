@@ -1,13 +1,13 @@
 ---
 name: adversarial-review
 description: >-
-  Round 1, second reader, of the review rounds in CLAUDE.md "Working process": a cold, adversarial review of a DevopsApp change in a
+  Round 1, second reader (the only reader on a small change), of the review rounds in CLAUDE.md "Working process": a cold, adversarial review of a DevopsApp change in a
   fresh subagent that has not seen the conversation or review 1. A cold reader hunts trust boundaries,
   broken invariants, inconsistent failure paths, rerun and race problems and every sibling of each
   defect; the findings are then verified against the code before they are reported. Add `deep` for a
   second, differently primed reader.
 when_to_use: >-
-  Called by /review-change as round 1's second reader, or when Sebs asks for an adversarial review, "what would a
+  Called by /review-change as round 1's second or only reader, or when Sebs asks for an adversarial review, "what would a
   reviewer find", or a cold review before committing or merging. Argument: a branch name, or nothing for
   the working tree plus the current branch against main. The bundled /code-review and the code-review
   plugin are for when Sebs types them.
