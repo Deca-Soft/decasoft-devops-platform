@@ -23,6 +23,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
         var view = await CheckViewAsync(draft.RequestId);
 
         Assert.AreEqual($"{SubmitCheckState.NotStarted}|{SubmitCheckState.Running}", $"{before.State}|{running.State}");
+        Assert.AreEqual($"{draft.ConversationId}|{draft.ConversationId}", $"{string.Join(',', before.ConversationIds)}|{string.Join(',', view.ConversationIds)}");
         Assert.AreEqual($"{SubmitCheckState.Finished}|True|True|False|2", $"{view.State}|{view.NeedsAcknowledgement}|{view.Unavailable}|{view.CanSubmit}|{string.Join(',', view.NotRun.Select(s => s.Step))}");
         var listed = view.Findings.Where(f => f.FindingId == must || f.FindingId == info).Select(f => $"{f.FindingId}|{f.AnswerKind}|{f.AnswerReason}");
         Assert.AreEqual($"{must}|{ReviewAnswerKind.Reason}|Mine.,{info}||", string.Join(',', listed));

@@ -4,10 +4,12 @@ using Decasoft.DevOpsPlatform.Application.Blueprints;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
 using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Conversations;
 using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
+using Decasoft.DevOpsPlatform.Domain.Reviews;
 using Decasoft.DevOpsPlatform.Domain.Verifications;
 using Decasoft.DevOpsPlatform.Web.UI.Requests;
 
@@ -59,6 +61,11 @@ public static class DomainErrorTranslator
         [ChangeRequestErrorCodes.ReasonRequired] = "Write a reason for the requester.",
         [ChangeRequestErrorCodes.ReasonTooLong] = "A reason is at most 500 characters. Shorten it and try again.",
         [ChangeRequestErrorCodes.ReasonHoldsSecret] = "The reason holds text that looks like a secret. Remove it and try again.",
+        [AgentErrors.ReviewRunning] = "The AI check is still running. Wait for it to finish.",
+        [ReviewErrorCodes.CheckRequired] = "The draft is checked before it is submitted. Use Submit for approval to start the AI check.",
+        [ReviewErrorCodes.AnswersMissing] = "Answer every finding of the AI check, and acknowledge the ones for your information, before you submit.",
+        [ReviewErrorCodes.AlreadyAnswered] = "This finding already has another answer. Reload the page to see it.",
+        [ReviewErrorCodes.AnswerInvalid] = "The AI check changed since the page showed it. Reload the page and answer again.",
         [ChangeRequestErrorCodes.ReasonScanTooLong] = "The check for secrets in the reason couldn't finish because the reason is too long for it. Shorten it and try again.",
         [ChangeRequestErrorCodes.ReasonScanOutOfTime] = "The check for secrets in the reason couldn't finish because it ran out of time. Try again.",
         [ChangeRequestErrorCodes.ScriptUnavailable] = "The scripts are ready once the latest version has a preview.",

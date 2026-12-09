@@ -12,6 +12,7 @@ using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Application.Projects;
 using Decasoft.DevOpsPlatform.Application.Requests;
+using Decasoft.DevOpsPlatform.Application.Reviews;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Application.Settings;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
@@ -27,6 +28,7 @@ using Decasoft.DevOpsPlatform.Domain.Notifications;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
+using Decasoft.DevOpsPlatform.Domain.Reviews;
 using Decasoft.DevOpsPlatform.Domain.Settings;
 using Decasoft.DevOpsPlatform.Domain.Users;
 using Microsoft.Extensions.DependencyInjection;
@@ -77,6 +79,9 @@ public sealed class ServiceRoleCheckTests
         [typeof(SendMessage)] = new SendMessage(null, Guid.Parse("00000000-0000-0000-0000-0000000000ce"), "Hello."),
         [typeof(SettingDefinition<bool>)] = SampleSetting,
         [typeof(ChangeSettingCommand<bool>)] = new ChangeSettingCommand<bool>(SampleSetting, Guid.Parse("00000000-0000-0000-0000-0000000000cf"), 0, true, "Turned on."),
+        [typeof(StartSubmitCheckCommand)] = new StartSubmitCheckCommand(Guid.Parse("00000000-0000-0000-0000-0000000000d2"), 1),
+        [typeof(AnswerFindingCommand)] = new AnswerFindingCommand(Guid.Parse("00000000-0000-0000-0000-0000000000d3"), 1, 1, "Mine.", YesProduction: false),
+        [typeof(AcknowledgeFindingsCommand)] = new AcknowledgeFindingsCommand(Guid.Parse("00000000-0000-0000-0000-0000000000d4"), 1, 1),
     };
 
     // "Touches nothing" holds only for ports this test replaces with a counting fake.
@@ -107,6 +112,8 @@ public sealed class ServiceRoleCheckTests
         typeof(IConversationRepository),
         typeof(IRunVerificationRepository),
         typeof(IPlatformSettingRepository),
+        typeof(IReviewRepository),
+        typeof(IInventoryToolReads),
     ];
 
     // Hold no data a role check protects: the signed-in user the authorizer itself reads, the scope the role table gives
@@ -125,7 +132,9 @@ public sealed class ServiceRoleCheckTests
     // Reach data only through what they take, which this test checks in turn.
     private static readonly HashSet<Type> CountedThroughTheirPorts =
         [typeof(InventoryGroups), typeof(RequestNotifications), typeof(RequestDraftNotices), typeof(NotificationItems), typeof(RequestRunRecorder), typeof(RequestRetries), typeof(ApprovedScripts), typeof(RequestNameChecks),
-        typeof(AgentNewTurnCheck), typeof(AgentMessageGate), typeof(AgentSendStore), typeof(VerificationQueuing), typeof(SettingStore), typeof(AgentChat)];
+        typeof(AgentNewTurnCheck), typeof(AgentMessageGate), typeof(AgentSendStore), typeof(VerificationQueuing), typeof(SettingStore), typeof(AgentChat),
+        typeof(SubmitCheckGate), typeof(RequesterChains), typeof(SubmitChecks), typeof(SubmitCheckAnswers), typeof(ReviewChainStarter), typeof(ReviewedVersions),
+        typeof(ReviewStepEnds), typeof(ReviewStepInputs)];
 
     // Closed list (docs/17 "Security patterns in code"): job-only services that take IAuthorizer to ask it for the internal API
     // ticket's roles; no page runs them, which OperationAuthorizationTests holds with the same list.
@@ -155,6 +164,7 @@ public sealed class ServiceRoleCheckTests
         Assert.Contains(typeof(NotificationInbox), services);
         Assert.Contains(typeof(AgentChat), services);
         Assert.Contains(typeof(PlatformSettings), services);
+        Assert.Contains(typeof(SubmitCheckViews), services);
     }
 
     [TestMethod]
@@ -188,6 +198,8 @@ public sealed class ServiceRoleCheckTests
         var conversations = new CountingConversations();
         var verifications = new CountingVerifications();
         var settings = new CountingSettings();
+        var (reviewPort, reviews) = CountingPort.Create<IReviewRepository>();
+        var (toolReadPort, toolReads) = CountingPort.Create<IInventoryToolReads>();
         using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
         await using var factory = new WebHostFactory(localEntra: entra, configureServices: services =>
         {
@@ -213,6 +225,10 @@ public sealed class ServiceRoleCheckTests
             services.AddSingleton<IRunVerificationRepository>(verifications);
             services.RemoveAll<IPlatformSettingRepository>();
             services.AddSingleton<IPlatformSettingRepository>(settings);
+            services.RemoveAll<IReviewRepository>();
+            services.AddSingleton(reviewPort);
+            services.RemoveAll<IInventoryToolReads>();
+            services.AddSingleton(toolReadPort);
             unitOfWork.Wrap(services);
         });
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken, withoutRoles: true);
@@ -240,6 +256,8 @@ public sealed class ServiceRoleCheckTests
         Assert.AreEqual(0, conversations.Calls, "No conversation is read before the role check.");
         Assert.AreEqual(0, verifications.Calls, "No verification is read or queued before the role check.");
         Assert.AreEqual(0, settings.Calls, "No setting is read or written before the role check.");
+        Assert.AreEqual(0, reviews.Calls, "No submit check is read or written before the role check.");
+        Assert.AreEqual(0, toolReads.Calls, "No inventory row is read for a check before the role check.");
         Assert.AreEqual(unitOfWorkTouchesBefore, unitOfWork.Touches, "Signing in saves the user; the refused call must save nothing.");
     }
 

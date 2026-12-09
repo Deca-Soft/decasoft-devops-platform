@@ -133,9 +133,9 @@ public partial class RequestDetail
                 actions.Add(Button("Reject", ButtonAppearance.Outline, RejectAsync, TestIds.RequestReject));
             }
 
-            if (page.IsMine && request.Status == ChangeRequestStatus.Draft && PreviewSucceeded)
+            if (page.IsMine && request.Status == ChangeRequestStatus.Draft && PreviewSucceeded && SubmitAction is { } submit)
             {
-                actions.Add(Button("Submit for approval", ButtonAppearance.Primary, SubmitAsync, TestIds.RequestSubmit));
+                actions.Add(submit);
             }
 
             if (page.IsMine && open && page.Blueprint is not null && page.Target is not null && !editing)
@@ -188,6 +188,9 @@ public partial class RequestDetail
             stale = false;
             editing = false;
             unpreviewed = null;
+            check = null;
+            checkReadFailed = false;
+            StopListeningToCheck();
             await LoadAsync();
             StepUp.Loaded();
         }
@@ -226,6 +229,7 @@ public partial class RequestDetail
     {
         disposed = true;
         eventSubscription?.Dispose();
+        StopListeningToCheck();
         StopPreviewCheck();
         GC.SuppressFinalize(this);
     }
@@ -287,6 +291,8 @@ public partial class RequestDetail
             {
                 unpreviewed = null;
             }
+
+            await LoadCheckAsync();
         }
         catch (DomainException exception) when (exception.Code == ChangeRequestErrorCodes.NotFound)
         {
@@ -702,6 +708,8 @@ public partial class RequestDetail
         page = null;
         commandError = null;
         notice = null;
+        check = null;
+        StopListeningToCheck();
         StopPreviewCheck();
     }
 

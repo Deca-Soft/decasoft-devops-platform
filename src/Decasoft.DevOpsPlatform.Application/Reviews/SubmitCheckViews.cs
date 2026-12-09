@@ -1,4 +1,5 @@
 using Decasoft.DevOpsPlatform.Application.Security;
+using Decasoft.DevOpsPlatform.Domain.Conversations;
 using Decasoft.DevOpsPlatform.Domain.Reviews;
 
 namespace Decasoft.DevOpsPlatform.Application.Reviews;
@@ -15,21 +16,39 @@ public sealed record SubmitCheckFindingDto(
     int FindingId, int Step, string Code, ReviewFindingTier Tier, string Field, bool Disputed, ReviewAnswerKind? AnswerKind, string? AnswerReason, int? AnsweredOnVersion);
 
 /// <param name="NotRun">The reviewer steps that did not run, each with its outcome and reason code.</param>
+/// <param name="ConversationIds">The requester's conversations bound to the draft: each chain step is published on the one that drafted the version.</param>
 public sealed record SubmitCheckDto(
     SubmitCheckState State, int? ChainId, int RequestVersion, IReadOnlyList<SubmitCheckFindingDto> Findings, bool NeedsAcknowledgement, bool Unavailable, bool CapReached,
-    IReadOnlyList<StepEnd> NotRun, bool CanSubmit);
+    IReadOnlyList<StepEnd> NotRun, bool CanSubmit, IReadOnlyList<int> ConversationIds);
 
-/// <summary>The requester's view of their draft's submit check (docs/23 §13): must-answer findings first, with their answers.</summary>
-public sealed class SubmitCheckViews(RequesterChains chains, IReviewRepository reviews, IAuthorizer authorizer)
+internal sealed record OwnedConversation(int Id, int OwnerUserId);
+
+/// <summary>
+/// The submit check as the request page runs it (docs/23 §13): the requester's view, must-answer findings first with their answers,
+/// and the start and the answers, which <see cref="SubmitChecks"/> and <see cref="SubmitCheckAnswers"/> guard as their first step.
+/// </summary>
+public sealed class SubmitCheckViews(
+    RequesterChains chains, IReviewRepository reviews, IConversationRepository conversations, IAuthorizer authorizer, SubmitChecks checks, SubmitCheckAnswers answers)
 {
+    /// <inheritdoc cref="SubmitChecks.StartAsync"/>
+    public Task<SubmitCheckStarted> StartAsync(StartSubmitCheckCommand command, CancellationToken cancellationToken) => checks.StartAsync(command, cancellationToken);
+
+    /// <inheritdoc cref="SubmitCheckAnswers.AnswerAsync"/>
+    public Task AnswerAsync(AnswerFindingCommand command, CancellationToken cancellationToken) => answers.AnswerAsync(command, cancellationToken);
+
+    /// <inheritdoc cref="SubmitCheckAnswers.AcknowledgeAsync"/>
+    public Task AcknowledgeAsync(AcknowledgeFindingsCommand command, CancellationToken cancellationToken) => answers.AcknowledgeAsync(command, cancellationToken);
+
     /// <exception cref="Domain.Common.DomainException">The refusals of the draft's read.</exception>
     public async Task<SubmitCheckDto> GetAsync(int changeRequestId, CancellationToken cancellationToken)
     {
         authorizer.Demand(AppAction.ReadRequests);
         var own = await chains.LoadAsync(changeRequestId, roles: null, cancellationToken).ConfigureAwait(false);
+        var bound = await conversations.ListBoundToRequestAsync(changeRequestId, c => new OwnedConversation(c.Id, c.OwnerUserId), cancellationToken).ConfigureAwait(false);
+        var conversationIds = bound.Where(c => c.OwnerUserId == chains.UserId).Select(c => c.Id).ToList();
         if (own.Chain is not { } chain)
         {
-            return new SubmitCheckDto(SubmitCheckState.NotStarted, null, own.RequestVersion, [], false, false, false, [], false);
+            return new SubmitCheckDto(SubmitCheckState.NotStarted, null, own.RequestVersion, [], false, false, false, [], false, conversationIds);
         }
 
         var findings = await reviews.ListFindingsAsync(chain.Id, cancellationToken).ConfigureAwait(false);
@@ -42,6 +61,6 @@ public sealed class SubmitCheckViews(RequesterChains chains, IReviewRepository r
             .ToList();
         return new SubmitCheckDto(
             readiness.Finished ? SubmitCheckState.Finished : SubmitCheckState.Running, chain.Id, own.RequestVersion, listed, readiness.NeedsAcknowledgement,
-            readiness.Unavailable, readiness.CapReached, readiness.NotRun, readiness.CanSubmit);
+            readiness.Unavailable, readiness.CapReached, readiness.NotRun, readiness.CanSubmit, conversationIds);
     }
 }

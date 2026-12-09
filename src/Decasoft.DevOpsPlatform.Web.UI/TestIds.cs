@@ -142,6 +142,16 @@ public static class TestIds
     public const string RequestApprove = "request-approve";
     public const string RequestReject = "request-reject";
     public const string RequestSubmit = "request-submit";
+    public const string RequestCheck = "request-check";
+    public const string RequestCheckRunning = "request-check-running";
+    public const string RequestCheckClean = "request-check-clean";
+    public const string RequestCheckUnavailable = "request-check-unavailable";
+    public const string RequestCheckCapReached = "request-check-cap-reached";
+    public const string RequestCheckError = "request-check-error";
+    public const string RequestCheckFinding = "request-check-finding";
+    public const string RequestCheckConfirm = "request-check-confirm";
+    public const string RequestCheckYesProduction = "request-check-yes-production";
+    public const string RequestCheckAcknowledge = "request-check-acknowledge";
     public const string RequestCancel = "request-cancel";
     public const string RequestEditParameters = "request-edit-parameters";
     public const string RequestPreviewAgain = "request-preview-again";

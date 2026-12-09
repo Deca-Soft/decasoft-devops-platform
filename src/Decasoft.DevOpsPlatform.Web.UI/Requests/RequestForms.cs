@@ -8,14 +8,18 @@ namespace Decasoft.DevOpsPlatform.Web.UI.Requests;
 /// <summary>A confirmation, or a decision that needs a reason, shown in <see cref="RequestDialog"/>.</summary>
 public sealed class RequestDialogForm
 {
-    public const int ReasonMaxLength = ChangeRequestApprovals.ReasonMaxLength;
-
     public required string Title { get; init; }
 
     public required string Message { get; init; }
 
     /// <summary>Null for a dialog without a reason field.</summary>
     public string? ReasonLabel { get; init; }
+
+    public int ReasonMaxLength { get; init; } = ChangeRequestApprovals.ReasonMaxLength;
+
+    public string ReasonHint { get; init; } = "The requester sees this in the request's history.";
+
+    public string ReasonMissing { get; init; } = "Write a reason for the requester.";
 
     /// <summary>Runs the command with the reason typed; returns the message to show, or null once it is done.</summary>
     public required Func<string?, Task<string?>> SaveAsync { get; init; }
@@ -28,7 +32,7 @@ public sealed class RequestDialogForm
 
     public bool Validate()
     {
-        ReasonError = ReasonLabel is not null && string.IsNullOrWhiteSpace(Reason) ? "Write a reason for the requester." : null;
+        ReasonError = ReasonLabel is not null && string.IsNullOrWhiteSpace(Reason) ? ReasonMissing : null;
         return ReasonError is null;
     }
 }

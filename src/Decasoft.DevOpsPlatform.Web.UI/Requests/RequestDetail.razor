@@ -1,3 +1,4 @@
+@using Decasoft.DevOpsPlatform.Application.Conversations
 @using Decasoft.DevOpsPlatform.Application.Deployments
 @using Decasoft.DevOpsPlatform.Application.Operations
 @using Decasoft.DevOpsPlatform.Application.Previews
@@ -8,6 +9,7 @@
 @implements IDisposable
 @inject IOperationRunner Runner
 @inject IRequestEvents RequestEvents
+@inject IAgentConversationEvents ChatEvents
 @inject NavigationManager Navigation
 @inject IDialogService Dialogs
 @inject IUserTimeZone TimeZone
@@ -148,7 +150,16 @@ else
                 Rejected: <span class="quote">@rejection.Reason</span>
             </FluentMessageBar>
         }
+        @if (checkReadFailed)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" role="alert" data-testid="@TestIds.RequestCheckError">The AI check couldn't be read, so Submit for approval isn't shown. Reload the page to try again.</FluentMessageBar>
+        }
     </div>
+
+    @if (check is not null)
+    {
+        <SubmitCheckPanel Check="check" ChangeRequestId="request.ChangeRequestId" Busy="busy" OpenDialog="OpenDialogAsync" Send="DecideAsync" />
+    }
 
     <div class="columns">
         <section class="panel" aria-label="Preview" data-testid="@TestIds.RequestPreview">
@@ -273,8 +284,8 @@ else
         ? @<FluentBadge Appearance="BadgeAppearance.Tint" Color="badge.Color" Class="attn" IconStart="@(new Icons.Regular.Size12.Warning())" Content="@badge.Text" data-testid="@testId" />
         : @<FluentBadge Appearance="BadgeAppearance.Tint" Color="badge.Color" Content="@badge.Text" data-testid="@testId" />;
 
-    private RenderFragment Button(string text, ButtonAppearance appearance, Func<Task> onClick, string testId) =>
-        @<FluentButton Type="ButtonType.Button" Appearance="appearance" Disabled="busy" OnClick="onClick" data-testid="@testId">@text</FluentButton>;
+    private RenderFragment Button(string text, ButtonAppearance appearance, Func<Task> onClick, string testId, bool disabled = false) =>
+        @<FluentButton Type="ButtonType.Button" Appearance="appearance" Disabled="busy || disabled" OnClick="onClick" data-testid="@testId">@text</FluentButton>;
 
     private RenderFragment PreviewBody => page!.LatestPreview switch
     {
