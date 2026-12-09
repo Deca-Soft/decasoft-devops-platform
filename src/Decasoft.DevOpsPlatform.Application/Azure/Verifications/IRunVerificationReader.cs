@@ -6,8 +6,8 @@ using Decasoft.DevOpsPlatform.Domain.Verifications;
 namespace Decasoft.DevOpsPlatform.Application.Azure.Verifications;
 
 /// <summary>
-/// Reads Azure for a verification after a run, with the preview identity's client: read access plus the what-if action, never
-/// write access (docs/16 V5). Only reads: it never changes Azure.
+/// Reads Azure for a verification after a run, and the stack for a preview whose stack deletes what it no longer has, with the
+/// preview identity's client: read access plus the what-if action, never write access (docs/16 V5). Only reads: it never changes Azure.
 /// </summary>
 public interface IRunVerificationReader
 {

@@ -340,7 +340,7 @@ For development, once per tenant; then each developer who runs the chat locally 
 ./tools/setup/Set-InternalApiRegistration.ps1 -TenantId <tenant-id> -Kind Development
 ```
 
-Each ID goes into one setting of the Web host:
+Each ID goes into one setting of the Web host. On a developer's machine it is set as in step 8. On App Service none is set by hand: every app setting there comes from the `appservice-private` blueprint, whose run replaces the whole list ([22](22-platform-deploy-checklist.md)), and `appservice-private.v1` holds none of these. They arrive as a new version of the blueprint when the Agents host goes to the cloud.
 
 | Setting | Value | Where |
 | --- | --- | --- |

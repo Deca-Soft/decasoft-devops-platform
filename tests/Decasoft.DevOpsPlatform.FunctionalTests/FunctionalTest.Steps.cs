@@ -78,6 +78,7 @@ public abstract partial class FunctionalTest
         await WaitForPathAsync(person, "/requests/new");
         await page.GetByTestId(TestIds.NewRequestProject).SelectOptionAsync(new SelectOptionValue { Label = project.Name });
         await page.GetByTestId(TestIds.NewRequestEnvironment).SelectOptionAsync(new SelectOptionValue { Label = environment });
+        await page.GetByTestId(TestIds.NewRequestBlueprint).SelectOptionAsync(new SelectOptionValue { Label = "Private storage account" });
         // Inside the Fluent text input's open shadow root.
         var accountName = page.GetByTestId(TestIds.RequestField(AccountNameField)).Locator("input");
         await accountName.FillAsync(account);

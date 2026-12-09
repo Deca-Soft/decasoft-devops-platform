@@ -78,8 +78,11 @@ public sealed class BlueprintsListTool : AgentTool<NoInput>, IAgentToolDescripti
 
     private static string Summary(BlueprintField field) => field switch
     {
-        TextField text => $"Text of {text.MinLength} to {text.MaxLength} characters from \"{text.AllowedCharacters}\".",
+        TextField text => text.PatternHint is null
+            ? $"Text of {text.MinLength} to {text.MaxLength} characters from \"{text.AllowedCharacters}\"."
+            : $"Text of {text.MinLength} to {text.MaxLength} characters from \"{text.AllowedCharacters}\". {text.PatternHint}",
         ChoiceField choice => $"One of: {string.Join(", ", choice.AllowedValues)}.",
+        AddressListField addresses => $"Up to {addresses.MaxAddresses} public IPv4 addresses separated by commas, with no spaces. Empty allows none.",
         _ => "A value the blueprint validates.",
     };
 }

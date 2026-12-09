@@ -45,6 +45,9 @@ public static class PreviewFailureCodes
     /// <summary>The deployment rebuilt for the call no longer hashes to the version's bundle hash.</summary>
     public const string BundleChanged = "previews.bundle_changed";
 
+    /// <summary>The stack would delete a resource of a type its blueprint keeps, such as a database a new version renamed.</summary>
+    public const string DeletesWhatTheBlueprintKeeps = "previews.deletes_what_the_blueprint_keeps";
+
     public const string Error = "previews.error";
 }
 
