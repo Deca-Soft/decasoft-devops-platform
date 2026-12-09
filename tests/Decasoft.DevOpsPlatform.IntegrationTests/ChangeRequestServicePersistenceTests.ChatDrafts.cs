@@ -77,6 +77,43 @@ public sealed partial class ChangeRequestServicePersistenceTests
         Assert.AreEqual(requestId, await InScopeAsync<PlatformDbContext, int?>(db => db.Set<Conversation>().Where(c => c.PublicId == started).Select(c => c.DraftChangeRequestId).SingleAsync(TestContext.CancellationToken)));
     }
 
+    // DOP-163: the preview summary and the explain tool read the saved version's newest run, Delete changes included, on SQL.
+    [TestMethod]
+    public async Task DraftsGetAndExplainFindingReadTheSavedVersionsPreviewOnSql()
+    {
+        var publicId = await ConversationWithDraftAsync(_requesterId, "stchat05");
+        var requestId = await SaveAsync(_requesterId, publicId, draftVersion: 1);
+        var version = (await DetailAsync(requestId)).Versions[^1];
+        await AsUserAsync(_requesterId, [AppRoles.Requester], async services =>
+        {
+            var run = Domain.Previews.PreviewRun.Queue(
+                Guid.NewGuid(), requestId, version.Number, version.BundleHash, _requesterId, Application.Previews.PreviewDeployment.Write(Inputs(requestId, "stchat05"), Domain.Deployments.StackSettings.Default), _time.GetUtcNow());
+            run.Start(run.Version, Guid.NewGuid(), _time.GetUtcNow());
+            run.Succeed(run.Version, [new("/subscriptions/x/resourceGroups/rg-billing-dev/providers/Microsoft.Storage/storageAccounts/stold01", Domain.Previews.PreviewChangeKind.Delete)], _time.GetUtcNow());
+            services.GetRequiredService<Domain.Previews.IPreviewRunRepository>().Add(run);
+            await services.GetRequiredService<IUnitOfWork>().SaveAsync(TestContext.CancellationToken);
+        });
+        var conversationId = await InScopeAsync<PlatformDbContext, int>(db => db.Set<Conversation>().Where(c => c.PublicId == publicId).Select(c => c.Id).SingleAsync(TestContext.CancellationToken));
+        var scope = new Application.Conversations.Tools.ToolScope(conversationId, _requesterId);
+
+        string preview = string.Empty, detail = string.Empty;
+        await AsUserAsync(_requesterId, [AppRoles.Requester], async services =>
+        {
+            var tools = services.GetServices<Application.Conversations.Tools.IAgentTool>().ToList();
+            var got = (Application.Conversations.Tools.DraftGetResult)await tools.Single(t => t.Name == Application.Conversations.Tools.DraftsGetTool.ToolName)
+                .RunAsync(new Application.Conversations.Tools.NoInput(), scope, TestContext.CancellationToken);
+            var p = got.Draft!.Preview;
+            preview = $"{p.Status}|{p.Delete.Value}|{p.Replace.Value}|{p.Counts!["delete"]}|{p.Findings.Single().Code}";
+            var explain = tools.Single(t => t.Name == Application.Conversations.Tools.DraftsExplainFindingTool.ToolName);
+            var input = new Application.Conversations.Tools.ExplainFindingInput(p.Findings.Single().FindingId);
+            Assert.IsNull(await explain.CheckAsync(input, scope, TestContext.CancellationToken));
+            detail = ((Application.Conversations.Tools.ExplainFindingResult)await explain.RunAsync(input, scope, TestContext.CancellationToken)).Untrusted.Detail!;
+        });
+
+        Assert.AreEqual($"succeeded|yes|not_checked|1|{Application.Conversations.Tools.DraftFindings.DeleteCode}", preview);
+        Assert.EndsWith("/storageAccounts/stold01", detail, StringComparison.Ordinal);
+    }
+
     private async Task<Guid> ConversationWithDraftAsync(int ownerId, string accountName, IReadOnlyList<int>? targets = null)
     {
         var publicId = Guid.Empty;

@@ -25,7 +25,7 @@ public sealed record DraftState(
     IReadOnlyList<DraftParameterState> Parameters,
     IReadOnlyList<DraftTargetState> Targets,
     WrittenByAssistant WrittenByAssistant,
-    string PreviewStatus);
+    DraftPreview Preview);
 
 public sealed record RequestValue(string Name, string? Value);
 
@@ -43,7 +43,7 @@ internal sealed record RequestVersions(int VersionCount);
 
 /// <summary><c>drafts_get_v1</c>: the conversation's draft, its owner's only (docs/23 §4.2).</summary>
 public sealed class DraftsGetTool(
-    IConversationRepository conversations, IInventoryToolReads reads, IVisibleScopeResolver scopes, IChangeRequestRepository requests, IPreviewRunRepository previews)
+    IConversationRepository conversations, IInventoryToolReads reads, IVisibleScopeResolver scopes, IChangeRequestRepository requests, IPreviewRunRepository previews, TimeProvider time)
     : ConversationTool<NoInput>, IAgentToolDescription
 {
     public const string NotSaved = "not_saved";
@@ -80,7 +80,9 @@ public sealed class DraftsGetTool(
         }
 
         var saved = draft.Saved is { } s && s.DraftVersion == own.DraftVersion ? s : null;
-        var preview = saved is null ? NotSaved : await PreviewStatusAsync(saved.ChangeRequestId, saved.RequestVersion, cancellationToken).ConfigureAwait(false);
+        var preview = saved is null
+            ? DraftFindings.NotSaved
+            : DraftFindings.Preview(await previews.GetLatestForVersionAsync(saved.ChangeRequestId, saved.RequestVersion, DraftFindings.Summary, cancellationToken).ConfigureAwait(false), time.GetUtcNow());
         return new DraftGetResult(
             own.DraftVersion,
             new DraftState(
@@ -121,15 +123,7 @@ public sealed class DraftsGetTool(
         return new DraftRequestState(requestId, versions.VersionCount, values, saved?.DraftVersion, saved?.RequestVersion);
     }
 
-    private async Task<string> PreviewStatusAsync(int requestId, int requestVersion, CancellationToken cancellationToken)
-    {
-        var latest = await previews.GetLatestForVersionAsync(requestId, requestVersion, r => new StoredStatus(r.Status), cancellationToken).ConfigureAwait(false);
-        return latest is null ? "not_run" : latest.Status.ToString().ToLowerInvariant();
-    }
-
     private sealed record TargetName(string Name, string Type);
 
     private sealed record StoredDeployment(string Deployment);
-
-    private sealed record StoredStatus(PreviewRunStatus Status);
 }

@@ -97,6 +97,7 @@ public static class AgentToolServices
         Registration<InventoryResolveNamesTool, ResolveNamesInput>(),
         Registration<InventoryCompareEnvironmentsTool, CompareEnvironmentsInput>(),
         Registration<DraftsGetTool, NoInput>(),
+        Registration<DraftsExplainFindingTool, ExplainFindingInput>(),
         Registration<StoragePrivateDraftTool, DraftProposeInput<StoragePrivateParameters>>(),
         Registration<AppServicePrivateDraftTool, DraftProposeInput<AppServicePrivateParameters>>(),
         Registration<SqlDatabasePrivateDraftTool, DraftProposeInput<SqlDatabasePrivateParameters>>(),
@@ -112,6 +113,7 @@ public static class AgentToolServices
             .AddAgentTool<InventoryResolveNamesTool, ResolveNamesInput>()
             .AddAgentTool<InventoryCompareEnvironmentsTool, CompareEnvironmentsInput>()
             .AddAgentTool<DraftsGetTool, NoInput>()
+            .AddAgentTool<DraftsExplainFindingTool, ExplainFindingInput>()
             .AddAgentTool<StoragePrivateDraftTool, DraftProposeInput<StoragePrivateParameters>>()
             .AddAgentTool<AppServicePrivateDraftTool, DraftProposeInput<AppServicePrivateParameters>>()
             .AddAgentTool<SqlDatabasePrivateDraftTool, DraftProposeInput<SqlDatabasePrivateParameters>>()

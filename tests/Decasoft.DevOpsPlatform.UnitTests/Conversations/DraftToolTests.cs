@@ -223,7 +223,7 @@ public sealed class DraftToolTests
     private async Task<string> GetAsync() =>
         JsonSerializer.Serialize(await GetTool().RunAsync(new NoInput(), Scope(), TestContext.CancellationToken), Web);
 
-    private DraftsGetTool GetTool() => new(_store, _reads, new VisibleScopeResolver(User()), _requests, _requests);
+    private DraftsGetTool GetTool() => new(_store, _reads, new VisibleScopeResolver(User()), _requests, _requests, new FakeTimeProvider(Now));
 
     private StoragePrivateDraftTool Tool(IActionGuard? guard = null, FakeConversationStore? store = null) =>
         new(guard ?? new TokenRoleGuard(User()), _reads, new VisibleScopeResolver(User()), store ?? _store, _requests, new FakeTimeProvider(Now));
