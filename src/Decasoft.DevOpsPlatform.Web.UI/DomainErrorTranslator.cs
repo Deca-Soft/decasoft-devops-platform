@@ -10,6 +10,7 @@ using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Domain.Reviews;
+using Decasoft.DevOpsPlatform.Domain.Settings;
 using Decasoft.DevOpsPlatform.Domain.Verifications;
 using Decasoft.DevOpsPlatform.Web.UI.Requests;
 
@@ -76,6 +77,36 @@ public static class DomainErrorTranslator
         [ChangeRequestErrorCodes.ScriptsNotApproved] = "Scripts are downloaded once the request is approved. Until then, read them on this page.",
         [ChangeRequestErrorCodes.DownloadTokenInvalid] = "That download link has expired or was already used. Download the scripts again from the request page.",
         [ChangeRequestErrorCodes.ApprovalsMissing] = "The approved version has fewer approvals than its environment needs now: production needs two approvers. The requester can save a new version and have it approved again.",
+        [SettingErrorCodes.VersionConflict] = "The setting changed since you opened the page. Reload it to see its value.",
+        [SettingErrorCodes.CreationKeyRequired] = "The change couldn't be saved. Reload the page and try again.",
+        [SettingErrorCodes.CreationKeyInUse] = "The change couldn't be saved. Reload the page and try again.",
+        [SettingErrorCodes.ReasonRequired] = "Write why you change this setting.",
+        [SettingErrorCodes.ReasonTooLong] = "A reason is at most 500 characters. Shorten it and try again.",
+        [SettingErrorCodes.ReasonHoldsSecret] = "The reason holds text that looks like a secret. Remove it and try again.",
+        [SettingErrorCodes.ReasonScanTooLong] = "The check for secrets in the reason couldn't finish because the reason is too long for it. Shorten it and try again.",
+        [SettingErrorCodes.ReasonScanOutOfTime] = "The check for secrets in the reason couldn't finish because it ran out of time. Try again.",
+        [ChangeRequestErrorCodes.NotAnApprover] = "Only an Admin who approved this version runs it.",
+        [PlatformRunCodes.ExecutionOff] = "Platform execution is off, so nothing runs. An Admin turns it on in Settings; until then, run the approved scripts yourself and mark the request as run.",
+        [PlatformRunCodes.BundleChanged] = "What would run is no longer exactly what was approved, so nothing ran. The requester saves a new version, and it is previewed and approved again.",
+        [PlatformRunCodes.ResourceExists] = "A resource the approved preview creates already exists in Azure, so nothing ran. The requester saves a new version, which is previewed and approved again.",
+        [PlatformRunCodes.AzureChanged] = "Azure no longer matches the approved preview, so nothing ran. The requester saves a new version, which is previewed and approved again.",
+        [PlatformRunCodes.DeletesWhatTheBlueprintKeeps] = "Azure says this version would now delete a resource the stack must keep, so nothing ran. The requester saves a new version that keeps the names the deployed resources have, and it is previewed and approved again.",
+        [PlatformRunCodes.CouldNotCheck] = "Azure couldn't be compared with the approved preview, so nothing ran. Try again in a moment.",
+        [PlatformRunCodes.ApprovedPreviewMissing] = "The version was previewed again after its approval, so the run has no approved preview to compare Azure with, and nothing ran. The requester saves a new version, which is previewed and approved again.",
+        [PlatformRunCodes.CheckStillOpen] = "A check of an earlier run is still running, so nothing ran. Run once it finishes.",
+        [PlatformRunCodes.RunInProgress] = "The platform is running this request; the check after its run follows it, so Verify again waits until the run ends.",
+        [PlatformRunCodes.IdentityUnavailable] = "The platform's deployment identity couldn't sign in to Azure, so nothing reached Azure and nothing changed. An Admin checks the platform's Azure setup.",
+        [PlatformRunCodes.Succeeded] = "Azure finished the deployment. The check after the run compares Azure with what was approved.",
+        [PlatformRunCodes.DeploymentFailed] = "The deployment failed in Azure. Retry runs the same version again; Fix as new version changes it.",
+        [PlatformRunCodes.AzureRefused] = "Azure refused the deployment before changing anything, so the request is approved again.",
+        [PlatformRunCodes.AzureUnavailable] = "Azure didn't answer clearly; the platform asks it again.",
+        [PlatformRunCodes.NotStarted] = "The run didn't start before it expired, so nothing reached Azure and the request is approved again.",
+        [PlatformRunCodes.ResultUnknown] = "The run's result isn't known yet. Reload the page: the platform's run and the check after it settle it.",
+        [PlatformRunCodes.CreationKeyRequired] = "The run couldn't be queued. Reload the page and try again.",
+        [PlatformRunCodes.ReferenceInvalid] = "The run couldn't be queued. Reload the page and try again.",
+        [PlatformRunCodes.VersionConflict] = "The run changed while the page was open. Reload the page to see it.",
+        [PlatformRunCodes.NotAllowedInStatus] = "The run has already ended. Reload the page to see how.",
+        [PlatformRunCodes.OpenExists] = "This request already has a platform run in progress. Reload the page to see it.",
         [ChangeRequestErrorCodes.TooManyRuns] = "This version was run as many times as a version may be. Fix it as a new version, which needs a new approval.",
         [ChangeRequestErrorCodes.NewerRunOnStack] = "Another request was run on this instance after this one. Running this version again would undo it, so it can't be retried. Fix it as a new version instead.",
         [VerificationErrorCodes.OpenExists] = "A check of an earlier run is still running. Mark the request as run once it finishes.",

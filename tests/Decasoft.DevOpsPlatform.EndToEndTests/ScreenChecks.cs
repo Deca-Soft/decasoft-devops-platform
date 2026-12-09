@@ -50,6 +50,7 @@ internal static class ScreenChecks
         Screen.InventoryScopeApprover or Screen.InventoryScopeRequester => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NotificationBell, TestIds.InventoryTitle, InventoryList(width)],
         Screen.InventoryEmpty => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NotificationBell, TestIds.InventoryTitle, TestIds.InventoryEmpty],
         Screen.Projects => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NotificationBell, TestIds.ProjectsTitle, TestIds.ProjectsNew, TestIds.ProjectCard],
+        Screen.Settings => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NotificationBell, TestIds.SettingsExecution, TestIds.SettingsExecutionToggle],
         Screen.AccessDenied => [TestIds.LayoutUserName, TestIds.SignOut, TestIds.AccessDeniedTitle],
         Screen.SignedOut => [TestIds.SignedOutTitle],
         Screen.MyRequests => [TestIds.LayoutUserName, TestIds.LayoutEnvironment, TestIds.NotificationBell, TestIds.MyRequestsTitle, TestIds.MyRequestsNew, TestIds.MyRequestsList],

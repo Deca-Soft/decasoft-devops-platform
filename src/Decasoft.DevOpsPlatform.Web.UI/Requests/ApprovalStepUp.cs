@@ -13,7 +13,8 @@ internal sealed class ApprovalStepUp(NavigationManager navigation)
 {
     public const string FirstAsk = "Without a verification for this approval in the last five minutes, you sign in again at Microsoft with your second factor first.";
     public const string Back = "You're back from Microsoft. Confirm to approve.";
-    public const string Failed = "The verification with Microsoft didn't finish, or signed in another account, so nothing was approved. Press Approve to try again.";
+    public const string Failed = "The verification with Microsoft didn't finish, or signed in another account, so nothing was done. Press the button again to try again.";
+    public const string RunBack = "You're back from Microsoft. Confirm to run.";
 
     private bool outcomeRead;
     private bool resume;
@@ -67,11 +68,14 @@ internal sealed class ApprovalStepUp(NavigationManager navigation)
         return taken;
     }
 
-    public void Begin(DecideRequestCommand command)
+    public void Begin(DecideRequestCommand command) => Begin(AppAction.ApproveRequest, ChangeRequestApprovals.StepUpFor(command));
+
+    /// <summary>The command about to be sent asks a verification for this action and subject: Run (DOP-170) as Approve does.</summary>
+    public void Begin(AppAction action, StepUpSubject subject)
     {
         // The page's own address without the last outcome, which the web host adds again on the way back.
         var returnPath = "/" + navigation.ToBaseRelativePath(navigation.GetUriWithQueryParameter(StepUpLink.OutcomeParameter, (string?)null));
-        pendingPath = StepUpLink.For(AppAction.ApproveRequest, ChangeRequestApprovals.StepUpFor(command), returnPath);
+        pendingPath = StepUpLink.For(action, subject, returnPath);
     }
 
     public void End() => pendingPath = null;

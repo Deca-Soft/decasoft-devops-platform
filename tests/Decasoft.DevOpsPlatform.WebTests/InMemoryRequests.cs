@@ -19,6 +19,8 @@ internal sealed class InMemoryRequests(InMemoryProjects projects, TimeProvider t
     /// <summary>The verifications Mark as run and Verify again queue, which the preview job finishes.</summary>
     public InMemoryVerifications Verifications { get; } = new();
 
+    public InMemoryPlatformRuns PlatformRuns { get; } = new();
+
     private readonly Lock _lock = new();
     private readonly List<ChangeRequest> _requests = [];
     private readonly List<PreviewRun> _runs = [];
@@ -53,6 +55,7 @@ internal sealed class InMemoryRequests(InMemoryProjects projects, TimeProvider t
         services.AddSingleton<IPreviewRunRepository>(this);
         Notifications.ReplaceRepository(services);
         Verifications.ReplaceRepository(services);
+        PlatformRuns.ReplaceRepository(services);
     }
 
     /// <summary>A row written as the SQL repository would have stamped it: for seeds that need a fixed creation time.</summary>

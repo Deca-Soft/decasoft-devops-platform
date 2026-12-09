@@ -53,12 +53,18 @@ public static class VerificationFailureCodes
     public const string Error = "verifications.error";
 }
 
-/// <summary>Why a verification is <see cref="VerificationStatus.NotFinished"/>: it expired before any pass finished it, so nothing was checked.</summary>
+/// <summary>
+/// Why a verification is <see cref="VerificationStatus.NotFinished"/>: it expired before any pass finished it, or the check after a
+/// platform run took its place; either way nothing was checked.
+/// </summary>
 public static class VerificationNotFinishedReasons
 {
     public const string NotStarted = "verifications.not_started";
 
     public const string Interrupted = "verifications.interrupted";
+
+    /// <summary>A platform run finished while it was open: the check queued after that run replaced it (DOP-170).</summary>
+    public const string Superseded = "verifications.superseded";
 }
 
 public static class TemplateHashChecks

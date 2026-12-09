@@ -2,7 +2,8 @@ using Decasoft.DevOpsPlatform.Application.Operations;
 
 namespace Decasoft.DevOpsPlatform.Hosts.Web;
 
-// The other allowed user of IServiceScopeFactory, for background jobs and the one session read when a circuit opens or reconnects.
+// The other allowed user of IServiceScopeFactory, for background jobs, the secret scanner's start-up warm-up and the one session
+// read when a circuit opens or reconnects.
 // Signs nobody in, so the scope's ICurrentUser throws when read, unless the operation names the person it acts for (IJobActor).
 internal sealed class BackgroundOperationRunner(IServiceScopeFactory scopeFactory) : IBackgroundOperationRunner
 {

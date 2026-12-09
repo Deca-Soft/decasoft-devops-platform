@@ -26,7 +26,7 @@ internal enum EntryOn
 /// has no address of its own: its entry is a button or a part of a page that another action opens, or, for Download, an
 /// address that refuses every role alike (see <see cref="RoleMatrix.EntryPoints"/>).
 /// </param>
-/// <param name="EntryOnly">Checked for the entry point and the direct address only: finishing it needs the inventory reader, which these tests refuse.</param>
+/// <param name="EntryOnly">Checked for the entry point and the direct address only: finishing it needs the inventory reader, which these tests refuse, or a step-up verification.</param>
 internal sealed record EntryPoint(EntryOn On, string TestId, string? Path = null, string? DirectPath = null, bool EntryOnly = false);
 
 /// <summary>
@@ -55,6 +55,9 @@ internal static class RoleMatrix
         [AppAction.DownloadRequestScripts] = new(EntryOn.OwnApprovedRequest, TestIds.RequestDownload),
         // No direct address: it is a command on the request's page. Checked after Download, which needs the request still approved.
         [AppAction.MarkRequestRun] = new(EntryOn.OwnApprovedRequest, TestIds.RequestMarkRun),
+        [AppAction.ReadPlatformSettings] = new(EntryOn.Page, TestIds.SettingsExecution, "/settings", DirectPath: "/settings", EntryOnly: true),
+        // Entry only: a change sends the Admin to the provider for a step-up verification, which RequestFlowTests (E2E) follows.
+        [AppAction.ChangePlatformSettings] = new(EntryOn.Page, TestIds.SettingsExecutionToggle, "/settings", EntryOnly: true),
     };
 
     /// <summary>Actions nothing in the UI offers, each with the reason.</summary>
@@ -68,8 +71,7 @@ internal static class RoleMatrix
         [AppAction.ListInventoryResources] = "Only the internal tool-call API runs it, for the agent's inventory tools; no page does.",
         [AppAction.ProposeDraft] = "Only the internal tool-call API runs it, for the agent's drafts_propose_* tools; no page does.",
         [AppAction.ReadOwnDraft] = "Only the internal tool-call API runs it, for the agent's drafts_get_v1; no page does.",
-        [AppAction.ReadPlatformSettings] = "No page shows the platform settings until the settings page (DOP-178).",
-        [AppAction.ChangePlatformSettings] = "No page changes a platform setting until the settings page (DOP-178).",
+        [AppAction.RunRequest] = "Run shows only while platform execution is on, and the matrix runs with it off; the unit, component and SQL tests of DOP-170 check who is offered it.",
     };
 
     /// <summary>The table's answer for a person holding <paramref name="roles"/>.</summary>

@@ -740,7 +740,7 @@ public sealed partial class ChangeRequestServiceTests
 
         public ChangeRequestRuns Runs(RequestUser user) =>
             new(Store, new RoleAuthorizer(user), new TokenRoleGuard(user), new VisibleScopeResolver(user), user,
-                new RequestRunRecorder(Store, Store, Store, Store, new VerificationQueuing(Store, Trigger, Time), Events, Time),
+                new RequestRunRecorder(Store, Store, Store, Store, new VerificationQueuing(Store, Store, Trigger, Time), Events, Time),
                 new RequestRetries(Store, Store, Store, Store, Scripts, Events, Time));
 
         public ApprovedScripts Scripts => new(Store, BlueprintFiles.Gate(), new DeploymentScriptGenerator(new SecretScanner(CanarySet.None, new FakeTimeProvider())));
@@ -757,6 +757,13 @@ public sealed partial class ChangeRequestServiceTests
 
         public VerificationResults Results => new(Store, Store, Store, Store, Actor, Events, Time);
 
+        /// <summary>Azure as the execution identity sees it, for the platform runs a pass deploys (DOP-170).</summary>
+        public FakeDeploymentStacks Azure { get; } = new();
+
+        public RecordingLogger<PlatformRunWorker> PlatformRunLogs { get; } = new();
+
+        public PlatformRunQueuing PlatformRunQueue => new(Store, new VerificationQueuing(Store, Store, Trigger, Time), Trigger, Time);
+
         /// <summary>One pass of the preview job, which runs the verifications too.</summary>
         public Task<PreviewPassResult> PassAsync(CancellationToken cancellationToken = default)
         {
@@ -765,9 +772,13 @@ public sealed partial class ChangeRequestServiceTests
                 new VerificationRuns(Store, Store, Store, Events, Time),
                 Results,
                 new VerificationExecution(BlueprintFiles.Gate(), Reader),
-                new JobLeases(Leases, Leases, Time));
+                new JobLeases(Leases, Leases, Time),
+                new PlatformRunJobRuns(Store, Store, Store, Events, Time),
+                new PlatformRunExecution(BlueprintFiles.Gate(), Azure),
+                new PlatformRunResults(Store, Store, Store, PlatformRunQueue, Actor, Events, Time));
             var verifications = new VerificationWorker(runner, Time, WorkerLogs);
-            return new PreviewWorker(runner, Events, verifications, Time, NullLogger<PreviewWorker>.Instance).RunAsync(TestLeases.Timing, cancellationToken);
+            var platformRuns = new PlatformRunWorker(runner, Time, PlatformRunLogs);
+            return new PreviewWorker(runner, Events, verifications, platformRuns, Time, NullLogger<PreviewWorker>.Instance).RunAsync(TestLeases.Timing, cancellationToken);
         }
 
         public Task<int> CreatedAsync(RequestUser? user = null, string instanceName = DeploymentFixture.AccountName) =>

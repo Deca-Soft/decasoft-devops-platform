@@ -164,11 +164,18 @@ public sealed class ScanCostTests
         Assert.IsLessThan(SecretScanner.TimeBudget * 2, TimeProvider.System.GetElapsedTime(started));
     }
 
-    // A fresh scanner's first scan is not refused: one attempt and the scanner's own retry, nothing repeated by the test.
+    // A fresh scanner's first scan after the host's start-up warm-up is not refused: one attempt and the scanner's own retry,
+    // nothing repeated by the test. Compiled code is the process's, so only a run of this test alone in a new process measures a start.
     [TestMethod]
     public void AFreshScannersFirstScanOfAQuarterMegabyteFinishesWithinTheBudgetOfTheScaledClock()
     {
-        var scan = ScanOnTheScaledClock(CanarySet.FromValues([Canary("cold")]), MixedLines());
+        var canaries = CanarySet.FromValues([Canary("cold")]);
+        var warmUpStarted = TimeProvider.System.GetTimestamp();
+        var warmUp = SecretScannerWarmUp.Run(new SecretScanner(canaries, new ScaledTimeProvider(s_clockFactor)));
+        var warmUpWall = TimeProvider.System.GetElapsedTime(warmUpStarted);
+
+        var scan = ScanOnTheScaledClock(canaries, MixedLines(), string.Create(CultureInfo.InvariantCulture,
+            $"after a warm-up of {warmUpWall.TotalMilliseconds:F1} ms over {warmUp.Scans} scans, {warmUp.Outcome}"));
 
         Assert.DoesNotContain(SecretKind.ScanIncomplete, scan.Hits.Select(hit => hit.Kind).ToList());
     }

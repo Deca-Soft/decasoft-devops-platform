@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Changes;
+using Decasoft.DevOpsPlatform.Application.Azure.Executions;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Azure.Names;
 using Decasoft.DevOpsPlatform.Application.Azure.Previews;
@@ -14,7 +15,7 @@ namespace Decasoft.DevOpsPlatform.EndToEndTests;
 /// Stands in for every Azure port: a call is recorded and fails, so a screen that starts reaching Azure fails its test. The one
 /// exception is the name check before a request is created, which answers every name as free.
 /// </summary>
-internal sealed class RefusedAzure : IInventoryReader, IChangeFeed, IPreviewService, IRunVerificationReader, IAzureNameCheck
+internal sealed class RefusedAzure : IInventoryReader, IChangeFeed, IPreviewService, IRunVerificationReader, IAzureNameCheck, IDeploymentExecutor
 {
     public ConcurrentQueue<string> Calls { get; } = new();
 
@@ -38,6 +39,12 @@ internal sealed class RefusedAzure : IInventoryReader, IChangeFeed, IPreviewServ
 
     public Task<IReadOnlyList<Domain.Verifications.ComparedChange>> CompareAsync(PreparedDeployment deployment, CancellationToken cancellationToken) =>
         throw Refuse(nameof(IRunVerificationReader));
+
+    public Task CheckSignInAsync(CancellationToken cancellationToken) => throw Refuse(nameof(IDeploymentExecutor));
+
+    public Task StartAsync(ApprovalBundle bundle, Guid runKey, CancellationToken cancellationToken) => throw Refuse(nameof(IDeploymentExecutor));
+
+    public Task<DeploymentProgress?> ReadAsync(DeploymentStackTarget target, Guid runKey, CancellationToken cancellationToken) => throw Refuse(nameof(IDeploymentExecutor));
 
     public Task<NameCheckResult> CheckAsync(GlobalNameKind kind, ResourceGroupScope scope, string name, CancellationToken cancellationToken) =>
         Task.FromResult(NameCheckResult.Available);

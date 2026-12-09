@@ -1,5 +1,6 @@
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Changes;
+using Decasoft.DevOpsPlatform.Application.Azure.Executions;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Azure.Names;
 using Decasoft.DevOpsPlatform.Application.Azure.Previews;
@@ -71,6 +72,8 @@ internal sealed class FunctionalHost : WebApplicationFactory<Program>
             services.RemoveAll<IPreviewService>();
             services.AddSingleton<IInventoryReader>(Boundary.Azure);
             services.AddSingleton<IChangeFeed>(Boundary.Azure);
+            services.RemoveAll<IDeploymentExecutor>();
+            services.AddSingleton<IDeploymentExecutor>(Boundary.Azure);
             services.AddSingleton<IPreviewService>(Previews);
             services.RemoveAll<IRunVerificationReader>();
             services.AddSingleton<IRunVerificationReader>(Previews);

@@ -36,6 +36,7 @@ internal sealed class PlatformDbContext(
         modelBuilder.ApplyConfiguration(new Requests.ChangeRequestParameterConfiguration());
         modelBuilder.ApplyConfiguration(new Previews.PreviewRunConfiguration());
         modelBuilder.ApplyConfiguration(new Previews.PreviewRunChangeConfiguration());
+        modelBuilder.ApplyConfiguration(new Requests.PlatformRunConfiguration());
         modelBuilder.ApplyConfiguration(new Verifications.RunVerificationConfiguration());
         modelBuilder.ApplyConfiguration(new Verifications.RunVerificationChangeConfiguration());
         modelBuilder.ApplyConfiguration(new Verifications.RunVerificationStackResourceConfiguration());

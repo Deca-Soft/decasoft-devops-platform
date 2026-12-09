@@ -133,6 +133,21 @@ public sealed class RoleAuthorizerTests
         }
     }
 
+    // The table's indexer initialisers let a later row with the same value silently replace an earlier one.
+    [TestMethod]
+    public void EveryActionHasItsOwnValue()
+    {
+        var values = Enum.GetValues<AppAction>().Select(action => (int)action).ToList();
+
+        Assert.HasCount(values.Count, values.Distinct());
+    }
+
+    [TestMethod]
+    public void OnlyAnAdminMayRunARequest()
+    {
+        Assert.IsTrue(AuthorizationTable.Rows[AppAction.RunRequest].SetEquals([AppRoles.Admin]));
+    }
+
     // A write demanded here would skip the Entra check; failing loudly makes the service use IActionGuard.
     [TestMethod]
     public void AnAllowedWriteDemandedWithoutTheGuardThrows()

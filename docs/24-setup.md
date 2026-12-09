@@ -439,6 +439,58 @@ An `ANTHROPIC_API_KEY` in your environment does no harm: the host removes every 
 | The Agents host stops at start with `Claude:Credential:Kind ClaudeCli is only for Development` | It was started outside `Development`: use `dotnet run` as above, whose launch profile sets it |
 | The Agents host stops at start saying the `ApiKey` kind is refused | The Console kind waits for the chat's spend limits (DOP-188, DOP-189) |
 
+## 13. Platform execution: the deployment identity and its role (DOP-170)
+
+Run lets the platform deploy an approved request itself (phase 3). It is off on a new installation: an Admin turns it on in
+**Settings** (`/settings`), with a reason and a fresh verification with Microsoft (step 11). Turning it on grants nothing in
+Azure. The platform deploys with an identity of its own, `Azure:Execution`, never the inventory's (`Azure:ClientId`) or the
+preview's (`Azure:Preview`); the host refuses to start when it names either. Until it is set, every Run stops before Azure with
+"the platform's deployment identity couldn't sign in", nothing changes, and Mark as run keeps working as before.
+
+What Run does: it checks the request (the bundle hash again, the approvals counted again, a fresh what-if against the approved
+preview) and that the identity gets a token, then queues the run and returns. The preview job (the same hosted service and lease as
+the previews, [background tasks with hosted services](https://learn.microsoft.com/aspnet/core/fundamentals/host/hosted-services))
+sends the stack with `WaitUntil.Started`, tagged with the run's key, and reads its `provisioningState` every 15 seconds until
+Azure ends it ([CreateOrUpdateAsync](https://learn.microsoft.com/dotnet/api/azure.resourcemanager.resources.deploymentstacks.deploymentstackcollection.createorupdateasync),
+[ProvisioningState](https://learn.microsoft.com/dotnet/api/azure.resourcemanager.resources.deploymentstacks.deploymentstackdata.provisioningstate)).
+A restarted job finds its deployment by that tag and follows it instead of sending it again. The deployment client sends each
+call once, without the SDK's retries ([RetryOptions.MaxRetries](https://learn.microsoft.com/dotnet/api/azure.core.retryoptions.maxretries)),
+and a send that fails is checked against the tag before it counts as refused. Once sent, the run is only followed: a platform
+release that changes what the version would rebuild to, or a read that fails, never ends it as "nothing reached Azure". The page
+shows each step as it happens, pushed to it: queued, sending, Azure deploying, and the end:
+
+| Azure's answer | The request |
+| --- | --- |
+| The deployment succeeded | Run; the check after the run follows, as after Mark as run |
+| The deployment ran and failed | Failed, with Azure's error code; Retry and the fix path apply |
+| Before the send, Azure refused the read or the send (a 4xx such as `AuthorizationFailed` from a missing role), or the identity couldn't sign in | Approved again at once; nothing reached Azure, and Run or Mark as run is offered again |
+| No answer before the run's two hours end | Approved if no pass of the job took the run; otherwise Run, and the check after it settles what Azure holds |
+
+Verify again is not offered while the run is queued or deploying; once its two hours end, it is offered again even before the job
+records the end. When the end queues the check after the run, that check replaces one Verify again queued if it is still open; a run
+no pass took queues no check and returns the request to Approved.
+
+**Pending (DOP-216): the setup script doesn't create this identity or grant its role yet, and Claude doesn't create either.**
+Sebs, or the Admin who runs the setup, does it once per environment, in the subscription of the environment's resource group:
+
+1. **The identity.** In Azure: a user-assigned managed identity for the web app (for example `id-devopsapp-execution-<env>`),
+   attached to the App Service. Locally: an app registration with a certificate in `CurrentUser\My`, as the preview's (step 8).
+   One identity per environment, production its own (docs/07 §9).
+2. **The role, on the environment's resource group only**, never the subscription:
+   - **Contributor**, which manages stacks whose deny settings mode is `none`; and
+   - **Azure Deployment Stack Owner** when a blueprint's stack uses `denyDelete` or `denyWriteAndDelete`, which needs
+     `Microsoft.Resources/deploymentStacks/manageDenySetting/action`
+     ([deployment stack built-in roles](https://learn.microsoft.com/azure/azure-resource-manager/bicep/deployment-stacks#built-in-roles),
+     [stacks and the CD identity](https://learn.microsoft.com/azure/azure-resource-manager/bicep/validation-deployment-gates#use-deployment-stacks)).
+   - A blueprint that attaches user-assigned identities (the App Service blueprint, docs/22) also needs
+     `Microsoft.ManagedIdentity/userAssignedIdentities/assign/action` on those identities.
+3. **The settings** (none is a secret): `Azure:Execution:Credential` (`ManagedIdentity` or `CertificateFromUserStore`),
+   `Azure:Execution:ClientId`, and for a certificate `Azure:Execution:TenantId` and `Azure:Execution:CertificateThumbprint`.
+4. **Check and record.** `az role assignment list --assignee <client-id> --all --output table` lists only the resource group's
+   assignments; record the output with the environment's name (DOP-170 done-when 9).
+5. **Price** (DOP-170 done-when 10): a user-assigned managed identity and a role assignment cost nothing; Run adds one what-if
+   and one deployment per press; while a run is open the job reads the stack once every 15 seconds, and nothing when none is.
+
 ## Troubleshooting
 
 **People see "Need admin approval" at their first sign-in (AADSTS90094).** Nobody has granted consent for this registration yet. Assignment is required, so people cannot consent for themselves ([consent errors](https://learn.microsoft.com/entra/identity/enterprise-apps/application-sign-in-unexpected-user-consent-error)). A Cloud Application Administrator grants it once: step 2, "Grant consent for sign-in". If API permissions shows no `openid` or `profile`, run the script first: it declares them.

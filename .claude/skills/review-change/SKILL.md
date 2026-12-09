@@ -2,7 +2,8 @@
 name: review-change
 description: >-
   Run the review rounds of CLAUDE.md "Working process" on a DevopsApp change: round 1 by the
-  code-reviewer agent and the adversarial-review skill, each fresh; findings proven, fixed by the
+  code-reviewer agent and the adversarial-review skill, each fresh (adversarial-review alone on a small
+  change, as CLAUDE.md defines it); findings proven, fixed by the
   implementer, and re-read in up to two more rounds by a new reviewer. Works on the working tree plus the
   branch against main, or on a named branch.
 when_to_use: >-
@@ -30,6 +31,9 @@ the tree had uncommitted changes. If the scope is empty, say so and stop.
 
 ## 2. Round 1, first reader: code-reviewer
 
+Skip this step on a small change as `CLAUDE.md` "Working process" rule 2 defines it; step 3 is then
+round 1's only reader.
+
 Delegate to the **code-reviewer** agent with the scope (target, base, revision) and nothing else: no
 opinion of yours about the risks. It returns a verdict, numbered findings, its verification and a "Not
 reviewed" line.
@@ -38,7 +42,7 @@ reviewed" line.
 
 Invoke the **adversarial-review** skill with the same target (the branch name, or nothing for the
 working tree). It runs in a fresh subagent that has not seen this conversation or review 1, and you get
-its result in this turn. Do not pass it review 1's findings.
+its result in this turn. Do not pass it review 1's findings. Its subagent runs at effort `high`.
 
 ## 4. Merge and report to Sebs
 
@@ -56,7 +60,8 @@ If round 1 is clean, stop here: the change is ready to commit.
 
 Every Medium-or-worse finding is proven first: a failing test, and a fresh agent confirms the problem
 exists. A finding that cannot be proven is reported as such, not fixed. Proven findings go by message to
-the implementer that wrote the change (a new **implementer** only when that one is gone); it fixes or
+the implementer that wrote the change (a fresh **implementer** with a short summary when that one is gone, has compacted or stopped for
+context, or has been idle more than 5 minutes: `CLAUDE.md` rule 4); it fixes or
 refuses with a reason. LOW findings go to a Jira ticket (written with `ticket-writing`) instead, except a comment or doc the change made
 false, which is fixed at once.
 

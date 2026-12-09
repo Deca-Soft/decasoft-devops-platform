@@ -240,8 +240,14 @@ public sealed class PlatformSettingStorageTests
         Assert.AreEqual($"{AuditEntry.ProjectCreated},{AuditEntry.SettingChanged}", await LedgerAsync());
     }
 
-    private Task<SettingWriteOutcome> ChangeAsync(int value, int expectedVersion) =>
-        InScopeAsync<PlatformSettings, SettingWriteOutcome>(s => s.ChangeAsync(new ChangeSettingCommand<int>(Limit, Guid.NewGuid(), expectedVersion, value, Reason), TestContext.CancellationToken));
+    // Verified first, as the Settings page does (DOP-170): the service refuses a change without it.
+    private async Task<SettingWriteOutcome> ChangeAsync(int value, int expectedVersion)
+    {
+        await using var scope = _services!.CreateAsyncScope();
+        var command = new ChangeSettingCommand<int>(Limit, Guid.NewGuid(), expectedVersion, value, Reason);
+        scope.ServiceProvider.GetRequiredService<TestStepUpEvidence>().VerifyFor(AppAction.ChangePlatformSettings, PlatformSettings.StepUpFor(command), _time.GetUtcNow());
+        return await scope.ServiceProvider.GetRequiredService<PlatformSettings>().ChangeAsync(command, TestContext.CancellationToken);
+    }
 
     private async Task SignInAdminAsync() => _user.UserId = await RegisterAsync();
 

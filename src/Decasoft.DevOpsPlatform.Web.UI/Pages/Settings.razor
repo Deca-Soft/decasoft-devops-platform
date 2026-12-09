@@ -1,0 +1,210 @@
+@page "/settings"
+@attribute [Authorize(Roles = AppRoles.Admin)]
+@using Decasoft.DevOpsPlatform.Application.Operations
+@using Decasoft.DevOpsPlatform.Application.Security
+@using Decasoft.DevOpsPlatform.Application.Settings
+@using Decasoft.DevOpsPlatform.Domain.Common
+@using Decasoft.DevOpsPlatform.Web.UI.Requests
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.Extensions.Logging
+@inject IOperationRunner Runner
+@inject IDialogService Dialogs
+@inject NavigationManager Navigation
+@inject ILogger<Settings> Logger
+
+<PageTitle>Settings · Decasoft Agentic DevOps Platform</PageTitle>
+
+<nav class="breadcrumb" aria-label="Breadcrumb">
+    <ol>
+        <li><a href="/">Home</a></li>
+        <li><FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" aria-hidden="true" /><span aria-current="page">Settings</span></li>
+    </ol>
+</nav>
+
+<header class="page-head">
+    <h1>Settings</h1>
+    <p class="sub">Platform settings. Each change keeps a reason in the settings history and asks you to verify with Microsoft first.</p>
+</header>
+
+@if (blocked is not null)
+{
+    <AccessMessage Message="blocked" />
+}
+else
+{
+    <div class="messages">
+        @if (error is not null)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" role="alert">
+                @error
+                @if (StepUp.VerifyAgainPath is not null)
+                {
+                    <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Subtle" OnClick="StepUp.VerifyAgain">Verify again</FluentButton>
+                }
+            </FluentMessageBar>
+        }
+        @if (notice is not null)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Success" AllowDismiss="false" role="status">@notice</FluentMessageBar>
+        }
+    </div>
+
+    @if (execution is { } shown)
+    {
+        <section class="panel" aria-label="Platform execution" data-testid="@TestIds.SettingsExecution" data-on="@(shown.Value ? "true" : "false")">
+            <div class="panel-head">
+                <h2 class="panel-title">Platform execution</h2>
+                <FluentBadge Appearance="BadgeAppearance.Tint" Color="@(shown.Value ? BadgeColor.Success : BadgeColor.Informative)">@(shown.Value ? "On" : "Off")</FluentBadge>
+            </div>
+            <p class="note">
+                While it is on, an Admin who approved a request's version can press Run, and the platform deploys that version in Azure. While it is off,
+                nothing runs, approved requests included, and people run the approved scripts themselves. Turning it on gives the platform no Azure
+                permission: its deployment identity and that identity's role come from the platform's Azure setup.
+            </p>
+            <div class="actions">
+                <FluentButton Type="ButtonType.Button" Appearance="@(shown.Value ? ButtonAppearance.Outline : ButtonAppearance.Primary)" Disabled="busy"
+                              OnClick="() => ToggleAsync(resumed: false)" data-testid="@TestIds.SettingsExecutionToggle">@(shown.Value ? "Turn off" : "Turn on")</FluentButton>
+            </div>
+        </section>
+    }
+    else if (loadError is not null)
+    {
+        <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" role="alert">@loadError</FluentMessageBar>
+    }
+}
+
+@code {
+    private SettingDto<bool>? execution;
+    private UserMessage? blocked;
+    private string? loadError;
+    private string? error;
+    private string? notice;
+    private bool busy;
+    private bool dialogShown;
+
+    /// <summary>Set by the web host on the way back from a step-up verification (<see cref="StepUpLink"/>).</summary>
+    [SupplyParameterFromQuery(Name = StepUpLink.OutcomeParameter)]
+    public string? StepUpOutcome { get; set; }
+
+    private ApprovalStepUp StepUp => field ??= new(Navigation);
+
+    protected override async Task OnInitializedAsync()
+    {
+        error = StepUp.StartRequest(StepUpOutcome);
+        await LoadAsync();
+        StepUp.Loaded();
+    }
+
+    // Back from the verification the change asked for: the Admin writes the reason again and confirms.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (StepUp.TakeResume() && execution is not null && !busy && !dialogShown && blocked is null)
+        {
+            await ToggleAsync(resumed: true);
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            execution = await Runner.RunAsync<PlatformSettings, SettingDto<bool>>((s, ct) => s.GetAsync(PlatformSettingDefinitions.PlatformExecution, ct), CancellationToken.None);
+            loadError = null;
+        }
+        catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
+        {
+            SettingsLog.Refused(Logger, exception.Code);
+            blocked = message;
+        }
+#pragma warning disable CA1031 // An exception escaping a lifecycle method would end the user's circuit.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            SettingsLog.LoadFailed(Logger, exception.GetType().Name);
+            loadError = "The settings couldn't be loaded. Try again in a moment.";
+        }
+    }
+
+    private async Task ToggleAsync(bool resumed)
+    {
+        if (execution is not { } shown || dialogShown || busy)
+        {
+            return;
+        }
+
+        var turnOn = !shown.Value;
+        var command = (string? reason) => new ChangeSettingCommand<bool>(PlatformSettingDefinitions.PlatformExecution, Guid.NewGuid(), shown.Version, turnOn, reason);
+        dialogShown = true;
+        try
+        {
+            await Dialogs.ShowDialogAsync<RequestDialog>(options =>
+            {
+                options.Modal = true;
+                options.Parameters.Add(nameof(RequestDialog.Form), new RequestDialogForm
+                {
+                    Title = turnOn ? "Turn platform execution on" : "Turn platform execution off",
+                    Message = (turnOn
+                        ? "Admins who approved a version can then press Run on it, and the platform deploys it. "
+                        : "Nothing runs from now on, approved requests included; a run already started finishes. ")
+                        + (resumed ? "You're back from Microsoft. Write the reason again and confirm." : "Without a verification for this setting in the last five minutes, you sign in again at Microsoft with your second factor first."),
+                    ReasonLabel = "Reason",
+                    ReasonHint = "The settings history keeps this reason with the change.",
+                    ReasonMissing = "Write why you change this setting.",
+                    SaveAsync = reason => ChangeAsync(command(reason), turnOn),
+                });
+                options.Footer.PrimaryAction.Label = turnOn ? "Turn on" : "Turn off";
+                options.Footer.SecondaryAction.Label = "Cancel";
+            });
+        }
+        finally
+        {
+            dialogShown = false;
+        }
+    }
+
+    private async Task<string?> ChangeAsync(ChangeSettingCommand<bool> command, bool turnOn)
+    {
+        busy = true;
+        error = null;
+        notice = null;
+        StepUp.ClearVerifyAgain();
+        StepUp.Begin(AppAction.ChangePlatformSettings, PlatformSettings.StepUpFor(command));
+        try
+        {
+            await Runner.RunAsync<PlatformSettings, SettingWriteOutcome>((s, ct) => s.ChangeAsync(command, ct), CancellationToken.None);
+            notice = turnOn ? "Platform execution is on." : "Platform execution is off.";
+            await LoadAsync();
+            return null;
+        }
+        catch (DomainException exception) when (StepUp.TryHandle(exception.Code))
+        {
+            SettingsLog.Refused(Logger, exception.Code);
+            error = StepUp.VerifyAgainPath is null ? null : DomainErrorTranslator.Describe(exception.Code);
+            return null;
+        }
+        catch (DomainException exception) when (exception.Code is AuthErrorCodes.SessionEnded or AuthErrorCodes.AccountRevoked)
+        {
+            SettingsLog.Refused(Logger, exception.Code);
+            blocked = DomainErrorTranslator.Translate(exception);
+            return null;
+        }
+        catch (DomainException exception)
+        {
+            SettingsLog.Refused(Logger, exception.Code);
+            return DomainErrorTranslator.Describe(exception.Code) ?? DomainErrorTranslator.Translate(exception)?.Text ?? "The change couldn't be saved. Try again in a moment.";
+        }
+#pragma warning disable CA1031 // An exception escaping an event handler would end the user's circuit.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            SettingsLog.ChangeFailed(Logger, exception.GetType().Name);
+            return "The change couldn't be saved. Try again in a moment.";
+        }
+        finally
+        {
+            busy = false;
+            StepUp.End();
+            StateHasChanged();
+        }
+    }
+}

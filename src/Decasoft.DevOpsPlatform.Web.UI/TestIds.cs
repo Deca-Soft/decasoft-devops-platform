@@ -190,6 +190,11 @@ public static class TestIds
     public const string RequestDownload = "request-download";
     public const string RequestRun = "request-run";
     public const string RequestMarkRun = "request-mark-run";
+    public const string RequestPlatformRun = "request-platform-run";
+    public const string RequestRunNote = "request-run-note";
+    public const string RequestPlatformRunState = "request-platform-run-state";
+    public const string SettingsExecution = "settings-execution";
+    public const string SettingsExecutionToggle = "settings-execution-toggle";
     public const string RequestVerification = "request-verification";
     public const string RequestVerificationChanges = "request-verification-changes";
     public const string RequestVerificationNotCompared = "request-verification-not-compared";

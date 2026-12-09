@@ -20,7 +20,7 @@ namespace Decasoft.DevOpsPlatform.UnitTests.Requests;
 /// audit entries are seen only once committed, and the unique indexes the services rely on refuse a duplicate on save.
 /// </summary>
 internal sealed partial class FakeRequestStore :
-    IChangeRequestRepository, IProjectRepository, IProjectEnvironmentRepository, IProjectMemberRepository, IPreviewRunRepository, IAuditEntryRepository, INotificationRepository, IRunVerificationRepository, IUnitOfWork
+    IChangeRequestRepository, IProjectRepository, IProjectEnvironmentRepository, IProjectMemberRepository, IPreviewRunRepository, IAuditEntryRepository, INotificationRepository, IRunVerificationRepository, IPlatformRunRepository, IUnitOfWork
 {
     private readonly List<ChangeRequest> _pendingRequests = [];
     private readonly List<AuditEntry> _pendingAudit = [];
@@ -216,6 +216,7 @@ internal sealed partial class FakeRequestStore :
 
         _pendingNotifications.Clear();
         SaveVerifications();
+        SavePlatformRuns();
         if (_transactions == 0)
         {
             Commit();
@@ -227,7 +228,7 @@ internal sealed partial class FakeRequestStore :
     public async Task ExecuteInTransactionAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken)
     {
         var requestsBefore = Requests.ToList();
-        var rows = Requests.Cast<object>().Concat(Requests.SelectMany(r => r.Runs)).Concat(Environments).Concat(Verifications).Concat(Runs).Select(Row.Of).ToList();
+        var rows = Requests.Cast<object>().Concat(Requests.SelectMany(r => r.Runs)).Concat(Environments).Concat(Verifications).Concat(PlatformRuns).Concat(Runs).Select(Row.Of).ToList();
         _transactions++;
         try
         {
@@ -251,6 +252,7 @@ internal sealed partial class FakeRequestStore :
             _pendingNotifications.Clear();
             _uncommittedNotifications.Clear();
             RollBackVerifications();
+            RollBackPlatformRuns();
             throw;
         }
         finally
@@ -444,6 +446,7 @@ internal sealed partial class FakeRequestStore :
         Notifications.AddRange(_uncommittedNotifications);
         _uncommittedNotifications.Clear();
         _uncommittedVerifications.Clear();
+        _uncommittedPlatformRuns.Clear();
         Commits++;
     }
 

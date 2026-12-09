@@ -235,7 +235,7 @@ else
         }
     </section>
 
-    <RequestRunPanel Page="page" Busy="busy" OpenDialog="OpenDialogAsync" Send="DecideAsync" StartFix="StartEditing" />
+    <RequestRunPanel @ref="runPanel" Page="page" Access="runAccess" Busy="busy" OpenDialog="OpenDialogAsync" Send="DecideAsync" StartFix="StartEditing" BeginStepUp="StepUp.Begin" />
     <RequestRunHistory History="page.RunHistory" TimeZoneId="@TimeZone.TimeZoneId" />
 
     <section class="panel" aria-label="History" data-testid="@TestIds.RequestHistory">

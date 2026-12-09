@@ -45,6 +45,8 @@ public static class DependencyInjection
         // Singleton: immutable. No canary is configured yet (docs/23 §9); the scanner's own rules still run.
         services.AddSingleton(Secrets.CanarySet.None);
         services.AddScoped<Secrets.ISecretScanner, Secrets.SecretScanner>();
+        // Singleton: stateless; it opens its one scope through the IBackgroundOperationRunner (itself a Singleton).
+        services.AddSingleton<Secrets.SecretScannerWarmUp>();
         services.AddScoped<Blueprints.TemplateGate>();
 
         services.AddScoped<Previews.RequestPreviews>();
@@ -60,6 +62,13 @@ public static class DependencyInjection
         // Singleton: stateless; it opens a scope per step through the IBackgroundOperationRunner (itself a Singleton).
         services.AddSingleton<Verifications.VerificationWorker>();
 
+        services.AddScoped<Requests.PlatformRunQueuing>();
+        services.AddScoped<Requests.PlatformRunJobRuns>();
+        services.AddScoped<Requests.PlatformRunExecution>();
+        services.AddScoped<Requests.PlatformRunResults>();
+        // Singleton: stateless; it opens a scope per step through the IBackgroundOperationRunner (itself a Singleton).
+        services.AddSingleton<Requests.PlatformRunWorker>();
+
         services.AddScoped<Deployments.DeploymentScriptGenerator>();
         services.AddScoped<Requests.ChangeRequestDrafts>();
         services.AddScoped<Requests.RequestNameChecks>();
@@ -69,6 +78,9 @@ public static class DependencyInjection
         services.AddScoped<Requests.ChangeRequestDownloads>();
         services.AddScoped<Requests.ChangeRequestRuns>();
         services.AddScoped<Requests.RequestRunRecorder>();
+        services.AddScoped<Requests.ChangeRequestPlatformRuns>();
+        services.AddScoped<Requests.PlatformRunChecks>();
+        services.AddScoped<Requests.PlatformRunRecorder>();
         services.AddScoped<Requests.RequestRetries>();
         services.AddScoped<Requests.ApprovedScripts>();
         // Singleton: a token issued in the circuit's scope is redeemed in the download request's scope. In memory, so a token

@@ -27,6 +27,8 @@ public partial class RequestDetail
     // The fallback for a preview run by another process, which this process never hears of.
     private static readonly TimeSpan PreviewCheckInterval = TimeSpan.FromSeconds(30);
 
+    private static readonly PlatformRunAccess NoRun = new(ExecutionOn: false, MayRun: false);
+
     private ChangeRequestPageDto? page;
     private int shownRequestId;
     private int loads;
@@ -38,6 +40,8 @@ public partial class RequestDetail
     private bool disposed;
     private bool dialogShown;
     private bool canDecide;
+    private PlatformRunAccess runAccess = NoRun;
+    private RequestRunPanel? runPanel;
     private bool previewCheckRunning;
     private string? loadError;
     private string? commandError;
@@ -237,10 +241,18 @@ public partial class RequestDetail
             }
         }
 
-        // Back from the verification Approve asked for: the approver confirms again what the page now shows.
-        if (StepUp.TakeResume() && MayApprove && !busy && !dialogShown && blocked is null && !disposed)
+        // Back from the verification Approve or Run asked for: the person confirms again what the page now shows. A request
+        // offers one of the two at a time: Approve while submitted, Run once approved.
+        if (StepUp.TakeResume() && !busy && !dialogShown && blocked is null && !disposed)
         {
-            await ApproveAsync(resumed: true);
+            if (MayApprove)
+            {
+                await ApproveAsync(resumed: true);
+            }
+            else if (runAccess.MayRun && runPanel is not null)
+            {
+                await runPanel.OpenRunAsync(resumed: true);
+            }
         }
     }
 
@@ -291,6 +303,22 @@ public partial class RequestDetail
         }
     }
 
+    // Without this answer the page only hides Run and the platform run's line; the command checks everything again.
+    private async Task<PlatformRunAccess> ReadRunAccessAsync(int requestId)
+    {
+        try
+        {
+            return await Runner.RunAsync<ChangeRequestPlatformRuns, PlatformRunAccess>((s, ct) => s.GetAccessAsync(requestId, ct), CancellationToken.None);
+        }
+#pragma warning disable CA1031 // The page's own read reports a refusal; without this answer it only hides Run.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            RequestsLog.LoadFailed(Logger, exception.GetType().Name);
+            return NoRun;
+        }
+    }
+
     private async Task LoadAsync()
     {
         var requestId = ChangeRequestId;
@@ -298,12 +326,15 @@ public partial class RequestDetail
         try
         {
             var read = await Runner.RunAsync<ChangeRequestViews, ChangeRequestPageDto>((s, ct) => s.GetPageAsync(requestId, ct), CancellationToken.None);
+            var access = read.Request.Summary.Status is ChangeRequestStatus.Approved or ChangeRequestStatus.Run or ChangeRequestStatus.Failed
+                ? await ReadRunAccessAsync(requestId) : NoRun;
             if (load != loads || disposed)
             {
                 return;
             }
 
             page = read;
+            runAccess = access;
             notFound = false;
             loadError = null;
             if (unpreviewed is { } waiting && read.Request.Summary.VersionCount != waiting.VersionNumber)

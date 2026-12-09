@@ -33,6 +33,9 @@ public enum Screen
     InventoryEmpty,
     Projects,
 
+    /// <summary>The Settings page as an Admin, platform execution off (DOP-170).</summary>
+    Settings,
+
     /// <summary>The Projects page with the Add environment dialog open on the billing project.</summary>
     ProjectsDialog,
 
@@ -477,6 +480,11 @@ public abstract partial class BrowserTest : IAsyncDisposable
                 Inventory.Projects.RemoveMembers(ViewerObjectId);
                 await SignInAsync(page, "viewer");
                 await Assertions.Expect(page.GetByTestId(TestIds.InventoryEmpty)).ToBeVisibleAsync();
+                break;
+            case Screen.Settings:
+                await SignInAsync(page, "admin");
+                await page.GotoAsync(new Uri(Host.Root, "settings").AbsoluteUri);
+                await Assertions.Expect(page.GetByTestId(TestIds.SettingsExecutionToggle)).ToBeVisibleAsync();
                 break;
             case Screen.Projects:
                 SeedScope();

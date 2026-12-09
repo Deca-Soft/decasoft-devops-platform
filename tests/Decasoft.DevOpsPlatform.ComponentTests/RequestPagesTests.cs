@@ -799,7 +799,7 @@ public sealed partial class RequestPagesTests : ComponentTest
         var codes = new[]
             {
                 typeof(ChangeRequestErrorCodes), typeof(PreviewErrorCodes), typeof(PreviewFailureCodes), typeof(DeploymentErrorCodes), typeof(BlueprintErrorCodes),
-                typeof(TemplateGateCodes), typeof(RequestScope),
+                typeof(TemplateGateCodes), typeof(RequestScope), typeof(PlatformRunCodes),
             }
             .SelectMany(type => type.GetFields(BindingFlags.Public | BindingFlags.Static).Where(field => field.IsLiteral && field.FieldType == typeof(string)))
             .Select(field => (string)field.GetRawConstantValue()!)

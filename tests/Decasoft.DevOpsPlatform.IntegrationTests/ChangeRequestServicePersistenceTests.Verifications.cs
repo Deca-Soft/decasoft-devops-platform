@@ -162,7 +162,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
         await InScopeAsync<PlatformDbContext>(db => MigrationScript.RunAsSqlcmdAsync(db.Database.GetConnectionString()!, script, TestContext.CancellationToken));
         var applied = (await InScopeAsync<PlatformDbContext, IEnumerable<string>>(db => db.Database.GetAppliedMigrationsAsync(TestContext.CancellationToken))).Last();
 
-        // The model writes every ledger column, so the later migrations come first; the table the script made stays.
+        // The model writes every ledger column and Mark as run writes to PlatformRuns (DOP-170), so the later migrations come first; the table the script made stays.
         await InScopeAsync<PlatformDbContext>(db => db.Database.MigrateAsync(TestContext.CancellationToken));
         var requestId = await ApprovedAsync();
         await MarkRunAsync(_requesterId, requestId, Guid.NewGuid());

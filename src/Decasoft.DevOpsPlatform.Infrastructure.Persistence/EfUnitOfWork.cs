@@ -69,6 +69,11 @@ internal sealed class EfUnitOfWork(PlatformDbContext context) : IUnitOfWork
             context.ChangeTracker.Clear();
             throw new DomainException(VerificationErrorCodes.OpenExists, DomainErrorKind.Conflict, "The request already has a verification waiting or running.");
         }
+        catch (DbUpdateException error) when (IsDuplicateIn(error, Requests.PlatformRunConfiguration.OpenPerRequestIndex))
+        {
+            context.ChangeTracker.Clear();
+            throw new DomainException(PlatformRunCodes.OpenExists, DomainErrorKind.Conflict, "The request already has a platform run queued or deploying.");
+        }
         catch (DbUpdateException error) when (error.InnerException is SqlException { Number: DuplicateKeyInUniqueIndex or DuplicateKeyInConstraint })
         {
             // The rejected rows stay tracked and would be sent again on the next save: drop them.

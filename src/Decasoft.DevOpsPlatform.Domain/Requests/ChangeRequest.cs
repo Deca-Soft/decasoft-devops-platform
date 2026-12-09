@@ -35,6 +35,7 @@ public static class ChangeRequestErrorCodes
     public const string ScriptsNotApproved = "change_requests.scripts_not_approved";
     public const string DownloadTokenInvalid = "change_requests.download_token_invalid";
     public const string ApprovalsMissing = "change_requests.approvals_missing";
+    public const string NotAnApprover = "change_requests.not_an_approver";
     public const string TooManyRuns = "change_requests.too_many_runs";
     public const string NewerRunOnStack = "change_requests.newer_run_on_stack";
     public const string NameInUse = "change_requests.name_in_use";
@@ -237,7 +238,35 @@ public sealed class ChangeRequest : AuditableEntity
     /// <param name="isProduction">
     /// Whether the environment is production now, at the run: then the version needs two approvals, otherwise one (docs/18 #12).
     /// </param>
-    public ChangeRequestRun MarkRun(int expectedVersion, Guid creationKey, int markedByUserId, int approvals, bool isProduction, DateTimeOffset markedAtUtc)
+    public ChangeRequestRun MarkRun(int expectedVersion, Guid creationKey, int markedByUserId, int approvals, bool isProduction, DateTimeOffset markedAtUtc) =>
+        Run(ChangeRequestRunKind.Manual, expectedVersion, creationKey, markedByUserId, approvals, isProduction, markedAtUtc);
+
+    /// <summary>
+    /// Phase 3 (DOP-170): an Admin who approved the version pressed Run, and the platform queues its deployment. The request is in
+    /// Run before Azure is called, so a second press is refused while the first deploys; the run's end, or the verification after
+    /// it, decides what follows.
+    /// </summary>
+    /// <param name="approvals">How many approvers approved the latest version.</param>
+    /// <param name="isProduction">Whether the environment is production now, at the run (docs/18 #12).</param>
+    public ChangeRequestRun StartPlatformRun(int expectedVersion, Guid creationKey, int runByUserId, int approvals, bool isProduction, DateTimeOffset startedAtUtc) =>
+        Run(ChangeRequestRunKind.Platform, expectedVersion, creationKey, runByUserId, approvals, isProduction, startedAtUtc);
+
+    /// <summary>
+    /// A platform run that reached nothing in Azure (<see cref="PlatformRunCodes.LeftAzureUnchanged"/>): its attempt reads as not run
+    /// again and the request as approved, so Run and Mark as run are offered again. Needs the request's runs loaded.
+    /// </summary>
+    public void ReturnUnrun(int expectedVersion)
+    {
+        RequireVersion(expectedVersion);
+        RequireStatus(ChangeRequestStatus.Run);
+        var run = _runs.SingleOrDefault(r => r.VersionNumber == VersionCount && r.Attempt == LatestVersionRuns && r.Kind == ChangeRequestRunKind.Platform)
+            ?? throw new InvalidOperationException("The platform run's attempt is not loaded.");
+        run.Unmark();
+        Status = ChangeRequestStatus.Approved;
+        Touch();
+    }
+
+    private ChangeRequestRun Run(ChangeRequestRunKind kind, int expectedVersion, Guid creationKey, int markedByUserId, int approvals, bool isProduction, DateTimeOffset markedAtUtc)
     {
         RequireVersion(expectedVersion);
         RequireStatus(ChangeRequestStatus.Approved);
@@ -251,7 +280,7 @@ public sealed class ChangeRequest : AuditableEntity
         ChangeRequestRun run;
         if (LatestVersionRuns == 0)
         {
-            run = ChangeRequestRun.Create(this, creationKey, 1, markedByUserId, markedAtUtc);
+            run = ChangeRequestRun.Create(this, kind, creationKey, 1, markedByUserId, markedAtUtc);
             _runs.Add(run);
             LatestVersionRuns = run.Attempt;
         }
@@ -259,7 +288,7 @@ public sealed class ChangeRequest : AuditableEntity
         {
             run = _runs.SingleOrDefault(r => r.VersionNumber == VersionCount && r.Attempt == LatestVersionRuns && r.MarkedAtUtc is null)
                 ?? throw new InvalidOperationException("The attempt a retry added is not loaded.");
-            run.Mark(markedByUserId, markedAtUtc);
+            run.Mark(kind, markedByUserId, markedAtUtc);
         }
 
         Status = ChangeRequestStatus.Run;

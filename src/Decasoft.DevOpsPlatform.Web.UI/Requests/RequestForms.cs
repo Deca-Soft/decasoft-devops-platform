@@ -17,6 +17,7 @@ public sealed class RequestDialogForm
 
     public int ReasonMaxLength { get; init; } = ChangeRequestApprovals.ReasonMaxLength;
 
+    /// <summary>Who reads the reason, under its field.</summary>
     public string ReasonHint { get; init; } = "The requester sees this in the request's history.";
 
     public string ReasonMissing { get; init; } = "Write a reason for the requester.";

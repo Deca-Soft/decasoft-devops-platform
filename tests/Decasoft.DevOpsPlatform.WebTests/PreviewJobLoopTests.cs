@@ -185,8 +185,8 @@ public sealed class PreviewJobLoopTests
             where TService : notnull
         {
             ArgumentNullException.ThrowIfNull(operation);
-            // The pass then claims verifications under the same lease: none is queued here.
-            if (typeof(TService) == typeof(VerificationRuns))
+            // The pass then claims platform runs and verifications under the same lease: none is queued here.
+            if (typeof(TService) == typeof(VerificationRuns) || typeof(TService) == typeof(Application.Requests.PlatformRunJobRuns))
             {
                 return default!;
             }

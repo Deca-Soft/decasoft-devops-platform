@@ -1,9 +1,12 @@
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Application.Settings;
+using Decasoft.DevOpsPlatform.Application.Users;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Settings;
 using Decasoft.DevOpsPlatform.UnitTests.Requests;
+using Decasoft.DevOpsPlatform.UnitTests.Security;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Settings;
@@ -127,6 +130,35 @@ public sealed class PlatformSettingsTests
 
         Assert.AreEqual($"{AppAction.ChangePlatformSettings}@0", Assert.ContainsSingle(guard.Demands));
         Assert.ContainsSingle(_store.Audit);
+    }
+
+    // DOP-170: a setting change asks a step-up verification for that setting (docs/12).
+    [TestMethod]
+    public async Task AChangeDemandsAStepUpVerificationForThatSetting()
+    {
+        var admin = new RequestUser(AdminId, AppRoles.Admin);
+        var guard = new RecordingGuard(_store);
+
+        await FakeSettingStore.Settings(_store, _time, admin, guard).ChangeAsync(
+            new ChangeSettingCommand<int>(TestSettings.Limit, Guid.NewGuid(), 0, 20, Reason), TestContext.CancellationToken);
+
+        Assert.AreEqual($"setting:{TestSettings.Limit.Name}", Assert.ContainsSingle(guard.StepUps).Value);
+    }
+
+    [TestMethod]
+    public async Task AChangeWithoutAVerificationForThatSettingIsRefusedAndNothingIsStored()
+    {
+        var admin = new RequestUser(AdminId, AppRoles.Admin);
+        var otherSetting = new StepUpProof(AppAction.ChangePlatformSettings, StepUpSubject.Setting(TestSettings.Flag.Name), _time.GetUtcNow().AddMinutes(-1), ["pwd", "mfa"]);
+        var guard = new EntraActionGuard(
+            new RoleAuthorizer(admin), admin, new ListedRoles(), new UserSessions(new NoUsers(), new FakeRequestStore(), new SessionEndNotifier(NullLogger<SessionEndNotifier>.Instance), _time),
+            new EntraCheckSettings(Application: null), new StepUpCheck(new FakeStepUpEvidence(otherSetting), _time), NullLogger<EntraActionGuard>.Instance);
+
+        var refused = await Assert.ThrowsExactlyAsync<DomainException>(() => FakeSettingStore.Settings(_store, _time, admin, guard).ChangeAsync(
+            new ChangeSettingCommand<int>(TestSettings.Limit, Guid.NewGuid(), 0, 20, Reason), TestContext.CancellationToken));
+
+        Assert.AreEqual(AuthErrorCodes.StepUpRequired, refused.Code);
+        AssertNothingStored();
     }
 
     [TestMethod]
@@ -350,6 +382,15 @@ public sealed class PlatformSettingsTests
             return Refuse
                 ? Task.FromException<IReadOnlyList<string>>(new DomainException(AuthErrorCodes.AccountRevoked, DomainErrorKind.Forbidden, "Entra ID no longer assigns the role."))
                 : Task.FromResult<IReadOnlyList<string>>([AppRoles.Admin]);
+        }
+
+        /// <summary>The step-up subjects demanded; the verification itself is taken as done, StepUpTests check it.</summary>
+        public List<StepUpSubject> StepUps { get; } = [];
+
+        public Task<IReadOnlyList<string>> DemandAsync(AppAction action, StepUpSubject stepUp, CancellationToken cancellationToken)
+        {
+            StepUps.Add(stepUp);
+            return DemandAsync(action, cancellationToken);
         }
     }
 }

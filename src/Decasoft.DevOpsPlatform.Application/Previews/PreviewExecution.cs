@@ -8,7 +8,10 @@ using Decasoft.DevOpsPlatform.Domain.Verifications;
 
 namespace Decasoft.DevOpsPlatform.Application.Previews;
 
-/// <summary>The job's Azure step: no database. Job-only: it takes no authorizer, and no page runs it.</summary>
+/// <summary>
+/// A preview's Azure step: no database, and no authorizer. The preview job runs it, and so does Run (DOP-170) after its own checks;
+/// no page calls it.
+/// </summary>
 public sealed class PreviewExecution(TemplateGate gate, IPreviewService preview, IRunVerificationReader stacks)
 {
     private const string Providers = "/providers/";
@@ -32,6 +35,17 @@ public sealed class PreviewExecution(TemplateGate gate, IPreviewService preview,
             throw new PreviewFailedException(PreviewFailureCodes.BundleChanged, azureErrorCode: null);
         }
 
+        return await PreviewAsync(deployment, settings, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>The what-if of a deployment already prepared and hashed, with the deletes of a stack that deletes; Run's fresh preview (DOP-170).</summary>
+    /// <exception cref="PreviewFailedException">
+    /// <see cref="PreviewFailureCodes.DeletesWhatTheBlueprintKeeps"/>, or the preview's or the stack read's own failure.
+    /// </exception>
+    public async Task<PreviewResult> PreviewAsync(PreparedDeployment deployment, StackSettings settings, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(deployment);
+        ArgumentNullException.ThrowIfNull(settings);
         var result = await preview.PreviewAsync(deployment, cancellationToken).ConfigureAwait(false);
         return settings.ActionOnUnmanage == ActionOnUnmanage.DetachAll ? result : await WithDeletesAsync(deployment, result, cancellationToken).ConfigureAwait(false);
     }

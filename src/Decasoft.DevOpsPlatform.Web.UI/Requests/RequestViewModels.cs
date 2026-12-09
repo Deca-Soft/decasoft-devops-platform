@@ -224,6 +224,8 @@ public static class RequestText
             AuditEntry.ChangeRequestCancelled => $"{who} cancelled the request",
             AuditEntry.ChangeRequestScriptDownloaded => $"{who} downloaded the scripts of{version}",
             AuditEntry.ChangeRequestMarkedRun => $"{who} marked{version} as run",
+            AuditEntry.ChangeRequestRunStarted => $"{who} started a platform run of{version}",
+            AuditEntry.ChangeRequestRunFinished => PlatformRunText.HistoryEnd(entry.OutcomeCode, version),
             AuditEntry.ChangeRequestVerified => "The verification found no difference: the run is verified",
             AuditEntry.ChangeRequestFailed => "The verification found differences: the run failed",
             AuditEntry.ChangeRequestVerificationQueued => $"{who} asked to verify the run again",
@@ -240,7 +242,7 @@ public static class RequestText
         {
             AuditEntry.ChangeRequestApproved or AuditEntry.ChangeRequestRejected or AuditEntry.ChangeRequestMarkedRun or AuditEntry.ChangeRequestVerificationQueued
                 or AuditEntry.ChangeRequestRetried => "An approver",
-            AuditEntry.ChangeRequestCancelled => "An Admin",
+            AuditEntry.ChangeRequestCancelled or AuditEntry.ChangeRequestRunStarted or AuditEntry.ChangeRequestRunFinished => "An Admin",
             _ => "Someone else",
         },
     };

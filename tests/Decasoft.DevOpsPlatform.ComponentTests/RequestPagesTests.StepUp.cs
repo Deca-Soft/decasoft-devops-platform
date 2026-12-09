@@ -57,7 +57,7 @@ public sealed partial class RequestPagesTests
 
         var page = RenderDetail(context);
 
-        page.WaitForAssertion(() => Assert.Contains("nothing was approved", page.Find($"[data-testid={TestIds.RequestError}]").TextContent));
+        page.WaitForAssertion(() => Assert.Contains("nothing was done", page.Find($"[data-testid={TestIds.RequestError}]").TextContent));
         Assert.EndsWith($"/requests/{RequestId}", navigation.Uri);
         Assert.IsEmpty(page.FindAll(Dialogs));
     }

@@ -15,6 +15,9 @@ internal sealed class TestStepUpEvidence : IStepUpEvidence
     /// <summary>A verification with a second factor for this approval, done at <paramref name="at"/>.</summary>
     public void VerifyFor(DecideRequestCommand command, DateTimeOffset at) =>
         Proof = new StepUpProof(AppAction.ApproveRequest, ChangeRequestApprovals.StepUpFor(command), at, ["pwd", "mfa"]);
+
+    /// <summary>A verification with a second factor for this action and subject, done at <paramref name="at"/>.</summary>
+    public void VerifyFor(AppAction action, StepUpSubject subject, DateTimeOffset at) => Proof = new StepUpProof(action, subject, at, ["pwd", "mfa"]);
 }
 
 internal static class TestStepUpEvidenceRegistration

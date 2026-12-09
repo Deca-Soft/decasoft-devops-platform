@@ -14,9 +14,13 @@ public sealed partial class RequestPagesTests
     private const string ReadyItems = $"[data-testid={TestIds.ApprovalsRunList}] [data-testid={TestIds.RequestListItem}]";
 
     // The inbox reads the list of requests ready to run too; a test that doesn't care gets an empty one.
+    // Nor does Run show (DOP-170) unless the test says the reader may press it.
     [TestInitialize]
-    public void NothingIsReadyToRunUnlessTheTestSaysSo() =>
+    public void NothingIsReadyToRunUnlessTheTestSaysSo()
+    {
         Runner.Answer<ChangeRequestRuns, ChangeRequestListDto>(new ChangeRequestListDto(Approver, [], MoreThanListed: false));
+        Runner.Answer<ChangeRequestPlatformRuns, PlatformRunAccess>(new PlatformRunAccess(ExecutionOn: false, MayRun: false));
+    }
 
     [TestMethod]
     [DataRow(true)]

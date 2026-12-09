@@ -66,6 +66,12 @@ public sealed class AuditEntry
 
     public const string ChangeRequestScriptDownloaded = "change_request.script_downloaded";
 
+    /// <summary>Written before the platform deploys an approved version (DOP-170): the audit comes before the act.</summary>
+    public const string ChangeRequestRunStarted = "change_request.run_started";
+
+    /// <summary>What the platform's deployment answered, in <see cref="OutcomeCode"/>; the verification after it decides the status.</summary>
+    public const string ChangeRequestRunFinished = "change_request.run_finished";
+
     public const string SettingChanged = "settings.changed";
 
     public const int RequestHistoryMaxCount = 200;
@@ -74,7 +80,7 @@ public sealed class AuditEntry
         [ProjectCreated, ProjectRenamed, ProjectDeleted, EnvironmentAdded, EnvironmentChanged, EnvironmentRemoved, MemberAdded, MemberRemoved];
 
     private static readonly HashSet<string> ChangeRequestActions =
-        [ChangeRequestCreated, ChangeRequestVersionAdded, ChangeRequestSubmitted, ChangeRequestApproved, ChangeRequestRejected, ChangeRequestCancelled, ChangeRequestMarkedRun, ChangeRequestVerified, ChangeRequestFailed, ChangeRequestVerificationQueued, ChangeRequestRetried, ChangeRequestPreviewQueued, ChangeRequestScriptDownloaded];
+        [ChangeRequestCreated, ChangeRequestVersionAdded, ChangeRequestSubmitted, ChangeRequestApproved, ChangeRequestRejected, ChangeRequestCancelled, ChangeRequestMarkedRun, ChangeRequestVerified, ChangeRequestFailed, ChangeRequestVerificationQueued, ChangeRequestRetried, ChangeRequestPreviewQueued, ChangeRequestScriptDownloaded, ChangeRequestRunStarted, ChangeRequestRunFinished];
 
     private AuditEntry()
     {
@@ -169,6 +175,19 @@ public sealed class AuditEntry
 
     public static AuditEntry RequestMarkedRun(Guid creationKey, int actorUserId, ChangeRequest request, DateTimeOffset occurredAtUtc) =>
         Request(creationKey, ChangeRequestMarkedRun, actorUserId, request, occurredAtUtc);
+
+    public static AuditEntry RequestRunStarted(Guid creationKey, int actorUserId, ChangeRequest request, DateTimeOffset occurredAtUtc) =>
+        Request(creationKey, ChangeRequestRunStarted, actorUserId, request, occurredAtUtc);
+
+    /// <param name="outcomeCode">A stable code: the deployment's own answer, never Azure's message text.</param>
+    public static AuditEntry RequestRunFinished(Guid creationKey, int actorUserId, ChangeRequest request, string outcomeCode, DateTimeOffset occurredAtUtc)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(outcomeCode);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(outcomeCode.Length, OutcomeCodeMaxLength);
+        var entry = Request(creationKey, ChangeRequestRunFinished, actorUserId, request, occurredAtUtc);
+        entry.OutcomeCode = outcomeCode;
+        return entry;
+    }
 
     public static AuditEntry RequestVerified(Guid creationKey, int actorUserId, ChangeRequest request, DateTimeOffset occurredAtUtc) =>
         Request(creationKey, ChangeRequestVerified, actorUserId, request, occurredAtUtc);
