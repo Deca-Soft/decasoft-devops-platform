@@ -343,6 +343,8 @@ public sealed class AgentAuditColumnsTests
         entries[nameof(AuditEntry.PreviewQueued)] = AuditEntry.PreviewQueued(Guid.NewGuid(), run, At);
 
         entries[nameof(AuditEntry.ProjectChange)] = AuditEntry.ProjectChange(Guid.NewGuid(), AuditEntry.ProjectCreated, requester, AuditSubject.Project, 1, "{\"key\":\"payments\"}", At);
+        entries[nameof(AuditEntry.SettingChange)] = AuditEntry.SettingChange(
+            Guid.NewGuid(), approver, 1, "{\"setting\":\"platform.execution\",\"before\":false,\"after\":true,\"reason\":\"Turned on for the first deploy.\"}", At);
 
         var refusal = InventoryRemovalRefusal.ForGroupScan(Guid.NewGuid(), Guid.NewGuid(), "rg-payments", 10, 9, new byte[InventoryRemovalRefusal.RemovalHashLength], null, At);
         SetId(typeof(InventoryRemovalRefusal), refusal, 3);
