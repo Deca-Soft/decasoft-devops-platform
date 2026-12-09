@@ -49,6 +49,7 @@ internal sealed class PlatformDbContext(
         modelBuilder.ApplyConfiguration(new Conversations.AgentToolCallStartConfiguration());
         modelBuilder.ApplyConfiguration(new Conversations.AgentToolCallResultConfiguration());
         modelBuilder.ApplyConfiguration(new Conversations.AgentPromptVersionConfiguration());
+        modelBuilder.ApplyConfiguration(new Settings.PlatformSettingConfiguration());
         base.OnModelCreating(modelBuilder);
     }
 

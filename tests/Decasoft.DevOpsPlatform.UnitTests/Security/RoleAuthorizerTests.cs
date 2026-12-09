@@ -44,6 +44,21 @@ public sealed class RoleAuthorizerTests
         Assert.IsTrue(new RoleAuthorizer(new FakeCurrentUser(role, AppRoles.Admin)).IsAllowed(AppAction.SearchPeople));
     }
 
+    [TestMethod]
+    [DataRow(AppRoles.Requester)]
+    [DataRow(AppRoles.Approver)]
+    [DataRow(AppRoles.BackupApprover)]
+    [DataRow(AppRoles.Viewer)]
+    public void OnlyAnAdminMayReadOrChangeThePlatformSettingsAndOnlyTheChangeGoesThroughTheEntraCheck(string role)
+    {
+        var allowed = $"{new RoleAuthorizer(new FakeCurrentUser(role)).IsAllowed(AppAction.ReadPlatformSettings)}|{new RoleAuthorizer(new FakeCurrentUser(role)).IsAllowed(AppAction.ChangePlatformSettings)}";
+        var admin = $"{new RoleAuthorizer(new FakeCurrentUser(role, AppRoles.Admin)).IsAllowed(AppAction.ReadPlatformSettings)}|{new RoleAuthorizer(new FakeCurrentUser(role, AppRoles.Admin)).IsAllowed(AppAction.ChangePlatformSettings)}";
+
+        Assert.AreEqual("False|False", allowed);
+        Assert.AreEqual("True|True", admin);
+        Assert.AreEqual("False|True", $"{AuthorizationTable.IsWrite(AppAction.ReadPlatformSettings)}|{AuthorizationTable.IsWrite(AppAction.ChangePlatformSettings)}");
+    }
+
     // A read: demanded through the authorizer alone, so typing in the search box never runs the Entra check.
     [TestMethod]
     public void SearchingPeopleIsAReadAnAdminDemandsWithoutTheGuard()
