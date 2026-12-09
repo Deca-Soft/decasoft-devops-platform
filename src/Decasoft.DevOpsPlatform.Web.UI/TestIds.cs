@@ -110,6 +110,7 @@ public static class TestIds
     public const string ChatSend = "chat-send";
     public const string ChatStop = "chat-stop";
     public const string ChatNew = "chat-new";
+    public const string ChatStartOver = "chat-start-over";
     public const string RequestTitle = "request-title";
     public const string RequestHeader = "request-header";
     public const string RequestStatus = "request-status";

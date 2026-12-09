@@ -19,6 +19,14 @@ public static class ChatText
 
     public const string NotPickedUp = "The assistant hasn't picked up your message yet. It may not be running right now; you can wait, or use the form.";
 
+    /// <summary>Why a conversation takes no new message; null for an open one.</summary>
+    public static ChatNotice? NotOpen(ConversationStatus status) => status switch
+    {
+        ConversationStatus.Open => null,
+        ConversationStatus.ReadOnly => new("This conversation started with an earlier version of the assistant, so it can only be read now. Start a new conversation to go on.", IsError: false),
+        _ => new("This conversation is closed. Start a new conversation to go on.", IsError: false),
+    };
+
     /// <summary>How a finished turn reads; null for a reply that completed.</summary>
     public static ChatNotice? Ended(ChatTurnDto turn)
     {

@@ -68,14 +68,14 @@ public sealed partial class AssistantChat : IDisposable
         _ => null,
     };
 
-    private ChatNotice? Notice => refusal ?? (state?.LatestTurn is { } turn && !Active ? ChatText.Ended(turn) : null);
+    private ChatNotice? Notice => refusal ?? (ReadOnly ? ChatText.NotOpen(state!.Status) : null) ?? (state?.LatestTurn is { } turn && !Active ? ChatText.Ended(turn) : null);
 
     public void Dispose()
     {
-        disposed.Cancel();
-        disposed.Dispose();
         subscription?.Dispose();
         queuedAlert?.Dispose();
+        disposed.Cancel();
+        disposed.Dispose();
     }
 
     protected override async Task OnParametersSetAsync()

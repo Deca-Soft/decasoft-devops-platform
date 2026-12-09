@@ -4,7 +4,7 @@
             <h2 id="chat-title">Assistant</h2>
             <p class="caption">Reads your projects, blueprints and inventory. It never changes anything.</p>
         </div>
-        @if (conversation is not null)
+        @if (conversation is not null && !ReadOnly)
         {
             <FluentButton Appearance="ButtonAppearance.Subtle" Disabled="@(Active || sending)" OnClick="StartOverAsync" data-testid="@TestIds.ChatNew">New conversation</FluentButton>
         }
@@ -42,6 +42,12 @@
     @if (Notice is { } notice)
     {
         <FluentMessageBar Intent="@(notice.IsError ? MessageBarIntent.Error : MessageBarIntent.Warning)" AllowDismiss="false" role="@(notice.IsError ? "alert" : "status")" data-testid="@TestIds.ChatNotice">@notice.Text</FluentMessageBar>
+        @if (ReadOnly)
+        {
+            <div class="chat-actions">
+                <FluentButton Appearance="ButtonAppearance.Primary" OnClick="StartOverAsync" data-testid="@TestIds.ChatStartOver">New conversation</FluentButton>
+            </div>
+        }
     }
 
     <div class="chat-input">

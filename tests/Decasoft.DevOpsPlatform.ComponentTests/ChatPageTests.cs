@@ -121,8 +121,10 @@ public sealed class ChatPageTests : ComponentTest
         Assert.IsEmpty(page.FindAll($"[data-testid={TestIds.ChatProgress}]"));
         Assert.AreEqual(string.Empty, page.Find($"[data-testid={TestIds.ChatText}]").GetAttribute("value") ?? string.Empty);
         Assert.EndsWith($"/requests/new?conversation={PublicId}", context.Services.GetService<NavigationManager>()?.Uri ?? string.Empty);
+        var reads = Runner.CallsTo<ConversationReads, ChatStateDto>().Count;
         ChatEvents.Publish(ConversationId + 1);
-        Assert.HasCount(2, page.FindAll($"[data-testid={TestIds.ChatMessage}]"), "Another conversation's change reads nothing.");
+        Thread.Sleep(TimeSpan.FromMilliseconds(200));
+        Assert.HasCount(reads, Runner.CallsTo<ConversationReads, ChatStateDto>(), "Another conversation's change reads nothing.");
     }
 
     [TestMethod]
@@ -140,6 +142,37 @@ public sealed class ChatPageTests : ComponentTest
         var page = Open(context);
 
         Assert.AreEqual(expected, ChatText(page, TestIds.ChatNotice));
+    }
+
+    [TestMethod]
+    [DataRow(ConversationStatus.Closed, "This conversation is closed.")]
+    [DataRow(ConversationStatus.ReadOnly, "This conversation started with an earlier version of the assistant")]
+    public void AClosedOrRetiredConversationSaysWhyAndOffersANewOne(ConversationStatus status, string reason)
+    {
+        using var context = CreateContext();
+        Offered();
+        Conversation(Turn(AgentTurnStatus.Completed), status, Typed(1, "Hello."), Assistant(2, Text("Hi.")));
+        var page = Open(context);
+
+        Assert.StartsWith(reason, ChatText(page, TestIds.ChatNotice));
+        page.Find($"[data-testid={TestIds.ChatStartOver}]").Click();
+
+        Assert.EndsWith("/requests/new", context.Services.GetService<NavigationManager>()!.Uri);
+        Assert.IsEmpty(page.FindAll($"[data-testid={TestIds.ChatMessage}]"));
+    }
+
+    [TestMethod]
+    public async Task ClosingTheChatReleasesItsSubscription()
+    {
+        var context = CreateContext();
+        Offered();
+        Conversation(Turn(AgentTurnStatus.Completed), Typed(1, "Hello."));
+        Open(context);
+        var whileOpen = ChatEvents.SubscriberCount;
+
+        await context.DisposeAsync();
+
+        Assert.AreEqual("1|0", $"{whileOpen}|{ChatEvents.SubscriberCount}");
     }
 
     [TestMethod]
@@ -185,10 +218,12 @@ public sealed class ChatPageTests : ComponentTest
         Runner.Answer<ChangeRequestViews, RequestFormDto>(new RequestFormDto([], [], MoreThanListed: false));
     }
 
-    private void Conversation(ChatTurnDto turn, params ConversationMessageDto[] messages)
+    private void Conversation(ChatTurnDto turn, params ConversationMessageDto[] messages) => Conversation(turn, ConversationStatus.Open, messages);
+
+    private void Conversation(ChatTurnDto turn, ConversationStatus status, params ConversationMessageDto[] messages)
     {
-        Runner.Answer<ConversationReads, ConversationDto>(new ConversationDto(PublicId, ConversationStatus.Open, null, Now, 1, messages, MoreMessages: false));
-        Runner.Answer<ConversationReads, ChatStateDto>(new ChatStateDto(ConversationId, ConversationStatus.Open, turn));
+        Runner.Answer<ConversationReads, ConversationDto>(new ConversationDto(PublicId, status, null, Now, 1, messages, MoreMessages: false));
+        Runner.Answer<ConversationReads, ChatStateDto>(new ChatStateDto(ConversationId, status, turn));
     }
 
     private static ChatTurnDto Turn(AgentTurnStatus status, string? code = null) => new(7, status, code, CancelRequested: false, Now.AddSeconds(-5));

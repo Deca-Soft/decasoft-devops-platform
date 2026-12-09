@@ -7,7 +7,7 @@ public enum ChatOffer
     /// <summary>The person's roles may read their conversations but not chat: the page offers the form only.</summary>
     NotOffered,
 
-    /// <summary>The chat is off, or this host serves no Internal Agent API: the page offers the form and says why.</summary>
+    /// <summary>The chat is off, or this host serves no Internal Agent API: the page shows the form alone, as before the chat.</summary>
     Unavailable,
 
     Available,

@@ -1,6 +1,5 @@
 using System.Globalization;
 using Decasoft.DevOpsPlatform.Application.Azure;
-using Decasoft.DevOpsPlatform.Application.Conversations;
 using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Application.Previews;
@@ -16,8 +15,7 @@ using Microsoft.Extensions.Logging;
 namespace Decasoft.DevOpsPlatform.Web.UI.Pages;
 
 /// <summary>
-/// The new request page (docs/23 §13): the assistant's chat when it is offered, and the form, which stays the manual path
-/// (DOP-165, decision of 2026-12-07), with the proposal panel it fills.
+/// The new request form (docs/23 §13), the manual path beside the assistant's chat (ChatOrForm), and the proposal panel it fills.
 /// Creating runs three commands: create the request, save version 1, queue its preview. A retry continues from the step that
 /// didn't finish, with the key and the values that step was first sent with; a step the server refused gets a new key, and
 /// only a refused create or version frees the values for correction.
@@ -45,12 +43,6 @@ public partial class NewRequest
     private string? loadError;
     private string? error;
     private UserMessage? blocked;
-    private ChatOffer offer = ChatOffer.NotOffered;
-    private bool useForm;
-
-    /// <summary>The assistant's conversation, kept in the address so a reload or a second tab opens it again.</summary>
-    [SupplyParameterFromQuery(Name = "conversation")]
-    public Guid? ConversationPublicId { get; set; }
 
     [Inject]
     private IOperationRunner Runner { get; set; } = default!;
@@ -72,25 +64,8 @@ public partial class NewRequest
 
     private bool ValuesLocked => sentInputs is not null;
 
-    private bool ChatMode => offer == ChatOffer.Available && !useForm;
-
     protected override async Task OnInitializedAsync()
     {
-        try
-        {
-            offer = await Runner.RunAsync<AgentChatOffers, ChatOffer>((s, ct) => Task.FromResult(s.Get()), CancellationToken.None);
-        }
-        catch (DomainException exception)
-        {
-            RequestsLog.Refused(Logger, exception.Code);
-        }
-#pragma warning disable CA1031 // The form stays whatever happened to the chat's offer; an escaping exception would end the circuit.
-        catch (Exception exception)
-#pragma warning restore CA1031
-        {
-            RequestsLog.LoadFailed(Logger, exception.GetType().Name);
-        }
-
         try
         {
             form = await Runner.RunAsync<ChangeRequestViews, RequestFormDto>((s, ct) => s.GetFormAsync(ct), CancellationToken.None);
@@ -107,14 +82,6 @@ public partial class NewRequest
             RequestsLog.LoadFailed(Logger, exception.GetType().Name);
             loadError = "The form couldn't be loaded. Try again in a moment.";
         }
-    }
-
-    private void UseForm(bool form) => useForm = form;
-
-    private Task ConversationChangedAsync(Guid? publicId)
-    {
-        Navigation.NavigateTo(publicId is { } id ? $"/requests/new?conversation={id}" : "/requests/new", replace: true);
-        return Task.CompletedTask;
     }
 
     private Task PickProjectAsync(int drawn, string? chosen)
