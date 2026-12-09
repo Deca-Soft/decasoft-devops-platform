@@ -402,7 +402,7 @@ An `ANTHROPIC_API_KEY` in your environment does no harm: the host removes every 
 
 | You see | It means |
 | --- | --- |
-| The page has no **Ask the assistant** button | The Web host has no `InternalAgent:ClientId`, `Agent:Enabled` is `false`, or your role is Viewer |
+| The page has no **Ask the assistant** button | The Web host has no `InternalAgent:ClientId`, or `Agent:Enabled` is `false` |
 | The Agents host logs `Claimed turn …`, then `The claude CLI session started with output style Concise`, and the reply appears on the page | Everything works. If the style logged is not `Concise`, tell Claude: the prompt's own style section is the fallback (DOP-161 comment 10186) |
 | "The assistant hasn't picked up your message yet" | The Agents host is not running, or its claims fail: its log says why. `The claim failed with AuthenticationFailedException` or `CredentialUnavailableException`: run `az login --tenant <tenant-id>`. `HttpRequestException`: the Web host is not at `InternalAgent:WebBaseUrl`. `refused the claim with … (401)` or `(403)`: the Web host's development settings above, or your assignment in step 10 |
 | "The assistant's sign-in to Claude was refused" | Claude Code is not signed in: run `claude` and `/login` again (or `claude setup-token` for the token kind) |
