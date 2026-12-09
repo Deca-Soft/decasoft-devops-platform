@@ -338,6 +338,7 @@ public sealed class AgentAuditColumnsTests
         failed.MarkFailed(failed.Version);
         entries[nameof(AuditEntry.RequestFailed)] = AuditEntry.RequestFailed(Guid.NewGuid(), requester, failed, At);
         entries[nameof(AuditEntry.RequestVerificationQueued)] = AuditEntry.RequestVerificationQueued(Guid.NewGuid(), requester, failed, At);
+        entries[nameof(AuditEntry.RequestRetried)] = AuditEntry.RequestRetried(Guid.NewGuid(), requester, failed, At);
 
         var run = PreviewRun.Queue(Guid.NewGuid(), 42, 1, Hash, requester, "deployment", At);
         SetId(typeof(PreviewRun), run, 5);
