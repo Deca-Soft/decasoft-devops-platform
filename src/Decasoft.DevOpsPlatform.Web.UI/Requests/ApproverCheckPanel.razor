@@ -23,7 +23,7 @@
             {
                 <li class="finding" data-testid="@TestIds.RequestApproverCheckFinding" data-finding="@finding.FindingId">
                     <span class="finding-text">
-                        @SubmitCheckWording.ForApprover(finding.Code)
+                        @SubmitCheckWording.ForApprover(finding.Code, finding.Value)
                         <span class="meta">Field <span class="mono">@finding.Field</span>@if (finding.Value is not null)
                             {
                                 <text> = </text><span class="mono">@finding.Value</span>

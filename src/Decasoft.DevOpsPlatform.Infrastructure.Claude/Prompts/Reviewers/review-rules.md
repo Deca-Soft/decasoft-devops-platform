@@ -12,6 +12,7 @@ The closed list of finding codes. Report only these, each with exactly this mean
 - parameter_not_from_requester: a field whose provenance is assistant, echoed or edited_by_approver, or one the person's words do not really support although the platform matched it.
 - value_from_azure_text: a value that came from text written in Azure (a tag, a resource name, an error detail), whoever wrote it in the chat first. Resource type, SKU, location and closed-enum values are never Azure text.
 - change_larger_than_asked: the draft or its preview does more than the person's words ask for: more targets, another change type, a delete or replace, or more than one environment.
+- later_message_differs: a field whose value differs from what a later message of the person asks for, such as a new name asked for after the value was written. It always cites that message, so only the requester side reports it.
 - production_environment: the environment is production.
 - production_target: a target is in a production environment.
 - security_sensitive_field: a blueprint field marked security-sensitive in the blueprint schema.

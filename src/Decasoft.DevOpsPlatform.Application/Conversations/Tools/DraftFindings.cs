@@ -76,7 +76,10 @@ public static class DraftFindings
         [BlueprintErrorCodes.TooManyAddresses] = "There are more addresses than the blueprint allows.",
         [DraftErrorCodes.EnvironmentNotAllowed] = "The blueprint can't be used in this kind of environment.",
         [DraftErrorCodes.TargetOutsideEnvironment] = "A target is not in the draft's environment.",
-        [DraftErrorCodes.RequestMismatch] = "This conversation proposes the next version of a request, which keeps its environment and stack.",
+        [DraftErrorCodes.RequestMismatch] =
+            "This conversation drafts the next version of one request, which keeps its environment and its stack, and the resource name sets the stack. "
+            + "This change needs a new request: tell the person so in one or two plain sentences, ask them to press \"New conversation\" and ask for it there, "
+            + "and say the old request can be cancelled from its page. Never say the change was made.",
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     internal static readonly Expression<Func<PreviewRun, PreviewSummaryRow>> Summary = r => new PreviewSummaryRow(

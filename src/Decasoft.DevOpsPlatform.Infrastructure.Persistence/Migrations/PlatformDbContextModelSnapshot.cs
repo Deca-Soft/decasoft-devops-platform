@@ -2180,7 +2180,7 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                     b.ToTable("ReviewFindings", null, t =>
                         {
-                            t.HasCheckConstraint("CK_ReviewFindings_Code", "[Code] COLLATE Latin1_General_100_BIN2 IN (N'target_not_named', N'parameter_not_from_requester', N'value_from_azure_text', N'change_larger_than_asked', N'production_environment', N'production_target', N'security_sensitive_field')");
+                            t.HasCheckConstraint("CK_ReviewFindings_Code", "[Code] COLLATE Latin1_General_100_BIN2 IN (N'target_not_named', N'parameter_not_from_requester', N'value_from_azure_text', N'change_larger_than_asked', N'production_environment', N'production_target', N'security_sensitive_field', N'later_message_differs')");
 
                             t.HasCheckConstraint("CK_ReviewFindings_Dispute", "[DisputesFindingId] IS NULL OR [Step] = 3");
 
