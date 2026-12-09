@@ -162,7 +162,7 @@ internal static class PlatformRunComparison
     public static string? Compare(IReadOnlyList<PreviewChange> approved, int approvedOmitted, IReadOnlyList<PredictedChange> fresh)
     {
         var now = fresh.Where(change => change.Kind != PredictedChangeKind.Ignore).ToList();
-        // A change the preview counted but didn't store can't be compared: the check couldn't run whole (invariant 16).
+        // A change the preview counted but didn't store can't be compared, so the check didn't run whole.
         if (approvedOmitted > 0 || now.Any(change => change.ResourceId is not { Length: > 0 and <= PreviewRun.ResourceIdMaxLength }))
         {
             return PlatformRunCodes.CouldNotCheck;

@@ -71,7 +71,7 @@ internal sealed partial class ArmDeploymentStackExecutor(
         return data;
     }
 
-    // As az stack group create reads the same words (StackTokens): a resource group scope stack has no groups or management groups of its own.
+    // The values the approved scripts pass as --action-on-unmanage: deleteResources deletes resources and detaches groups.
     private static ActionOnUnmanage Unmanage(StackActionOnUnmanage action) => action switch
     {
         StackActionOnUnmanage.DeleteAll => new ActionOnUnmanage(UnmanageActionResourceMode.Delete)
