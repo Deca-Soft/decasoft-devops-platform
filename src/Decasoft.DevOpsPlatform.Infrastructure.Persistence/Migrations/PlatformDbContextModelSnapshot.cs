@@ -594,6 +594,12 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.Property<int?>("DraftChangeRequestId")
                         .HasColumnType("int");
 
+                    b.Property<string>("DraftJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("DraftVersion")
+                        .HasColumnType("int");
+
                     b.Property<DateTimeOffset>("LastActivityUtc")
                         .HasColumnType("datetimeoffset");
 
@@ -640,6 +646,8 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                     b.ToTable("Conversations", null, t =>
                         {
+                            t.HasCheckConstraint("CK_Conversations_Draft", "([DraftVersion] = 0 AND [DraftJson] IS NULL) OR ([DraftVersion] > 0 AND [DraftJson] IS NOT NULL)");
+
                             t.HasCheckConstraint("CK_Conversations_PromptVersion", "[PromptVersion] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
 
                             t.HasCheckConstraint("CK_Conversations_Status", "[Status] COLLATE Latin1_General_100_BIN2 IN (N'Open', N'Closed', N'ReadOnly')");
@@ -1668,7 +1676,7 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                             t.HasCheckConstraint("CK_ChangeRequests_LatestBundleHash", "[LatestBundleHash] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
 
-                            t.HasCheckConstraint("CK_ChangeRequests_Origin", "[Origin] COLLATE Latin1_General_100_BIN2 IN (N'Form')");
+                            t.HasCheckConstraint("CK_ChangeRequests_Origin", "[Origin] COLLATE Latin1_General_100_BIN2 IN (N'Form', N'Assistant')");
 
                             t.HasCheckConstraint("CK_ChangeRequests_RequesterIsCreator", "[RequesterUserId] = [CreatedByUserId]");
 
@@ -1784,7 +1792,7 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                     b.ToTable("ChangeRequestParameters", null, t =>
                         {
-                            t.HasCheckConstraint("CK_ChangeRequestParameters_Provenance", "[Provenance] COLLATE Latin1_General_100_BIN2 IN (N'Person')");
+                            t.HasCheckConstraint("CK_ChangeRequestParameters_Provenance", "[Provenance] COLLATE Latin1_General_100_BIN2 IN (N'Person', N'Assistant', N'BlueprintDefault')");
                         });
                 });
 

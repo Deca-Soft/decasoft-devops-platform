@@ -57,6 +57,14 @@ public sealed class AgentToolResults(
             call, use, resultJson, isError, code, isError ? AgentAuditEntries.ToolCallFailedAction : AgentAuditEntries.ToolCallCompletedAction, code ?? "ok", cancellationToken);
 
     /// <summary>
+    /// Step 10 for a draft tool: <paramref name="write"/> makes the domain change and returns the result inside the same
+    /// transaction as the result row and <c>completed</c>, so a call already answered never runs it again (docs/23 §4.1).
+    /// </summary>
+    /// <exception cref="DomainException">What <paramref name="write"/> refused, with nothing stored.</exception>
+    public Task<ToolCallAnswer> CompleteWithWriteAsync(ToolCallContext call, StoredToolUse use, Func<CancellationToken, Task<string>> write, CancellationToken cancellationToken) =>
+        WriteAsync(call, use, string.Empty, isError: false, code: null, AgentAuditEntries.ToolCallCompletedAction, "ok", cancellationToken, write);
+
+    /// <summary>
     /// Step 7: the start row if absent, counted as one tool call of the message, and <c>started</c> once per turn attempt,
     /// committed before the tool runs.
     /// </summary>
@@ -146,7 +154,8 @@ public sealed class AgentToolResults(
     }
 
     private async Task<ToolCallAnswer> WriteAsync(
-        ToolCallContext call, StoredToolUse use, string resultJson, bool isError, string? code, string action, string outcome, CancellationToken cancellationToken)
+        ToolCallContext call, StoredToolUse use, string resultJson, bool isError, string? code, string action, string outcome, CancellationToken cancellationToken,
+        Func<CancellationToken, Task<string>>? write = null)
     {
         ArgumentNullException.ThrowIfNull(call);
         ArgumentNullException.ThrowIfNull(use);
@@ -177,18 +186,20 @@ public sealed class AgentToolResults(
                             await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
                         }
 
-                        calls.AddResult(AgentToolCallResult.Record(ticket.ConversationId, use.Id, resultJson, isError, code, now));
-                        await AuditOnceAsync(call, use, action, outcome, Hash(resultJson), now, ct).ConfigureAwait(false);
+                        var content = write is null ? resultJson : await write(ct).ConfigureAwait(false);
+                        calls.AddResult(AgentToolCallResult.Record(ticket.ConversationId, use.Id, content, isError, code, now));
+                        await AuditOnceAsync(call, use, action, outcome, Hash(content), now, ct).ConfigureAwait(false);
                         await unitOfWork.SaveAsync(ct).ConfigureAwait(false);
                         await AppendIfAnsweredAsync(ticket.ConversationId, call.AssistantSequence, call.ToolUses, ct).ConfigureAwait(false);
-                        answer = new ToolCallAnswer(resultJson, isError, code);
+                        answer = new ToolCallAnswer(content, isError, code);
                     },
                     cancellationToken).ConfigureAwait(false);
                 return answer ?? throw new InvalidOperationException("The unit of work returned without running the operation.");
             }
-            catch (DomainException error) when (error.Code == PersistenceErrorCodes.DuplicateKey && round < MaxRounds)
+            catch (DomainException error) when (round < MaxRounds && (error.Code == PersistenceErrorCodes.DuplicateKey || (write is not null && error.Code == PersistenceErrorCodes.ConcurrencyConflict)))
             {
-                // The same call answered at once by another request: its result won, and the next round returns it.
+                // The same call answered at once by another request: its result won, and the next round returns it. A draft the
+                // person changed meanwhile is read again, and the proposal then meets the version it was based on.
             }
         }
     }

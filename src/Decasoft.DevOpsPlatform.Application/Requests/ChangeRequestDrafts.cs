@@ -15,7 +15,8 @@ using Decasoft.DevOpsPlatform.Domain.Requests;
 namespace Decasoft.DevOpsPlatform.Application.Requests;
 
 /// <param name="CreationKey">Created by the page once per click: a retried command finds the request its first attempt made.</param>
-public sealed record CreateChangeRequestCommand(Guid CreationKey, int EnvironmentId, string BlueprintKey, string InstanceName);
+/// <param name="Origin">Assistant when the requester saves a draft the assistant proposed (docs/23 §6.1).</param>
+public sealed record CreateChangeRequestCommand(Guid CreationKey, int EnvironmentId, string BlueprintKey, string InstanceName, ChangeRequestOrigin Origin = ChangeRequestOrigin.Form);
 
 /// <param name="CreationKey">Created by the page once per click: a retried command finds the version its first attempt added.</param>
 public sealed record AddRequestVersionCommand(Guid CreationKey, int ChangeRequestId, int ExpectedVersion);
@@ -81,7 +82,7 @@ public sealed class ChangeRequestDrafts(
                         }
 
                         var project = await projects.GetForUpdateAsync(environment.ProjectId, ct).ConfigureAwait(false) ?? throw ChangeRequest.EnvironmentNotFoundError();
-                        var request = ChangeRequest.Create(command.CreationKey, project, environment.Id, command.BlueprintKey, command.InstanceName, actor);
+                        var request = ChangeRequest.Create(command.CreationKey, project, environment.Id, command.BlueprintKey, command.InstanceName, actor, command.Origin);
                         stackKey = request.StackKey;
                         if (await requests.AnyOpenOnStackAsync(environment.Id, request.StackKey, ct).ConfigureAwait(false))
                         {
@@ -131,7 +132,13 @@ public sealed class ChangeRequestDrafts(
     /// <see cref="ChangeRequestErrorCodes.VersionConflict"/>, also when another version was added meanwhile; a refusal of the
     /// gate, the parameters or <see cref="DeploymentScriptGenerator.DemandDeployable"/>.
     /// </exception>
-    public async Task<int> AddVersionAsync(AddRequestVersionCommand command, DeploymentInputs inputs, StackSettings settings, CancellationToken cancellationToken)
+    public Task<int> AddVersionAsync(AddRequestVersionCommand command, DeploymentInputs inputs, StackSettings settings, CancellationToken cancellationToken) =>
+        AddVersionAsync(command, inputs, settings, provenance: null, cancellationToken);
+
+    /// <param name="provenance">Where each value came from, when the assistant proposed it; null when a person filled every value.</param>
+    /// <inheritdoc cref="AddVersionAsync(AddRequestVersionCommand, DeploymentInputs, StackSettings, CancellationToken)"/>
+    public async Task<int> AddVersionAsync(
+        AddRequestVersionCommand command, DeploymentInputs inputs, StackSettings settings, IReadOnlyDictionary<string, ParameterProvenance>? provenance, CancellationToken cancellationToken)
     {
         var roles = await guard.DemandAsync(AppAction.DraftRequest, cancellationToken).ConfigureAwait(false);
         ArgumentNullException.ThrowIfNull(command);
@@ -145,7 +152,7 @@ public sealed class ChangeRequestDrafts(
         var prepared = PreparedDeployment.Prepare(gate, inputs);
         DeploymentScriptGenerator.DemandDeployable(prepared, settings);
         var bundleHash = ApprovalBundle.Create(prepared, settings, DeploymentScriptGenerator.Version).Sha256;
-        IReadOnlyList<ParameterSource> parameters = [.. prepared.Blueprint.Fields.Select(field => new ParameterSource(field.Name, ParameterProvenance.Person))];
+        IReadOnlyList<ParameterSource> parameters = [.. prepared.Blueprint.Fields.Select(field => new ParameterSource(field.Name, provenance?.GetValueOrDefault(field.Name, ParameterProvenance.Person) ?? ParameterProvenance.Person))];
         var scope = visibility.ResolveRequests(roles);
         var actor = user.UserId;
         var number = 0;

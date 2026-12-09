@@ -19,6 +19,8 @@ public static class AgentAuditEntries
     public const string ToolCallCompletedAction = "agent.tool_call.completed";
     public const string ToolCallFailedAction = "agent.tool_call.failed";
 
+    public const string TargetConfirmedAction = "agent.target_confirmed";
+
     private static readonly HashSet<string> ToolCallActions = new(StringComparer.Ordinal) { ToolCallStartedAction, ToolCallDeniedAction, ToolCallCompletedAction, ToolCallFailedAction };
 
     /// <summary>The category a refusal records when the API's is missing or not a stable code.</summary>
@@ -32,6 +34,13 @@ public static class AgentAuditEntries
         ArgumentNullException.ThrowIfNull(detectorKinds);
         var detectors = JsonSerializer.Serialize(new { where, detectors = detectorKinds.Distinct().Order() });
         return Entry(creationKey, SecretBlockedAction, actorUserId, conversationId, where, detectors, occurredAtUtc);
+    }
+
+    /// <summary>The person confirmed a draft's target (docs/23 §4.2): the draft version and the resource ref, never its name.</summary>
+    public static AuditEntry TargetConfirmed(Guid creationKey, int actorUserId, int conversationId, int draftVersion, int resourceRef, DateTimeOffset occurredAtUtc)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(conversationId);
+        return Entry(creationKey, TargetConfirmedAction, actorUserId, conversationId, "ok", JsonSerializer.Serialize(new { draftVersion, resourceRef }), occurredAtUtc);
     }
 
     /// <param name="limit">Which limit, a stable code such as <c>user_messages</c>.</param>

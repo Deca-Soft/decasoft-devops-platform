@@ -1,0 +1,115 @@
+using Decasoft.DevOpsPlatform.Application.Conversations;
+using Decasoft.DevOpsPlatform.Application.Security;
+using Decasoft.DevOpsPlatform.Domain.Abstractions;
+using Decasoft.DevOpsPlatform.Domain.Blueprints;
+using Decasoft.DevOpsPlatform.Domain.Conversations;
+using Decasoft.DevOpsPlatform.Domain.Requests;
+using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Decasoft.DevOpsPlatform.IntegrationTests;
+
+// The person saves the chat's draft as a request through the form's own services (docs/23 §6.1), and "Create v2 with the
+// assistant" proposes the next version of the same request.
+public sealed partial class ChangeRequestServicePersistenceTests
+{
+    [TestMethod]
+    public async Task SavingADraftMakesAnAssistantRequestWithItsProvenanceAQueuedPreviewAndBindsTheConversation()
+    {
+        var publicId = await ConversationWithDraftAsync(_requesterId, "stchat01");
+
+        var requestId = await SaveAsync(_requesterId, publicId, draftVersion: 1);
+        var again = await SaveAsync(_requesterId, publicId, draftVersion: 1);
+
+        var row = await InScopeAsync<PlatformDbContext, string>(async db =>
+        {
+            var request = await db.Set<ChangeRequest>().AsNoTracking().Include(r => r.Versions).ThenInclude(v => v.Parameters).SingleAsync(r => r.Id == requestId, TestContext.CancellationToken);
+            var conversation = await db.Set<Conversation>().AsNoTracking().SingleAsync(c => c.PublicId == publicId, TestContext.CancellationToken);
+            var previews = await db.Set<Domain.Previews.PreviewRun>().CountAsync(p => p.ChangeRequestId == requestId, TestContext.CancellationToken);
+            var parameters = string.Join(',', request.Versions.Single().Parameters.OrderBy(p => p.Name, StringComparer.Ordinal).Select(p => $"{p.Name}:{p.Provenance}"));
+            return $"{request.Origin}|{request.VersionCount}|{parameters}|{previews}|{conversation.DraftChangeRequestId}|{conversation.Draft!.Saved}";
+        });
+        Assert.AreEqual(requestId, again, "A repeated Save finds the request it made.");
+        Assert.AreEqual($"{ChangeRequestOrigin.Assistant}|1|accountName:Assistant,sku:Assistant|1|{requestId}|{new DraftSaved(1, requestId, 1)}", row);
+    }
+
+    [TestMethod]
+    public async Task ADraftWithATargetThePersonHasNotConfirmedIsNotSaved()
+    {
+        var publicId = await ConversationWithDraftAsync(_requesterId, "stchat02", targets: [4812]);
+
+        Assert.AreEqual(DraftErrorCodes.TargetsUnconfirmed, await CodeAsync(() => SaveAsync(_requesterId, publicId, draftVersion: 1)));
+
+        await AsUserAsync(_requesterId, [AppRoles.Requester], services =>
+            services.GetRequiredService<ChatDraftTargets>().ConfirmTargetAsync(new(publicId, 1, 4812), TestContext.CancellationToken));
+        Assert.IsGreaterThan(0, await SaveAsync(_requesterId, publicId, draftVersion: 1));
+    }
+
+    [TestMethod]
+    public async Task CreateV2WithTheAssistantContinuesTheRequestersConversationAndSavesTheNextVersionOfTheSameRequest()
+    {
+        var publicId = await ConversationWithDraftAsync(_requesterId, "stchat03");
+        var requestId = await SaveAsync(_requesterId, publicId, draftVersion: 1);
+
+        var outsider = await CodeAsync(() => StartV2Async(_outsiderId, requestId, [AppRoles.Approver]));
+        var started = await StartV2Async(_requesterId, requestId);
+        await ProposeAsync(started, basedOn: 1, "stchat03", sku: "Standard_ZRS");
+        var saved = await SaveAsync(_requesterId, started, draftVersion: 2);
+
+        Assert.AreEqual(ChangeRequestErrorCodes.NotRequester, outsider);
+        Assert.AreEqual(publicId, started, "The requester's open conversation bound to the request goes on.");
+        Assert.AreEqual(requestId, saved);
+        Assert.HasCount(2, (await DetailAsync(requestId)).Versions);
+    }
+
+    [TestMethod]
+    public async Task CreateV2OnARequestWithoutAConversationStartsOneBoundToIt()
+    {
+        var requestId = await CreateAsync(Guid.NewGuid(), "stchat04");
+        await AddVersionAsync(requestId, Guid.NewGuid(), "stchat04");
+        var key = Guid.NewGuid();
+
+        var started = await StartV2Async(_requesterId, requestId, key: key);
+        var again = await StartV2Async(_requesterId, requestId, key: key);
+
+        Assert.AreEqual(started, again);
+        Assert.AreEqual(requestId, await InScopeAsync<PlatformDbContext, int?>(db => db.Set<Conversation>().Where(c => c.PublicId == started).Select(c => c.DraftChangeRequestId).SingleAsync(TestContext.CancellationToken)));
+    }
+
+    private async Task<Guid> ConversationWithDraftAsync(int ownerId, string accountName, IReadOnlyList<int>? targets = null)
+    {
+        var publicId = Guid.Empty;
+        await AsUserAsync(ownerId, [AppRoles.Requester], async services =>
+        {
+            var conversation = Conversation.Start(Guid.NewGuid(), ownerId, _time.GetUtcNow());
+            services.GetRequiredService<IConversationRepository>().Add(conversation);
+            await services.GetRequiredService<IUnitOfWork>().SaveAsync(TestContext.CancellationToken);
+            publicId = conversation.PublicId;
+        });
+        await ProposeAsync(publicId, basedOn: 0, accountName, targets: targets);
+        return publicId;
+    }
+
+    // As the propose tool's write does, straight on the aggregate: the tool's own path has its tests.
+    private Task ProposeAsync(Guid publicId, int basedOn, string accountName, string sku = "Standard_LRS", IReadOnlyList<int>? targets = null) =>
+        AsUserAsync(_requesterId, [AppRoles.Requester], async services =>
+        {
+            var db = services.GetRequiredService<PlatformDbContext>();
+            var conversation = await db.Set<Conversation>().AsTracking().SingleAsync(c => c.PublicId == publicId, TestContext.CancellationToken);
+            conversation.ProposeDraft(
+                basedOn,
+                new DraftProposal(
+                    BlueprintRegistry.StoragePrivate.Key, 1, _projectId, _environmentId, "billing", "dev", false,
+                    [new DraftParameter("accountName", accountName, DraftValueSource.Assistant), new DraftParameter("sku", sku, DraftValueSource.Assistant)],
+                    targets ?? [], "A storage account.", []),
+                _time.GetUtcNow());
+            await services.GetRequiredService<IUnitOfWork>().SaveAsync(TestContext.CancellationToken);
+        });
+
+    private Task<int> SaveAsync(int userId, Guid publicId, int draftVersion) =>
+        AsAsync<ChatDraftRequests, int>(userId, [AppRoles.Requester], s => s.SaveAsync(new(publicId, draftVersion), TestContext.CancellationToken));
+
+    private Task<Guid> StartV2Async(int userId, int requestId, string[]? roles = null, Guid? key = null) =>
+        AsAsync<ChatDraftStarts, Guid>(userId, roles ?? [AppRoles.Requester], s => s.StartAsync(new(key ?? Guid.NewGuid(), requestId), TestContext.CancellationToken));
+}

@@ -42,6 +42,8 @@ public static class AuthorizationTable
 
         [AppAction.ReadPlatformSettings] = new[] { AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
         [AppAction.ChangePlatformSettings] = new[] { AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
+        [AppAction.ProposeDraft] = new[] { AppRoles.Requester, AppRoles.Approver, AppRoles.BackupApprover, AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
+        [AppAction.ReadOwnDraft] = new[] { AppRoles.Requester, AppRoles.Approver, AppRoles.BackupApprover, AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
     }.ToFrozenDictionary();
 
     /// <summary>Every other action is a write, so a new action left off this list gets the Entra check (fails closed).</summary>
@@ -50,6 +52,7 @@ public static class AuthorizationTable
         {
             AppAction.ReadInventory, AppAction.ReadProjects, AppAction.SearchPeople, AppAction.ListAzureScopes, AppAction.ReadPreviews, AppAction.ReadAnyRequestPreview,
             AppAction.ReadRequests, AppAction.ReadOwnConversations, AppAction.ListOwnProjects, AppAction.ListBlueprints, AppAction.ListInventoryResources, AppAction.ReadPlatformSettings,
+            AppAction.ReadOwnDraft,
         }.ToFrozenSet();
 
     public static bool IsWrite(AppAction action) => !Reads.Contains(action);

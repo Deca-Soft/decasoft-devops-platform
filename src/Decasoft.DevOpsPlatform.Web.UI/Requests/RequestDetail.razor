@@ -114,6 +114,10 @@ else
         {
             <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false" data-testid="@TestIds.RequestNoAiCheck">Created from the form: no AI check. Review the parameters and the preview yourself.</FluentMessageBar>
         }
+        else if (!page.IsMine && request.Origin == ChangeRequestOrigin.Assistant)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false" data-testid="@TestIds.RequestNoAiCheck">Drafted with the assistant: no AI check ran on it. Review the parameters and the preview yourself.</FluentMessageBar>
+        }
         @if (view.ProductionLine is { } production)
         {
             <FluentMessageBar Intent="@RequestDetailText.ProductionIntent(request.Status)" AllowDismiss="false" Class="@(request.Status == ChangeRequestStatus.Submitted ? "attn" : null)" data-testid="@TestIds.RequestApprovals">@production</FluentMessageBar>

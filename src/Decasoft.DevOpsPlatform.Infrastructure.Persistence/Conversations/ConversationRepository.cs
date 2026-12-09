@@ -102,6 +102,26 @@ internal sealed class ConversationRepository(PlatformDbContext db) : IConversati
             .ConfigureAwait(false);
     }
 
+    public async Task<TResult?> GetOwnedByIdAsync<TResult>(int conversationId, int ownerUserId, Expression<Func<Conversation, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        return await db.Set<Conversation>()
+            .AsNoTracking()
+            .Where(c => c.Id == conversationId && c.OwnerUserId == ownerUserId)
+            .Select(selector)
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async Task<Guid?> FindOpenForRequestAsync(int ownerUserId, int changeRequestId, CancellationToken cancellationToken) =>
+        await db.Set<Conversation>()
+            .AsNoTracking()
+            .Where(c => c.OwnerUserId == ownerUserId && c.DraftChangeRequestId == changeRequestId && c.Status == ConversationStatus.Open)
+            .OrderByDescending(c => c.Id)
+            .Select(c => (Guid?)c.PublicId)
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+
     public async Task<IReadOnlyList<MessageLength>> ListOwnedMessageLengthsAsync(int conversationId, int ownerUserId, int afterSequence, int maxCount, CancellationToken cancellationToken) =>
         await OwnedMessages(conversationId, ownerUserId, afterSequence, int.MaxValue, maxCount)
             .Select(m => new MessageLength(m.Sequence, (EF.Functions.DataLength(m.ContentJson) ?? 0) / sizeof(char)))

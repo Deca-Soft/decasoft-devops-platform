@@ -44,6 +44,7 @@ public sealed class ServiceRoleCheckTests
     {
         [typeof(InventoryItemFilter)] = new InventoryItemFilter(),
         [typeof(PageRequest<InventoryItemSort>)] = new PageRequest<InventoryItemSort>(0, null, InventoryItemSort.Name, Descending: false),
+        [typeof(IReadOnlyDictionary<string, Domain.Requests.ParameterProvenance>)] = new Dictionary<string, Domain.Requests.ParameterProvenance>(StringComparer.Ordinal),
         [typeof(int)] = 1,
         [typeof(bool)] = true,
         [typeof(Guid)] = Guid.Parse("00000000-0000-0000-0000-0000000000b1"),
@@ -501,6 +502,11 @@ public sealed class ServiceRoleCheckTests
 
         public Task<TResult?> GetOwnedAsync<TResult>(Guid publicId, int ownerUserId, Expression<Func<Conversation, TResult>> selector, CancellationToken cancellationToken) =>
             Counted<TResult?>(default);
+
+        public Task<TResult?> GetOwnedByIdAsync<TResult>(int conversationId, int ownerUserId, Expression<Func<Conversation, TResult>> selector, CancellationToken cancellationToken) =>
+            Counted<TResult?>(default);
+
+        public Task<Guid?> FindOpenForRequestAsync(int ownerUserId, int changeRequestId, CancellationToken cancellationToken) => Counted<Guid?>(null);
 
         public Task<IReadOnlyList<MessageLength>> ListOwnedMessageLengthsAsync(int conversationId, int ownerUserId, int afterSequence, int maxCount, CancellationToken cancellationToken) =>
             Counted<IReadOnlyList<MessageLength>>([]);

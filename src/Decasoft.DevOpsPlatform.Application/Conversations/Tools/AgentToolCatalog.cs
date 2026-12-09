@@ -97,10 +97,28 @@ public sealed class AgentToolCatalog
             throw new InvalidOperationException($"The tool {tool.Name} is named as a forbidden action.");
         }
 
-        var field = tool.InputType.GetProperties().FirstOrDefault(p => ForbiddenFieldWords.Any(word => p.Name.Contains(word, StringComparison.OrdinalIgnoreCase)));
+        var field = Fields(tool.InputType).FirstOrDefault(p => ForbiddenFieldWords.Any(word => p.Name.Contains(word, StringComparison.OrdinalIgnoreCase)));
         if (field is not null)
         {
             throw new InvalidOperationException($"The tool {tool.Name} has an input field {field.Name} that could carry a script or a raw template.");
+        }
+    }
+
+    /// <summary>Every property of the input, those of its nested records included, such as a blueprint's parameters.</summary>
+    public static IEnumerable<System.Reflection.PropertyInfo> Fields(Type inputType)
+    {
+        ArgumentNullException.ThrowIfNull(inputType);
+        foreach (var property in inputType.GetProperties())
+        {
+            yield return property;
+            var type = property.PropertyType;
+            if (type.IsClass && type != typeof(string) && !typeof(System.Collections.IEnumerable).IsAssignableFrom(type))
+            {
+                foreach (var nested in Fields(type))
+                {
+                    yield return nested;
+                }
+            }
         }
     }
 }

@@ -261,6 +261,12 @@ public sealed partial class AgentChatPersistenceTests
         public Task<TResult?> GetOwnedAsync<TResult>(Guid publicId, int ownerUserId, Expression<Func<Conversation, TResult>> selector, CancellationToken cancellationToken) =>
             inner.GetOwnedAsync(publicId, ownerUserId, selector, cancellationToken);
 
+        public Task<TResult?> GetOwnedByIdAsync<TResult>(int conversationId, int ownerUserId, Expression<Func<Conversation, TResult>> selector, CancellationToken cancellationToken) =>
+            inner.GetOwnedByIdAsync(conversationId, ownerUserId, selector, cancellationToken);
+
+        public Task<Guid?> FindOpenForRequestAsync(int ownerUserId, int changeRequestId, CancellationToken cancellationToken) =>
+            inner.FindOpenForRequestAsync(ownerUserId, changeRequestId, cancellationToken);
+
         public Task<IReadOnlyList<MessageLength>> ListOwnedMessageLengthsAsync(int conversationId, int ownerUserId, int afterSequence, int maxCount, CancellationToken cancellationToken) =>
             inner.ListOwnedMessageLengthsAsync(conversationId, ownerUserId, afterSequence, maxCount, cancellationToken);
 

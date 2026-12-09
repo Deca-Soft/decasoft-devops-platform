@@ -72,6 +72,14 @@ public sealed class Conversation
 
     public int Version { get; private set; }
 
+    /// <summary>Raised by every proposal; a person's draft action names the version it was shown (docs/23 §4.2).</summary>
+    public int DraftVersion { get; private set; }
+
+    /// <summary>The stored <see cref="ConversationDraft"/>; null until the first proposal.</summary>
+    public string? DraftJson { get; private set; }
+
+    public ConversationDraft? Draft => ConversationDraft.Read(DraftJson);
+
     public static Conversation Start(Guid creationKey, int ownerUserId, DateTimeOffset nowUtc)
     {
         if (creationKey == Guid.Empty || ownerUserId < 1)
@@ -151,6 +159,118 @@ public sealed class Conversation
 
         LastActivityUtc = nowUtc.ToUniversalTime();
         Version++;
+    }
+
+    /// <summary>
+    /// "Create v2 with the assistant" (docs/23 §6.1): the requester's own conversation, bound from the start to the request whose
+    /// next version it proposes.
+    /// </summary>
+    public static Conversation StartForRequest(Guid creationKey, int ownerUserId, int changeRequestId, DateTimeOffset nowUtc)
+    {
+        if (changeRequestId < 1)
+        {
+            throw new DomainException(ConversationErrorCodes.ReferenceInvalid, DomainErrorKind.Validation, "A conversation for a request needs the request.");
+        }
+
+        var conversation = Start(creationKey, ownerUserId, nowUtc);
+        conversation.DraftChangeRequestId = changeRequestId;
+        return conversation;
+    }
+
+    /// <returns>The new draft version.</returns>
+    /// <exception cref="DomainException">
+    /// <see cref="DraftErrorCodes.VersionConflict"/> when <paramref name="basedOnDraftVersion"/> is not the current version,
+    /// changing nothing; <see cref="AgentErrors.ConversationClosed"/>; <see cref="DraftErrorCodes.Invalid"/>.
+    /// </exception>
+    public int ProposeDraft(int basedOnDraftVersion, DraftProposal proposal, DateTimeOffset nowUtc)
+    {
+        RequireOpen();
+        RequireDraftVersion(basedOnDraftVersion);
+        DraftJson = ConversationDraft.Next(Draft, proposal).Write();
+        DraftVersion++;
+        LastActivityUtc = nowUtc.ToUniversalTime();
+        Version++;
+        return DraftVersion;
+    }
+
+    /// <summary>The person confirms one target of the draft version they were shown; no tool calls it (docs/23 §4.2).</summary>
+    /// <returns>False when the target was already confirmed: nothing changed.</returns>
+    /// <exception cref="DomainException">
+    /// <see cref="ConversationErrorCodes.NotFound"/> for anyone but the owner; <see cref="DraftErrorCodes.VersionConflict"/>;
+    /// <see cref="DraftErrorCodes.TargetNotFound"/>; <see cref="AgentErrors.ConversationClosed"/>.
+    /// </exception>
+    public bool ConfirmDraftTarget(int draftVersion, int resourceRef, int userId, DateTimeOffset nowUtc)
+    {
+        RequireOwner(userId);
+        RequireOpen();
+        RequireDraftVersion(draftVersion);
+        var draft = Draft ?? throw NoDraftError();
+        var confirmed = draft.Confirm(resourceRef, draftVersion, userId);
+        if (draft.Targets.Single(t => t.ResourceRef == resourceRef).IsConfirmed)
+        {
+            return false;
+        }
+
+        DraftJson = confirmed.Write();
+        LastActivityUtc = nowUtc.ToUniversalTime();
+        Version++;
+        return true;
+    }
+
+    /// <summary>The person saved <paramref name="draftVersion"/> as version <paramref name="requestVersion"/> of the request.</summary>
+    /// <exception cref="DomainException">
+    /// <see cref="ConversationErrorCodes.NotFound"/> for anyone but the owner; <see cref="DraftErrorCodes.VersionConflict"/>;
+    /// <see cref="DraftErrorCodes.RequestMismatch"/> for another request than the one the conversation is bound to.
+    /// </exception>
+    public void RecordDraftSaved(int draftVersion, int changeRequestId, int requestVersion, int userId)
+    {
+        RequireOwner(userId);
+        RequireDraftVersion(draftVersion);
+        var draft = Draft ?? throw NoDraftError();
+        if (DraftChangeRequestId is { } bound && bound != changeRequestId)
+        {
+            throw new DomainException(DraftErrorCodes.RequestMismatch, DomainErrorKind.Conflict, "The conversation's draft belongs to another request.");
+        }
+
+        var saved = new DraftSaved(draftVersion, changeRequestId, requestVersion);
+        if (DraftChangeRequestId == changeRequestId && draft.Saved == saved)
+        {
+            return;
+        }
+
+        DraftChangeRequestId = changeRequestId;
+        DraftJson = draft.WithSaved(saved).Write();
+        Version++;
+    }
+
+    public static DomainException DraftVersionConflictError() =>
+        new(DraftErrorCodes.VersionConflict, DomainErrorKind.Conflict, "The draft changed after it was read.");
+
+    public static DomainException NoDraftError() =>
+        new(DraftErrorCodes.NoDraft, DomainErrorKind.NotFound, "The conversation has no draft yet.");
+
+    private void RequireOpen()
+    {
+        if (Status != ConversationStatus.Open)
+        {
+            throw AgentErrors.ConversationClosedError();
+        }
+    }
+
+    private void RequireOwner(int userId)
+    {
+        if (userId != OwnerUserId)
+        {
+            throw NotFoundError();
+        }
+    }
+
+    private void RequireDraftVersion(int draftVersion)
+    {
+        if (draftVersion != DraftVersion)
+        {
+            throw DraftVersionConflictError();
+        }
     }
 
     /// <summary>The same answer for a conversation that doesn't exist and one the reader doesn't own.</summary>

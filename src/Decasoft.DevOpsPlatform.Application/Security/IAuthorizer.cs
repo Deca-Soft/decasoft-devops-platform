@@ -49,6 +49,12 @@ public enum AppAction
 
     /// <summary>Change a platform setting, with a reason the audit ledger keeps (docs/10 "Rules for settings").</summary>
     ChangePlatformSettings = 22,
+
+    /// <summary>The agent's <c>drafts_propose_*</c>: a new version of the conversation's own draft, never a request.</summary>
+    ProposeDraft = 23,
+
+    /// <summary>The agent's <c>drafts_get_v1</c>: the conversation's own draft.</summary>
+    ReadOwnDraft = 24,
 }
 
 /// <summary>Decides for the operation's current user. Deny by default: an action with no row, or a user with no listed role, is refused.</summary>

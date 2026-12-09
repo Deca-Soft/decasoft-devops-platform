@@ -56,7 +56,7 @@ public sealed class AgentToolCalls(
             return await results.DenyAsync(call, use, AuthErrorCodes.Forbidden, "The person may not use this tool.", "forbidden", cancellationToken).ConfigureAwait(false);
         }
 
-        if (await tool.CheckAsync(input, cancellationToken).ConfigureAwait(false) is { } denial)
+        if (await tool.CheckAsync(input, new ToolScope(ticket.ConversationId, ticket.UserId), cancellationToken).ConfigureAwait(false) is { } denial)
         {
             var message = denial.ResultCode == AgentErrors.ToolInputInvalid ? "The input does not match the tool's schema." : "Nothing visible to the person matches that reference.";
             return await results.DenyAsync(call, use, denial.ResultCode, message, denial.LedgerOutcome, cancellationToken).ConfigureAwait(false);
@@ -119,30 +119,56 @@ public sealed class AgentToolRunner(
             return await results.DenyAsync(call, use, AgentErrors.LimitRefused, "The message is over its tool calls.", "limit", cancellationToken).ConfigureAwait(false);
         }
 
-        string content;
+        var scope = new ToolScope(call.Ticket.ConversationId, call.Ticket.UserId);
+        object? output = null;
         string? code = null;
+        var message = "The tool could not finish.";
         using (var timeout = new CancellationTokenSource(limits.ToolTimeout, time))
         using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token))
         {
             try
             {
-                content = curator.Curate(await tool.RunAsync(input, linked.Token).ConfigureAwait(false));
+                output = await tool.RunAsync(input, scope, linked.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
                 code = AgentErrors.ToolTimedOut;
-                content = AgentToolResults.ErrorContent(code, "The tool did not finish in time.");
+                message = "The tool did not finish in time.";
             }
             catch (DomainException error)
             {
                 // A stable code and a fixed message: never the exception's text, which may hold Azure's (CLAUDE.md invariant 10).
                 code = error.Code;
-                content = AgentToolResults.ErrorContent(code, "The tool could not finish.");
+                message = FixedMessage(error.Code);
             }
         }
 
-        return await results.CompleteAsync(call, use, content, isError: code is not null, code, cancellationToken).ConfigureAwait(false);
+        if (code is not null || output is null)
+        {
+            code ??= AgentErrors.ToolFailed;
+            return await results.CompleteAsync(call, use, AgentToolResults.ErrorContent(code, message), isError: true, code, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (tool is not IAgentDraftTool draft)
+        {
+            return await results.CompleteAsync(call, use, curator.Curate(output), isError: false, code: null, cancellationToken).ConfigureAwait(false);
+        }
+
+        try
+        {
+            return await results.CompleteWithWriteAsync(call, use, async ct => curator.Curate(await draft.WriteAsync(output, scope, ct).ConfigureAwait(false)), cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (DomainException error) when (error.Code is not (AgentErrors.LeaseLost or PersistenceErrorCodes.DuplicateKey or PersistenceErrorCodes.ConcurrencyConflict))
+        {
+            // The write was refused and rolled back with its transaction: the call's result says why, and nothing changed.
+            return await results.CompleteAsync(call, use, AgentToolResults.ErrorContent(error.Code, FixedMessage(error.Code)), isError: true, error.Code, cancellationToken)
+                .ConfigureAwait(false);
+        }
     }
+
+    private static string FixedMessage(string code) =>
+        code == DraftErrorCodes.VersionConflict ? "The person changed the draft; call drafts_get_v1." : "The tool could not finish.";
 
     /// <summary>Step 2's refusal writes only its ledger row: there is no stored call to give a result to (DOP-160 decision 3).</summary>
     internal async Task RecordUnknownToolUseAsync(AgentTicket ticket, byte turnAttempt, Guid turnKey, string toolUseId, CancellationToken cancellationToken)

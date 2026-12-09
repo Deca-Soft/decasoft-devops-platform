@@ -18,6 +18,7 @@ internal sealed class ConversationConfiguration : IEntityTypeConfiguration<Conve
         {
             table.HasCheckConstraint("CK_Conversations_Status", EnumColumn.IsOneOf<ConversationStatus>("Status"));
             table.HasCheckConstraint("CK_Conversations_PromptVersion", BundleHashColumn.IsLowerHex("PromptVersion"));
+            table.HasCheckConstraint("CK_Conversations_Draft", "([DraftVersion] = 0 AND [DraftJson] IS NULL) OR ([DraftVersion] > 0 AND [DraftJson] IS NOT NULL)");
         });
         builder.HasKey(c => c.Id);
 
