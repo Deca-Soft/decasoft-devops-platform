@@ -97,6 +97,14 @@ public sealed class PlatformRunExecution(TemplateGate gate, IDeploymentExecutor 
                 : new PlatformRunStep(SentNow: false, Progress: null);
         }
 
+        // A stack already tagged with this run holds the deployment an earlier pass sent, maybe under an earlier release: it is followed,
+        // never sent twice, and never checked against what the deployment rebuilds to now.
+        var storedTarget = TargetOf(claimed.Deployment);
+        if (storedTarget is not null && await executor.ReadAsync(storedTarget, claimed.RunKey, cancellationToken).ConfigureAwait(false) is { } sent)
+        {
+            return new PlatformRunStep(SentNow: true, sent);
+        }
+
         if (claimed.Deployment is null)
         {
             throw new Domain.Common.DomainException(PlatformRunCodes.BundleChanged, Domain.Common.DomainErrorKind.Conflict, "The approved deployment is no longer stored.");
@@ -104,8 +112,7 @@ public sealed class PlatformRunExecution(TemplateGate gate, IDeploymentExecutor 
 
         var bundle = PlatformRunChecks.RebuildBundle(gate, claimed.Deployment, claimed.BundleHash);
         var target = DeploymentStackTarget.Of(bundle);
-        // A stack already tagged with this run holds the deployment an earlier pass sent: it is followed, never sent twice.
-        if (await executor.ReadAsync(target, claimed.RunKey, cancellationToken).ConfigureAwait(false) is { } found)
+        if (target != storedTarget && await executor.ReadAsync(target, claimed.RunKey, cancellationToken).ConfigureAwait(false) is { } found)
         {
             return new PlatformRunStep(SentNow: true, found);
         }
@@ -140,7 +147,8 @@ public sealed class PlatformRunExecution(TemplateGate gate, IDeploymentExecutor 
         {
             return new PlatformRunStep(SentNow: true, await executor.ReadAsync(target, claimed.RunKey, cancellationToken).ConfigureAwait(false) ?? new DeploymentProgress(null, null));
         }
-        catch (ExecutionFailedException)
+        // Any failure here, such as Azure.Core's network timeout, leaves the send taken: only the host's cancellation skips the sent mark.
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
             return new PlatformRunStep(SentNow: true, new DeploymentProgress(null, null));
         }

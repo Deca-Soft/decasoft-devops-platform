@@ -138,6 +138,30 @@ public sealed partial class ChangeRequestServicePersistenceTests
     }
 
     [TestMethod]
+    public async Task AnOpenRunHoldsTheRequestUntilItsExpiryAsThePageReadsIt()
+    {
+        var requestId = await ApprovedByAdminAsync();
+        await TurnExecutionOnAsync();
+        await RunAsync(requestId, Guid.NewGuid());
+        var (status, expiresAtUtc) = await InScopeAsync<PlatformDbContext, (PlatformRunStatus, DateTimeOffset)>(async db =>
+        {
+            var run = await db.Set<PlatformRun>().SingleAsync(TestContext.CancellationToken);
+            return (run.Status, run.ExpiresAtUtc);
+        });
+        var instants = new[] { expiresAtUtc.AddTicks(-1), expiresAtUtc, expiresAtUtc.AddTicks(1) };
+
+        var held = new List<bool>();
+        foreach (var now in instants)
+        {
+            held.Add(await InScopeAsync<IPlatformRunRepository, bool>(runs => runs.AnyOpenForRequestAsync(requestId, now, TestContext.CancellationToken)));
+        }
+
+        Assert.AreEqual("True,False,False", string.Join(',', held));
+        CollectionAssert.AreEqual(
+            instants.Select(now => PlatformRun.Expiry.IsOpen(PlatformRun.Expiry.StatusAt(status, expiresAtUtc, now))).ToList(), held, "The page's reading of the same run.");
+    }
+
+    [TestMethod]
     public async Task WhileExecutionIsOffAnAdminWhoApprovedIsOfferedNoRunAndRunIsRefused()
     {
         var requestId = await ApprovedByAdminAsync();

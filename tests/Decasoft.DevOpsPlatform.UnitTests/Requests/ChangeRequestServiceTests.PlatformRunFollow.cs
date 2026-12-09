@@ -8,7 +8,7 @@ using Decasoft.DevOpsPlatform.Domain.Verifications;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Requests;
 
-// DOP-170 round 2: once a deployment may have reached Azure, the run never ends as "nothing reached Azure"; before the send, a
+// DOP-170: once a deployment may have reached Azure, the run never ends as "nothing reached Azure"; before the send, a
 // refusal ends it at once; the open page hears each step; and Verify again follows the rule the page shows.
 public sealed partial class ChangeRequestServiceTests
 {
@@ -57,6 +57,48 @@ public sealed partial class ChangeRequestServiceTests
         setup.Azure.End();
         await setup.PassAsync();
         Assert.AreEqual(PlatformRunCodes.Succeeded, run.Outcome);
+    }
+
+    [TestMethod]
+    public async Task ASendTheHostStoppedBeforeRecordingIsFollowedEvenWhenTheDeploymentNoLongerRebuildsToItsHash()
+    {
+        var setup = new Setup();
+        var platform = new PlatformFakes();
+        var requestId = await ApprovedByAdminAsync(setup);
+        await RunAsync(setup, platform, requestId);
+        await setup.PassAsync();
+        var run = Assert.ContainsSingle(setup.Store.PlatformRuns);
+        // As a host stopped after Azure took the send and before the sent mark committed, which it then never writes.
+        typeof(PlatformRun).GetProperty(nameof(PlatformRun.DeploymentSentAtUtc))!.SetValue(run, null);
+        // As the release that stopped the host, which changes what the stored deployment rebuilds to.
+        var approvedPreview = setup.Store.Runs.Single(r => r.ChangeRequestId == requestId);
+        typeof(PreviewRun).GetProperty(nameof(PreviewRun.Deployment))!.SetValue(approvedPreview, approvedPreview.Deployment.Replace("Standard_LRS", "Standard_ZRS", StringComparison.Ordinal));
+
+        await setup.PassAsync();
+
+        Assert.AreEqual($"{PlatformRunStatus.Running}|True|", $"{run.Status}|{run.DeploymentSentAtUtc is not null}|{run.Outcome}", "The stack's tag shows the send reached Azure.");
+        Assert.AreEqual(ChangeRequestStatus.Run, setup.Request(requestId).Status);
+        setup.Azure.End();
+        await setup.PassAsync();
+        Assert.AreEqual(PlatformRunCodes.Succeeded, run.Outcome);
+        Assert.ContainsSingle(setup.Azure.Sent);
+    }
+
+    [TestMethod]
+    public async Task AReadThatThrowsRightAfterASuccessfulSendStillRecordsTheSend()
+    {
+        var setup = new Setup();
+        var platform = new PlatformFakes();
+        var requestId = await ApprovedByAdminAsync(setup);
+        await RunAsync(setup, platform, requestId);
+        // As Azure.Core's network timeout, which no token of the host cancelled.
+        setup.Azure.AtSend = _ => setup.Azure.ReadFailure = new TaskCanceledException();
+
+        await setup.PassAsync();
+
+        var run = Assert.ContainsSingle(setup.Store.PlatformRuns);
+        Assert.AreEqual($"{PlatformRunStatus.Running}|True|", $"{run.Status}|{run.DeploymentSentAtUtc is not null}|{run.Outcome}");
+        Assert.AreEqual(ChangeRequestStatus.Run, setup.Request(requestId).Status);
     }
 
     [TestMethod]

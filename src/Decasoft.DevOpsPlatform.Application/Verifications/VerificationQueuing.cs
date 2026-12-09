@@ -38,7 +38,8 @@ public sealed class VerificationQueuing(IRunVerificationRepository verifications
 
     /// <summary>
     /// While a platform run of the request is queued or deploying, only the check after it reads Azure (DOP-170). A run past its
-    /// expiry no longer holds it, as the page reads it; the check its end queues replaces one queued meanwhile.
+    /// expiry no longer holds it, as the page reads it. When its end queues the check after it, that check replaces one queued
+    /// meanwhile; a run no pass took queues none.
     /// </summary>
     /// <exception cref="DomainException"><see cref="PlatformRunCodes.RunInProgress"/>.</exception>
     public async Task RequireNoPlatformRunAsync(int changeRequestId, CancellationToken cancellationToken)
