@@ -352,7 +352,33 @@ Each ID goes into one setting of the Web host. On a developer's machine it is se
 
 The Web host refuses to start with either development setting outside `Development` or on App Service (`WEBSITE_SITE_NAME` set), and with an `InternalAgent:TenantId` other than the sign-in tenant.
 
-## 11. Run the agent chat locally (Claude subscription)
+## 11. Step-up verification (MFA on each approval)
+
+Approving a request sends the approver to Microsoft to sign in again with a second factor, every time, whatever the session's age ([12](12-security-overview.md) "Sign-in and step-up verification"). The app asks Entra ID for a fresh sign-in (`prompt=login`, [authorization request](https://learn.microsoft.com/entra/identity-platform/v2-oauth2-auth-code-flow#request-an-authorization-code)) and accepts the approval only when that sign-in's ID token carries `amr` with `mfa` and an `auth_time` under five minutes old. A v2.0 ID token carries neither claim until the registration asks for it ([optional claims reference](https://learn.microsoft.com/entra/identity-platform/optional-claims-reference)), and whether Entra ID asks the second factor is the tenant's setting. Both are done by a person in the tenant; the setup script does not do them yet.
+
+**1. The two optional claims**, on each sign-in registration of step 2 (`DevopsApp-local` and each hosted one), by an owner of the registration: Entra admin center, App registrations, the registration, Token configuration, **Add optional claim**, token type **ID**, tick `auth_time` and `amr`, Add ([configure optional claims](https://learn.microsoft.com/entra/identity-platform/optional-claims#amr-claim)). The manifest then reads:
+
+```json
+"optionalClaims": {
+    "idToken": [
+        { "name": "auth_time", "essential": false },
+        { "name": "amr", "essential": false }
+    ]
+}
+```
+
+Without `auth_time` the verification fails and the approver is told it didn't finish (the log names `StepUpWithoutAuthTime`); without `amr` every approval is refused as having no second factor.
+
+**2. A second factor at that sign-in.** The approvers need one of two settings:
+
+- Without Microsoft Entra ID P1: security defaults turned off and per-user MFA set to **Enforced** for each approver; Microsoft documents per-user MFA for tenants that use neither security defaults nor Conditional Access ([per-user MFA](https://learn.microsoft.com/entra/identity/authentication/howto-mfa-userstates)), with **Remember multifactor authentication on trusted devices** off, or Entra ID may skip the phone prompt ([reauthentication prompts](https://learn.microsoft.com/entra/identity/authentication/concepts-azure-multi-factor-authentication-prompts-session-lifetime)).
+- With P1: a Conditional Access policy that requires MFA for the approvers with sign-in frequency **Every time**, the way Microsoft documents to force a fresh second factor every time ([sign-in frequency](https://learn.microsoft.com/entra/identity/conditional-access/concept-session-lifetime#user-sign-in-frequency)). The app does not use Conditional Access authentication context yet, and P1 is only for a separate test tenant (16 V15).
+
+Security defaults are not enough: they ask ordinary users for a second factor only when Microsoft decides it is necessary, not at each sign-in ([security defaults](https://learn.microsoft.com/entra/fundamentals/security-defaults#enforced-security-policies)), so an approval can be refused as having no second factor. `prompt=login` makes Entra ID ask for the password again; whether it also asks for the second factor is Entra ID's decision under these settings, so check it below.
+
+**Check**, with the person who approves present: sign in, open a submitted request, Approve, confirm. Microsoft asks for the password and then the Authenticator (or the other method registered); back on the request, the dialog opens again and says you're back from Microsoft; confirm, and the request reads Approved. If instead the page says Microsoft didn't report a second factor and offers **Verify again**, step 1's `amr` or step 2 is missing.
+
+## 12. Run the agent chat locally (Claude subscription)
 
 The chat needs a second process next to the Web host: the Agents host (`hosts/Decasoft.DevOpsPlatform.Hosts.Agents`). It takes each message from the Web host's Internal Agent API and answers it through the `claude` CLI (Claude Code) on your own Claude subscription, with Claude Code's built-in **Concise** output style ([docs/23](23-agent-chat-design.md) §8.2). Nothing in DevopsApp reads, stores or sends your Claude sign-in.
 

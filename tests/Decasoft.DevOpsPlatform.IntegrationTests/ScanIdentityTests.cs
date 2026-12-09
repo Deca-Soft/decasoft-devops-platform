@@ -36,6 +36,7 @@ public sealed class ScanIdentityTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddApplication();
+        services.AddTestStepUpEvidence();
         services.AddPersistence($"{server};Database=DevopsAppTest_{Guid.NewGuid():N}");
         services.AddScoped<ICurrentUser, NoUser>();
         _services = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });

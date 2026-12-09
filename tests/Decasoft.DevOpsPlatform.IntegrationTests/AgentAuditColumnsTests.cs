@@ -60,6 +60,7 @@ public sealed class AgentAuditColumnsTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddApplication();
+        services.AddTestStepUpEvidence();
         services.AddPersistence($"{TestSqlServer.ConnectionString};Database=DevopsAppTest_{Guid.NewGuid():N}");
         services.AddSingleton<TimeProvider>(new FakeTimeProvider(At));
         services.AddScoped<ICurrentUser, NoUser>();

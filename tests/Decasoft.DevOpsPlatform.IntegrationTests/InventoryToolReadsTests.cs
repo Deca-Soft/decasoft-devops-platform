@@ -36,6 +36,7 @@ public sealed class InventoryToolReadsTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddApplication();
+        services.AddTestStepUpEvidence();
         services.AddPersistence($"{TestSqlServer.ConnectionString};Database=DevopsAppTest_{Guid.NewGuid():N}");
         services.AddScoped<ICurrentUser>(_ => _user);
         _services = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });

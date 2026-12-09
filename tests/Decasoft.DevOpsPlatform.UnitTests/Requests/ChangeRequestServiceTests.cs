@@ -19,6 +19,7 @@ using Decasoft.DevOpsPlatform.UnitTests.Blueprints;
 using Decasoft.DevOpsPlatform.UnitTests.Deployments;
 using Decasoft.DevOpsPlatform.UnitTests.Inventory;
 using Decasoft.DevOpsPlatform.UnitTests.Previews;
+using Decasoft.DevOpsPlatform.UnitTests.Security;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
@@ -696,7 +697,8 @@ public sealed partial class ChangeRequestServiceTests
         {
             var authorizer = new RoleAuthorizer(user);
             var guard = new EntraActionGuard(
-                authorizer, user, new ListedRoles(entraRoles), new UserSessions(new NoUsers(), Store, new SessionEndNotifier(NullLogger<SessionEndNotifier>.Instance), Time), new EntraCheckSettings(EntraApp), NullLogger<EntraActionGuard>.Instance);
+                authorizer, user, new ListedRoles(entraRoles), new UserSessions(new NoUsers(), Store, new SessionEndNotifier(NullLogger<SessionEndNotifier>.Instance), Time), new EntraCheckSettings(EntraApp),
+                new StepUpCheck(new FakeStepUpEvidence(proof: null), Time), NullLogger<EntraActionGuard>.Instance);
             return new ChangeRequestDrafts(Store, Store, Store, Store, Store, Store, Store, BlueprintFiles.Gate(), authorizer, guard, new VisibleScopeResolver(user), user, DraftNotices, Time);
         }
 
@@ -705,6 +707,18 @@ public sealed partial class ChangeRequestServiceTests
             var authorizer = new RoleAuthorizer(user);
             return new ChangeRequestApprovals(
                 Store, Store, Store, Store, Store, BlueprintFiles.Gate(), secrets ?? new SecretScanner(CanarySet.None, new FakeTimeProvider()), authorizer, new TokenRoleGuard(user),
+                new VisibleScopeResolver(user), user, Notifications, Events, Time);
+        }
+
+        /// <summary>The real guard, with the Entra check off as in Development: only the step-up verification decides.</summary>
+        public ChangeRequestApprovals ApprovalsWithStepUp(RequestUser user, StepUpProof? proof)
+        {
+            var authorizer = new RoleAuthorizer(user);
+            var guard = new EntraActionGuard(
+                authorizer, user, new ListedRoles(), new UserSessions(new NoUsers(), Store, new SessionEndNotifier(NullLogger<SessionEndNotifier>.Instance), Time), new EntraCheckSettings(Application: null),
+                new StepUpCheck(new FakeStepUpEvidence(proof), Time), NullLogger<EntraActionGuard>.Instance);
+            return new ChangeRequestApprovals(
+                Store, Store, Store, Store, Store, BlueprintFiles.Gate(), new SecretScanner(CanarySet.None, new FakeTimeProvider()), authorizer, guard,
                 new VisibleScopeResolver(user), user, Notifications, Events, Time);
         }
 

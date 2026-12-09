@@ -417,6 +417,7 @@ public sealed partial class AgentTurnApiTests : IDisposable
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddApplication();
+        services.AddTestStepUpEvidence();
         services.AddPersistence(_connectionString!);
         services.AddScoped<ICurrentUser, TestCurrentUser>();
         await using var provider = services.BuildServiceProvider();

@@ -41,6 +41,7 @@ public sealed class ChangeRecordPersistenceTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddApplication();
+        services.AddTestStepUpEvidence();
         services.AddPersistence(connectionString);
         services.AddScoped<ICurrentUser, TestUser>();
         services.AddSingleton<IChangeFeed>(new ListFeed());
