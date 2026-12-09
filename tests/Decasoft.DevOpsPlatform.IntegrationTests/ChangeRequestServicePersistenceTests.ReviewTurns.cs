@@ -109,6 +109,19 @@ public sealed partial class ChangeRequestServicePersistenceTests
     }
 
     [TestMethod]
+    public async Task TheSweepIsDueOnlyOnceAQueuedReviewStepIsPastItsDeadline()
+    {
+        var idle = await InScopeAsync<ReviewSweep, bool>(s => s.IsDueAsync(TestContext.CancellationToken));
+        await ChainAtStep0Async("strev08");
+        var beforeDeadline = await InScopeAsync<ReviewSweep, bool>(s => s.IsDueAsync(TestContext.CancellationToken));
+        _time.Advance(_limits.ReviewStepDeadline + TimeSpan.FromSeconds(1));
+
+        var afterDeadline = await InScopeAsync<ReviewSweep, bool>(s => s.IsDueAsync(TestContext.CancellationToken));
+
+        Assert.AreEqual("False|False|True", $"{idle}|{beforeDeadline}|{afterDeadline}");
+    }
+
+    [TestMethod]
     public async Task ASweepWhoseCommitAnswerWasLostWritesOneOutcomeAndQueuesTheNextStepOnce()
     {
         var chain = await ChainAtStep0Async("strev06");

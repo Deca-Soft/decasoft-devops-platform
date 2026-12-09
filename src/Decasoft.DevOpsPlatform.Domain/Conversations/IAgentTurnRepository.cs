@@ -61,6 +61,9 @@ public interface IAgentTurnRepository
     /// <summary>As <see cref="InterruptExpiredAsync"/>, for review turns only: the review sweep's statement.</summary>
     Task<IReadOnlyList<EndedTurn>> InterruptExpiredReviewsAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken);
 
+    /// <summary>Whether <see cref="InterruptExpiredReviewsAsync"/> would end a turn now; a read only.</summary>
+    Task<bool> AnyExpiredReviewAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken);
+
     /// <summary>
     /// Takes the lowest claimable review turn whose role <paramref name="offers"/> names and whose prompt version is null or the
     /// offered one for that role, as <see cref="TryTakeAsync"/> takes a chat turn, stamping the offered version.

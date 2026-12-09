@@ -15,6 +15,8 @@ public sealed class ReviewSweep(IAgentTurnRepository turns, IUnitOfWork unitOfWo
 {
     public const int MaxPerRun = 20;
 
+    public Task<bool> IsDueAsync(CancellationToken cancellationToken) => turns.AnyExpiredReviewAsync(time.GetUtcNow(), cancellationToken);
+
     /// <returns>The conversations whose review turn it ended.</returns>
     public async Task<IReadOnlyList<int>> RunAsync(CancellationToken cancellationToken)
     {
@@ -44,6 +46,13 @@ public sealed partial class ReviewSweepWorker(IBackgroundOperationRunner runner,
     {
         ArgumentNullException.ThrowIfNull(leaseTiming);
         IReadOnlyList<int> changed = [];
+
+        // Taking the lease is a write every minute; an idle app has no step to sweep and skips it.
+        if (!await runner.RunAsync<ReviewSweep, bool>((sweep, ct) => sweep.IsDueAsync(ct), cancellationToken).ConfigureAwait(false))
+        {
+            return changed;
+        }
+
         await new LeasedJobPass(runner, time, logger).RunAsync(
             LeaseName,
             leaseTiming,

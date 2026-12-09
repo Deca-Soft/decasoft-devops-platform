@@ -293,6 +293,10 @@ internal sealed class FakeAgentTurns : IAgentTurnRepository
 
     public int ToolCalls { get; private set; }
 
+    public bool ExpiredReview { get; set; }
+
+    public int ReviewSweeps { get; private set; }
+
     public Task<bool> FenceAsync(int turnId, Guid leaseOwner, DateTimeOffset nowUtc, CancellationToken cancellationToken) => Task.FromResult(LeaseHeld);
 
     public Task<bool> CountToolCallAsync(int turnId, Guid leaseOwner, DateTimeOffset nowUtc, int maxToolCalls, CancellationToken cancellationToken)
@@ -331,7 +335,13 @@ internal sealed class FakeAgentTurns : IAgentTurnRepository
     public Task<IReadOnlyList<EndedTurn>> FailReviewsOfRetiredAsync(DateTimeOffset nowUtc, DateTimeOffset idleSinceUtc, int maxCount, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
-    public Task<IReadOnlyList<EndedTurn>> InterruptExpiredReviewsAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public Task<IReadOnlyList<EndedTurn>> InterruptExpiredReviewsAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken)
+    {
+        ReviewSweeps++;
+        return Task.FromResult<IReadOnlyList<EndedTurn>>([]);
+    }
+
+    public Task<bool> AnyExpiredReviewAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) => Task.FromResult(ExpiredReview);
 
     public Task<bool> TryTakeReviewAsync(Guid claimKey, IReadOnlyList<ReviewerOffer> offers, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, CancellationToken cancellationToken) =>
         throw new NotSupportedException();

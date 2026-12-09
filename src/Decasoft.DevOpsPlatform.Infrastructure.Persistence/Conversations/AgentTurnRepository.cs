@@ -106,16 +106,14 @@ internal sealed class AgentTurnRepository(PlatformDbContext db) : IAgentTurnRepo
             cancellationToken);
     }
 
-    public Task<IReadOnlyList<EndedTurn>> InterruptExpiredReviewsAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken)
-    {
-        var now = nowUtc.ToUniversalTime();
-        return EndAsync(
-            t => t.Kind == AgentTurnKind.Review && t.DeadlineUtc <= now && (t.Status == AgentTurnStatus.Queued || (t.Status == AgentTurnStatus.Running && t.LeaseExpiresAtUtc <= now)),
-            AgentTurnStatus.Interrupted,
-            AgentErrors.TurnInterrupted,
-            maxCount,
-            cancellationToken);
-    }
+    public Task<IReadOnlyList<EndedTurn>> InterruptExpiredReviewsAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken) =>
+        EndAsync(ExpiredReview(nowUtc.ToUniversalTime()), AgentTurnStatus.Interrupted, AgentErrors.TurnInterrupted, maxCount, cancellationToken);
+
+    public Task<bool> AnyExpiredReviewAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+        db.Set<AgentTurn>().AnyAsync(ExpiredReview(nowUtc.ToUniversalTime()), cancellationToken);
+
+    private static Expression<Func<AgentTurn, bool>> ExpiredReview(DateTimeOffset now) =>
+        t => t.Kind == AgentTurnKind.Review && t.DeadlineUtc <= now && (t.Status == AgentTurnStatus.Queued || (t.Status == AgentTurnStatus.Running && t.LeaseExpiresAtUtc <= now));
 
     public Task<IReadOnlyList<EndedTurn>> CancelStoppedAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken)
     {
