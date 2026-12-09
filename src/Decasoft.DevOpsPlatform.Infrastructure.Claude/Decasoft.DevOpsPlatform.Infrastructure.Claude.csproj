@@ -14,6 +14,7 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Prompts\chat-system-prompt.md" LogicalName="Decasoft.DevOpsPlatform.Infrastructure.Claude.Prompts.chat-system-prompt.md" />
+    <EmbeddedResource Include="Prompts\Reviewers\*.md" LogicalName="Decasoft.DevOpsPlatform.Infrastructure.Claude.Prompts.Reviewers.%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Decasoft.DevOpsPlatform.UnitTests" />
