@@ -51,18 +51,18 @@
                     <FluentNavItem Href="/" Match="NavLinkMatch.All" IconRest="@(new Icons.Regular.Size20.Home())" IconActive="@(new Icons.Filled.Size20.Home())">Home</FluentNavItem>
                     <FluentNavSectionHeader Title="Explore" />
                     <FluentNavItem Href="inventory" IconRest="@(new Icons.Regular.Size20.Box())" IconActive="@(new Icons.Filled.Size20.Box())">Inventory</FluentNavItem>
-                    <AuthorizeView Roles="@RequestRoles.Reading">
+                    <AuthorizeView Roles="@RequestRoles.Drafting">
                         <FluentNavSectionHeader Title="Requests" />
-                        <AuthorizeView Roles="@RequestRoles.Drafting" Context="drafting">
-                            <FluentNavItem Href="requests" IconRest="@(new Icons.Regular.Size20.DocumentBulletList())" IconActive="@(new Icons.Filled.Size20.DocumentBulletList())"
-                                           data-testid="@TestIds.LayoutNavMyRequests">My requests</FluentNavItem>
-                        </AuthorizeView>
+                        <FluentNavItem Href="requests" IconRest="@(new Icons.Regular.Size20.DocumentBulletList())" IconActive="@(new Icons.Filled.Size20.DocumentBulletList())"
+                                       data-testid="@TestIds.LayoutNavMyRequests">My requests</FluentNavItem>
                         <AuthorizeView Roles="@RequestRoles.Deciding" Context="deciding">
                             <FluentNavItem Href="approvals" IconRest="@(new Icons.Regular.Size20.TaskListSquareLtr())" IconActive="@(new Icons.Filled.Size20.TaskListSquareLtr())"
                                            data-testid="@TestIds.LayoutNavApprovals">Approvals</FluentNavItem>
                         </AuthorizeView>
-                        <FluentNavItem Href="execution" IconRest="@(new Icons.Regular.Size20.Play())" IconActive="@(new Icons.Filled.Size20.Play())"
-                                       data-testid="@TestIds.LayoutNavExecution">Execution</FluentNavItem>
+                        <AuthorizeView Roles="@RequestRoles.Scoped" Context="requestScope">
+                            <FluentNavItem Href="execution" IconRest="@(new Icons.Regular.Size20.Play())" IconActive="@(new Icons.Filled.Size20.Play())"
+                                           data-testid="@TestIds.LayoutNavExecution">Execution</FluentNavItem>
+                        </AuthorizeView>
                     </AuthorizeView>
                     <AuthorizeView Roles="@AppRoles.Admin">
                         <FluentNavSectionHeader Title="Manage" />

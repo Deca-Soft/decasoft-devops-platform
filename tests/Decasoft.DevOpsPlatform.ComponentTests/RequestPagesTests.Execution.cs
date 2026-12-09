@@ -1,10 +1,13 @@
+using System.Reflection;
 using Bunit;
 using Decasoft.DevOpsPlatform.Application.Requests;
+using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Domain.Verifications;
 using Decasoft.DevOpsPlatform.Web.UI;
 using Decasoft.DevOpsPlatform.Web.UI.Pages;
 using Decasoft.DevOpsPlatform.Web.UI.Requests;
+using Microsoft.AspNetCore.Authorization;
 
 namespace Decasoft.DevOpsPlatform.ComponentTests;
 
@@ -151,9 +154,13 @@ public sealed partial class RequestPagesTests
         Assert.AreEqual(offered, string.Join('|', page.FindAll($"[data-testid={TestIds.RequestRun}] fluent-button").Select(b => b.TextContent.Trim())));
     }
 
+    // A Viewer has no request scope and never reaches the page (AppRoleTests, RequestFlowTests); a Requester on a request of another
+    // project member's is the reader with a scope who may run nothing.
     [TestMethod]
-    public void AReaderWhoMayRunNothingSeesTheListsAndTheOpenRequestWithNoControl()
+    public void AReaderWithARequestScopeWhoMayRunNothingSeesTheListsAndTheOpenRequestWithNoControl()
     {
+        CollectionAssert.DoesNotContain(
+            typeof(Execution).GetCustomAttribute<AuthorizeAttribute>()!.Roles!.Split(','), AppRoles.Viewer, "A Viewer is let in, though it sees no request.");
         Decides(false);
         Runner.Answer<ChangeRequestRuns, ExecutionListDto>(Groups((ChangeRequestStatus.Approved, RequestId), (ChangeRequestStatus.Failed, RequestId + 1)));
         Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names());

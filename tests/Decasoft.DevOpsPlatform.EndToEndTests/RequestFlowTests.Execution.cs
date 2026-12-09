@@ -38,4 +38,20 @@ public sealed partial class RequestFlowTests
         Assert.AreEqual(ChangeRequestStatus.Run, stored.Status);
         Assert.AreEqual(await UserIdOfAsync(ApproverObjectId), Assert.ContainsSingle(stored.Runs).MarkedByUserId);
     }
+
+    // A Viewer's request scope sees no request (VisibilityTable.RequestRows): no Execution entry, and access denied like My requests.
+    [TestMethod]
+    public async Task AViewerIsNotOfferedTheExecutionPageAndOpeningItIsDenied()
+    {
+        var viewer = await OpenAsync(DesktopWidth);
+        await ApproveSeededAsync((await SeedRequestsAsync()).Dev);
+        await SignInAsync(viewer, "viewer");
+        await Expect(NavLink(viewer, "Inventory")).ToBeVisibleAsync();
+
+        await AssertStaysAbsentAsync(viewer.GetByTestId(TestIds.LayoutNav).GetByTestId(TestIds.LayoutNavExecution), TimeSpan.FromSeconds(1));
+        await GoToAsync(viewer, "/execution");
+        await WaitForPathAsync(viewer, "/access-denied");
+        await Expect(viewer.GetByTestId(TestIds.AccessDeniedTitle)).ToBeVisibleAsync();
+        await Expect(viewer.GetByTestId(TestIds.ExecutionTitle)).ToHaveCountAsync(0);
+    }
 }
