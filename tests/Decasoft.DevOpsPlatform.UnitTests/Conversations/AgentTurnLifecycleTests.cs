@@ -304,9 +304,11 @@ internal sealed class FakeAgentTurns : IAgentTurnRepository
 
     public Task MarkPromptVersionClaimedAsync(string promptVersion, DateTimeOffset nowUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
 
-    public Task<int> RetireConversationsAsync(string role, DateTimeOffset idleSinceUtc, int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public Task<IReadOnlyList<int>> RetireConversationsAsync(string role, DateTimeOffset idleSinceUtc, int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
 
-    public Task<int> FailQueuedOfRetiredAsync(int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public Task<IReadOnlyList<EndedTurn>> FailQueuedOfRetiredAsync(int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<IReadOnlyList<EndedTurn>> CancelStoppedAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
 
     public Task<IReadOnlyList<EndedTurn>> InterruptExpiredAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
 

@@ -38,10 +38,16 @@ public interface IAgentTurnRepository
     /// Makes ReadOnly, lowest id first, at most <paramref name="maxCount"/> open conversations whose prompt version of
     /// <paramref name="role"/> last claimed before <paramref name="idleSinceUtc"/>, or never, while another version claimed since.
     /// </summary>
-    Task<int> RetireConversationsAsync(string role, DateTimeOffset idleSinceUtc, int maxCount, CancellationToken cancellationToken);
+    /// <returns>The conversations it made ReadOnly.</returns>
+    Task<IReadOnlyList<int>> RetireConversationsAsync(string role, DateTimeOffset idleSinceUtc, int maxCount, CancellationToken cancellationToken);
 
     /// <summary>Fails with <see cref="AgentErrors.PromptVersionRetired"/> at most <paramref name="maxCount"/> Queued turns of ReadOnly conversations.</summary>
-    Task<int> FailQueuedOfRetiredAsync(int maxCount, CancellationToken cancellationToken);
+    /// <returns>The turns it ended.</returns>
+    Task<IReadOnlyList<EndedTurn>> FailQueuedOfRetiredAsync(int maxCount, CancellationToken cancellationToken);
+
+    /// <summary>Ends as Cancelled at most <paramref name="maxCount"/> turns asked to stop that no worker runs: Queued, or Running with an expired lease.</summary>
+    /// <returns>The turns it ended.</returns>
+    Task<IReadOnlyList<EndedTurn>> CancelStoppedAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken);
 
     /// <summary>
     /// Ends as Interrupted, never TimedOut, at most <paramref name="maxCount"/> turns past their deadline that no worker runs:

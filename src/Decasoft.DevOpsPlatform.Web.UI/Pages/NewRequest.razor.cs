@@ -15,7 +15,7 @@ using Microsoft.Extensions.Logging;
 namespace Decasoft.DevOpsPlatform.Web.UI.Pages;
 
 /// <summary>
-/// The new request form (docs/23 §13): the form column now, where the agent's chat goes later, and the proposal panel it fills.
+/// The new request form (docs/23 §13), the manual path beside the assistant's chat (ChatOrForm), and the proposal panel it fills.
 /// Creating runs three commands: create the request, save version 1, queue its preview. A retry continues from the step that
 /// didn't finish, with the key and the values that step was first sent with; a step the server refused gets a new key, and
 /// only a refused create or version frees the values for correction.

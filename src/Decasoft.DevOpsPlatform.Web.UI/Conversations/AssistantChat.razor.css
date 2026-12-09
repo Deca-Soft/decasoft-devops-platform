@@ -1,0 +1,155 @@
+.panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacingVerticalM);
+    margin-bottom: var(--spacingVerticalM);
+    padding: var(--spacingVerticalL) var(--spacingHorizontalL);
+    background-color: var(--colorNeutralBackground1);
+    border: var(--strokeWidthThin) solid var(--colorNeutralStroke3);
+    border-radius: var(--borderRadiusXLarge);
+    box-shadow: var(--shadow4);
+    min-width: 0;
+    max-width: 52rem;
+    color: var(--colorNeutralForeground1);
+}
+
+.chat-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--spacingHorizontalM);
+}
+
+.chat-head h2 {
+    margin: 0;
+    font-size: var(--fontSizeBase400);
+    line-height: var(--lineHeightBase400);
+    font-weight: var(--fontWeightSemibold);
+}
+
+.caption {
+    margin: 0;
+    font-size: var(--fontSizeBase200);
+    line-height: var(--lineHeightBase200);
+    color: var(--colorNeutralForeground3);
+}
+
+.chat-log {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacingVerticalS);
+    min-height: 10rem;
+    max-height: 60vh;
+    overflow-y: auto;
+    padding: var(--spacingVerticalS) 0;
+}
+
+.chat-empty {
+    margin: 0;
+    color: var(--colorNeutralForeground2);
+}
+
+/* Model and person text is shown exactly as written: no Markdown, links or HTML (docs/23 §13). */
+.msg {
+    max-width: 90%;
+    padding: var(--spacingVerticalS) var(--spacingHorizontalM);
+    border-radius: var(--borderRadiusLarge);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: var(--fontSizeBase300);
+    line-height: var(--lineHeightBase300);
+}
+
+.msg-person {
+    align-self: flex-end;
+    background-color: var(--colorBrandBackground2);
+    color: var(--colorNeutralForeground1);
+}
+
+.msg-assistant {
+    align-self: flex-start;
+    background-color: var(--colorNeutralBackground3);
+    color: var(--colorNeutralForeground1);
+}
+
+.msg-status {
+    display: flex;
+    align-items: center;
+    gap: var(--spacingHorizontalXS);
+    margin: 0;
+    font-size: var(--fontSizeBase200);
+    line-height: var(--lineHeightBase200);
+    color: var(--colorNeutralForeground3);
+}
+
+.chat-input {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacingVerticalXS);
+}
+
+.chat-input label {
+    font-size: var(--fontSizeBase300);
+    font-weight: var(--fontWeightSemibold);
+}
+
+.textarea {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 4.5rem;
+    padding: var(--spacingVerticalS) var(--spacingHorizontalM);
+    font: inherit;
+    font-size: var(--fontSizeBase300);
+    color: var(--colorNeutralForeground1);
+    background-color: var(--colorNeutralBackground1);
+    border: var(--strokeWidthThin) solid var(--colorNeutralStroke1);
+    border-bottom-color: var(--colorNeutralStrokeAccessible);
+    border-radius: var(--borderRadiusMedium);
+    resize: vertical;
+}
+
+.textarea:focus-visible {
+    outline: var(--strokeWidthThick) solid var(--colorStrokeFocus2);
+    outline-offset: var(--strokeWidthThin);
+}
+
+.textarea:disabled {
+    color: var(--colorNeutralForegroundDisabled);
+    background-color: var(--colorNeutralBackgroundDisabled);
+}
+
+.chat-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--spacingHorizontalS);
+}
+
+.counter {
+    margin-inline-end: auto;
+    font-size: var(--fontSizeBase200);
+    color: var(--colorNeutralForeground3);
+}
+
+.principle {
+    font-style: italic;
+}
+
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+@media (max-width: 639.98px) {
+    .panel {
+        padding: var(--spacingVerticalM);
+    }
+
+    .msg {
+        max-width: 100%;
+    }
+}

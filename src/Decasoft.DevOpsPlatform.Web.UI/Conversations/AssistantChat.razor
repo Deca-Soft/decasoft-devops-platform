@@ -1,0 +1,68 @@
+<section class="panel chat" aria-labelledby="chat-title" data-testid="@TestIds.ChatColumn">
+    <div class="chat-head">
+        <div>
+            <h2 id="chat-title">Assistant</h2>
+            <p class="caption">Reads your projects, blueprints and inventory. It never changes anything.</p>
+        </div>
+        @if (conversation is not null && !ReadOnly)
+        {
+            <FluentButton Appearance="ButtonAppearance.Subtle" Disabled="@(Active || sending)" OnClick="StartOverAsync" data-testid="@TestIds.ChatNew">New conversation</FluentButton>
+        }
+    </div>
+
+    <div class="chat-log" role="log" aria-live="polite" aria-label="Conversation with the assistant" data-testid="@TestIds.ChatLog">
+        @if (lines.Count == 0)
+        {
+            <p class="chat-empty">Ask about your projects and their environments, the blueprints you can request, the resources in the inventory, or how two environments differ.</p>
+        }
+        @foreach (var line in lines)
+        {
+            @switch (line.Kind)
+            {
+                case ChatLineKind.Person:
+                    <div class="msg msg-person" data-testid="@TestIds.ChatMessage"><span class="visually-hidden">You: </span>@line.Text</div>
+                    break;
+                case ChatLineKind.Assistant:
+                    <div class="msg msg-assistant" data-testid="@TestIds.ChatMessage"><span class="visually-hidden">Assistant: </span>@line.Text</div>
+                    break;
+                case ChatLineKind.Status:
+                    <div class="msg-status" data-testid="@TestIds.ChatStatus"><FluentIcon Value="@(new Icons.Regular.Size16.Search())" aria-hidden="true" /><span>@line.Text</span></div>
+                    break;
+                default:
+                    <div class="msg-status" data-testid="@TestIds.ChatStatus"><FluentIcon Value="@(new Icons.Regular.Size16.Info())" aria-hidden="true" /><span>@line.Text</span></div>
+                    break;
+            }
+        }
+        @if (Progress is { } progress)
+        {
+            <p class="msg-status" role="status" data-testid="@TestIds.ChatProgress">@progress</p>
+        }
+    </div>
+
+    @if (Notice is { } notice)
+    {
+        <FluentMessageBar Intent="@(notice.IsError ? MessageBarIntent.Error : MessageBarIntent.Warning)" AllowDismiss="false" role="@(notice.IsError ? "alert" : "status")" data-testid="@TestIds.ChatNotice">@notice.Text</FluentMessageBar>
+        @if (ReadOnly)
+        {
+            <div class="chat-actions">
+                <FluentButton Appearance="ButtonAppearance.Primary" OnClick="StartOverAsync" data-testid="@TestIds.ChatStartOver">New conversation</FluentButton>
+            </div>
+        }
+    }
+
+    <div class="chat-input">
+        <label for="chat-text">Message to the assistant</label>
+        <textarea id="chat-text" class="textarea" rows="3" maxlength="@MaxCharacters" disabled="@(ReadOnly)" data-testid="@TestIds.ChatText"
+                  placeholder="For example: what's in billing dev, and how does it differ from test?"
+                  @bind="draft" @bind:event="oninput"></textarea>
+        <div class="chat-actions">
+            <span class="counter" aria-live="off">@draft.Length / @MaxCharacters</span>
+            @if (Active)
+            {
+                <FluentButton Appearance="ButtonAppearance.Default" Disabled="@(stopping || state?.LatestTurn?.CancelRequested == true)" OnClick="StopAsync" data-testid="@TestIds.ChatStop">Stop</FluentButton>
+            }
+            <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(!CanSend)" OnClick="SendAsync" data-testid="@TestIds.ChatSend">Send</FluentButton>
+        </div>
+    </div>
+    <p class="caption principle">AI proposes; DevOps decides; the platform executes.</p>
+</section>

@@ -26,6 +26,8 @@
     <ProjectReference Include="..\..\src\Decasoft.DevOpsPlatform.Application\Decasoft.DevOpsPlatform.Application.csproj" />
     <ProjectReference Include="..\..\src\Decasoft.DevOpsPlatform.Infrastructure.Azure\Decasoft.DevOpsPlatform.Infrastructure.Azure.csproj" />
     <ProjectReference Include="..\..\src\Decasoft.DevOpsPlatform.Web.UI\Decasoft.DevOpsPlatform.Web.UI.csproj" />
+    <ProjectReference Include="..\..\src\Decasoft.DevOpsPlatform.Infrastructure.Claude\Decasoft.DevOpsPlatform.Infrastructure.Claude.csproj" />
+    <ProjectReference Include="..\..\hosts\Decasoft.DevOpsPlatform.Hosts.Agents\Decasoft.DevOpsPlatform.Hosts.Agents.csproj" />
   </ItemGroup>
 
 </Project>

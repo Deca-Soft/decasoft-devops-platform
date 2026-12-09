@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Decasoft.DevOpsPlatform.Application\Decasoft.DevOpsPlatform.Application.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Configuration.Json" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Prompts\chat-system-prompt.md" LogicalName="Decasoft.DevOpsPlatform.Infrastructure.Claude.Prompts.chat-system-prompt.md" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Decasoft.DevOpsPlatform.UnitTests" />
+  </ItemGroup>
+</Project>

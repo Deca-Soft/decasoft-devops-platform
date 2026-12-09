@@ -6,7 +6,7 @@ namespace Decasoft.DevOpsPlatform.Application.Conversations;
 /// Whether a new turn may start, asked by Send and by claim (docs/23 §6.2): the kill switch, and the conversation's prompt
 /// version not retired. The one place DOP-188 adds the spend stop. It also tells waiting claims that a turn was queued.
 /// </summary>
-public sealed class AgentNewTurnCheck(AgentLimits limits, IConversationRepository conversations, AgentTurnSignal signal, TimeProvider time)
+public sealed class AgentNewTurnCheck(AgentLimits limits, IConversationRepository conversations, AgentTurnSignal signal, AgentConversationNotifier notifier, TimeProvider time)
 {
     /// <summary>Longer than a deploy: a version idle this long while another version of its role claims is retired.</summary>
     public static readonly TimeSpan RetiredAfter = TimeSpan.FromMinutes(10);
@@ -40,4 +40,7 @@ public sealed class AgentNewTurnCheck(AgentLimits limits, IConversationRepositor
 
     /// <summary>Called once a turn is committed as Queued.</summary>
     public void Queued() => signal.Pulse();
+
+    /// <summary>Called once Stop is committed: the conversation's other open chats hear it, a Queued turn having ended.</summary>
+    public void Stopped(int conversationId) => notifier.Publish(conversationId);
 }

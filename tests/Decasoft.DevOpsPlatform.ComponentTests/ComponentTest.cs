@@ -1,4 +1,5 @@
 using Bunit;
+using Decasoft.DevOpsPlatform.Application.Conversations;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Application.Requests;
@@ -18,6 +19,8 @@ public abstract class ComponentTest
     private protected FakeOperationRunner Runner { get; } = new();
 
     private protected RequestEventNotifier RequestEvents { get; } = new(NullLogger<RequestEventNotifier>.Instance);
+
+    private protected AgentConversationNotifier ChatEvents { get; } = new(NullLogger<AgentConversationNotifier>.Instance);
 
     [TestCleanup]
     public void EveryCallTheTestMadeWasAnswered() =>
@@ -39,6 +42,9 @@ public abstract class ComponentTest
         context.Services.AddScoped<IUserTimeZone, UserTimeZone>();
         context.Services.AddSingleton(new InventoryRunNotifier(NullLogger<InventoryRunNotifier>.Instance).Events);
         context.Services.AddSingleton(RequestEvents.Events);
+        context.Services.AddSingleton(ChatEvents.Events);
+        // The New request page asks whether to offer the chat; a test about the chat answers otherwise.
+        Runner.Answer<AgentChatOffers, ChatOffer>(ChatOffer.Unavailable);
         context.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
         return context;
     }

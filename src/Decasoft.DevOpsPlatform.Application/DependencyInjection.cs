@@ -85,6 +85,7 @@ public static class DependencyInjection
         services.AddScoped<Conversations.AgentMessageGate>();
         services.AddScoped<Conversations.AgentSendStore>();
         services.AddScoped<Conversations.AgentChat>();
+        services.AddScoped<Conversations.AgentChatOffers>();
         services.AddScoped<Conversations.AgentTurnClaims>();
         services.AddScoped<Conversations.AgentTurnLeases>();
         services.AddScoped<Conversations.AgentTurnFinish>();
@@ -92,12 +93,7 @@ public static class DependencyInjection
         services.AddScoped<Conversations.AgentOutputCheck>();
         services.AddScoped<Conversations.AgentModelCallReserve>();
         services.AddScoped<Conversations.AgentModelCallComplete>();
-        services.AddAgentTool<Conversations.Tools.ProjectsListMineTool, Conversations.Tools.NoInput>();
-        services.AddAgentTool<Conversations.Tools.BlueprintsListTool, Conversations.Tools.NoInput>();
-        services.AddAgentTool<Conversations.Tools.InventoryListResourcesTool, Conversations.Tools.ListResourcesInput>();
-        services.AddAgentTool<Conversations.Tools.InventoryGetResourceTool, Conversations.Tools.GetResourceInput>();
-        services.AddAgentTool<Conversations.Tools.InventoryResolveNamesTool, Conversations.Tools.ResolveNamesInput>();
-        services.AddAgentTool<Conversations.Tools.InventoryCompareEnvironmentsTool, Conversations.Tools.CompareEnvironmentsInput>();
+        services.AddCatalogTools();
 
         // Singleton: built once from the tools' registrations, so the host checks the catalog before it serves anything.
         services.AddSingleton<Conversations.Tools.AgentToolCatalog>();
@@ -105,6 +101,11 @@ public static class DependencyInjection
         services.AddScoped<Conversations.Tools.AgentToolResults>();
         services.AddScoped<Conversations.Tools.AgentToolRunner>();
         services.AddScoped<Conversations.Tools.AgentToolCalls>();
+        // Singleton: the Internal Agent API and every open chat of this process must share it; it holds those pages' handlers
+        // (docs/17 "Dependency injection").
+        services.AddSingleton<Conversations.AgentConversationNotifier>();
+        // Singleton: the pages' side of that one notifier.
+        services.AddSingleton(sp => sp.GetRequiredService<Conversations.AgentConversationNotifier>().Events);
 
         services.AddScoped<Settings.SettingStore>();
         services.AddScoped<Settings.PlatformSettings>();

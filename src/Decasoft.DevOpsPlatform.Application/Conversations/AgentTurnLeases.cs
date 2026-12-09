@@ -8,7 +8,7 @@ namespace Decasoft.DevOpsPlatform.Application.Conversations;
 /// <param name="Renewed">False when the lease was gone: the worker stops at once (docs/23 §6.2 step 4).</param>
 public sealed record HeartbeatAnswer(bool Renewed, bool CancelRequested);
 
-internal sealed record TurnLease(AgentTurnStatus Status, Guid? LeaseOwner, int ConversationId);
+internal sealed record TurnLease(AgentTurnStatus Status, Guid? LeaseOwner, int ConversationId, bool CancelRequested);
 
 /// <summary>
 /// The checks every Internal Agent API call after claim passes (docs/23 §3 Layer 2), and the heartbeat. Job-only: the caller
@@ -25,20 +25,33 @@ public sealed class AgentTurnLeases(IAgentTurnRepository turns, UserSessions ses
         VerifyAsync(ticket, routeTurnId, finishing: false, cancellationToken);
 
     /// <summary>
+    /// As <see cref="VerifyAsync(AgentTicket?, int, CancellationToken)"/>, for a step that starts new work (a model call's reserve, a
+    /// tool call): a turn the person asked to stop is refused with <see cref="AgentErrors.StopRequested"/>.
+    /// </summary>
+    public async Task VerifyToStepAsync(AgentTicket? ticket, int routeTurnId, CancellationToken cancellationToken)
+    {
+        if (await VerifyAsync(ticket, routeTurnId, finishing: false, cancellationToken).ConfigureAwait(false))
+        {
+            throw AgentErrors.StopRequestedError();
+        }
+    }
+
+    /// <summary>
     /// As <see cref="VerifyAsync(AgentTicket?, int, CancellationToken)"/>, but a turn this lease already ended passes too: a
     /// finish whose answer was lost is sent again and answered as the first.
     /// </summary>
     public Task VerifyForFinishAsync(AgentTicket? ticket, int routeTurnId, CancellationToken cancellationToken) =>
         VerifyAsync(ticket, routeTurnId, finishing: true, cancellationToken);
 
-    private async Task VerifyAsync(AgentTicket? ticket, int routeTurnId, bool finishing, CancellationToken cancellationToken)
+    /// <returns>Whether the person asked the turn to stop.</returns>
+    private async Task<bool> VerifyAsync(AgentTicket? ticket, int routeTurnId, bool finishing, CancellationToken cancellationToken)
     {
         if (ticket is null || ticket.Version != AgentTicket.CurrentVersion || ticket.TurnId != routeTurnId)
         {
             throw AgentErrors.TicketRejectedError();
         }
 
-        var lease = await turns.GetAsync(ticket.TurnId, t => new TurnLease(t.Status, t.LeaseOwner, t.ConversationId), cancellationToken).ConfigureAwait(false);
+        var lease = await turns.GetAsync(ticket.TurnId, t => new TurnLease(t.Status, t.LeaseOwner, t.ConversationId, t.CancelRequested), cancellationToken).ConfigureAwait(false);
         if (lease is null || lease.LeaseOwner != ticket.LeaseOwner || lease.ConversationId != ticket.ConversationId
             || (lease.Status != AgentTurnStatus.Running && !finishing))
         {
@@ -55,6 +68,8 @@ public sealed class AgentTurnLeases(IAgentTurnRepository turns, UserSessions ses
 
             throw new DomainException(AuthErrorCodes.SessionEnded, DomainErrorKind.Forbidden, "The person's session ended after the turn was sent.");
         }
+
+        return lease.CancelRequested;
     }
 
     /// <summary>Extends the lease only while it is still valid; Stop reaches the worker through the answer.</summary>
