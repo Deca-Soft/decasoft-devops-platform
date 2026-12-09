@@ -45,6 +45,7 @@ public sealed partial class RequestFlowTests
         await circuit.SettleAsync();
 
         await Expect(environment).ToHaveValueAsync(productionId);
+        await page.GetByTestId(TestIds.NewRequestBlueprint).SelectOptionAsync(new SelectOptionValue { Label = "Private storage account" });
         await Expect(page.GetByTestId(TestIds.NewRequestProposal)).ToContainTextAsync(InMemoryInventory.DefaultGroup);
     }
 
@@ -59,6 +60,7 @@ public sealed partial class RequestFlowTests
         var circuit = await SlowDownCircuitAsync(page);
         await page.GetByTestId(TestIds.NewRequestProject).SelectOptionAsync(new SelectOptionValue { Label = "platform" });
         await page.GetByTestId(TestIds.NewRequestEnvironment).SelectOptionAsync(new SelectOptionValue { Label = $"{DevEnvironment} · Development" });
+        await page.GetByTestId(TestIds.NewRequestBlueprint).SelectOptionAsync(new SelectOptionValue { Label = "Private storage account" });
         await Expect(page.GetByTestId(TestIds.NewRequestProposal)).ToContainTextAsync(DevResourceGroup);
         await circuit.SettleAsync();
         return (page, circuit);
