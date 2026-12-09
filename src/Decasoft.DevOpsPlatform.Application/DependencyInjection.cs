@@ -95,6 +95,11 @@ public static class DependencyInjection
         services.AddScoped<Conversations.AgentTurnClaims>();
         services.AddScoped<Conversations.AgentTurnLeases>();
         services.AddScoped<Conversations.AgentTurnFinish>();
+        services.AddScoped<Conversations.AgentTurnEnds>();
+        services.AddScoped<Reviews.ReviewedVersions>();
+        services.AddScoped<Reviews.ReviewStepInputs>();
+        services.AddScoped<Reviews.ReviewStepEnds>();
+        services.AddScoped<Conversations.IReviewTurnEnds>(sp => sp.GetRequiredService<Reviews.ReviewStepEnds>());
         services.AddScoped<Conversations.IModelCallBudget, Conversations.UnmeteredModelCallBudget>();
         services.AddScoped<Conversations.AgentOutputCheck>();
         services.AddScoped<Conversations.AgentModelCallReserve>();
@@ -120,6 +125,10 @@ public static class DependencyInjection
         services.AddSingleton<Conversations.AgentTurnSignal>();
         // Singleton: stateless; it opens a scope per step through the IBackgroundOperationRunner (itself a Singleton).
         services.AddSingleton<Conversations.TranscriptRetentionWorker>();
+        services.AddScoped<Reviews.ReviewSweep>();
+
+        // Singleton: stateless; it opens a scope per pass through the IBackgroundOperationRunner (itself a Singleton).
+        services.AddSingleton<Reviews.ReviewSweepWorker>();
 
         // Singleton: the request and notification services, the preview job and every open request page, list and bell of this
         // process must share it; it holds those pages' handlers (docs/17 "Dependency injection").

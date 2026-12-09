@@ -168,6 +168,9 @@ internal sealed class FakeConversationStore : IConversationRepository, IUnitOfWo
         return Task.FromResult(found.Count == 0 ? default : selector.Compile()(WithId(found[0])));
     }
 
+    public Task<IReadOnlyList<TResult>> ListBoundToRequestAsync<TResult>(int changeRequestId, Expression<Func<Conversation, TResult>> selector, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
     public Task<Guid?> FindOpenForRequestAsync(int ownerUserId, int changeRequestId, CancellationToken cancellationToken) =>
         Task.FromResult(_conversations
             .Where(c => c.Conversation.OwnerUserId == ownerUserId && c.Conversation.DraftChangeRequestId == changeRequestId && c.Conversation.Status == ConversationStatus.Open)

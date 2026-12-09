@@ -48,6 +48,23 @@ public sealed class AgentTurnLifecycleTests
     }
 
     [TestMethod]
+    public async Task AFinishedReviewTurnHandsItsStepEndToTheChainAndAChatTurnDoesNot()
+    {
+        var chat = new Setup();
+        var review = new Setup();
+        Set(review.Turn, nameof(AgentTurn.Kind), AgentTurnKind.Review);
+        Set(review.Turn, nameof(AgentTurn.ChainId), (int?)7);
+        Set(review.Turn, nameof(AgentTurn.Step), (byte?)2);
+
+        await chat.Finish.FinishAsync(chat.Ticket(), new FinishTurn(AgentTurnStatus.TimedOut, null, null), TestContext.CancellationToken);
+        await review.Finish.FinishAsync(review.Ticket(), new FinishTurn(AgentTurnStatus.TimedOut, null, null), TestContext.CancellationToken);
+
+        Assert.IsEmpty(chat.ReviewEnds.Ended);
+        var (conversationId, ended) = Assert.ContainsSingle(review.ReviewEnds.Ended);
+        Assert.AreEqual($"{review.Turn.ConversationId}|7|2|{AgentTurnStatus.TimedOut}|{AgentErrors.TurnTimedOut}", $"{conversationId}|{ended.ChainId}|{ended.Step}|{ended.Status}|{ended.ErrorCode}");
+    }
+
+    [TestMethod]
     public async Task ATicketForAnotherTurnIsRefused()
     {
         var setup = new Setup();
@@ -228,13 +245,16 @@ public sealed class AgentTurnLifecycleTests
             Turns.Rows.Add(Turn);
             Users.Register(Owner);
             var time = new FakeTimeProvider(Now);
-            Finish = new AgentTurnFinish(Turns, Store, Store, Store, new AgentToolResults(new FakeToolCalls(), Turns, Store, Store, Store, time), time, new RecordingLogger<AgentTurnFinish>());
+            Finish = new AgentTurnFinish(
+                Turns, Store, Store, Store, new AgentTurnEnds(new AgentToolResults(new FakeToolCalls(), Turns, Store, Store, Store, time), ReviewEnds), time, new RecordingLogger<AgentTurnFinish>());
             Leases = new AgentTurnLeases(Turns, new UserSessions(Users, Store, new SessionEndNotifier(new RecordingLogger<SessionEndNotifier>()), time), Finish, new AgentLimits(), time);
         }
 
         public FakeConversationStore Store { get; } = new();
 
         public FakeAgentTurns Turns { get; } = new();
+
+        public RecordingReviewEnds ReviewEnds { get; } = new();
 
         public SessionUsers Users { get; } = new();
 
@@ -307,6 +327,14 @@ internal sealed class FakeAgentTurns : IAgentTurnRepository
     public Task<IReadOnlyList<int>> RetireConversationsAsync(string role, DateTimeOffset idleSinceUtc, int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
 
     public Task<IReadOnlyList<EndedTurn>> FailQueuedOfRetiredAsync(int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<IReadOnlyList<EndedTurn>> FailReviewsOfRetiredAsync(DateTimeOffset nowUtc, DateTimeOffset idleSinceUtc, int maxCount, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<IReadOnlyList<EndedTurn>> InterruptExpiredReviewsAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<bool> TryTakeReviewAsync(Guid claimKey, IReadOnlyList<ReviewerOffer> offers, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
 
     public Task<IReadOnlyList<EndedTurn>> CancelStoppedAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
 
@@ -381,4 +409,16 @@ internal sealed class SessionUsers : IUserRepository
     public Task<IReadOnlyList<int>> ListIdsSignedInWithAnyAsync(UserRoles roles, int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
 
     private static DateTimeOffset Now => new(2026, 12, 8, 9, 0, 0, TimeSpan.Zero);
+}
+
+/// <summary>Stands in for the review chain: what a turn's end handed it.</summary>
+internal sealed class RecordingReviewEnds : IReviewTurnEnds
+{
+    public List<(int ConversationId, EndedReviewTurn Turn)> Ended { get; } = [];
+
+    public Task EndedAsync(int conversationId, EndedReviewTurn turn, CancellationToken cancellationToken)
+    {
+        Ended.Add((conversationId, turn));
+        return Task.CompletedTask;
+    }
 }

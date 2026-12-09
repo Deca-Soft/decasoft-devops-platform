@@ -44,6 +44,8 @@ public sealed class Conversation
 
     public const int RetentionListMaxCount = 200;
 
+    public const int BoundToRequestMaxCount = 20;
+
     private Conversation()
     {
     }

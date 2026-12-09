@@ -531,6 +531,9 @@ public sealed class ServiceRoleCheckTests
 
         public Task<Guid?> FindOpenForRequestAsync(int ownerUserId, int changeRequestId, CancellationToken cancellationToken) => Counted<Guid?>(null);
 
+        public Task<IReadOnlyList<TResult>> ListBoundToRequestAsync<TResult>(int changeRequestId, Expression<Func<Conversation, TResult>> selector, CancellationToken cancellationToken) =>
+            Counted<IReadOnlyList<TResult>>([]);
+
         public Task<IReadOnlyList<MessageLength>> ListOwnedMessageLengthsAsync(int conversationId, int ownerUserId, int afterSequence, int maxCount, CancellationToken cancellationToken) =>
             Counted<IReadOnlyList<MessageLength>>([]);
 

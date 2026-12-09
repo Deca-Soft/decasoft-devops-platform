@@ -21,7 +21,7 @@ public sealed partial class AgentTurnFinish(
     IConversationRepository conversations,
     IAuditEntryRepository audit,
     IUnitOfWork unitOfWork,
-    Tools.AgentToolResults toolResults,
+    AgentTurnEnds ends,
     TimeProvider time,
     ILogger<AgentTurnFinish> logger)
 {
@@ -71,8 +71,10 @@ public sealed partial class AgentTurnFinish(
                     turn.Finish(ticket.LeaseOwner, command.Outcome, command.ErrorCode);
 
                     // Every outcome closes them, Completed too: a max_tokens stop can leave tool calls the turn never ran.
-                    await toolResults.ClosePendingAsync(turn.ConversationId, turn.Id, ct).ConfigureAwait(false);
-                    if (command.Outcome == AgentTurnStatus.Refused)
+                    await ends.EndedAsync(new EndedTurn(turn.Id, turn.ConversationId, turn.ReviewEnd()), ct).ConfigureAwait(false);
+
+                    // A reviewer's refusal is the review step's outcome, not the chat's: it never counts toward closing the conversation.
+                    if (command.Outcome == AgentTurnStatus.Refused && turn.Kind == AgentTurnKind.Chat)
                     {
                         refusalCounted = await RecordRefusalAsync(ticket, turn, command.RefusalCategory, ct).ConfigureAwait(false);
                     }

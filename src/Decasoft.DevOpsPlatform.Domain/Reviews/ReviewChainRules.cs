@@ -10,6 +10,15 @@ public static class ReviewErrorCodes
     public const string LimitRefused = "agent.limit_refused";
     public const string TurnInterrupted = "agent.turn_interrupted";
     public const string SessionEnded = "auth.session_ended";
+
+    /// <summary>Even the reduced input is over <c>Agent:ReviewMaxInputBytes</c> (docs/23 §4.4 "Input cap and cut order").</summary>
+    public const string InputTooLarge = "agent.review_input_too_large";
+
+    /// <summary>The chain's version or the conversation that drafted it can no longer be read.</summary>
+    public const string VersionUnreadable = "agent.review_version_unreadable";
+
+    /// <summary>The turn ended without <c>complete</c> storing a valid output.</summary>
+    public const string OutputMissing = "agent.review_output_missing";
 }
 
 /// <summary>A finding as the chain keeps it: step 0's or a reviewer's, a duplicate sharing an earlier one's answer, or reviewer 3's dispute of one.</summary>

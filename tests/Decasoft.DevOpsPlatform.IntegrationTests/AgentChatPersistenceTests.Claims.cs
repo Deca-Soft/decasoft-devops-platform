@@ -315,6 +315,15 @@ public sealed partial class AgentChatPersistenceTests
 
         public Task<IReadOnlyList<EndedTurn>> FailQueuedOfRetiredAsync(int maxCount, CancellationToken cancellationToken) => inner.FailQueuedOfRetiredAsync(maxCount, cancellationToken);
 
+        public Task<IReadOnlyList<EndedTurn>> FailReviewsOfRetiredAsync(DateTimeOffset nowUtc, DateTimeOffset idleSinceUtc, int maxCount, CancellationToken cancellationToken) =>
+            inner.FailReviewsOfRetiredAsync(nowUtc, idleSinceUtc, maxCount, cancellationToken);
+
+        public Task<IReadOnlyList<EndedTurn>> InterruptExpiredReviewsAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken) =>
+            inner.InterruptExpiredReviewsAsync(nowUtc, maxCount, cancellationToken);
+
+        public Task<bool> TryTakeReviewAsync(Guid claimKey, IReadOnlyList<ReviewerOffer> offers, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, CancellationToken cancellationToken) =>
+            inner.TryTakeReviewAsync(claimKey, offers, nowUtc, leaseExpiresAtUtc, cancellationToken);
+
         public Task<IReadOnlyList<EndedTurn>> CancelStoppedAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken) =>
             inner.CancelStoppedAsync(nowUtc, maxCount, cancellationToken);
 

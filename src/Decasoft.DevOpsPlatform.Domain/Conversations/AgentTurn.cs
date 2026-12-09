@@ -107,6 +107,32 @@ public sealed class AgentTurn
     }
 
     /// <summary>
+    /// A reviewer step of the submit check (docs/23 §4.4): on the conversation of the draft it checks, so Send waits for it, with
+    /// the session that pressed Submit, which its ticket carries.
+    /// </summary>
+    public static AgentTurn QueueReview(
+        Guid creationKey, int conversationId, int chainId, int step, string reviewerRole, DateTimeOffset deadlineUtc, DateTimeOffset nowUtc, UserRoles senderRoles, DateTimeOffset? senderSessionIssuedAtUtc)
+    {
+        if (chainId < 1 || step is < 1 or > 3 || string.IsNullOrEmpty(reviewerRole) || reviewerRole.Length > ReviewerRoleMaxLength)
+        {
+            throw new DomainException(ConversationErrorCodes.ReferenceInvalid, DomainErrorKind.Validation, "A review turn needs its chain, a step from 1 to 3 and its reviewer.");
+        }
+
+        var turn = QueueChat(creationKey, conversationId, deadlineUtc, nowUtc, senderRoles, senderSessionIssuedAtUtc);
+        turn.Kind = AgentTurnKind.Review;
+        turn.ChainId = chainId;
+        turn.Step = (byte)step;
+        turn.ReviewerRole = reviewerRole;
+        return turn;
+    }
+
+    /// <summary>What the review step's outcome and next step are written from; null for a chat turn.</summary>
+    public EndedReviewTurn? ReviewEnd() =>
+        Kind == AgentTurnKind.Review && ChainId is { } chainId && Step is { } step
+            ? new EndedReviewTurn(chainId, step, PromptVersion, Status, ErrorCode, SenderRoles, SenderSessionIssuedAtUtc)
+            : null;
+
+    /// <summary>
     /// Ends the turn its worker ran (docs/23 §6.2). Saved with the <see cref="Version"/> it was loaded with, which every claim,
     /// renewal and Stop raises, so a finish prepared before any of them is a conflict and is read again.
     /// </summary>

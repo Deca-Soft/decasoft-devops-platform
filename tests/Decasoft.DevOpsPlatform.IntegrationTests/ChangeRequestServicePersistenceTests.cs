@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using Decasoft.DevOpsPlatform.Application;
 using Decasoft.DevOpsPlatform.Application.Azure;
+using Decasoft.DevOpsPlatform.Application.Conversations;
 using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Previews;
@@ -42,6 +43,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
     private readonly FakeTimeProvider _time = new(At);
     private readonly Dictionary<int, Guid> _objectIds = [];
     private readonly LostCommitAnswer _commits = new();
+    private readonly AgentLimits _limits = new();
     private readonly ScriptedNameCheck _names = new();
     private ServiceProvider? _services;
     private int _requesterId;
@@ -69,6 +71,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
         services.AddPersistence($"{TestSqlServer.ConnectionString};Database=DevopsAppTest_{Guid.NewGuid():N}");
         services.ConfigureDbContext<PlatformDbContext>(options => options.AddInterceptors(_failingInsert, _commits));
         services.AddSingleton<TimeProvider>(_time);
+        services.AddSingleton(_ => _limits);
         services.AddScoped<ScopeUser>();
         services.AddScoped<ICurrentUser>(sp => sp.GetRequiredService<ScopeUser>());
         services.AddScoped<IJobActor>(sp => sp.GetRequiredService<ScopeUser>());

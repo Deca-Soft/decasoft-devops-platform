@@ -122,6 +122,19 @@ internal sealed class ConversationRepository(PlatformDbContext db) : IConversati
             .FirstOrDefaultAsync(cancellationToken)
             .ConfigureAwait(false);
 
+    public async Task<IReadOnlyList<TResult>> ListBoundToRequestAsync<TResult>(int changeRequestId, Expression<Func<Conversation, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        return await db.Set<Conversation>()
+            .AsNoTracking()
+            .Where(c => c.DraftChangeRequestId == changeRequestId)
+            .OrderByDescending(c => c.Id)
+            .Take(Conversation.BoundToRequestMaxCount)
+            .Select(selector)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
     public async Task<IReadOnlyList<MessageLength>> ListOwnedMessageLengthsAsync(int conversationId, int ownerUserId, int afterSequence, int maxCount, CancellationToken cancellationToken) =>
         await OwnedMessages(conversationId, ownerUserId, afterSequence, int.MaxValue, maxCount)
             .Select(m => new MessageLength(m.Sequence, (EF.Functions.DataLength(m.ContentJson) ?? 0) / sizeof(char)))

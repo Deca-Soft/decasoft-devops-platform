@@ -52,6 +52,9 @@ public interface IConversationRepository
     /// <returns>The public id of the owner's newest open conversation bound to the request, or null ("Create v2 with the assistant").</returns>
     Task<Guid?> FindOpenForRequestAsync(int ownerUserId, int changeRequestId, CancellationToken cancellationToken);
 
+    /// <summary>The conversations of any status bound to the request, newest first, at most <see cref="Conversation.BoundToRequestMaxCount"/>.</summary>
+    Task<IReadOnlyList<TResult>> ListBoundToRequestAsync<TResult>(int changeRequestId, Expression<Func<Conversation, TResult>> selector, CancellationToken cancellationToken);
+
     /// <summary>The content length of the owner's messages after <paramref name="afterSequence"/>, in sequence order, at most <paramref name="maxCount"/>.</summary>
     Task<IReadOnlyList<MessageLength>> ListOwnedMessageLengthsAsync(int conversationId, int ownerUserId, int afterSequence, int maxCount, CancellationToken cancellationToken);
 
