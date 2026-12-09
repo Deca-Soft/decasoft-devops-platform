@@ -44,6 +44,11 @@ public enum AppAction
 
     /// <summary>The agent's inventory tools: list, get, resolve names of and compare the resources the person sees.</summary>
     ListInventoryResources = 20,
+
+    ReadPlatformSettings = 21,
+
+    /// <summary>Change a platform setting, with a reason the audit ledger keeps (docs/10 "Rules for settings").</summary>
+    ChangePlatformSettings = 22,
 }
 
 /// <summary>Decides for the operation's current user. Deny by default: an action with no row, or a user with no listed role, is refused.</summary>

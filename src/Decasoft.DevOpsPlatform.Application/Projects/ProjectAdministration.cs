@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using System.Text.Json;
+using Decasoft.DevOpsPlatform.Application.Audit;
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Security;
@@ -319,18 +320,8 @@ public sealed class ProjectAdministration(
 
     /// <returns>Whether this same command (action, subject and Admin) already ran with <paramref name="commandKey"/>.</returns>
     /// <exception cref="DomainException"><see cref="ProjectErrorCodes.CreationKeyInUse"/> when another command used the key.</exception>
-    private async Task<bool> RanBeforeAsync(Guid commandKey, string action, AuditSubject subject, int subjectId, int actor, CancellationToken cancellationToken)
-    {
-        var used = await audit.GetByCreationKeyAsync(commandKey, ProjectProjections.KeyUse, cancellationToken).ConfigureAwait(false);
-        if (used is null)
-        {
-            return false;
-        }
-
-        return string.Equals(used.Action, action, StringComparison.Ordinal) && used.Subject == subject && used.SubjectId == subjectId && used.ActorUserId == actor
-            ? true
-            : throw KeyInUse();
-    }
+    private async Task<bool> RanBeforeAsync(Guid commandKey, string action, AuditSubject subject, int subjectId, int actor, CancellationToken cancellationToken) =>
+        await LedgerCommandKeys.EntryOfAsync(audit, commandKey, new LedgerCommand(action, actor, subject, subjectId), KeyInUse, cancellationToken).ConfigureAwait(false) is not null;
 
     private async Task<int> CreatedBeforeAsync(Guid commandKey, string action, AuditSubject subject, int createdId, bool sameValues, int actor, CancellationToken cancellationToken) =>
         sameValues && await RanBeforeAsync(commandKey, action, subject, createdId, actor, cancellationToken).ConfigureAwait(false)
@@ -444,8 +435,4 @@ internal static class ProjectProjections
         new ProjectEnvironmentDto(e.Id, e.Version, e.ProjectId, e.Name, e.SubscriptionId, e.ResourceGroup, e.Kind, e.IsProduction, false, null);
 
     public static readonly Expression<Func<ProjectMember, ProjectMemberDto>> Member = m => new ProjectMemberDto(m.Id, m.Version, m.ProjectId, m.MemberObjectId, m.DisplayName, m.Email);
-
-    public static readonly Expression<Func<AuditEntry, ProjectKeyUse>> KeyUse = a => new ProjectKeyUse(a.Action, a.Subject, a.SubjectId, a.ActorUserId);
 }
-
-internal sealed record ProjectKeyUse(string Action, AuditSubject? Subject, int? SubjectId, int? ActorUserId);
