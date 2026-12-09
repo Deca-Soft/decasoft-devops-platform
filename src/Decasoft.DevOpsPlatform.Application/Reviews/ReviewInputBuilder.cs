@@ -16,7 +16,8 @@ public sealed record ReviewDraft(
     string Summary,
     IReadOnlyList<string> OpenQuestions);
 
-public sealed record ReviewInputFinding(int Id, int Step, string Code, ReviewFindingTier Tier, string Field);
+/// <param name="EvidenceRefsJson">The finding's stored refs; only reviewer 2's reach reviewer 3, which checks them.</param>
+public sealed record ReviewInputFinding(int Id, int Step, string Code, ReviewFindingTier Tier, string Field, string? EvidenceRefsJson = null);
 
 /// <param name="Json">Null when even the reduced input is over the cap: the step is then <see cref="ReviewStepOutcome.LimitReached"/>.</param>
 public sealed record ReviewInput(string? Json, int CutCount);
@@ -107,7 +108,7 @@ public static class ReviewInputBuilder
                 policyPrediction = draft.PolicyPrediction,
             },
             ["provenance"] = provenance.Select(f => new { field = f.Field, provenance = f.Provenance.WireName(), matchesAzureText = f.MatchesAzureText }),
-            ["findings"] = findings.Select(f => new { id = f.Id, step = f.Step, code = f.Code, tier = f.Tier == ReviewFindingTier.MustAnswer ? "must_answer" : "informational", field = f.Field }),
+            ["findings"] = findings.Select(f => Finding(role, f)),
             ["cuts"] = cuts,
         };
         if (role == ReviewerRole.Requester1)
@@ -122,6 +123,24 @@ public static class ReviewInputBuilder
         }
 
         return document;
+    }
+
+    private static Dictionary<string, object?> Finding(ReviewerRole role, ReviewInputFinding finding)
+    {
+        var rendered = new Dictionary<string, object?>
+        {
+            ["id"] = finding.Id,
+            ["step"] = finding.Step,
+            ["code"] = finding.Code,
+            ["tier"] = finding.Tier == ReviewFindingTier.MustAnswer ? "must_answer" : "informational",
+            ["field"] = finding.Field,
+        };
+        if (role == ReviewerRole.Requester3 && finding.Step == ReviewerRole.Requester2.Step() && finding.EvidenceRefsJson is { } refs)
+        {
+            rendered["evidenceRefs"] = JsonSerializer.Deserialize<JsonElement>(refs);
+        }
+
+        return rendered;
     }
 
     private static IEnumerable<Piece> UntrustedPieces(TranscriptRow row)

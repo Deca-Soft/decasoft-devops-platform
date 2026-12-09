@@ -70,6 +70,26 @@ public sealed class ReviewInputBuilderTests
     }
 
     [TestMethod]
+    public void Reviewer3ReadsReviewer2sEvidenceRefsAndReviewer2DoesNot()
+    {
+        const string Refs = """[{"kind":"user_message","sequence":1,"toolUseId":null,"path":null}]""";
+        IReadOnlyList<ReviewInputFinding> findings =
+        [
+            new(1, 0, ReviewFindingCodes.ValueFromAzureText, ReviewFindingTier.MustAnswer, "owner", """[{"kind":"draft_field","sequence":null,"toolUseId":null,"path":"owner"}]"""),
+            new(7, 2, ReviewFindingCodes.TargetNotNamed, ReviewFindingTier.MustAnswer, "accountName", Refs),
+        ];
+
+        var third = ReviewInputBuilder.Build(ReviewerRole.Requester3, Transcript().Rows, Draft(), [], findings, Cap, 10);
+        var second = ReviewInputBuilder.Build(ReviewerRole.Requester2, Transcript().Rows, Draft(), [], findings, Cap, 10);
+
+        Assert.IsNotNull(third.Json);
+        Assert.Contains("""{"id":7,"step":2,"code":"target_not_named","tier":"must_answer","field":"accountName","evidenceRefs":""" + Refs + "}", third.Json);
+        Assert.DoesNotContain("\"path\":\"owner\"", third.Json, "Reviewer 3 checks reviewer 2's evidence only.");
+        Assert.IsNotNull(second.Json);
+        Assert.DoesNotContain("evidenceRefs", second.Json);
+    }
+
+    [TestMethod]
     public void WhenEvenTheReducedInputIsOverTheCapThereIsNoInput()
     {
         var input = ReviewInputBuilder.Build(ReviewerRole.Requester2, Transcript().Rows, Draft(), [], [], 200, 10);
