@@ -36,6 +36,26 @@ public sealed partial class RequestPagesTests
     }
 
     [TestMethod]
+    public void EachFindingShowsItsValueAsPlainTextAndLinksToTheMessageInTheRequestersConversation()
+    {
+        var conversation = Guid.NewGuid();
+        Runner.Answer<SubmitCheckViews, SubmitCheckDto>(CheckView(SubmitCheckState.Finished, findings:
+        [
+            Finding(1, ReviewFindingCodes.ValueFromAzureText, ReviewFindingTier.MustAnswer, "tags") with { Value = "<i>CC-1042</i>", MessageSequence = 7 },
+            Finding(2, ReviewFindingCodes.TargetNotNamed, ReviewFindingTier.MustAnswer, "target:3") with { Value = "billing-web" },
+        ]) with { ConversationPublicId = conversation });
+        using var context = CreateContext();
+
+        var page = RenderAssistantDraft(context);
+
+        var findings = page.WaitForElements(CheckFinding);
+        Assert.AreEqual("<i>CC-1042</i>|billing-web", string.Join('|', page.FindAll($"[data-testid={TestIds.RequestCheckFindingValue}]").Select(v => v.TextContent)));
+        Assert.IsEmpty(page.Find(Check).QuerySelectorAll("i"), "A finding's value is never markup.");
+        Assert.AreEqual($"/requests/new?conversation={conversation}#msg-7", Assert.ContainsSingle(findings[0].QuerySelectorAll($"[data-testid={TestIds.RequestCheckFindingLink}]")).GetAttribute("href"));
+        Assert.IsEmpty(findings[1].QuerySelectorAll($"[data-testid={TestIds.RequestCheckFindingLink}]"), "A finding that cites no message has no link.");
+    }
+
+    [TestMethod]
     public void TheFindingsListMustAnswerFirstAsPlainTextAndSubmitStaysDisabledUntilTheyAreAnswered()
     {
         Runner.Answer<SubmitCheckViews, SubmitCheckDto>(CheckView(SubmitCheckState.Finished, findings:

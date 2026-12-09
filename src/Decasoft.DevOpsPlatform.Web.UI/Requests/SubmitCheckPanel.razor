@@ -102,11 +102,22 @@
 
     private List<SubmitCheckFindingDto> Informational => [.. Check.Findings.Where(f => f.Tier != ReviewFindingTier.MustAnswer)];
 
-    private static RenderFragment Describe(SubmitCheckFindingDto finding) =>
+    private RenderFragment Describe(SubmitCheckFindingDto finding) =>
         @<span class="finding-text">
             @SubmitCheckWording.Finding(finding.Code)
-            <span class="meta">Field <span class="mono">@finding.Field</span> · @SubmitCheckWording.Step(finding.Step)@(finding.Disputed ? " · Reviewer 3 disagreed" : null)</span>
+            <span class="meta">Field <span class="mono">@finding.Field</span>@if (finding.Value is not null)
+                {
+                    <text> = </text><span class="mono" data-testid="@TestIds.RequestCheckFindingValue">@finding.Value</span>
+                } · @SubmitCheckWording.Step(finding.Step)@(finding.Disputed ? " · Reviewer 3 disagreed" : null)@if (MessageLink(finding) is { } link)
+                {
+                    <text> · </text><a href="@link" data-testid="@TestIds.RequestCheckFindingLink">See the message</a>
+                }</span>
         </span>;
+
+    private string? MessageLink(SubmitCheckFindingDto finding) =>
+        Check.ConversationPublicId is { } conversation && finding.MessageSequence is { } sequence
+            ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"/requests/new?conversation={conversation}#msg-{sequence}")
+            : null;
 
     private static string Answer(SubmitCheckFindingDto finding) =>
         (finding.AnswerKind == ReviewAnswerKind.ProductionConfirmed ? "Confirmed: yes, production" : $"Confirmed: {finding.AnswerReason}")

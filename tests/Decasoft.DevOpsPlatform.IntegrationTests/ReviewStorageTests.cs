@@ -129,6 +129,24 @@ public sealed class ReviewStorageTests
     }
 
     [TestMethod]
+    public async Task TheAuditColumnsMigrationComesDownAndGoesUpAgainOnlyWhileNoEntryHoldsAReviewColumn()
+    {
+        const string ReviewColumns = "SELECT COUNT(*) AS [Value] FROM sys.columns WHERE [object_id] = OBJECT_ID(N'AuditEntries') AND [name] IN (N'ReviewChainId', N'ReviewStep', N'ReviewFindingId', N'ReviewOutcome')";
+        await MigrateAsync();
+        var owner = await RegisterAsync();
+
+        await InScopeAsync<PlatformDbContext>(db => db.Database.MigrateAsync("20261209031244_ReviewRetention", TestContext.CancellationToken));
+        var down = await ScalarAsync<int>(ReviewColumns);
+        await MigrateAsync();
+        var up = await ScalarAsync<int>(ReviewColumns);
+        await SqlAsync($"INSERT INTO [AuditEntries] ([CreationKey], [Action], [ActorUserId], [OccurredAtUtc], [ReviewChainId], [ReviewStep]) VALUES (NEWID(), N'agent.submit_check', {owner}, SYSUTCDATETIME(), 1, 0);");
+        var refused = await Assert.ThrowsExactlyAsync<SqlException>(() => InScopeAsync<PlatformDbContext>(db => db.Database.MigrateAsync("20261209031244_ReviewRetention", TestContext.CancellationToken)));
+
+        Assert.AreEqual("0|4|50000", $"{down}|{up}|{refused.Number}");
+        Assert.AreEqual(4, await ScalarAsync<int>(ReviewColumns), "Nothing of the migration came down.");
+    }
+
+    [TestMethod]
     [DataRow("UX_ReviewChains_ChangeRequestId_RequestVersion_Side_Run")]
     [DataRow("UX_ReviewStepStarts_ChainId_Step")]
     [DataRow("UX_ReviewStepOutcomes_ChainId_Step")]

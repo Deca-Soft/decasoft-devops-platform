@@ -3,12 +3,12 @@ using Decasoft.DevOpsPlatform.Domain.Users;
 
 namespace Decasoft.DevOpsPlatform.Domain.Conversations;
 
-/// <summary>A Running turn and its lease, with what its ticket names: the conversation's owner and what the Send acted with.</summary>
+/// <summary>A Running turn and its lease, with what its ticket names: the conversation's owner, or for a review step the user who started its chain, and what the Send acted with.</summary>
 public sealed record LeasedTurn(
     int TurnId,
     int ConversationId,
-    int OwnerUserId,
-    Guid OwnerObjectId,
+    int UserId,
+    Guid ObjectId,
     UserRoles SenderRoles,
     DateTimeOffset? SenderSessionIssuedAtUtc,
     Guid LeaseOwner,

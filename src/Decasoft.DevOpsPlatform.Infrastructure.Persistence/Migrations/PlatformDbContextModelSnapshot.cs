@@ -111,6 +111,19 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .HasColumnType("binary(32)")
                         .IsFixedLength();
 
+                    b.Property<int?>("ReviewChainId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("ReviewFindingId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ReviewOutcome")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<byte?>("ReviewStep")
+                        .HasColumnType("tinyint");
+
                     b.Property<string>("ReviewerPromptVersion")
                         .HasMaxLength(64)
                         .IsUnicode(false)

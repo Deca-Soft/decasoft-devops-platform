@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Decasoft.DevOpsPlatform.Application.Conversations;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
+using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
 using Decasoft.DevOpsPlatform.Domain.Reviews;
 using Decasoft.DevOpsPlatform.Domain.Users;
@@ -12,14 +13,16 @@ namespace Decasoft.DevOpsPlatform.Application.Reviews;
 /// <summary>Who the chain's turns run for: the next step's turn carries the same roles and session (docs/23 §4.4 "Ticket").</summary>
 public sealed record ReviewStepContext(int ChainId, int ConversationId, UserRoles SenderRoles, DateTimeOffset? SenderSessionIssuedAtUtc);
 
-internal sealed record ChainStart(Guid CreationKey, ReviewSide Side);
+internal sealed record ChainStart(Guid CreationKey, ReviewSide Side, int ChangeRequestId, int RequestVersion, int StartedByUserId);
 
 /// <summary>
 /// Every end of a review step writes its <c>ReviewStepOutcomes</c> row in the transaction that ends its turn, then enqueues the
 /// next step or ends the chain (docs/23 §4.4 "Every step ends with an outcome"). Runs inside the caller's transaction, and
 /// returns at once for a step that already has its outcome, so a transaction run again after a lost commit writes nothing twice.
+/// Each step's ledger entry is written before it and again with its outcome (docs/23 §7).
 /// </summary>
-public sealed class ReviewStepEnds(IReviewRepository reviews, IConversationRepository conversations, ReviewStepInputs inputs, IUnitOfWork unitOfWork, AgentLimits limits, TimeProvider time)
+public sealed class ReviewStepEnds(
+    IReviewRepository reviews, IConversationRepository conversations, IAuditEntryRepository audit, ReviewStepInputs inputs, IUnitOfWork unitOfWork, AgentLimits limits, TimeProvider time)
     : IReviewTurnEnds
 {
     /// <summary>A review turn that ended without <c>complete</c> storing its output.</summary>
@@ -47,6 +50,22 @@ public sealed class ReviewStepEnds(IReviewRepository reviews, IConversationRepos
     }
 
     /// <summary>
+    /// Step 0's entry before it runs and, for a chain started past a cap, the outcomes of the reviewers that will not run.
+    /// Called by the chain start inside its transaction, before step 0's findings.
+    /// </summary>
+    public async Task BeginAsync(ReviewStepContext context, StepEnd? reviewersSkipped, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var chain = await ChainAsync(context, cancellationToken).ConfigureAwait(false);
+        var now = time.GetUtcNow();
+        await WriteEntryAsync(context, chain, new ReviewStepEntry(0, null, null, null, null, 0, 0), now, cancellationToken).ConfigureAwait(false);
+        for (var step = 1; reviewersSkipped is not null && step <= ReviewChainRules.LastStep; step++)
+        {
+            await EndStepAsync(context, chain, reviewersSkipped with { Step = step }, null, 0, 0, findingCount: 0, now, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
     /// Writes the step's outcome, the outcomes of steps that will not run, and the next step's turn. A step whose input can't be
     /// built ends at once, and the chain goes on from it in the same transaction.
     /// </summary>
@@ -54,8 +73,7 @@ public sealed class ReviewStepEnds(IReviewRepository reviews, IConversationRepos
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(end);
-        var chain = await reviews.GetChainAsync(context.ChainId, c => new ChainStart(c.CreationKey, c.Side), cancellationToken).ConfigureAwait(false)
-            ?? throw new InvalidOperationException("A review step's chain is never deleted while its turn exists.");
+        var chain = await ChainAsync(context, cancellationToken).ConfigureAwait(false);
         var (pending, version, refused, cuts) = (end, promptVersion, refusedFindingCount, cutCount);
         while (true)
         {
@@ -66,14 +84,14 @@ public sealed class ReviewStepEnds(IReviewRepository reviews, IConversationRepos
             }
 
             var now = time.GetUtcNow();
-            reviews.AddOutcome(ReviewStepOutcomeRecord.Record(context.ChainId, pending, version, refused, cuts, now));
-            var next = ReviewChainRules.After(pending, await reviews.ListFindingsAsync(context.ChainId, cancellationToken).ConfigureAwait(false));
+            var findings = await reviews.ListFindingsAsync(context.ChainId, cancellationToken).ConfigureAwait(false);
+            var findingCount = findings.Count(f => f.Step == pending.Step);
+            await EndStepAsync(context, chain, pending, version, refused, cuts, findingCount, now, cancellationToken).ConfigureAwait(false);
+            var next = ReviewChainRules.After(pending, findings);
             foreach (var skipped in next.AlsoEnded.Where(s => outcomes.All(o => o.Step != s.Step)))
             {
-                reviews.AddOutcome(ReviewStepOutcomeRecord.Record(context.ChainId, skipped, promptVersion: null, 0, 0, now));
+                await EndStepAsync(context, chain, skipped, null, 0, 0, findingCount: 0, now, cancellationToken).ConfigureAwait(false);
             }
-
-            await unitOfWork.SaveAsync(cancellationToken).ConfigureAwait(false);
 
             // A chain started past a cap has its reviewers' outcomes before step 0's: nothing is queued for them.
             if (next.NextStep is not { } step || outcomes.Any(o => o.Step == step))
@@ -88,6 +106,33 @@ public sealed class ReviewStepEnds(IReviewRepository reviews, IConversationRepos
 
             (pending, version, refused, cuts) = notRun;
         }
+    }
+
+    private async Task<ChainStart> ChainAsync(ReviewStepContext context, CancellationToken cancellationToken) =>
+        await reviews.GetChainAsync(context.ChainId, c => new ChainStart(c.CreationKey, c.Side, c.ChangeRequestId, c.RequestVersion, c.StartedByUserId), cancellationToken).ConfigureAwait(false)
+        ?? throw new InvalidOperationException("A review step's chain is never deleted while its turn exists.");
+
+    private async Task EndStepAsync(
+        ReviewStepContext context, ChainStart chain, StepEnd end, string? promptVersion, int refused, int cuts, int findingCount, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        reviews.AddOutcome(ReviewStepOutcomeRecord.Record(context.ChainId, end, promptVersion, refused, cuts, now));
+        await WriteEntryAsync(context, chain, new ReviewStepEntry(end.Step, null, null, promptVersion, end, findingCount, refused), now, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task WriteEntryAsync(ReviewStepContext context, ChainStart chain, ReviewStepEntry entry, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var purpose = string.Create(CultureInfo.InvariantCulture, $"audit/review/{entry.Step}/{(entry.End is null ? "start" : "end")}");
+        audit.Add(AgentAuditEntries.ReviewStep(
+            AgentMessageGate.DerivedKey(chain.CreationKey, purpose),
+            chain.StartedByUserId,
+            chain.Side,
+            new SubmitCheckSubject(chain.ChangeRequestId, chain.RequestVersion, context.ChainId),
+            context.ConversationId,
+            entry,
+            now));
+
+        // The ledger is append-only: EF would send two of its rows in one save as a MERGE, which SQL Server refuses there.
+        await unitOfWork.SaveAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<(StepEnd End, string? PromptVersion, int Refused, int Cuts)?> EnqueueAsync(ReviewStepContext context, ChainStart chain, int step, CancellationToken cancellationToken)
@@ -117,8 +162,10 @@ public sealed class ReviewStepEnds(IReviewRepository reviews, IConversationRepos
             context.SenderSessionIssuedAtUtc);
         conversations.AddTurn(turn);
         await unitOfWork.SaveAsync(cancellationToken).ConfigureAwait(false);
-        reviews.AddStepStart(ReviewStepStart.Record(context.ChainId, role, turn.Id, SHA256.HashData(Encoding.UTF8.GetBytes(json)), now));
+        var inputSha256 = SHA256.HashData(Encoding.UTF8.GetBytes(json));
+        reviews.AddStepStart(ReviewStepStart.Record(context.ChainId, role, turn.Id, inputSha256, now));
         await unitOfWork.SaveAsync(cancellationToken).ConfigureAwait(false);
+        await WriteEntryAsync(context, chain, new ReviewStepEntry(step, turn.Id, inputSha256, null, null, 0, 0), now, cancellationToken).ConfigureAwait(false);
         return null;
     }
 }

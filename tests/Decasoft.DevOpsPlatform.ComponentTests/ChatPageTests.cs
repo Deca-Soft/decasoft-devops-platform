@@ -66,6 +66,23 @@ public sealed class ChatPageTests : ComponentTest
     }
 
     [TestMethod]
+    public void EachMessageHasOneAnchorTheSubmitCheckLinksTo()
+    {
+        using var context = CreateContext();
+        Offered();
+        Conversation(
+            Turn(AgentTurnStatus.Completed),
+            Typed(1, "What's in billing dev?"),
+            Assistant(2, """[{"type":"text","text":"Let me look."},{"type":"tool_use","id":"toolu_01","name":"inventory_list_resources_v1","input":{}}]"""),
+            new ConversationMessageDto(3, MessageRole.User, MessageOrigin.ToolResults, """[{"type":"tool_result","tool_use_id":"toolu_01","content":"{}"}]""", true, Now));
+
+        var page = Open(context);
+
+        Assert.AreEqual("msg-1|msg-2", string.Join('|', page.FindAll("[id^=msg-]").Select(e => e.Id)));
+        Assert.AreEqual("msg-2", page.Find($"[data-testid={TestIds.ChatMessage}]:not(#msg-1)").Id, "The message's first line holds its anchor; its tool line has none.");
+    }
+
+    [TestMethod]
     public void AToolCallShowsTheLinePlatformWritesNeverTheModelsInput()
     {
         using var context = CreateContext();

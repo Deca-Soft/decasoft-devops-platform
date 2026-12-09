@@ -21,7 +21,7 @@ public sealed record AgentTicket(
     public static AgentTicket For(LeasedTurn turn, TimeSpan leaseDuration)
     {
         ArgumentNullException.ThrowIfNull(turn);
-        return new(turn.OwnerUserId, turn.OwnerObjectId, turn.SenderRoles, turn.ConversationId, turn.TurnId, turn.LeaseOwner, turn.SenderSessionIssuedAtUtc, turn.DeadlineUtc + leaseDuration);
+        return new(turn.UserId, turn.ObjectId, turn.SenderRoles, turn.ConversationId, turn.TurnId, turn.LeaseOwner, turn.SenderSessionIssuedAtUtc, turn.DeadlineUtc + leaseDuration);
     }
 }
 

@@ -135,19 +135,16 @@ public sealed class ReviewChainStarter(
         var chain = ReviewChain.Start(request.CreationKey, request.ChangeRequestId, request.RequestVersion, ReviewSide.Requester, (latest?.Run ?? 0) + 1, request.UserId, now);
         reviews.AddChain(chain);
         await unitOfWork.SaveAsync(cancellationToken).ConfigureAwait(false);
+        var context = new ReviewStepContext(chain.Id, version.ConversationId, request.Roles, request.SessionIssuedAtUtc);
+        await steps.BeginAsync(context, reviewersSkipped, cancellationToken).ConfigureAwait(false);
         foreach (var finding in StepZero.Run(version.StepZero).Findings.DistinctBy(f => Convert.ToHexString(f.SubjectSha256)))
         {
             reviews.AddFinding(ReviewFinding.Record(chain.Id, 0, finding.Code, finding.Tier, finding.Field, finding.SubjectSha256, NoEvidence));
         }
 
-        for (var step = 1; reviewersSkipped is not null && step <= ReviewChainRules.LastStep; step++)
-        {
-            reviews.AddOutcome(ReviewStepOutcomeRecord.Record(chain.Id, reviewersSkipped with { Step = step }, promptVersion: null, 0, 0, now));
-        }
-
         await unitOfWork.SaveAsync(cancellationToken).ConfigureAwait(false);
         await steps.RecordAsync(
-            new ReviewStepContext(chain.Id, version.ConversationId, request.Roles, request.SessionIssuedAtUtc),
+            context,
             new StepEnd(0, ReviewStepOutcome.Ran, null),
             promptVersion: null,
             refusedFindingCount: 0,

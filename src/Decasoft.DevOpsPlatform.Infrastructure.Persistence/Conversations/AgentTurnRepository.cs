@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
+using Decasoft.DevOpsPlatform.Domain.Reviews;
 using Decasoft.DevOpsPlatform.Domain.Users;
 using Microsoft.EntityFrameworkCore;
 
@@ -21,10 +22,18 @@ internal sealed class AgentTurnRepository(PlatformDbContext db) : IAgentTurnRepo
             .AsNoTracking()
             .Where(t => t.LeaseOwner == claimKey && t.Status == AgentTurnStatus.Running && t.LeaseExpiresAtUtc > now)
             .Join(db.Set<Conversation>(), t => t.ConversationId, c => c.Id, (t, c) => new { Turn = t, c.OwnerUserId })
-            .Join(db.Set<User>(), tc => tc.OwnerUserId, u => u.Id, (tc, u) => new LeasedTurn(
+            // A review step runs for whoever started its chain: the approver on the approver side (docs/23 §4.4 "Ticket").
+            .Select(tc => new
+            {
+                tc.Turn,
+                UserId = tc.Turn.ChainId == null
+                    ? tc.OwnerUserId
+                    : db.Set<ReviewChain>().Where(r => r.Id == tc.Turn.ChainId).Select(r => r.StartedByUserId).First(),
+            })
+            .Join(db.Set<User>(), tc => tc.UserId, u => u.Id, (tc, u) => new LeasedTurn(
                 tc.Turn.Id,
                 tc.Turn.ConversationId,
-                tc.OwnerUserId,
+                tc.UserId,
                 u.ObjectId,
                 tc.Turn.SenderRoles,
                 tc.Turn.SenderSessionIssuedAtUtc,

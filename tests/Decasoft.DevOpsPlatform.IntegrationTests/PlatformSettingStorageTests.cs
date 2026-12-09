@@ -233,6 +233,9 @@ public sealed class PlatformSettingStorageTests
             "The script recorded the migration as applied.");
         Assert.AreEqual("PlatformSettings:2;PlatformSettingsHistory:1", await SettingTablesAsync(), "A system-versioned table and its history table.");
         _user.UserId = admin;
+
+        // The model writes every ledger column, so the later migrations come first; the tables the script made stay.
+        await InScopeAsync<PlatformDbContext>(db => db.Database.MigrateAsync(TestContext.CancellationToken));
         await ChangeAsync(20, expectedVersion: 0);
         Assert.AreEqual($"{AuditEntry.ProjectCreated},{AuditEntry.SettingChanged}", await LedgerAsync());
     }

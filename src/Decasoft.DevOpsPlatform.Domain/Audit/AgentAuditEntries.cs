@@ -22,6 +22,9 @@ public static class AgentAuditEntries
 
     public const string TargetConfirmedAction = "agent.target_confirmed";
 
+    public const string SubmitCheckAction = "agent.submit_check";
+    public const string ApprovalReviewAction = "agent.approval_review";
+    public const string SubmitCheckStartedCode = "started";
     public const string SubmitCheckAnsweredAction = "agent.submit_check.answered";
     public const string SubmitCheckInformationalAckAction = "agent.submit_check.informational_ack";
     public const string SubmitCheckUnavailableSubmitAction = "agent.submit_check.unavailable_submit";
@@ -109,14 +112,49 @@ public static class AgentAuditEntries
             reasonSha256 = reasonSha256 is null ? null : Convert.ToHexStringLower(reasonSha256),
             carriedFromAnswerId,
         });
-        return Entry(creationKey, SubmitCheckAnsweredAction, actorUserId, conversationId: null, kind, change, occurredAtUtc);
+        return Entry(creationKey, SubmitCheckAnsweredAction, actorUserId, conversationId: null, kind, change, occurredAtUtc, review: new(subject.ChainId, null, findingId, null, null));
+    }
+
+    /// <summary>
+    /// A review step's entry (docs/23 §7): <c>agent.submit_check</c> on the requester side, <c>agent.approval_review</c> on the
+    /// approver's; with <paramref name="end"/> null it is written before the step, otherwise with the step's outcome.
+    /// </summary>
+    public static AuditEntry ReviewStep(
+        Guid creationKey, int actorUserId, ReviewSide side, SubmitCheckSubject subject, int conversationId, ReviewStepEntry step, DateTimeOffset occurredAtUtc)
+    {
+        ArgumentNullException.ThrowIfNull(subject);
+        ArgumentNullException.ThrowIfNull(step);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(conversationId);
+        if (step.Step is < 0 or > ReviewChainRules.LastStep || step.InputSha256 is { Length: not AuditEntry.Sha256Length })
+        {
+            throw new DomainException("audit.agent_entry_invalid", DomainErrorKind.Validation, "A review step's entry needs its step and a SHA-256 input hash of 32 bytes.");
+        }
+
+        var change = JsonSerializer.Serialize(new
+        {
+            changeRequestId = subject.ChangeRequestId,
+            requestVersion = subject.RequestVersion,
+            inputSha256 = step.InputSha256 is null ? null : Convert.ToHexStringLower(step.InputSha256),
+            findingCount = step.End is null ? (int?)null : step.FindingCount,
+            refusedFindingCount = step.End is null ? (int?)null : step.RefusedFindingCount,
+        });
+        return Entry(
+            creationKey,
+            side == ReviewSide.Approver ? ApprovalReviewAction : SubmitCheckAction,
+            actorUserId,
+            conversationId,
+            step.End is null ? SubmitCheckStartedCode : step.End.ReasonCode ?? "ok",
+            change,
+            occurredAtUtc,
+            step.AgentTurnId,
+            new AgentReviewColumns(subject.ChainId, (byte)step.Step, null, step.End?.Outcome, step.PromptVersion));
     }
 
     public static AuditEntry SubmitCheckInformationalAck(Guid creationKey, int actorUserId, SubmitCheckSubject subject, int count, DateTimeOffset occurredAtUtc)
     {
         ArgumentNullException.ThrowIfNull(subject);
         var change = JsonSerializer.Serialize(new { changeRequestId = subject.ChangeRequestId, draftVersion = subject.RequestVersion, chainId = subject.ChainId, count });
-        return Entry(creationKey, SubmitCheckInformationalAckAction, actorUserId, conversationId: null, "ok", change, occurredAtUtc);
+        return Entry(creationKey, SubmitCheckInformationalAckAction, actorUserId, conversationId: null, "ok", change, occurredAtUtc, review: new(subject.ChainId, null, null, null, null));
     }
 
     /// <param name="steps">The reviewer steps that did not run, each with its outcome and reason code.</param>
@@ -131,18 +169,19 @@ public static class AgentAuditEntries
             chainId = subject.ChainId,
             steps = steps.Select(s => new { step = s.Step, outcome = s.Outcome.ToString(), reason = s.ReasonCode }),
         });
-        return Entry(creationKey, SubmitCheckUnavailableSubmitAction, actorUserId, conversationId: null, "ok", change, occurredAtUtc);
+        return Entry(creationKey, SubmitCheckUnavailableSubmitAction, actorUserId, conversationId: null, "ok", change, occurredAtUtc, review: new(subject.ChainId, null, null, null, null));
     }
 
     private static AuditEntry Entry(
-        Guid creationKey, string action, int actorUserId, int? conversationId, string outcomeCode, string? changeJson, DateTimeOffset occurredAtUtc, int? agentTurnId = null)
+        Guid creationKey, string action, int actorUserId, int? conversationId, string outcomeCode, string? changeJson, DateTimeOffset occurredAtUtc, int? agentTurnId = null,
+        AgentReviewColumns? review = null)
     {
         if (creationKey == Guid.Empty || actorUserId < 1 || conversationId < 1 || !IsCode(outcomeCode))
         {
             throw new DomainException("audit.agent_entry_invalid", DomainErrorKind.Validation, "An agent audit entry needs its key, its actor and a stable code.");
         }
 
-        return AuditEntry.Agent(creationKey, action, actorUserId, conversationId, agentTurnId, outcomeCode, changeJson, occurredAtUtc);
+        return AuditEntry.Agent(creationKey, action, actorUserId, conversationId, agentTurnId, outcomeCode, changeJson, occurredAtUtc, review: review);
     }
 
     // The ledger's CK_AuditEntries_OutcomeCode: [a-z0-9._] only.
@@ -155,3 +194,9 @@ public sealed record SubmitCheckSubject(int ChangeRequestId, int RequestVersion,
 
 /// <summary>The tool call a ledger entry names (docs/23 §7): its natural key, the conversation's <c>tool_use.id</c> per turn attempt.</summary>
 public sealed record AgentToolCallKey(byte TurnAttempt, string ToolUseId, string? ToolName, byte[]? ArgumentsSha256, byte[]? ResultSha256);
+
+/// <summary>The review columns of a ledger entry (docs/23 §7).</summary>
+public sealed record AgentReviewColumns(int ChainId, byte? Step, int? FindingId, ReviewStepOutcome? Outcome, string? PromptVersion);
+
+/// <param name="End">Null on the entry written before the step; the step's outcome on the one after.</param>
+public sealed record ReviewStepEntry(int Step, int? AgentTurnId, byte[]? InputSha256, string? PromptVersion, StepEnd? End, int FindingCount, int RefusedFindingCount);

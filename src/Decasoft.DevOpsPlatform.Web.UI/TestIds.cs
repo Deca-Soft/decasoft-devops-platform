@@ -145,6 +145,8 @@ public static class TestIds
     public const string RequestCheck = "request-check";
     public const string RequestCheckRunning = "request-check-running";
     public const string RequestCheckClean = "request-check-clean";
+    public const string RequestCheckFindingValue = "request-check-finding-value";
+    public const string RequestCheckFindingLink = "request-check-finding-link";
     public const string RequestCheckUnavailable = "request-check-unavailable";
     public const string RequestCheckCapReached = "request-check-cap-reached";
     public const string RequestCheckError = "request-check-error";
