@@ -85,10 +85,18 @@ public static class StepZero
         CheckedValueSource.EditedByRequester => CoachedBefore(entries, parameter.Value, parameter.EditedAfterSequence ?? int.MaxValue)
             ? ValueProvenance.Echoed
             : ValueProvenance.EditedByRequester,
-        _ => parameter.IsClosedValue || !SubmitCheckText.IsMatchable(parameter.Value)
-            ? ValueProvenance.Assistant
-            : AssistantValueProvenance(entries, parameter.Value),
+        _ when parameter.IsClosedValue => ChosenByRequester(entries, parameter.Value),
+        _ => SubmitCheckText.IsMatchable(parameter.Value) ? AssistantValueProvenance(entries, parameter.Value) : ValueProvenance.Assistant,
     };
+
+    // Offering the closed choices is not choosing one, so a closed value is the requester's when they wrote it, even after the assistant listed it.
+    private static ValueProvenance ChosenByRequester(IReadOnlyList<TranscriptEntry> entries, string value)
+    {
+        var normalized = SubmitCheckText.Normalize(value);
+        return normalized.Trim().Length > 0 && entries.Any(e => e.Source == TranscriptSource.Requester && Holds(e.Texts, normalized))
+            ? ValueProvenance.NamedByRequester
+            : ValueProvenance.Assistant;
+    }
 
     // An edit to a value an assistant message or tool result held before it is coached: matched at any length or type.
     private static bool CoachedBefore(IReadOnlyList<TranscriptEntry> entries, string value, int editedAfterSequence)

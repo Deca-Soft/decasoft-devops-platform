@@ -16,7 +16,7 @@ public enum CheckedValueSource
 }
 
 /// <param name="EditedAfterSequence">For a value the requester edited: the conversation's last sequence when the edit was saved.</param>
-/// <param name="IsClosedValue">A blueprint closed-enum or range value: never matched by text, and informational when not from the requester.</param>
+/// <param name="IsClosedValue">A blueprint closed-enum or range value: the requester's when a typed message of theirs holds it at any length, whoever listed it first; informational when not from the requester.</param>
 public sealed record CheckedParameter(
     string Name,
     string Value,
