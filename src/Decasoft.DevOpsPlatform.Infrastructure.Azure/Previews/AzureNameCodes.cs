@@ -4,7 +4,8 @@ using Decasoft.DevOpsPlatform.Domain.Previews;
 namespace Decasoft.DevOpsPlatform.Infrastructure.Azure.Previews;
 
 /// <summary>
-/// Azure wraps a name another customer holds in <c>InvalidTemplateDeployment</c>; the reason is a code in the error's details
+/// Azure wraps a name unique across Azure that some account already holds, this subscription's included, in
+/// <c>InvalidTemplateDeployment</c>; the reason is a code in the error's details
 /// (https://learn.microsoft.com/azure/azure-resource-manager/troubleshooting/error-storage-account-name).
 /// </summary>
 internal static class AzureNameCodes
@@ -39,9 +40,9 @@ internal static class AzureNameCodes
         }
 
         if (error.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.String
-            && string.Equals(code.GetString(), AzureErrorCodes.NameTaken, StringComparison.OrdinalIgnoreCase))
+            && AzureErrorCodes.NameTakenCodes.FirstOrDefault(taken => string.Equals(code.GetString(), taken, StringComparison.OrdinalIgnoreCase)) is { } found)
         {
-            return AzureErrorCodes.NameTaken;
+            return found;
         }
 
         return error.TryGetProperty("details", out var details) && details.ValueKind == JsonValueKind.Array

@@ -11,6 +11,9 @@ public sealed record ResourceTypeVersion(string ResourceType, string ApiVersion)
 public enum GlobalNameKind
 {
     StorageAccount = 1,
+    WebApp = 2,
+    SqlServer = 3,
+    KeyVault = 4,
 }
 
 /// <summary>What the template gate lets one blueprint's template hold (docs/10, "Template guard allow-list").</summary>

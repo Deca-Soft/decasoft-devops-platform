@@ -94,7 +94,7 @@ public partial class RequestDetail
     private string? SubmitHint => page is { IsMine: true, Request.Summary.Status: ChangeRequestStatus.Draft } && !PreviewSucceeded
         ? page.LatestPreview?.Status switch
         {
-            PreviewRunStatus.Failed when page.LatestPreview.AzureErrorCode == AzureErrorCodes.NameTaken =>
+            PreviewRunStatus.Failed when AzureErrorCodes.IsNameTaken(page.LatestPreview.AzureErrorCode) =>
                 "Submit for approval becomes available once a preview succeeds. The name can't change in a request: cancel it and start a new request with a different name.",
             PreviewRunStatus.Failed when FixInParameters =>
                 "Submit for approval becomes available once a preview succeeds. Fix the cause in the preview below with Edit parameters, which saves a new version and previews it.",
@@ -112,7 +112,7 @@ public partial class RequestDetail
     // A refusal a new version can fix; a missing permission, a taken name (the request keeps it) or an unreachable Azure is not.
     private bool FixInParameters => page is { IsMine: true, Request.Summary.Status: ChangeRequestStatus.Draft, LatestPreview: { Status: PreviewRunStatus.Failed } failed }
         && failed.FailureCode is PreviewFailureCodes.AzureError or PreviewFailureCodes.BundleChanged
-        && failed.AzureErrorCode != AzureErrorCodes.NameTaken
+        && !AzureErrorCodes.IsNameTaken(failed.AzureErrorCode)
         && !AzureRefusalText.IsMissingPermission(failed.AzureErrorCode);
 
     private List<RenderFragment> Actions

@@ -159,8 +159,8 @@ public static class RequestText
     public static string PreviewFailure(string? failureCode, string? azureErrorCode) => failureCode switch
     {
         PreviewFailureCodes.AzureError when AzureRefusalText.IsMissingPermission(azureErrorCode) => AzureRefusalText.Sentence(azureErrorCode!),
-        PreviewFailureCodes.AzureError when azureErrorCode == AzureErrorCodes.NameTaken =>
-            "This name is already in use in Azure: storage account names are unique across Azure. A request keeps its name, so cancel this request and start a new one with a different name.",
+        PreviewFailureCodes.AzureError when AzureErrorCodes.IsNameTaken(azureErrorCode) =>
+            "This name is already in use in Azure: the names of this kind of resource are unique across Azure. A request keeps its name, so cancel this request and start a new one with a different name.",
         PreviewFailureCodes.AzureError when azureErrorCode is not null => $"Azure refused the preview ({azureErrorCode}). Change the parameters and preview again.",
         PreviewFailureCodes.AzureError => "Azure refused the preview. Change the parameters and preview again.",
         PreviewFailureCodes.IdentityUnavailable => "The preview couldn't sign in to Azure. Try again later; an Admin may need to check the preview identity.",

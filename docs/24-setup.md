@@ -18,6 +18,7 @@ Every value below in angle brackets is a placeholder: `<tenant-id>`, `<client-id
 | Privileged Role Administrator, only for step 4's Microsoft Graph application permissions | Cloud Application Administrator cannot consent to them ([grant admin consent](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-admin-consent)) |
 | SQL Server 2022 (Express is enough) with Windows authentication | The app's database |
 | Reader on each Azure resource group the inventory should scan | Step 8 |
+| For the Azure CLI account, Reader on the subscription of every environment, or a role that holds `Microsoft.Storage/checknameavailability/read`, `Microsoft.Web/checknameavailability/read`, `Microsoft.Sql/checkNameAvailability/action` and `Microsoft.KeyVault/checkNameAvailability/read` there | The new request form checks names unique across Azure (storage accounts, web apps, SQL servers, key vaults) before it creates a request; each check is a subscription action (docs/22) |
 | The repository cloned; run every command from its root | Paths below are relative to it |
 
 ## 2. Create the app registrations and their roles
@@ -233,7 +234,7 @@ $env:EntraCheck__ServicePrincipalId = '<service-principal-id>'
 | `AzureAd:TenantId`, `AzureAd:ClientId` | The tenant people sign in to and the registration's client ID, from step 2 | Yes |
 | `AzureAd:Instance` and the sign-in certificate | Microsoft's sign-in host, and the certificate of step 6 by its subject | Already in `appsettings.Development.json` |
 | `ConnectionStrings:platformdb` | The database of step 7; the app stops at start without it | Yes |
-| `Azure:Credential` | How the app calls Azure and Graph: `AzureCli` locally. It defaults to `None`, and then every inventory scan fails at once, in a few milliseconds | Yes |
+| `Azure:Credential` | How the app calls Azure and Graph: `AzureCli` locally. It defaults to `None`, and then every inventory scan fails at once, in a few milliseconds. The same account checks names unique across Azure, with the subscription-level permissions of step 1 | Yes |
 | `Azure:TenantId` | The tenant Azure CLI signs in to; it must equal `AzureAd:TenantId` while `EntraCheck:ServicePrincipalId` is set | With `Azure:Credential` |
 | `EntraCheck:ServicePrincipalId` | The service principal's object ID, from step 2. Unset, the account check before write actions is off and the app logs that at start | Locally no; outside `Development` yes |
 | `Inventory:ResourceGroups:<n>:SubscriptionId`, `Inventory:ResourceGroups:<n>:ResourceGroup` | Extra resource groups to scan, `<n>` counting from 0 | No |
@@ -269,6 +270,7 @@ $env:Inventory__ResourceGroups__0__ResourceGroup = '<resource-group>'
 These gaps never stop it:
 
 - without `Azure:Credential`, every scan fails;
+- without the subscription-level name-check permissions of step 1, the new request form says the name couldn't be checked because the platform's Azure account lacks the permission, and Create refuses the request;
 - without `Azure:Preview:Credential` (allowed only in `Development`), every preview fails;
 - without `EntraCheck:ServicePrincipalId`, the account check before write actions is off (allowed only in `Development`);
 - with no group to scan, the Inventory page says "Not configured";
@@ -312,6 +314,7 @@ Open `https://localhost:7082` and sign in with the account you made Admin in ste
 | Inventory, Scan now: the scan completes | Azure CLI and Reader on the groups work. It needs a group to scan: a project environment from DOP-86 on, and before DOP-86 an `Inventory:ResourceGroups` entry |
 | Inventory: "Not configured" | There is no group to scan: step 8, "What the inventory scans" |
 | Inventory: every scan fails within a few milliseconds | `Azure:Credential` is unset: step 8 |
+| New request, under the name of a storage account, web app, SQL server or key vault: "the platform's Azure account lacks the permission to check names in this subscription" | The Azure CLI account lacks that provider's name-check permission on the environment's subscription: step 1 |
 | Projects, Add member: "Directory search is unavailable" | Graph refused the search: step 4 |
 
 ## 10. Internal Agent API registrations (agent chat)

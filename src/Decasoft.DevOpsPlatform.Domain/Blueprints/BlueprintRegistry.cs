@@ -63,6 +63,7 @@ public static class BlueprintRegistry
             new TextField("sqlDatabaseName", minLength: 1, maxLength: 128, LettersDigitsHyphensAndUnderscores, isSecuritySensitive: false),
         ],
         InstanceField = "appName",
+        GlobalInstanceName = GlobalNameKind.WebApp,
         KeptFields = ["planName"],
         AllowList = new(
             [
@@ -93,6 +94,7 @@ public static class BlueprintRegistry
             new AddressListField("allowedAddresses", MaxAllowedAddresses),
         ],
         InstanceField = "serverName",
+        GlobalInstanceName = GlobalNameKind.SqlServer,
         KeptFields = ["databaseName"],
         DeletedWhenRemoved = ["Microsoft.Sql/servers/firewallRules"],
         AllowList = new(
@@ -125,6 +127,7 @@ public static class BlueprintRegistry
             new AddressListField("allowedAddresses", MaxAllowedAddresses),
         ],
         InstanceField = "vaultName",
+        GlobalInstanceName = GlobalNameKind.KeyVault,
         AllowList = new([new("Microsoft.KeyVault/vaults", "2026-02-01")], []),
         TemplateSha256 = "9712c2e9f4633edb55a76cae5d9f2c715ebce44590db9f4083e691c37a05e15a",
     };

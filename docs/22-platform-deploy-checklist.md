@@ -85,14 +85,19 @@ The `RunVerifications` migration adds the tables `RunVerifications`, `RunVerific
 | The preview identity needs no new role: its custom role (docs/16 V5) holds `*/read` and `Microsoft.Resources/deployments/whatIf/action`, and `*/read` covers `Microsoft.Resources/deploymentStacks/read` ([Microsoft.Resources permissions](https://learn.microsoft.com/azure/role-based-access-control/permissions/management-and-governance#microsoftresources)). A role narrowed below `*/read` keeps `Microsoft.Resources/deploymentStacks/read` on the environment's resource group | Without it every stack read is refused (`AuthorizationFailed`) and every verification ends as could not verify, never Verified |
 | The runtime role needs nothing more: its grant is on the `dbo` schema (DOP-187) | New tables in `dbo` are covered |
 
-## Storage name check before a request is created (DOP-213)
+## Name check before a request is created (DOP-213, DOP-192)
 
-Create asks the storage provider whether the account name is free before it writes anything ([check name availability](https://learn.microsoft.com/rest/api/storagerp/storage-accounts/check-name-availability)). When the check can't run, the form says so and no request is created.
+Create asks the resource provider whether a name unique across Azure is free before it writes anything: a storage account
+([storage](https://learn.microsoft.com/rest/api/storagerp/storage-accounts/check-name-availability)), a web app
+([App Service](https://learn.microsoft.com/rest/api/appservice/check-name-availability/check-name-availability)), a SQL logical
+server ([SQL](https://learn.microsoft.com/rest/api/sql/servers/check-name-availability)) or a key vault
+([Key Vault](https://learn.microsoft.com/rest/api/keyvault/keyvault/vaults/check-name-availability)). When the check can't run,
+the form says why and no request is created.
 
 | Check | Why |
 | --- | --- |
-| The host's Azure identity (`Azure:Credential`, the inventory's, not the preview identity) holds `Microsoft.Storage/checknameavailability/read` on the subscription of every environment, for example through Reader on the subscription | The check is a subscription action. Reader on a resource group, which is all the inventory needs, doesn't cover it, and the preview role can be assigned only to a group. Without it every Create says the name couldn't be checked |
-| The same identity reads storage accounts in each environment's group (Reader on the group already does) | A name Azure reports as taken is free for the request when the account is in the environment's own group, as a change to an existing stack |
+| The host's Azure identity (`Azure:Credential`, the inventory's, not the preview identity) holds, on the subscription of every environment, `Microsoft.Storage/checknameavailability/read`, `Microsoft.Web/checknameavailability/read`, `Microsoft.Sql/checkNameAvailability/action` and `Microsoft.KeyVault/checkNameAvailability/read` ([web](https://learn.microsoft.com/azure/role-based-access-control/permissions/web-and-mobile#microsoftweb), [databases](https://learn.microsoft.com/azure/role-based-access-control/permissions/databases#microsoftsql), [security](https://learn.microsoft.com/azure/role-based-access-control/permissions/security#microsoftkeyvault)), for example through Reader on the subscription | Each check is a subscription action of its provider. Reader on a resource group, which is all the inventory needs, doesn't cover them, and the preview role can be assigned only to a group. Without one, every Create of that kind says the platform's Azure account lacks the permission and an Admin must grant it |
+| The same identity reads storage accounts, web apps, SQL servers and key vaults in each environment's group (Reader on the group already does) | A name Azure reports as taken is free for the request when the resource is in the environment's own group, as a change to an existing stack |
 
 ## Review history
 

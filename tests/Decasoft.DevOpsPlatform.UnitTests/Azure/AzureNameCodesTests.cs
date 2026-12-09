@@ -19,6 +19,17 @@ public sealed class AzureNameCodesTests
     }
 
     [TestMethod]
+    public void ATakenKeyVaultNameInTheErrorsDetailsIsFoundAndReadAsATakenName()
+    {
+        var body = BinaryData.FromString("""
+            {"error":{"code":"InvalidTemplateDeployment","details":[{"code":"VaultAlreadyExists","message":"The vault name 'kv-billing' is already in use."}]}}
+            """);
+
+        Assert.AreEqual("VaultAlreadyExists", AzureNameCodes.TakenIn(body));
+        Assert.IsTrue(AzureErrorCodes.IsNameTaken("VaultAlreadyExists"));
+    }
+
+    [TestMethod]
     [DataRow("""{"error":{"code":"InvalidTemplateDeployment","details":[{"code":"SkuNotAvailable"}]}}""")]
     [DataRow("""{"error":{"code":"AuthorizationFailed"}}""")]
     [DataRow("not json")]
