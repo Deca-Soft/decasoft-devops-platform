@@ -75,6 +75,22 @@ public static class DependencyInjection
         // Singleton: stateless wrapper over the same ArmClient; the verification after a run reads Azure as the preview identity.
         services.AddSingleton<IRunVerificationReader, Verifications.ArmRunVerificationReader>();
 
+        services.AddOptions<Executions.ExecutionIdentityOptions>()
+            .BindConfiguration(Executions.ExecutionIdentityOptions.SectionName)
+            .ValidateOnStart();
+        // Singleton: stateless, like the validators the options system registers itself.
+        services.AddSingleton<IValidateOptions<Executions.ExecutionIdentityOptions>, Executions.ExecutionIdentityOptionsValidator>();
+        // Singleton: the execution identity's own credential, the platform's only write identity (DOP-170); it caches tokens internally.
+        services.AddKeyedSingleton(
+            Executions.ExecutionIdentityOptions.ServiceKey,
+            (sp, _) => PreviewCredentialFactory.Create(sp.GetRequiredService<IOptions<Executions.ExecutionIdentityOptions>>().Value));
+        // Singleton: ArmClient is thread-safe and reuses its HTTP pipeline; this one signs in only as the execution identity.
+        services.AddKeyedSingleton(
+            Executions.ExecutionIdentityOptions.ServiceKey,
+            (sp, key) => new ArmClient(sp.GetRequiredKeyedService<TokenCredential>(key), defaultSubscriptionId: null, Executions.ArmDeploymentStackExecutor.ClientOptions()));
+        // Singleton: stateless wrapper over the execution identity's Singleton ArmClient.
+        services.AddSingleton<Application.Azure.Executions.IDeploymentExecutor, Executions.ArmDeploymentStackExecutor>();
+
         // Singleton: the same credential, built on the first Graph call; services that only construct the check (every page
         // with a write button) must not need Azure:Credential. PublicationOnly: a failed build is retried, not cached.
         services.AddSingleton(sp => new Lazy<TokenCredential>(sp.GetRequiredService<TokenCredential>, LazyThreadSafetyMode.PublicationOnly));

@@ -151,6 +151,7 @@ internal sealed class ChangeRequestRunConfiguration : IEntityTypeConfiguration<C
         {
             table.HasCheckConstraint("CK_ChangeRequestRuns_Attempt", $"[Attempt] BETWEEN 1 AND {ChangeRequestRun.MaxAttemptsPerVersion}");
             table.HasCheckConstraint("CK_ChangeRequestRuns_BundleHash", BundleHashColumn.IsLowerHex("BundleHash"));
+            table.HasCheckConstraint("CK_ChangeRequestRuns_Kind", "([MarkedAtUtc] IS NULL AND [Kind] IS NULL) OR ([MarkedAtUtc] IS NOT NULL AND [Kind] IN (1, 2))");
             // An attempt a Retry added is not run yet: who marked it and when come together.
             table.HasCheckConstraint(
                 "CK_ChangeRequestRuns_Marked", "([MarkedByUserId] IS NULL AND [MarkedAtUtc] IS NULL) OR ([MarkedByUserId] IS NOT NULL AND [MarkedAtUtc] IS NOT NULL)");

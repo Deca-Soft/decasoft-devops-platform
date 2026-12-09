@@ -1815,6 +1815,9 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("CreationKey")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<int?>("Kind")
+                        .HasColumnType("int");
+
                     b.Property<DateTimeOffset?>("MarkedAtUtc")
                         .HasColumnType("datetimeoffset");
 
@@ -1843,6 +1846,8 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("CK_ChangeRequestRuns_Attempt", "[Attempt] BETWEEN 1 AND 20");
 
                             t.HasCheckConstraint("CK_ChangeRequestRuns_BundleHash", "[BundleHash] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
+
+                            t.HasCheckConstraint("CK_ChangeRequestRuns_Kind", "([MarkedAtUtc] IS NULL AND [Kind] IS NULL) OR ([MarkedAtUtc] IS NOT NULL AND [Kind] IN (1, 2))");
 
                             t.HasCheckConstraint("CK_ChangeRequestRuns_Marked", "([MarkedByUserId] IS NULL AND [MarkedAtUtc] IS NULL) OR ([MarkedByUserId] IS NOT NULL AND [MarkedAtUtc] IS NOT NULL)");
                         });
@@ -1899,6 +1904,116 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.ToTable("ChangeRequestVersions", null, t =>
                         {
                             t.HasCheckConstraint("CK_ChangeRequestVersions_BundleHash", "[BundleHash] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
+                        });
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Requests.PlatformRun", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("Attempt")
+                        .HasColumnType("int");
+
+                    b.Property<string>("AzureErrorCode")
+                        .HasMaxLength(128)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(128)");
+
+                    b.Property<string>("BundleHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("char(64)")
+                        .IsFixedLength();
+
+                    b.Property<int>("ChangeRequestId")
+                        .HasColumnType("int");
+
+                    b.Property<Guid?>("ClaimKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CreationKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset?>("DeploymentSentAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset>("ExpiresAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset?>("FinishedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("Outcome")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<DateTimeOffset>("QueuedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("RequestedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset?>("StartedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("int");
+
+                    b.Property<int>("VersionNumber")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChangeRequestId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_PlatformRuns_OpenPerRequest")
+                        .HasFilter("[Status] IN (N'Queued', N'Running')");
+
+                    b.HasIndex("ClaimKey")
+                        .IsUnique()
+                        .HasDatabaseName("UX_PlatformRuns_ClaimKey")
+                        .HasFilter("[ClaimKey] IS NOT NULL");
+
+                    b.HasIndex("CreationKey")
+                        .IsUnique()
+                        .HasDatabaseName("UX_PlatformRuns_CreationKey");
+
+                    b.HasIndex("Id")
+                        .HasDatabaseName("IX_PlatformRuns_Open")
+                        .HasFilter("[Status] IN (N'Queued', N'Running')");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("Id"), new[] { "Status", "ExpiresAtUtc" });
+
+                    b.HasIndex("RequestedByUserId");
+
+                    b.HasIndex("ChangeRequestId", "Id")
+                        .HasDatabaseName("IX_PlatformRuns_ChangeRequestId_Id");
+
+                    b.HasIndex("ChangeRequestId", "VersionNumber", "Attempt", "BundleHash");
+
+                    b.ToTable("PlatformRuns", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PlatformRuns_AzureErrorCode", "[AzureErrorCode] NOT LIKE '%[^A-Za-z0-9._:-]%' COLLATE Latin1_General_100_BIN2");
+
+                            t.HasCheckConstraint("CK_PlatformRuns_BundleHash", "[BundleHash] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
+
+                            t.HasCheckConstraint("CK_PlatformRuns_Ended", "([Status] IN (N'Queued', N'Running') AND [Outcome] IS NULL) OR ([Status] IN (N'Finished', N'NotFinished') AND [Outcome] IS NOT NULL)");
+
+                            t.HasCheckConstraint("CK_PlatformRuns_Outcome", "[Outcome] NOT LIKE '%[^a-z0-9._]%' COLLATE Latin1_General_100_BIN2");
+
+                            t.HasCheckConstraint("CK_PlatformRuns_Status", "[Status] COLLATE Latin1_General_100_BIN2 IN (N'Queued', N'Running', N'Finished', N'NotFinished')");
                         });
                 });
 
@@ -2528,6 +2643,22 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.HasOne("Decasoft.DevOpsPlatform.Domain.Requests.ChangeRequest", null)
                         .WithMany("Versions")
                         .HasForeignKey("ChangeRequestId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Requests.PlatformRun", b =>
+                {
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Users.User", null)
+                        .WithMany()
+                        .HasForeignKey("RequestedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Requests.ChangeRequestRun", null)
+                        .WithMany()
+                        .HasForeignKey("ChangeRequestId", "VersionNumber", "Attempt", "BundleHash")
+                        .HasPrincipalKey("ChangeRequestId", "VersionNumber", "Attempt", "BundleHash")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

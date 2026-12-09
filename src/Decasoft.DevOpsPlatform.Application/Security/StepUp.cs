@@ -21,6 +21,17 @@ public sealed record StepUpSubject
             ? subject
             : throw new DomainException(AuthErrorCodes.StepUpSubjectInvalid, DomainErrorKind.Validation, "The bundle hash can't name a step-up verification.");
 
+    /// <summary>The same request and bundle as <see cref="Approval"/>: the verification's action tells a Run from an approval.</summary>
+    /// <exception cref="DomainException">The bundle hash can't name a subject.</exception>
+    public static StepUpSubject Run(int changeRequestId, string bundleHash) => Approval(changeRequestId, bundleHash);
+
+    /// <summary>A change of one platform setting: a verification for one setting changes no other.</summary>
+    /// <exception cref="DomainException">The name can't name a subject.</exception>
+    public static StepUpSubject Setting(string settingName) =>
+        Parse($"setting:{settingName}") is { } subject
+            ? subject
+            : throw new DomainException(AuthErrorCodes.StepUpSubjectInvalid, DomainErrorKind.Validation, "The setting's name can't name a step-up verification.");
+
     /// <returns>Null for text no subject is made of: it travels in a URL and a cookie.</returns>
     public static StepUpSubject? Parse(string? value) =>
         value is not null && value.Length <= MaxLength && value.All(IsAllowed) ? new StepUpSubject(value) : null;

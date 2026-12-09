@@ -67,7 +67,8 @@ public enum RequestActor
 }
 
 /// <param name="Reason">A rejection's reason as the approver wrote it: user text.</param>
-public sealed record RequestHistoryEntryDto(string Action, RequestActor Actor, DateTimeOffset OccurredAtUtc, int? VersionNumber, string? Reason);
+/// <param name="OutcomeCode">How a platform run ended, on its <c>run_finished</c> entry; null otherwise.</param>
+public sealed record RequestHistoryEntryDto(string Action, RequestActor Actor, DateTimeOffset OccurredAtUtc, int? VersionNumber, string? Reason, string? OutcomeCode = null);
 
 /// <param name="Target">Null only when the environment went away while the page read.</param>
 /// <param name="ShowsDeployment">
@@ -205,7 +206,7 @@ public sealed class ChangeRequestViews(
             : BlueprintRegistry.All.Where(b => string.Equals(b.Key, blueprintKey, StringComparison.Ordinal)).MaxBy(b => b.Version);
 
         var history = await audit.ListLatestForChangeRequestAsync(
-            changeRequestId, a => new HistoryRow(a.Action, a.ActorUserId, a.OccurredAtUtc, a.ChangeRequestVersion, a.ChangeJson), cancellationToken).ConfigureAwait(false);
+            changeRequestId, a => new HistoryRow(a.Action, a.ActorUserId, a.OccurredAtUtc, a.ChangeRequestVersion, a.ChangeJson, a.OutcomeCode), cancellationToken).ConfigureAwait(false);
         var approvedLatest = detail.Decisions.Any(d => d.VersionNumber == summary.VersionCount && d.Outcome == ChangeRequestOutcome.Approved && d.ApproverUserId == user.UserId);
         return new ChangeRequestPageDto(
             detail,
@@ -243,7 +244,8 @@ public sealed class ChangeRequestViews(
                 run.MarkedAtUtc,
                 run.MarkedByUserId is { } markedBy ? ActorOf(markedBy, summary.RequesterUserId) : null,
                 checkOf.TryGetValue((run.VersionNumber, run.Attempt), out var check) ? RunVerification.Expiry.StatusAt(check.Status, check.ExpiresAtUtc, now) : null,
-                run.MarkedByUserId is null && summary.Status == ChangeRequestStatus.Approved && run.VersionNumber == summary.VersionCount))],
+                run.MarkedByUserId is null && summary.Status == ChangeRequestStatus.Approved && run.VersionNumber == summary.VersionCount,
+                run.Kind))],
             runs.Count > ChangeRequest.ListMaxCount);
     }
 
@@ -314,11 +316,12 @@ public sealed class ChangeRequestViews(
         ActorOf(entry.ActorUserId, requesterUserId),
         entry.OccurredAtUtc,
         entry.VersionNumber,
-        string.Equals(entry.Action, AuditEntry.ChangeRequestRejected, StringComparison.Ordinal) ? RejectionReason.FromJson(entry.ChangeJson) : null);
+        string.Equals(entry.Action, AuditEntry.ChangeRequestRejected, StringComparison.Ordinal) ? RejectionReason.FromJson(entry.ChangeJson) : null,
+        entry.OutcomeCode);
 
     private sealed record ProjectRow(int ProjectId, string Key, string Name);
 
-    private sealed record HistoryRow(string Action, int? ActorUserId, DateTimeOffset OccurredAtUtc, int? VersionNumber, string? ChangeJson);
+    private sealed record HistoryRow(string Action, int? ActorUserId, DateTimeOffset OccurredAtUtc, int? VersionNumber, string? ChangeJson, string? OutcomeCode);
 
     private sealed record EnvironmentRow(int EnvironmentId, int ProjectId, string Name, bool IsProduction);
 }

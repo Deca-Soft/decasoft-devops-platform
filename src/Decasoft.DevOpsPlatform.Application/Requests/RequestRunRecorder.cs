@@ -116,6 +116,7 @@ public sealed class RequestRunRecorder(
                         throw new DomainException(ChangeRequestErrorCodes.NotAllowedInStatus, DomainErrorKind.Rule, "Only a run or failed request is verified again.");
                     }
 
+                    await verifications.RequireNoPlatformRunAsync(request.Id, ct).ConfigureAwait(false);
                     if (await verifications.GetOpenAsync(request.Id, ct).ConfigureAwait(false) is not null)
                     {
                         return KeyedOutcome.Nothing;

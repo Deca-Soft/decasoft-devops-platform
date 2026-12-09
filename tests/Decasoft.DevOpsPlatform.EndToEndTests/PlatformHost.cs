@@ -1,5 +1,6 @@
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Azure.Changes;
+using Decasoft.DevOpsPlatform.Application.Azure.Executions;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Azure.Names;
 using Decasoft.DevOpsPlatform.Application.Azure.Previews;
@@ -61,6 +62,12 @@ internal sealed class PlatformHost : WebApplicationFactory<Program>
     /// <summary>The change requests and preview runs the request pages read and write.</summary>
     public InMemoryRequests Requests { get; }
 
+    /// <summary>The platform settings the Settings page and Run read: none stored, so execution starts off.</summary>
+    public InMemorySettings Settings { get; } = new();
+
+    /// <summary>Stands in for the platform's deployment: records each bundle Run deploys, and never reaches Azure.</summary>
+    public RecordingExecutor Executor { get; } = new();
+
     public DirectoryPeople People { get; } = new();
 
     public ReadableScopes Scopes { get; } = new();
@@ -99,6 +106,9 @@ internal sealed class PlatformHost : WebApplicationFactory<Program>
             // An Admin's approval runs in a transaction; the in-memory lists need no database for it.
             InMemoryInventory.ReplaceUnitOfWork(services);
             Requests.ReplaceRepositories(services);
+            Settings.ReplaceRepository(services);
+            services.RemoveAll<IDeploymentExecutor>();
+            services.AddSingleton<IDeploymentExecutor>(Executor);
             // The preview job takes a lease each pass; the in-memory one keeps it off the absent database.
             services.RemoveAll<JobLeases>();
             services.AddSingleton(sp => TestLeases.For(sp.GetRequiredService<TimeProvider>()));

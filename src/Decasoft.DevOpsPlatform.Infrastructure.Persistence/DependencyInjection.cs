@@ -45,6 +45,7 @@ public static class DependencyInjection
         services.AddScoped<IChangeRequestRepository, Requests.ChangeRequestRepository>();
         services.AddScoped<IPreviewRunRepository, Previews.PreviewRunRepository>();
         services.AddScoped<IRunVerificationRepository, Verifications.RunVerificationRepository>();
+        services.AddScoped<IPlatformRunRepository, Requests.PlatformRunRepository>();
         services.AddScoped<INotificationRepository, Notifications.NotificationRepository>();
         services.AddScoped<IConversationRepository, Conversations.ConversationRepository>();
         services.AddScoped<IAgentTurnRepository, Conversations.AgentTurnRepository>();

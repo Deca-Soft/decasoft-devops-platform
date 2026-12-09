@@ -24,7 +24,7 @@ public interface IRequestEventPublisher
 {
     void PublishPreviewFinished(int changeRequestId);
 
-    /// <summary>A verification of the request was queued, taken, or finished with or without a result.</summary>
+    /// <summary>A verification of the request was queued, taken, or finished with or without a result; or the job took, sent or ended its platform run.</summary>
     void PublishVerificationChanged(int changeRequestId);
 
     /// <param name="version">The request's <see cref="Domain.Common.AuditableEntity.Version"/> once the change committed.</param>
@@ -47,7 +47,7 @@ public enum RequestEventKind
     /// </summary>
     RequestChanged = 2,
 
-    /// <summary>A verification of the request was queued, taken, or finished: the page reads it again.</summary>
+    /// <summary>A verification of the request was queued, taken, or finished, or a platform run of it moved on: the page reads it again.</summary>
     VerificationChanged = 3,
 }
 

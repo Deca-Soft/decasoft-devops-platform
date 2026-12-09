@@ -17,7 +17,7 @@
                     <textarea id="@ReasonId" class="reason" rows="4" maxlength="@RequestDialogForm.ReasonMaxLength" autofocus
                               aria-describedby="@HintId" aria-invalid="@(Form.ReasonError is null ? null : "true")"
                               @bind="Form.Reason" @bind:event="oninput" data-testid="@TestIds.RequestDialogReason"></textarea>
-                    <span id="@HintId" class="@(Form.ReasonError is null ? "note" : "error")">@(Form.ReasonError ?? "The requester sees this in the request's history.")</span>
+                    <span id="@HintId" class="@(Form.ReasonError is null ? "note" : "error")">@(Form.ReasonError ?? Form.ReasonHint)</span>
                 </div>
             }
         </div>

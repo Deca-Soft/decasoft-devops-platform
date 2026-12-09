@@ -42,6 +42,9 @@ public static class AuthorizationTable
 
         [AppAction.ReadPlatformSettings] = new[] { AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
         [AppAction.ChangePlatformSettings] = new[] { AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
+
+        // Only an Admin presses Run (DOP-170); the service also asks that they approved the version.
+        [AppAction.RunRequest] = new[] { AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
     }.ToFrozenDictionary();
 
     /// <summary>Every other action is a write, so a new action left off this list gets the Entra check (fails closed).</summary>

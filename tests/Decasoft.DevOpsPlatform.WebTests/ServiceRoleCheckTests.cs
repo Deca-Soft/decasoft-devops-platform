@@ -1,6 +1,9 @@
 using System.Linq.Expressions;
 using System.Reflection;
 using Decasoft.DevOpsPlatform.Application.Azure;
+using Decasoft.DevOpsPlatform.Application.Azure.Executions;
+using Decasoft.DevOpsPlatform.Application.Azure.Previews;
+using Decasoft.DevOpsPlatform.Application.Azure.Verifications;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
 using Decasoft.DevOpsPlatform.Application.Azure.Names;
 using Decasoft.DevOpsPlatform.Application.Blueprints;
@@ -76,6 +79,7 @@ public sealed class ServiceRoleCheckTests
         [typeof(SendMessage)] = new SendMessage(null, Guid.Parse("00000000-0000-0000-0000-0000000000ce"), "Hello."),
         [typeof(SettingDefinition<bool>)] = SampleSetting,
         [typeof(ChangeSettingCommand<bool>)] = new ChangeSettingCommand<bool>(SampleSetting, Guid.Parse("00000000-0000-0000-0000-0000000000cf"), 0, true, "Turned on."),
+        [typeof(RunRequestCommand)] = new RunRequestCommand(Guid.Parse("00000000-0000-0000-0000-0000000000d0"), 1, 0, new string('a', 64)),
     };
 
     // "Touches nothing" holds only for ports this test replaces with a counting fake.
@@ -105,7 +109,11 @@ public sealed class ServiceRoleCheckTests
         typeof(IUserRepository),
         typeof(IConversationRepository),
         typeof(IRunVerificationRepository),
+        typeof(IPlatformRunRepository),
         typeof(IPlatformSettingRepository),
+        typeof(IDeploymentExecutor),
+        typeof(IPreviewService),
+        typeof(IRunVerificationReader),
     ];
 
     // Hold no data a role check protects: the signed-in user the authorizer itself reads, the scope the role table gives
@@ -124,7 +132,8 @@ public sealed class ServiceRoleCheckTests
     // Reach data only through what they take, which this test checks in turn.
     private static readonly HashSet<Type> CountedThroughTheirPorts =
         [typeof(InventoryGroups), typeof(RequestNotifications), typeof(RequestDraftNotices), typeof(NotificationItems), typeof(RequestRunRecorder), typeof(RequestRetries), typeof(ApprovedScripts), typeof(RequestNameChecks),
-        typeof(AgentNewTurnCheck), typeof(AgentMessageGate), typeof(AgentSendStore), typeof(VerificationQueuing), typeof(SettingStore), typeof(AgentChat)];
+        typeof(AgentNewTurnCheck), typeof(AgentMessageGate), typeof(AgentSendStore), typeof(VerificationQueuing), typeof(SettingStore), typeof(AgentChat),
+        typeof(PlatformRunChecks), typeof(PlatformRunRecorder), typeof(PlatformRunQueuing), typeof(PreviewExecution)];
 
     // Closed list (docs/17 "Security patterns in code"): job-only services that take IAuthorizer to ask it for the internal API
     // ticket's roles; no page runs them, which OperationAuthorizationTests holds with the same list.
@@ -186,7 +195,9 @@ public sealed class ServiceRoleCheckTests
         var users = new CountingUsers(new InMemoryUserRepository());
         var conversations = new CountingConversations();
         var verifications = new CountingVerifications();
+        var platformRuns = new CountingPlatformRuns();
         var settings = new CountingSettings();
+        var azure = new CountingAzureCalls();
         using var entra = new LocalEntra { Roles = [AppRoles.Admin] };
         await using var factory = new WebHostFactory(localEntra: entra, configureServices: services =>
         {
@@ -210,8 +221,11 @@ public sealed class ServiceRoleCheckTests
             services.AddSingleton<IConversationRepository>(conversations);
             services.RemoveAll<IRunVerificationRepository>();
             services.AddSingleton<IRunVerificationRepository>(verifications);
+            services.RemoveAll<IPlatformRunRepository>();
+            services.AddSingleton<IPlatformRunRepository>(platformRuns);
             services.RemoveAll<IPlatformSettingRepository>();
             services.AddSingleton<IPlatformSettingRepository>(settings);
+            azure.Replace(services);
             unitOfWork.Wrap(services);
         });
         await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken, withoutRoles: true);
@@ -238,7 +252,9 @@ public sealed class ServiceRoleCheckTests
         Assert.AreEqual(0, users.Listings, "No approver is looked up before the role check.");
         Assert.AreEqual(0, conversations.Calls, "No conversation is read before the role check.");
         Assert.AreEqual(0, verifications.Calls, "No verification is read or queued before the role check.");
+        Assert.AreEqual(0, platformRuns.Calls, "No platform run is read or queued before the role check.");
         Assert.AreEqual(0, settings.Calls, "No setting is read or written before the role check.");
+        Assert.AreEqual(0, azure.Calls, "Azure is neither asked nor written to before the role check.");
         Assert.AreEqual(unitOfWorkTouchesBefore, unitOfWork.Touches, "Signing in saves the user; the refused call must save nothing.");
     }
 
@@ -485,6 +501,69 @@ public sealed class ServiceRoleCheckTests
 
         public Task<IReadOnlyList<TResult>> ListLatestPerRunAsync<TResult>(int changeRequestId, Expression<Func<RunVerification, TResult>> selector, CancellationToken cancellationToken) =>
             Counted<IReadOnlyList<TResult>>([]);
+
+        private Task<T> Counted<T>(T value)
+        {
+            Interlocked.Increment(ref _calls);
+            return Task.FromResult(value);
+        }
+    }
+
+    private sealed class CountingAzureCalls : IDeploymentExecutor, IPreviewService, IRunVerificationReader
+    {
+        private int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public void Replace(IServiceCollection services)
+        {
+            services.RemoveAll<IDeploymentExecutor>();
+            services.AddSingleton<IDeploymentExecutor>(this);
+            services.RemoveAll<IPreviewService>();
+            services.AddSingleton<IPreviewService>(this);
+            services.RemoveAll<IRunVerificationReader>();
+            services.AddSingleton<IRunVerificationReader>(this);
+        }
+
+        public Task CheckSignInAsync(CancellationToken cancellationToken) => Refuse<bool>();
+
+        public Task StartAsync(ApprovalBundle bundle, Guid runKey, CancellationToken cancellationToken) => Refuse<bool>();
+
+        public Task<DeploymentProgress?> ReadAsync(DeploymentStackTarget target, Guid runKey, CancellationToken cancellationToken) => Refuse<DeploymentProgress?>();
+
+        public Task<PreviewResult> PreviewAsync(PreparedDeployment deployment, CancellationToken cancellationToken) => Refuse<PreviewResult>();
+
+        public Task<StackReading?> ReadStackAsync(ResourceGroupScope scope, StackName stackName, CancellationToken cancellationToken) => Refuse<StackReading?>();
+
+        public Task<IReadOnlyList<ComparedChange>> CompareAsync(PreparedDeployment deployment, CancellationToken cancellationToken) => Refuse<IReadOnlyList<ComparedChange>>();
+
+        private Task<T> Refuse<T>()
+        {
+            Interlocked.Increment(ref _calls);
+            return Task.FromException<T>(new InvalidOperationException("Azure was reached."));
+        }
+    }
+
+    private sealed class CountingPlatformRuns : IPlatformRunRepository
+    {
+        private int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public void Add(PlatformRun run) => Interlocked.Increment(ref _calls);
+
+        public Task<PlatformRun?> GetForUpdateAsync(int platformRunId, CancellationToken cancellationToken) => Counted<PlatformRun?>(null);
+
+        public Task<PlatformRun?> GetForUpdateByClaimKeyAsync(Guid claimKey, CancellationToken cancellationToken) => Counted<PlatformRun?>(null);
+
+        public Task<PlatformRun?> GetNextToTakeForUpdateAsync(IReadOnlyCollection<int> skippedIds, CancellationToken cancellationToken) => Counted<PlatformRun?>(null);
+
+        public Task<bool> AnyOpenForRequestAsync(int changeRequestId, DateTimeOffset nowUtc, CancellationToken cancellationToken) => Counted(false);
+
+        public Task<DateTimeOffset?> GetEarliestOpenExpiryAsync(CancellationToken cancellationToken) => Counted<DateTimeOffset?>(null);
+
+        public Task<TResult?> GetLatestForRequestAsync<TResult>(int changeRequestId, Expression<Func<PlatformRun, TResult>> selector, CancellationToken cancellationToken) =>
+            Counted<TResult?>(default);
 
         private Task<T> Counted<T>(T value)
         {

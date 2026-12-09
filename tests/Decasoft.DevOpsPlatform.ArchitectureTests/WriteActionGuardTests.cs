@@ -26,6 +26,7 @@ public sealed class WriteActionGuardTests
         ("ChangeRequestRuns.cs", "ListMarkableAsync"),
         ("ChangeRequestRuns.cs", "MayMark"),
         ("AgentChat.cs", "MayChat"),
+        ("ChangeRequestPlatformRuns.cs", "GetAccessAsync"),
     ];
 
     private static readonly HashSet<string> WriteActions = [.. Enum.GetValues<AppAction>().Where(AuthorizationTable.IsWrite).Select(action => action.ToString())];
@@ -57,6 +58,8 @@ public sealed class WriteActionGuardTests
     // DOP-43: the methods whose action needs a step-up verification (docs/12 "Sign-in and step-up verification").
     [TestMethod]
     [DataRow("ChangeRequestApprovals.cs", "ApproveAsync", nameof(AppAction.ApproveRequest))]
+    [DataRow("ChangeRequestPlatformRuns.cs", "RunRequestAsync", nameof(AppAction.RunRequest))]
+    [DataRow("PlatformSettings.cs", "ChangeAsync", nameof(AppAction.ChangePlatformSettings))]
     public void AnActionThatNeedsAStepUpDemandsItWithItsSubjectAsTheFirstStatement(string file, string method, string action)
     {
         var source = ApplicationSources()[file];

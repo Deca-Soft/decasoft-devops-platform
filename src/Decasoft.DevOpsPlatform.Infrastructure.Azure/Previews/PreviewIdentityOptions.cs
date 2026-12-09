@@ -6,14 +6,17 @@ using Microsoft.Extensions.Options;
 
 namespace Decasoft.DevOpsPlatform.Infrastructure.Azure.Previews;
 
-/// <summary>How the preview job signs in to Azure: its own identity, never the inventory's (docs/16 V5).</summary>
+/// <summary>How the preview job, or the platform's runs, sign in to Azure: each its own identity, never the inventory's (docs/16 V5).</summary>
 public enum PreviewCredentialKind
 {
-    /// <summary>Not configured: every preview fails with <c>previews.identity_unavailable</c>. Allowed only in Development.</summary>
+    /// <summary>
+    /// Not configured: every call fails as the identity being unavailable. The web host allows it for the preview only in
+    /// Development; the execution identity may stay unset anywhere, and Run is then refused before Azure.
+    /// </summary>
     None,
 
     /// <summary>
-    /// Local tests: the <c>devopsapp-preview-test</c> service principal, its certificate in <c>CurrentUser\My</c> with a private
+    /// Local tests: a service principal such as <c>devopsapp-preview-test</c>, its certificate in <c>CurrentUser\My</c> with a private
     /// key that can't be exported (Windows).
     /// </summary>
     CertificateFromUserStore,
@@ -22,28 +25,46 @@ public enum PreviewCredentialKind
     ManagedIdentity,
 }
 
-public sealed class PreviewIdentityOptions
+/// <summary>An identity of its own for one kind of Azure call: the preview's reads and what-if, or a platform run's writes.</summary>
+public abstract class WorkloadIdentityOptions
 {
-    public const string SectionName = "Azure:Preview";
-
-    public const string ServiceKey = "preview";
-
     public PreviewCredentialKind Credential { get; set; } = PreviewCredentialKind.None;
 
     /// <summary>Required for <see cref="PreviewCredentialKind.CertificateFromUserStore"/>; a managed identity doesn't use it.</summary>
     public Guid TenantId { get; set; }
 
-    /// <summary>Client ID of the preview service principal or managed identity; never the one <c>Azure:ClientId</c> names.</summary>
+    /// <summary>Client ID of the service principal or managed identity; never the one <c>Azure:ClientId</c> names.</summary>
     public Guid ClientId { get; set; }
 
     /// <summary>Thumbprint of the certificate in <c>CurrentUser\My</c>. Not a secret: the private key never leaves the store.</summary>
     public string? CertificateThumbprint { get; set; }
+
+    internal abstract string Section { get; }
+
+    internal abstract string Name { get; }
+}
+
+public sealed class PreviewIdentityOptions : WorkloadIdentityOptions
+{
+    public const string SectionName = "Azure:Preview";
+
+    public const string ServiceKey = "preview";
+
+    internal override string Section => SectionName;
+
+    internal override string Name => "preview";
 }
 
 /// <summary>Fails the host at start when the preview identity is incomplete, or is the inventory's identity.</summary>
 internal sealed class PreviewIdentityOptionsValidator(IOptions<AzureAdapterOptions> adapter) : IValidateOptions<PreviewIdentityOptions>
 {
-    public ValidateOptionsResult Validate(string? name, PreviewIdentityOptions options)
+    public ValidateOptionsResult Validate(string? name, PreviewIdentityOptions options) => WorkloadIdentityRules.Validate(options, adapter.Value.ClientId, []);
+}
+
+internal static class WorkloadIdentityRules
+{
+    /// <param name="otherIdentities">The client IDs of the platform's other identities, by their section, that this one must not be.</param>
+    public static ValidateOptionsResult Validate(WorkloadIdentityOptions options, Guid inventoryClientId, IReadOnlyList<(string Section, Guid ClientId)> otherIdentities)
     {
         ArgumentNullException.ThrowIfNull(options);
         if (options.Credential == PreviewCredentialKind.None)
@@ -51,32 +72,39 @@ internal sealed class PreviewIdentityOptionsValidator(IOptions<AzureAdapterOptio
             return ValidateOptionsResult.Success;
         }
 
+        var section = options.Section;
         var failures = new List<string>();
         if (!Enum.IsDefined(options.Credential))
         {
-            failures.Add("Azure:Preview:Credential must be None, CertificateFromUserStore or ManagedIdentity.");
+            failures.Add($"{section}:Credential must be None, CertificateFromUserStore or ManagedIdentity.");
         }
 
         if (options.ClientId == Guid.Empty)
         {
-            failures.Add("Azure:Preview:ClientId is required.");
+            failures.Add($"{section}:ClientId is required.");
         }
-        else if (adapter.Value.ClientId == options.ClientId)
+        else if (inventoryClientId == options.ClientId)
         {
             // Whatever Azure:Credential says today: a client ID set there names the inventory's identity.
-            failures.Add("Azure:Preview:ClientId names the inventory's identity (Azure:ClientId); previews run under their own identity.");
+            failures.Add($"{section}:ClientId names the inventory's identity (Azure:ClientId); the {options.Name} calls run under their own identity.");
+        }
+        else
+        {
+            failures.AddRange(otherIdentities
+                .Where(other => other.ClientId == options.ClientId)
+                .Select(other => $"{section}:ClientId names the identity of {other.Section}; the {options.Name} calls run under their own identity."));
         }
 
         if (options.Credential == PreviewCredentialKind.CertificateFromUserStore)
         {
             if (options.TenantId == Guid.Empty)
             {
-                failures.Add("Azure:Preview:TenantId is required for CertificateFromUserStore.");
+                failures.Add($"{section}:TenantId is required for CertificateFromUserStore.");
             }
 
             if (string.IsNullOrWhiteSpace(options.CertificateThumbprint))
             {
-                failures.Add("Azure:Preview:CertificateThumbprint is required for CertificateFromUserStore.");
+                failures.Add($"{section}:CertificateThumbprint is required for CertificateFromUserStore.");
             }
         }
 
@@ -86,7 +114,7 @@ internal sealed class PreviewIdentityOptionsValidator(IOptions<AzureAdapterOptio
 
 internal static class PreviewCredentialFactory
 {
-    public static TokenCredential Create(PreviewIdentityOptions options)
+    public static TokenCredential Create(WorkloadIdentityOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
         return options.Credential switch
@@ -94,12 +122,12 @@ internal static class PreviewCredentialFactory
             PreviewCredentialKind.CertificateFromUserStore => FromUserStore(options),
             PreviewCredentialKind.ManagedIdentity => new ManagedIdentityCredential(
                 ManagedIdentityId.FromUserAssignedClientId(options.ClientId.ToString())),
-            _ => new UnavailableCredential("The preview identity is not configured (Azure:Preview:Credential)."),
+            _ => new UnavailableCredential($"The {options.Name} identity is not configured ({options.Section}:Credential)."),
         };
     }
 
-    // A missing certificate fails each preview as identity_unavailable instead of failing the job's pass.
-    private static TokenCredential FromUserStore(PreviewIdentityOptions options)
+    // A missing certificate fails each call as identity_unavailable instead of failing the host or the job's pass.
+    private static TokenCredential FromUserStore(WorkloadIdentityOptions options)
     {
         X509Certificate2? certificate;
         try
@@ -112,11 +140,11 @@ internal static class PreviewCredentialFactory
         }
 
         return certificate is null
-            ? new UnavailableCredential("The preview identity's certificate is not in CurrentUser\\My.")
+            ? new UnavailableCredential($"The {options.Name} identity's certificate is not in CurrentUser\\My.")
             : new ClientCertificateCredential(options.TenantId.ToString(), options.ClientId.ToString(), certificate);
     }
 
-    /// <summary>Fails each token request the way an unavailable credential does, so a preview records the identity as unavailable.</summary>
+    /// <summary>Fails each token request the way an unavailable credential does, so a call records the identity as unavailable.</summary>
     private sealed class UnavailableCredential(string reason) : TokenCredential
     {
         public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>

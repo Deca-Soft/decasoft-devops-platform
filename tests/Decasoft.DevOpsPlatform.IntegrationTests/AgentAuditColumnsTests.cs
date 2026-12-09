@@ -204,7 +204,13 @@ public sealed class AgentAuditColumnsTests
             string.Join(',', factories.Order(StringComparer.Ordinal)),
             string.Join(',', entries.Keys.Order(StringComparer.Ordinal)),
             "A new way to make an audit entry is written here too, so this test still covers every writer.");
-        Assert.AreEqual($"{entries.Count}|{entries.Count}", $"{await CountAsync("1 = 1")}|{await CountAsync(AgentColumnsNull)}");
+        // A platform run's end is the one non-agent entry that writes OutcomeCode (DOP-170); every other agent column stays null on it too.
+        var runFinishedWithOnlyItsOutcome =
+            $"[Action] = N'{AuditEntry.ChangeRequestRunFinished}' AND [OutcomeCode] = '{PlatformRunCodes.Succeeded}' AND "
+            + AgentColumnsNull.Replace(" AND [OutcomeCode] IS NULL", string.Empty, StringComparison.Ordinal);
+        Assert.AreEqual(
+            $"{entries.Count}|{entries.Count - 1}|1",
+            $"{await CountAsync("1 = 1")}|{await CountAsync(AgentColumnsNull)}|{await CountAsync(runFinishedWithOnlyItsOutcome)}");
     }
 
     [TestMethod]
@@ -339,6 +345,10 @@ public sealed class AgentAuditColumnsTests
         entries[nameof(AuditEntry.RequestFailed)] = AuditEntry.RequestFailed(Guid.NewGuid(), requester, failed, At);
         entries[nameof(AuditEntry.RequestVerificationQueued)] = AuditEntry.RequestVerificationQueued(Guid.NewGuid(), requester, failed, At);
         entries[nameof(AuditEntry.RequestRetried)] = AuditEntry.RequestRetried(Guid.NewGuid(), requester, failed, At);
+        var platformRun = Approved(project, 46, requester, approver, out _);
+        entries[nameof(AuditEntry.RequestRunStarted)] = AuditEntry.RequestRunStarted(Guid.NewGuid(), requester, platformRun, At);
+        entries[nameof(AuditEntry.RequestRunFinished)] =
+            AuditEntry.RequestRunFinished(Guid.NewGuid(), requester, platformRun, PlatformRunCodes.Succeeded, At);
 
         var run = PreviewRun.Queue(Guid.NewGuid(), 42, 1, Hash, requester, "deployment", At);
         SetId(typeof(PreviewRun), run, 5);
