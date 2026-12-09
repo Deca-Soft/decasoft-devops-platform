@@ -1,4 +1,6 @@
 using Decasoft.DevOpsPlatform.Application.Settings;
+using Decasoft.DevOpsPlatform.Domain.Requests;
+using Decasoft.DevOpsPlatform.Domain.Settings;
 using Decasoft.DevOpsPlatform.Web.UI;
 using static Microsoft.Playwright.Assertions;
 
@@ -42,5 +44,35 @@ public sealed partial class RequestFlowTests
 
         await Expect(admin.GetByTestId(TestIds.RequestMarkRun)).ToBeVisibleAsync();
         await Expect(admin.GetByTestId(TestIds.RequestPlatformRun)).ToHaveCountAsync(0);
+    }
+
+    [TestMethod]
+    public async Task AnAdminWhoApprovedPressesRunVerifiesWithTheProviderAndThePlatformDeploysAndChecksTheVersion()
+    {
+        var previews = new ScriptedPreviews();
+        var admin = await OpenAsync(DesktopWidth, previews: previews);
+        var (dev, _) = await SeedRequestsAsync();
+        Host.Settings.Add(PlatformSetting.Create(0, PlatformSettingDefinitions.PlatformExecution.Name, "true", 1, DateTimeOffset.UtcNow.AddDays(-1)));
+        await SignInAsync(admin, "admin");
+        await GoToAsync(admin, $"/requests/{dev.Id}");
+        await ApproveThroughStepUpAsync(admin, "admin");
+        await ExpectStatusAsync(admin, "Approved");
+        var approvedHash = Host.Requests.Requests.Single(r => r.Id == dev.Id).LatestBundleHash;
+
+        await admin.GetByTestId(TestIds.RequestPlatformRun).ClickAsync();
+        await ConfirmRequestDialogAsync(admin, "Run");
+        await Provider.VerifyAsync(admin, Host.Root, "admin");
+        await Expect(RequestDialog(admin)).ToContainTextAsync("You're back from Microsoft. Confirm to run.");
+        await ConfirmRequestDialogAsync(admin, "Run");
+
+        await ExpectStatusAsync(admin, "Verified");
+        Assert.AreEqual(approvedHash, Assert.ContainsSingle(Host.Executor.Deployed));
+        var history = admin.GetByTestId(TestIds.RequestHistory);
+        await Expect(history).ToContainTextAsync("You started a platform run of version 1");
+        await Expect(history).ToContainTextAsync("Azure finished the platform's deployment of version 1");
+        await Expect(admin.GetByTestId(TestIds.RequestRunHistory)).ToContainTextAsync("Run by the platform: you pressed Run");
+        Assert.AreEqual(ChangeRequestRunKind.Platform, Assert.ContainsSingle(Host.Requests.Requests.Single(r => r.Id == dev.Id).Runs).Kind);
+        var problems = await ScreenChecks.AccessibilityProblemsAsync(admin);
+        Assert.IsEmpty(problems, string.Join(Environment.NewLine, problems));
     }
 }

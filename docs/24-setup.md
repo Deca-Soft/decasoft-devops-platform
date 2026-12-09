@@ -445,7 +445,23 @@ Run lets the platform deploy an approved request itself (phase 3). It is off on 
 **Settings** (`/settings`), with a reason and a fresh verification with Microsoft (step 11). Turning it on grants nothing in
 Azure. The platform deploys with an identity of its own, `Azure:Execution`, never the inventory's (`Azure:ClientId`) or the
 preview's (`Azure:Preview`); the host refuses to start when it names either. Until it is set, every Run stops before Azure with
-"the platform's deployment identity couldn't sign in", and Mark as run keeps working as before.
+"the platform's deployment identity couldn't sign in", nothing changes, and Mark as run keeps working as before.
+
+What Run does: it checks the request (the bundle hash again, the approvals counted again, a fresh what-if against the approved
+preview) and that the identity gets a token, then queues the run and returns. The preview job (the same hosted service and lease as
+the previews, [background tasks with hosted services](https://learn.microsoft.com/aspnet/core/fundamentals/host/hosted-services))
+sends the stack with `WaitUntil.Started`, tagged with the run's key, and reads its `provisioningState` every 15 seconds until
+Azure ends it ([CreateOrUpdateAsync](https://learn.microsoft.com/dotnet/api/azure.resourcemanager.resources.deploymentstacks.deploymentstackcollection.createorupdateasync),
+[ProvisioningState](https://learn.microsoft.com/dotnet/api/azure.resourcemanager.resources.deploymentstacks.deploymentstackdata.provisioningstate)).
+A restarted job finds its deployment by that tag and follows it instead of sending it again. The page shows each step as it
+happens:
+
+| Azure's answer | The request |
+| --- | --- |
+| The deployment succeeded | Run; the check after the run follows, as after Mark as run |
+| The deployment ran and failed | Failed, with Azure's error code; Retry and the fix path apply |
+| Azure refused the send (a 4xx such as `AuthorizationFailed`), or the identity couldn't sign in | Approved again; nothing reached Azure, and Run or Mark as run is offered again |
+| No answer before the run's two hours end | Approved if no pass of the job took the run; otherwise Run, and the check after it settles what Azure holds |
 
 **Pending (DOP-216): the setup script doesn't create this identity or grant its role yet, and Claude doesn't create either.**
 Sebs, or the Admin who runs the setup, does it once per environment, in the subscription of the environment's resource group:
@@ -466,7 +482,7 @@ Sebs, or the Admin who runs the setup, does it once per environment, in the subs
 4. **Check and record.** `az role assignment list --assignee <client-id> --all --output table` lists only the resource group's
    assignments; record the output with the environment's name (DOP-170 done-when 9).
 5. **Price** (DOP-170 done-when 10): a user-assigned managed identity and a role assignment cost nothing; Run adds one what-if
-   and one deployment per press, and no timer or job.
+   and one deployment per press; while a run is open the job reads the stack once every 15 seconds, and nothing when none is.
 
 ## Troubleshooting
 
