@@ -18,7 +18,7 @@ Every value below in angle brackets is a placeholder: `<tenant-id>`, `<client-id
 | Privileged Role Administrator, only for step 4's Microsoft Graph application permissions | Cloud Application Administrator cannot consent to them ([grant admin consent](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-admin-consent)) |
 | SQL Server 2022 (Express is enough) with Windows authentication | The app's database |
 | Reader on each Azure resource group the inventory should scan | Step 8 |
-| For the Azure CLI account, Reader on the subscription of every environment, or a role that holds `Microsoft.Storage/checknameavailability/read`, `Microsoft.Web/checknameavailability/read`, `Microsoft.Sql/checkNameAvailability/action` and `Microsoft.KeyVault/checkNameAvailability/read` there | The new request form checks names unique across Azure (storage accounts, web apps, SQL servers, key vaults) before it creates a request; each check is a subscription action (docs/22) |
+| For the Azure CLI account, on the subscription of every environment, `Microsoft.Storage/checknameavailability/read`, `Microsoft.Web/checknameavailability/read`, `Microsoft.KeyVault/checkNameAvailability/read` and `Microsoft.Sql/checkNameAvailability/action`. Reader there covers the first three; the SQL one is an action Reader lacks, held by Contributor or by a custom role with only that action | The new request form checks names unique across Azure (storage accounts, web apps, SQL servers, key vaults) before it creates a request; each check is a subscription action (docs/22) |
 | The repository cloned; run every command from its root | Paths below are relative to it |
 
 ## 2. Create the app registrations and their roles
