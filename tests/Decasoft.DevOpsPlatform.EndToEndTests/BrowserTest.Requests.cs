@@ -120,6 +120,7 @@ public abstract partial class BrowserTest
                 await GoToAsync(page, "/requests/new");
                 await page.GetByTestId(TestIds.NewRequestProject).SelectOptionAsync(new SelectOptionValue { Label = "platform" });
                 await page.GetByTestId(TestIds.NewRequestEnvironment).SelectOptionAsync(new SelectOptionValue { Label = "dev · Development" });
+                await page.GetByTestId(TestIds.NewRequestBlueprint).SelectOptionAsync(new SelectOptionValue { Label = "Private storage account" });
                 await Expect(page.GetByTestId(TestIds.NewRequestProposal)).ToContainTextAsync(DevResourceGroup);
                 await page.Mouse.MoveAsync(0, 0);
                 break;

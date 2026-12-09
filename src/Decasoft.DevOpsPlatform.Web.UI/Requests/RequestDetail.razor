@@ -227,7 +227,7 @@ else
             <h2 class="panel-title">Edit parameters</h2>
             <p class="note">Saving makes version @(request.VersionCount + 1) and previews it. @(request.Status == ChangeRequestStatus.Approved ? "The approval of the current version will no longer apply." : string.Empty)</p>
             <div class="fields">
-                <RequestFields Values="editValues" InstanceLocked="true" />
+                <RequestFields Values="editValues" InstanceLocked="true" KeptLocked="KeepsValues" />
             </div>
             <div class="row-buttons">
                 <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Primary" Disabled="busy" OnClick="SaveVersionAsync" data-testid="@TestIds.RequestSaveVersion">Save and preview</FluentButton>

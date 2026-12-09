@@ -3,7 +3,7 @@
 @foreach (var field in Values.Blueprint.Fields)
 {
     var error = Values.Error(field.Name);
-    if (Locked || (field.IsInstance && InstanceLocked))
+    if (Locked || (field.IsInstance && InstanceLocked) || (field.IsKept && KeptLocked))
     {
         <div class="field" data-field="@field.Name" data-testid="@TestIds.RequestField(field.Name)">
             <span class="label">@RequestFieldValues.Label(field)</span>
@@ -11,6 +11,10 @@
             @if (field.IsInstance && !Locked)
             {
                 <span class="note">A new version keeps the instance: it names the deployment stack.</span>
+            }
+            else if (field.IsKept && !Locked)
+            {
+                <span class="note">A new version keeps this value: it names a resource the stack manages.</span>
             }
         </div>
     }
@@ -40,7 +44,7 @@
     else
     {
         <FluentTextInput Label="@RequestFieldValues.Label(field)" Value="@Values[field.Name]" ValueChanged="@((string? value) => SetAsync(field, value))"
-                         Immediate="true" MaxLength="@field.MaxLength" Message="@(error ?? RequestFieldValues.Hint(field))"
+                         Immediate="true" MaxLength="@field.MaxLength" Message="@(error ?? Values.HintFor(field))"
                          MessageState="@(error is null ? null : MessageState.Error)" data-field="@field.Name"
                          data-testid="@TestIds.RequestField(field.Name)" />
     }
@@ -55,6 +59,10 @@
     /// <summary>A new version keeps its request's instance, which names the stack.</summary>
     [Parameter]
     public bool InstanceLocked { get; set; }
+
+    /// <summary>A new version keeps the values of the blueprint's kept fields, as the earlier version stored them.</summary>
+    [Parameter]
+    public bool KeptLocked { get; set; }
 
     /// <summary>Every value is shown and none can be changed: they are already saved as a version.</summary>
     [Parameter]
