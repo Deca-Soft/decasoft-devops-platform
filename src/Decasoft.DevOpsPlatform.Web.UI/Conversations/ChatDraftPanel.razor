@@ -29,7 +29,7 @@
                 }
                 else
                 {
-                    <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Outline" Disabled="busy" OnClick="() => ConfirmAsync(target)" data-testid="@TestIds.ChatDraftConfirm">Confirm this resource</FluentButton>
+                    <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Outline" Disabled="@(busy || TurnActive)" OnClick="() => ConfirmAsync(target)" data-testid="@TestIds.ChatDraftConfirm">Confirm this resource</FluentButton>
                 }
             </div>
         }
@@ -56,8 +56,12 @@
         {
             <p class="note" role="status" data-testid="@TestIds.ChatDraftSaved">Saved. <a href="@($"/requests/{requestId}")">Open the request</a> to preview it and submit it for approval.</p>
         }
+        @if (TurnActive)
+        {
+            <p class="note" role="status" data-testid="@TestIds.ChatDraftTurnActive">Wait for the assistant to finish, then save.</p>
+        }
         <div class="actions">
-            <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Primary" Disabled="@(busy || draft.Targets.Any(t => !t.Confirmed))" OnClick="SaveDraftAsync" data-testid="@TestIds.ChatDraftSave">Save draft</FluentButton>
+            <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Primary" Disabled="@(busy || TurnActive || draft.Targets.Any(t => !t.Confirmed))" OnClick="SaveDraftAsync" data-testid="@TestIds.ChatDraftSave">Save draft</FluentButton>
         </div>
     }
 </section>

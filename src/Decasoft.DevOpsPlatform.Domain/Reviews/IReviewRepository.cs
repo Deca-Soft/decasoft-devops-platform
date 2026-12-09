@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using Decasoft.DevOpsPlatform.Domain.Conversations;
 
 namespace Decasoft.DevOpsPlatform.Domain.Reviews;
 
@@ -38,6 +39,12 @@ public interface IReviewRepository
     /// <returns>The request's chains of the side, oldest first, each with its outcomes, at most <see cref="MaxChainsPerRequest"/>.</returns>
     Task<IReadOnlyList<ChainState>> ListChainsAsync(int changeRequestId, ReviewSide side, CancellationToken cancellationToken);
 
+    /// <returns>
+    /// The outcomes of the requester-side chains whose review turns ran in the conversation, oldest first, at most
+    /// <see cref="MaxChainsPerRequest"/>.
+    /// </returns>
+    Task<IReadOnlyList<IReadOnlyList<StepEnd>>> ListRequesterOutcomesOfConversationAsync(int conversationId, CancellationToken cancellationToken);
+
     /// <returns>The chain's outcomes, one per step at most, in step order.</returns>
     Task<IReadOnlyList<StepEnd>> ListOutcomesAsync(int chainId, CancellationToken cancellationToken);
 
@@ -46,6 +53,15 @@ public interface IReviewRepository
 
     /// <returns>The evidence refs of the chain's findings by id, for reviewer 3's input.</returns>
     Task<IReadOnlyDictionary<int, string>> ListEvidenceAsync(int chainId, CancellationToken cancellationToken);
+
+    /// <returns>For a review turn, the requester of the request its chain checks: the budget request names that user for attribution only, never a User counter (docs/23 §10). Null for a chat turn.</returns>
+    Task<int?> FindReviewRequesterAsync(int turnId, CancellationToken cancellationToken);
+
+    /// <summary>As <see cref="IAgentTurnRepository.InterruptExpiredAsync"/>, for review turns only: the review sweep's statement.</summary>
+    Task<IReadOnlyList<EndedTurn>> InterruptExpiredReviewsAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken);
+
+    /// <summary>Whether <see cref="InterruptExpiredReviewsAsync"/> would end a turn now; a read only.</summary>
+    Task<bool> AnyExpiredReviewAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken);
 
     /// <summary>
     /// The daily cap (docs/23 §4.4 "Limits"): creates the user's row for the day by its natural key when missing, then raises it

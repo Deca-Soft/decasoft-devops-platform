@@ -20,7 +20,7 @@ public sealed partial class RequestPagesTests
     {
         var conversation = Guid.NewGuid();
         Decides(false);
-        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(isMine: true, status: ChangeRequestStatus.Approved));
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(isMine: true, status: ChangeRequestStatus.Approved, origin: ChangeRequestOrigin.Assistant));
         Runner.Answer<ChatDraftViews, Guid>(conversation);
         using var context = CreateContext();
         Runner.Answer<AgentChatOffers, ChatOffer>(ChatOffer.Available);
@@ -35,13 +35,14 @@ public sealed partial class RequestPagesTests
     }
 
     [TestMethod]
-    [DataRow(true, ChangeRequestStatus.Cancelled, ChatOffer.Available)]
-    [DataRow(false, ChangeRequestStatus.Submitted, ChatOffer.Available)]
-    [DataRow(true, ChangeRequestStatus.Submitted, ChatOffer.Unavailable)]
-    public void CreateV2IsOfferedOnlyToTheRequesterOfARequestThatTakesAVersionWhileTheChatIsOffered(bool mine, ChangeRequestStatus status, ChatOffer offer)
+    [DataRow(true, ChangeRequestStatus.Cancelled, ChatOffer.Available, ChangeRequestOrigin.Assistant)]
+    [DataRow(false, ChangeRequestStatus.Submitted, ChatOffer.Available, ChangeRequestOrigin.Assistant)]
+    [DataRow(true, ChangeRequestStatus.Submitted, ChatOffer.Unavailable, ChangeRequestOrigin.Assistant)]
+    [DataRow(true, ChangeRequestStatus.Submitted, ChatOffer.Available, ChangeRequestOrigin.Form)]
+    public void CreateV2IsOfferedOnlyToTheRequesterOfAnAssistantRequestThatTakesAVersionWhileTheChatIsOffered(bool mine, ChangeRequestStatus status, ChatOffer offer, ChangeRequestOrigin origin)
     {
         Decides(false);
-        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(isMine: mine, status: status));
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(isMine: mine, status: status, origin: origin));
         using var context = CreateContext();
         Runner.Answer<AgentChatOffers, ChatOffer>(offer);
 
@@ -54,9 +55,10 @@ public sealed partial class RequestPagesTests
     public void MyRequestsOffersCreateV2OnEachRequestThatTakesAVersionAndOpensItsConversation()
     {
         var conversation = Guid.NewGuid();
-        var approved = Page(isMine: true, status: ChangeRequestStatus.Approved).Request.Summary;
-        var cancelled = Page(isMine: true, status: ChangeRequestStatus.Cancelled).Request.Summary with { ChangeRequestId = RequestId + 1 };
-        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(new ChangeRequestListDto(Requester, [approved, cancelled], MoreThanListed: false));
+        var approved = Page(isMine: true, status: ChangeRequestStatus.Approved, origin: ChangeRequestOrigin.Assistant).Request.Summary;
+        var cancelled = Page(isMine: true, status: ChangeRequestStatus.Cancelled, origin: ChangeRequestOrigin.Assistant).Request.Summary with { ChangeRequestId = RequestId + 1 };
+        var form = Page(isMine: true, status: ChangeRequestStatus.Approved).Request.Summary with { ChangeRequestId = RequestId + 2 };
+        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(new ChangeRequestListDto(Requester, [approved, cancelled, form], MoreThanListed: false));
         Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names(production: false));
         Runner.Answer<ChatDraftViews, Guid>(conversation);
         using var context = CreateContext();
@@ -76,7 +78,7 @@ public sealed partial class RequestPagesTests
     [TestMethod]
     public void MyRequestsOffersNoCreateV2WhileTheChatIsNotOffered()
     {
-        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(new ChangeRequestListDto(Requester, [Page(isMine: true, status: ChangeRequestStatus.Approved).Request.Summary], MoreThanListed: false));
+        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(new ChangeRequestListDto(Requester, [Page(isMine: true, status: ChangeRequestStatus.Approved, origin: ChangeRequestOrigin.Assistant).Request.Summary], MoreThanListed: false));
         Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names(production: false));
         using var context = CreateContext();
 
@@ -89,7 +91,7 @@ public sealed partial class RequestPagesTests
     [TestMethod]
     public void ACreateV2TheServerRefusesInMyRequestsSaysWhyAndStaysOnTheList()
     {
-        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(new ChangeRequestListDto(Requester, [Page(isMine: true, status: ChangeRequestStatus.Approved).Request.Summary], MoreThanListed: false));
+        Runner.Answer<ChangeRequestDrafts, ChangeRequestListDto>(new ChangeRequestListDto(Requester, [Page(isMine: true, status: ChangeRequestStatus.Approved, origin: ChangeRequestOrigin.Assistant).Request.Summary], MoreThanListed: false));
         Runner.Answer<ChangeRequestViews, RequestListNamesDto>(Names(production: false));
         Runner.Fail<ChatDraftViews, Guid>(new DomainException(ChangeRequestErrorCodes.NotFound, DomainErrorKind.NotFound, "Not found."));
         using var context = CreateContext();

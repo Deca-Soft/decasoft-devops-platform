@@ -1,12 +1,13 @@
 namespace Decasoft.DevOpsPlatform.Application.Conversations;
 
-/// <summary>Which counters a call reserves on (docs/23 §10, §4.4 "Limits"): a review step never on its requester's User or Conversation counter.</summary>
+/// <summary>Which counters a call reserves on (docs/23 §10, §4.4 "Limits"): a review step on Global and its side and version's <c>RequestReview</c> counter, never on a person's User or Conversation counter.</summary>
 public enum ModelCallScope
 {
     Chat = 1,
     RequestReview = 2,
 }
 
+/// <param name="UserId">For a review step, the request's requester, whoever holds the step's ticket: attribution only, never a User counter to reserve on.</param>
 public sealed record ModelCallBudgetRequest(int TurnId, int ConversationId, int UserId, int Sequence, byte Attempt, ModelCallScope Scope = ModelCallScope.Chat);
 
 /// <param name="SystemNoticeCode">A notice the request carries, such as <c>near_budget</c> (docs/23 §6.1); null for none.</param>

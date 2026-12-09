@@ -6,6 +6,7 @@ using Decasoft.DevOpsPlatform.Application.Users;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
+using Decasoft.DevOpsPlatform.Domain.Reviews;
 using Decasoft.DevOpsPlatform.Domain.Users;
 using Decasoft.DevOpsPlatform.UnitTests.Inventory;
 using Decasoft.DevOpsPlatform.UnitTests.Secrets;
@@ -324,7 +325,7 @@ public sealed class AgentTurnLifecycleTests
             var time = new FakeTimeProvider(Now);
             var gate = new AgentMessageGate(
                 ScanAnswers.Scanner(ScanAnswers.Finishing), Store, Store, new SessionUser(Owner, SessionIssued, AppRoles.Requester), new AgentLimits(), time, new RecordingLogger<AgentMessageGate>());
-            return new AgentModelCallReserve(Turns, Store, budget, gate, new AgentLimits(), time);
+            return new AgentModelCallReserve(Turns, Turns, Store, budget, gate, new AgentLimits(), time);
         }
 
         public AgentTicket Ticket() =>
@@ -333,10 +334,10 @@ public sealed class AgentTurnLifecycleTests
 }
 
 /// <summary>
-/// The turn rows a lease check, a heartbeat and a finish read; a claim's statements are SQL's and the SQL tests run them. A tool
+/// The turn rows a lease check, a heartbeat, a finish and the review sweep read; a claim's statements are SQL's and the SQL tests run them. A tool
 /// call's fence holds while <see cref="LeaseHeld"/> is true.
 /// </summary>
-internal sealed class FakeAgentTurns : IAgentTurnRepository
+internal sealed class FakeAgentTurns : IAgentTurnRepository, IReviewRepository
 {
     public List<AgentTurn> Rows { get; } = [];
 
@@ -403,6 +404,38 @@ internal sealed class FakeAgentTurns : IAgentTurnRepository
 
     public Task<bool> TryTakeReviewAsync(Guid claimKey, IReadOnlyList<ReviewerOffer> offers, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
+
+    public void AddChain(ReviewChain chain) => throw new NotSupportedException();
+
+    public void AddStepStart(ReviewStepStart start) => throw new NotSupportedException();
+
+    public void AddOutcome(ReviewStepOutcomeRecord outcome) => throw new NotSupportedException();
+
+    public void AddFinding(ReviewFinding finding) => throw new NotSupportedException();
+
+    public void AddAnswer(ReviewFindingAnswer answer) => throw new NotSupportedException();
+
+    public void AddInformationalAck(ReviewInformationalAck acknowledgement) => throw new NotSupportedException();
+
+    public Task<IReadOnlyList<RecordedAnswer>> ListAnswersAsync(int changeRequestId, ReviewSide side, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<bool> IsAcknowledgedAsync(int chainId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<TResult?> GetChainAsync<TResult>(int chainId, Expression<Func<ReviewChain, TResult>> selector, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<ReviewChain?> FindChainByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<IReadOnlyList<ChainState>> ListChainsAsync(int changeRequestId, ReviewSide side, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<IReadOnlyList<IReadOnlyList<StepEnd>>> ListRequesterOutcomesOfConversationAsync(int conversationId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<IReadOnlyList<StepEnd>> ListOutcomesAsync(int chainId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<IReadOnlyList<ChainFinding>> ListFindingsAsync(int chainId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<IReadOnlyDictionary<int, string>> ListEvidenceAsync(int chainId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<bool> TryCountChainStartAsync(int userId, DateOnly day, int max, CancellationToken cancellationToken) => throw new NotSupportedException();
 
     public Task<IReadOnlyList<EndedTurn>> CancelStoppedAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
 

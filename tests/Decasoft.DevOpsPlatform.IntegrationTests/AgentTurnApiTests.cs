@@ -1,16 +1,19 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Reflection;
 using System.Text.Json;
 using Decasoft.DevOpsPlatform.Application;
 using Decasoft.DevOpsPlatform.Application.Conversations;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
+using Decasoft.DevOpsPlatform.Domain.Reviews;
 using Decasoft.DevOpsPlatform.Domain.Users;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
 using Decasoft.DevOpsPlatform.WebTests;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 
 namespace Decasoft.DevOpsPlatform.IntegrationTests;
@@ -325,6 +328,41 @@ public sealed partial class AgentTurnApiTests : IDisposable
         Assert.AreEqual($"{HttpStatusCode.Forbidden}|{AgentTurnStatus.Failed}|1", $"{heartbeat.StatusCode}|{await StatusOfAsync(sent.TurnId)}|{heard}");
     }
 
+    [TestMethod]
+    public async Task AReviewClaimWhoseInputCannotBeBuiltAnswersVersionUnreadableAndLogsTheTurnWithoutTheError()
+    {
+        var log = new LogRecorder();
+        await using var factory = Host(services =>
+        {
+            services.AddSingleton<ILoggerProvider>(log);
+            services.AddScoped(_ => FailingReviewRepository.Create());
+        });
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+        using var agents = AgentsClient(factory);
+        var turnId = await QueueReviewTurnAsync(factory, (await circuit.RunReadingTheCurrentUserAsync(TestContext.CancellationToken)).UserId);
+
+        using var answer = await agents.PostAsJsonAsync(
+            ClaimPath,
+            new
+            {
+                claimKey = Guid.NewGuid(),
+                promptVersion = PromptVersion,
+                promptBytes = 4_096,
+                fallbackModels = "claude-opus-5",
+                reviewers = new[] { new { reviewerRole = "Requester1", promptVersion = new string('4', 64), promptBytes = 2_048 } },
+            },
+            TestContext.CancellationToken);
+
+        Assert.AreEqual(HttpStatusCode.OK, answer.StatusCode);
+        var claim = await JsonAsync(answer);
+        Assert.AreEqual(
+            $"{turnId}|Review|Null|{ReviewErrorCodes.VersionUnreadable}",
+            $"{claim.GetProperty("turnId")}|{claim.GetProperty("kind")}|{claim.GetProperty("reviewInput").ValueKind}|{claim.GetProperty("reviewInputError")}");
+        var line = log.Lines.Single(l => l.EventName == "ReviewInputUnbuilt");
+        Assert.AreEqual($"ExceptionType=InvalidOperationException|TurnId={turnId}|", $"{string.Join('|', line.Values.Where(v => !v.StartsWith('{')).Order(StringComparer.Ordinal))}|{line.Exception}");
+        Assert.DoesNotContain("can't be read", line.Everything, StringComparison.Ordinal);
+    }
+
     private Task<int> ConversationIdAsync(MessageSent sent) =>
         InDatabaseAsync(db => db.Set<Conversation>().Where(c => c.PublicId == sent.ConversationPublicId).Select(c => c.Id).SingleAsync(TestContext.CancellationToken));
 
@@ -395,6 +433,27 @@ public sealed partial class AgentTurnApiTests : IDisposable
         return turn.Id;
     }
 
+    // The chain row only gives the claim its ticket user; the input is built through the host's review repository.
+    private async Task<int> QueueReviewTurnAsync(WebHostFactory factory, int ownerUserId)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var conversations = scope.ServiceProvider.GetRequiredService<IConversationRepository>();
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var conversation = Conversation.Start(Guid.NewGuid(), ownerUserId, _time.GetUtcNow());
+        conversations.Add(conversation);
+        await unitOfWork.SaveAsync(TestContext.CancellationToken);
+        var chainId = await InDatabaseAsync(db => db.Database.SqlQuery<int>(
+            $"""
+            ALTER TABLE [ReviewChains] NOCHECK CONSTRAINT [FK_ReviewChains_ChangeRequests_ChangeRequestId];
+            INSERT INTO [ReviewChains] ([CreationKey], [ChangeRequestId], [RequestVersion], [Side], [Run], [StartedByUserId], [CreatedAtUtc])
+            OUTPUT INSERTED.[Id] AS [Value] VALUES (NEWID(), 999999, 1, N'Requester', 1, {ownerUserId}, SYSUTCDATETIME());
+            """).ToListAsync(TestContext.CancellationToken));
+        var turn = AgentTurn.QueueReview(Guid.NewGuid(), conversation.Id, chainId.Single(), step: 1, "Requester1", _time.GetUtcNow().AddMinutes(5), _time.GetUtcNow(), UserRoles.Requester, _time.GetUtcNow().AddMinutes(-1));
+        conversations.AddTurn(turn);
+        await unitOfWork.SaveAsync(TestContext.CancellationToken);
+        return turn.Id;
+    }
+
     private Task<AgentTurnStatus> StatusOfAsync(int turnId) =>
         InDatabaseAsync(db => db.Set<AgentTurn>().Where(t => t.Id == turnId).Select(t => t.Status).SingleAsync(TestContext.CancellationToken));
 
@@ -430,4 +489,13 @@ public sealed partial class AgentTurnApiTests : IDisposable
         await act(db);
         return 0;
     });
+}
+
+// A review repository whose every call throws an exception that is not a DomainException, as a database fault would.
+public class FailingReviewRepository : DispatchProxy
+{
+    internal static IReviewRepository Create() => DispatchProxy.Create<IReviewRepository, FailingReviewRepository>();
+
+    protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) =>
+        throw new InvalidOperationException("The review tables can't be read.");
 }

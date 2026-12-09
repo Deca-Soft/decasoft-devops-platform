@@ -34,6 +34,17 @@ public sealed partial class ChangeRequestServicePersistenceTests
     }
 
     [TestMethod]
+    public async Task AnApproverSideReviewer1TurnIsClaimedByAHostOfferingThatRoleWithTheApproverAsItsTicketUser()
+    {
+        var requestId = await SubmittedAfterCheckAsync("stapr06", reviewersRan: true);
+        var started = await OpenForReviewAsync(_approverId, requestId);
+
+        var claimed = await ClaimReviewAsync(Guid.NewGuid(), new Application.Conversations.ReviewerPrompt(nameof(ReviewerRole.Approver1), Reviewer1Version, 2048));
+
+        Assert.AreEqual($"{started!.ChainId}|{ReviewerRole.Approver1}|1|{_approverId}", $"{claimed!.Turn.ChainId}|{claimed.Turn.ReviewerRole}|{claimed.Turn.Attempt}|{claimed.Ticket.UserId}");
+    }
+
+    [TestMethod]
     public async Task TheRequesterNeverStartsTheApproverSideChainOfTheirOwnRequest()
     {
         var requestId = await SubmittedAfterCheckAsync("stapr02", reviewersRan: true);

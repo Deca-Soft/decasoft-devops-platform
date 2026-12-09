@@ -64,9 +64,19 @@ public sealed partial class ChangeRequestServicePersistenceTests
     }
 
     [TestMethod]
+    public async Task CreateV2WithTheAssistantOnAFormRequestIsRefused()
+    {
+        var requestId = await CreateAsync(Guid.NewGuid(), "stchat06");
+        await AddVersionAsync(requestId, Guid.NewGuid(), "stchat06");
+
+        Assert.AreEqual(Domain.Reviews.ReviewErrorCodes.NotDraftedByAssistant, await CodeAsync(() => StartV2Async(_requesterId, requestId)));
+    }
+
+    [TestMethod]
     public async Task CreateV2OnARequestWithoutAConversationStartsOneBoundToIt()
     {
-        var requestId = await CreateAsync(Guid.NewGuid(), "stchat04");
+        var requestId = await DraftsAsync(_requesterId, s => s.CreateAsync(
+            new(Guid.NewGuid(), _environmentId, BlueprintRegistry.StoragePrivate.Key, "stchat04", ChangeRequestOrigin.Assistant), TestContext.CancellationToken));
         await AddVersionAsync(requestId, Guid.NewGuid(), "stchat04");
         var key = Guid.NewGuid();
 
@@ -75,6 +85,67 @@ public sealed partial class ChangeRequestServicePersistenceTests
 
         Assert.AreEqual(started, again);
         Assert.AreEqual(requestId, await InScopeAsync<PlatformDbContext, int?>(db => db.Set<Conversation>().Where(c => c.PublicId == started).Select(c => c.DraftChangeRequestId).SingleAsync(TestContext.CancellationToken)));
+    }
+
+    [TestMethod]
+    public async Task AVersionMadeInTheFormAfterTheDraftWasBasedOnTheRequestIsNotOverwrittenBySaveDraft()
+    {
+        var publicId = await ConversationWithDraftAsync(_requesterId, "stchat10");
+        var requestId = await SaveAsync(_requesterId, publicId, draftVersion: 1);
+        await ProposeAsync(publicId, basedOn: 1, "stchat10", sku: "Standard_ZRS");
+        await AddVersionAsync(requestId, Guid.NewGuid(), "stchat10");
+
+        var afterFormEdit = await CodeAsync(() => SaveAsync(_requesterId, publicId, draftVersion: 2));
+        var started = await StartV2Async(_requesterId, requestId);
+        var afterCreateV2 = await SaveAsync(_requesterId, started, draftVersion: 2);
+
+        Assert.AreEqual(ChangeRequestErrorCodes.VersionConflict, afterFormEdit, "The form's version 2 is not silently followed by the chat's draft.");
+        Assert.AreEqual($"{publicId}|{requestId}|3", $"{started}|{afterCreateV2}|{(await DetailAsync(requestId)).Versions.Count}", "Create v2 bases the draft on the request as it is now.");
+    }
+
+    [TestMethod]
+    public async Task SaveDraftAndConfirmAreRefusedWhileAChatTurnIsActiveAndNoRequestIsMade()
+    {
+        var publicId = await ConversationWithDraftAsync(_requesterId, "stchat08", targets: [4812]);
+        await QueueChatTurnAsync(publicId);
+
+        var confirm = await CodeAsync(() => AsUserAsync(_requesterId, [AppRoles.Requester], services =>
+            services.GetRequiredService<ChatDraftTargets>().ConfirmTargetAsync(new(publicId, 1, 4812), TestContext.CancellationToken)));
+        var save = await CodeAsync(() => SaveAsync(_requesterId, publicId, draftVersion: 1));
+
+        Assert.AreEqual($"{DraftErrorCodes.TurnActive}|{DraftErrorCodes.TurnActive}", $"{confirm}|{save}");
+        Assert.AreEqual(0, await InScopeAsync<PlatformDbContext, int>(db => db.Set<ChangeRequest>().CountAsync(r => r.StackName.Contains("stchat08"), TestContext.CancellationToken)));
+    }
+
+    [TestMethod]
+    public async Task ASaveThatFailsAfterCreatingTheRequestLeavesItBoundToTheConversation()
+    {
+        var publicId = await ConversationWithDraftAsync(_requesterId, "stchat09");
+        await ProposeAsync(publicId, basedOn: 1, "stchat09", sku: "Not_A_Sku");
+
+        var refused = await CodeAsync(() => SaveAsync(_requesterId, publicId, draftVersion: 2));
+        await ProposeAsync(publicId, basedOn: 2, "stchat09");
+        var saved = await SaveAsync(_requesterId, publicId, draftVersion: 3);
+
+        var made = await InScopeAsync<PlatformDbContext, List<int>>(db => db.Set<ChangeRequest>().Where(r => r.StackName.Contains("stchat09")).Select(r => r.Id).ToListAsync(TestContext.CancellationToken));
+        Assert.AreNotEqual(string.Empty, refused);
+        Assert.AreEqual($"{saved}", string.Join(',', made), "The second save goes on with the request the first one made: none is left unbound.");
+    }
+
+    [TestMethod]
+    public async Task TheSubmitCheckReadsTheDraftAsSavedNotAProposalTheModelMadeAfterTheSave()
+    {
+        var publicId = await ConversationWithDraftAsync(_requesterId, "stchat07", targets: [4812]);
+        await AsUserAsync(_requesterId, [AppRoles.Requester], services =>
+            services.GetRequiredService<ChatDraftTargets>().ConfirmTargetAsync(new(publicId, 1, 4812), TestContext.CancellationToken));
+        var requestId = await SaveAsync(_requesterId, publicId, draftVersion: 1);
+        await ProposeAsync(publicId, basedOn: 1, "stchat07", targets: [4813], summary: "Another account.");
+
+        var reviewed = await InScopeAsync<Application.Reviews.ReviewedVersions, Application.Reviews.ReviewedVersion?>(v => v.LoadAsync(requestId, 1, TestContext.CancellationToken));
+
+        Assert.AreEqual(
+            "4812|4812|A storage account.",
+            $"{string.Join(',', reviewed!.StepZero.Targets.Select(t => t.ResourceRef))}|{string.Join(',', reviewed.Draft.Targets.Select(t => t.ResourceRef))}|{reviewed.Draft.Summary}");
     }
 
     // DOP-163: the preview summary and the explain tool read the saved version's newest run, Delete changes included, on SQL.
@@ -129,7 +200,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
     }
 
     // As the propose tool's write does, straight on the aggregate: the tool's own path has its tests.
-    private Task ProposeAsync(Guid publicId, int basedOn, string accountName, string sku = "Standard_LRS", IReadOnlyList<int>? targets = null) =>
+    private Task ProposeAsync(Guid publicId, int basedOn, string accountName, string sku = "Standard_LRS", IReadOnlyList<int>? targets = null, string summary = "A storage account.") =>
         AsUserAsync(_requesterId, [AppRoles.Requester], async services =>
         {
             var db = services.GetRequiredService<PlatformDbContext>();
@@ -139,9 +210,17 @@ public sealed partial class ChangeRequestServicePersistenceTests
                 new DraftProposal(
                     BlueprintRegistry.StoragePrivate.Key, 1, _projectId, _environmentId, "billing", "dev", false,
                     [new DraftParameter("accountName", accountName, DraftValueSource.Assistant), new DraftParameter("sku", sku, DraftValueSource.Assistant)],
-                    targets ?? [], "A storage account.", []),
+                    targets ?? [], summary, []),
                 _time.GetUtcNow());
             await services.GetRequiredService<IUnitOfWork>().SaveAsync(TestContext.CancellationToken);
+        });
+
+    private Task QueueChatTurnAsync(Guid publicId) =>
+        InScopeAsync<PlatformDbContext>(async db =>
+        {
+            var conversationId = await db.Set<Conversation>().Where(c => c.PublicId == publicId).Select(c => c.Id).SingleAsync(TestContext.CancellationToken);
+            db.Add(AgentTurn.QueueChat(Guid.NewGuid(), conversationId, _time.GetUtcNow().AddMinutes(5), _time.GetUtcNow()));
+            await db.SaveChangesAsync(TestContext.CancellationToken);
         });
 
     private Task<int> SaveAsync(int userId, Guid publicId, int draftVersion) =>

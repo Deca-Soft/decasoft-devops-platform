@@ -58,6 +58,20 @@ public sealed partial class RequestPagesTests
     }
 
     [TestMethod]
+    public void WhenTheRequestersChecksHitTheConversationsLimitTheApproverIsToldThatAndNotThatTheyDidNotRun()
+    {
+        Runner.Answer<ApproverCheckViews, ApproverCheckDto?>(ApproverView([], capReached: true));
+        using var context = CreateContext();
+
+        var page = RenderApproverView(context);
+
+        page.WaitForElement(ApproverCheck);
+        Assert.AreEqual(
+            "AI check limit reached for this conversation: review the request without the requester's reviewers.",
+            Text(page, TestIds.RequestApproverCheckUnavailable));
+    }
+
+    [TestMethod]
     public void ARunningApproverSideCheckSaysSoAndIsReadAgainWhenTheRequestersConversationChanges()
     {
         var finished = 0;
@@ -107,7 +121,7 @@ public sealed partial class RequestPagesTests
         return RenderDetail(context);
     }
 
-    private static ApproverCheckDto ApproverView(IReadOnlyList<ApproverFindingDto> findings, bool didNotRun = false, bool running = false)
+    private static ApproverCheckDto ApproverView(IReadOnlyList<ApproverFindingDto> findings, bool didNotRun = false, bool running = false, bool capReached = false)
     {
         StepEnd[] ran = [new(0, ReviewStepOutcome.Ran, null), new(1, ReviewStepOutcome.Ran, null), new(2, ReviewStepOutcome.Ran, null), new(3, ReviewStepOutcome.NotNeeded, null)];
         return new(
@@ -119,6 +133,7 @@ public sealed partial class RequestPagesTests
                 new(ReviewSide.Approver, false, !running, running ? ran[..2] : [.. ran[..3], new(3, ReviewStepOutcome.Failed, "agent.review_output_missing")]),
             ],
             didNotRun,
+            capReached,
             [CheckConversation]);
     }
 }

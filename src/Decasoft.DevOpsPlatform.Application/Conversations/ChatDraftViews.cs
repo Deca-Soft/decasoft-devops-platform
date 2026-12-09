@@ -6,7 +6,8 @@ using Decasoft.DevOpsPlatform.Domain.Conversations;
 namespace Decasoft.DevOpsPlatform.Application.Conversations;
 
 /// <param name="ConversationId">The conversation the panel listens to: the assistant's proposals are published on it.</param>
-public sealed record ChatDraftPanelDto(int ConversationId, DraftGetResult Draft);
+/// <param name="TurnActive">A turn of the conversation is queued or running: Save draft and Confirm wait for it.</param>
+public sealed record ChatDraftPanelDto(int ConversationId, DraftGetResult Draft, bool TurnActive = false);
 
 internal sealed record OwnedConversationId(int Id);
 
@@ -23,7 +24,9 @@ public sealed class ChatDraftViews(
         authorizer.Demand(AppAction.ReadOwnDraft);
         var own = await conversations.GetOwnedAsync(conversationPublicId, user.UserId, c => new OwnedConversationId(c.Id), cancellationToken).ConfigureAwait(false)
             ?? throw Conversation.NotFoundError();
-        return new ChatDraftPanelDto(own.Id, await drafts.GetAsync(own.Id, user.UserId, cancellationToken).ConfigureAwait(false));
+        var draft = await drafts.GetAsync(own.Id, user.UserId, cancellationToken).ConfigureAwait(false);
+        var latest = await conversations.GetLatestTurnAsync(own.Id, t => new LatestTurnState(t.Kind, t.Status), cancellationToken).ConfigureAwait(false);
+        return new ChatDraftPanelDto(own.Id, draft, latest is { Status: AgentTurnStatus.Queued or AgentTurnStatus.Running });
     }
 
     /// <inheritdoc cref="ChatDraftTargets.ConfirmTargetAsync"/>

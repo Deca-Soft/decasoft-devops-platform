@@ -3,6 +3,7 @@ using Decasoft.DevOpsPlatform.Application.Jobs;
 using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
+using Decasoft.DevOpsPlatform.Domain.Reviews;
 using Microsoft.Extensions.Logging;
 
 namespace Decasoft.DevOpsPlatform.Application.Reviews;
@@ -11,11 +12,11 @@ namespace Decasoft.DevOpsPlatform.Application.Reviews;
 /// One run of the review sweep (docs/23 §4.4 "Review sweep"): review turns past their deadline that no worker runs become
 /// Interrupted, each with its step's outcome and the chain's next step, in one transaction. Job-only.
 /// </summary>
-public sealed class ReviewSweep(IAgentTurnRepository turns, IUnitOfWork unitOfWork, AgentTurnEnds ends, TimeProvider time)
+public sealed class ReviewSweep(IReviewRepository reviews, IUnitOfWork unitOfWork, AgentTurnEnds ends, TimeProvider time)
 {
     public const int MaxPerRun = 20;
 
-    public Task<bool> IsDueAsync(CancellationToken cancellationToken) => turns.AnyExpiredReviewAsync(time.GetUtcNow(), cancellationToken);
+    public Task<bool> IsDueAsync(CancellationToken cancellationToken) => reviews.AnyExpiredReviewAsync(time.GetUtcNow(), cancellationToken);
 
     /// <returns>The conversations whose review turn it ended.</returns>
     public async Task<IReadOnlyList<int>> RunAsync(CancellationToken cancellationToken)
@@ -25,7 +26,7 @@ public sealed class ReviewSweep(IAgentTurnRepository turns, IUnitOfWork unitOfWo
             async ct =>
             {
                 changed.Clear();
-                foreach (var turn in await turns.InterruptExpiredReviewsAsync(time.GetUtcNow(), MaxPerRun, ct).ConfigureAwait(false))
+                foreach (var turn in await reviews.InterruptExpiredReviewsAsync(time.GetUtcNow(), MaxPerRun, ct).ConfigureAwait(false))
                 {
                     changed.Add(turn.ConversationId);
                     await ends.EndedAsync(turn, ct).ConfigureAwait(false);

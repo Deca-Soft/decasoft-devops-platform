@@ -1,6 +1,7 @@
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
+using Decasoft.DevOpsPlatform.Domain.Reviews;
 
 namespace Decasoft.DevOpsPlatform.Application.Conversations;
 
@@ -15,7 +16,7 @@ internal sealed record TurnCallState(
 /// <c>reserve</c> (docs/23 §6.2 step 3, §10): renews the lease and counts the model call in one conditional UPDATE, asks the
 /// budget, and returns what was stored since the caller's last message. Job-only: the caller is the Agents host.
 /// </summary>
-public sealed class AgentModelCallReserve(IAgentTurnRepository turns, IUnitOfWork unitOfWork, IModelCallBudget budget, AgentMessageGate gate, AgentLimits limits, TimeProvider time)
+public sealed class AgentModelCallReserve(IAgentTurnRepository turns, IReviewRepository reviews, IUnitOfWork unitOfWork, IModelCallBudget budget, AgentMessageGate gate, AgentLimits limits, TimeProvider time)
 {
     /// <exception cref="DomainException">
     /// <see cref="AgentErrors.LeaseLost"/>, <see cref="AgentErrors.LeaseExpired"/>, <see cref="AgentErrors.TurnTimedOut"/>, or
@@ -48,8 +49,8 @@ public sealed class AgentModelCallReserve(IAgentTurnRepository turns, IUnitOfWor
                 }
 
                 var scope = review ? ModelCallScope.RequestReview : ModelCallScope.Chat;
-                var charged = review ? await turns.FindReviewRequesterAsync(ticket.TurnId, ct).ConfigureAwait(false) ?? throw new InvalidOperationException("A review turn always has a chain.") : ticket.UserId;
-                granted = await budget.ReserveAsync(new ModelCallBudgetRequest(ticket.TurnId, ticket.ConversationId, charged, sequence, attempt, scope), ct).ConfigureAwait(false);
+                var attributed = review ? await reviews.FindReviewRequesterAsync(ticket.TurnId, ct).ConfigureAwait(false) ?? throw new InvalidOperationException("A review turn always has a chain.") : ticket.UserId;
+                granted = await budget.ReserveAsync(new ModelCallBudgetRequest(ticket.TurnId, ticket.ConversationId, attributed, sequence, attempt, scope), ct).ConfigureAwait(false);
                 if (!await turns.RenewForModelCallAsync(ticket.TurnId, ticket.LeaseOwner, now, now + limits.LeaseDuration, sequence, limits.MaxModelCallsPerMessage, ct).ConfigureAwait(false))
                 {
                     // The row changed since the read: say why from what it holds now.

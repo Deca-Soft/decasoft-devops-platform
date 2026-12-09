@@ -192,7 +192,7 @@ else
             var names = new RequestNames(await Runner.RunAsync<ChangeRequestViews, RequestListNamesDto>((s, ct) => s.GetListNamesAsync(environmentIds, ct), CancellationToken.None));
             items = [.. listed.Requests.Select(names.Item)];
             listedVersions = listed.Requests.ToDictionary(r => r.ChangeRequestId, r => r.Version);
-            takesNewVersion = [.. listed.Requests.Where(r => ChatDraftStarts.Statuses.Contains(r.Status)).Select(r => r.ChangeRequestId)];
+            takesNewVersion = [.. listed.Requests.Where(ChatDraftStarts.Offered).Select(r => r.ChangeRequestId)];
             readerUserId = listed.UserId;
             moreThanListed = listed.MoreThanListed;
             error = null;

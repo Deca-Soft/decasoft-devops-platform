@@ -54,6 +54,23 @@ public sealed partial class ChangeRequestServicePersistenceTests
     }
 
     [TestMethod]
+    public async Task OfTwoStartsAtOnceTheOneThatLosesTheInsertReadsTheChainTheOtherMadeAndAddsNone()
+    {
+        var draft = await SavedDraftAsync("stchk20");
+        await SucceedPreviewAsync(draft.RequestId, "stchk20");
+        _racingChain.Arm(
+            $"""
+            INSERT INTO [ReviewChains] ([CreationKey], [ChangeRequestId], [RequestVersion], [Side], [Run], [StartedByUserId], [CreatedAtUtc])
+            VALUES (NEWID(), {draft.RequestId}, 1, N'Requester', 1, {_requesterId}, SYSUTCDATETIME());
+            """);
+
+        var started = await StartCheckAsync(draft.RequestId);
+
+        var other = await InScopeAsync<PlatformDbContext, int>(db => db.Set<ReviewChain>().Select(c => c.Id).SingleAsync(TestContext.CancellationToken));
+        Assert.AreEqual($"True|{other}|False", $"{_racingChain.Fired}|{started.ChainId}|{started.Started}");
+    }
+
+    [TestMethod]
     public async Task PastTheDailyCapTheChainGetsStep0OnlyAndItsReviewersAreLimitReached()
     {
         var draft = await SavedDraftAsync("stchk03");
@@ -74,16 +91,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
     {
         var draft = await SavedDraftAsync("stchk04");
         await SucceedPreviewAsync(draft.RequestId, "stchk04");
-        for (var version = 2; version < 2 + _limits.MaxSubmitChecksPerConversation; version++)
-        {
-            await SqlAsync(
-                $"""
-                INSERT INTO [ReviewChains] ([CreationKey], [ChangeRequestId], [RequestVersion], [Side], [Run], [StartedByUserId], [CreatedAtUtc]) VALUES (NEWID(), {draft.RequestId}, {version}, N'Requester', 1, {_requesterId}, SYSUTCDATETIME());
-                DECLARE @chain int = SCOPE_IDENTITY();
-                INSERT INTO [ReviewStepOutcomes] ([ChainId], [Step], [Outcome], [RefusedFindingCount], [CutCount], [CompletedAtUtc])
-                VALUES (@chain, 0, N'Ran', 0, 0, SYSUTCDATETIME()), (@chain, 1, N'Ran', 0, 0, SYSUTCDATETIME()), (@chain, 2, N'Ran', 0, 0, SYSUTCDATETIME()), (@chain, 3, N'NotNeeded', 0, 0, SYSUTCDATETIME());
-                """);
-        }
+        await CompletedChecksAsync(draft.RequestId, draft.ConversationId, _limits.MaxSubmitChecksPerConversation);
 
         var started = await StartCheckAsync(draft.RequestId);
 
@@ -91,6 +99,25 @@ public sealed partial class ChangeRequestServicePersistenceTests
             $"0:Ran:,1:CapReached:{ReviewErrorCodes.ChecksPerConversation},2:CapReached:{ReviewErrorCodes.ChecksPerConversation},3:CapReached:{ReviewErrorCodes.ChecksPerConversation}",
             string.Join(',', await OutcomesAsync(started.ChainId)));
         Assert.AreEqual(0, await ChainStartCountAsync(_requesterId));
+    }
+
+    [TestMethod]
+    public async Task TheConversationsCapCountsOnlyItsOwnCompletedChecksNotThoseAnotherConversationRanOnTheRequest()
+    {
+        var draft = await SavedDraftAsync("stchk21");
+        await SucceedPreviewAsync(draft.RequestId, "stchk21");
+        var other = Conversation.Start(Guid.NewGuid(), _requesterId, _time.GetUtcNow());
+        await InScopeAsync<PlatformDbContext>(db =>
+        {
+            db.Add(other);
+            return db.SaveChangesAsync(TestContext.CancellationToken);
+        });
+        await CompletedChecksAsync(draft.RequestId, other.Id, _limits.MaxSubmitChecksPerConversation);
+
+        var started = await StartCheckAsync(draft.RequestId);
+
+        Assert.AreEqual("0:Ran:", string.Join(',', await OutcomesAsync(started.ChainId)), "Its reviewers are queued, not CapReached.");
+        Assert.AreEqual(1, await ChainStartCountAsync(_requesterId));
     }
 
     [TestMethod]
@@ -164,6 +191,18 @@ public sealed partial class ChangeRequestServicePersistenceTests
         });
     }
 
+    // Completed requester-side chains on later versions, each with a finished review turn on the conversation that ran it.
+    private Task CompletedChecksAsync(int requestId, int conversationId, int count) =>
+        SqlAsync(string.Concat(Enumerable.Range(2, count).Select(version =>
+            $"""
+            INSERT INTO [ReviewChains] ([CreationKey], [ChangeRequestId], [RequestVersion], [Side], [Run], [StartedByUserId], [CreatedAtUtc]) VALUES (NEWID(), {requestId}, {version}, N'Requester', 1, {_requesterId}, SYSUTCDATETIME());
+            INSERT INTO [ReviewStepOutcomes] ([ChainId], [Step], [Outcome], [RefusedFindingCount], [CutCount], [CompletedAtUtc])
+            SELECT SCOPE_IDENTITY(), s.[Step], s.[Outcome], 0, 0, SYSUTCDATETIME() FROM (VALUES (0, N'Ran'), (1, N'Ran'), (2, N'Ran'), (3, N'NotNeeded')) s([Step], [Outcome]);
+            INSERT INTO [AgentTurns] ([CreationKey], [ConversationId], [Kind], [Status], [Attempt], [DeadlineUtc], [CancelRequested], [ModelCalls], [ToolCalls], [CreatedAtUtc], [Version], [ChainId], [Step], [ReviewerRole])
+            SELECT NEWID(), {conversationId}, N'Review', N'Completed', 1, SYSUTCDATETIME(), 0, 1, 0, SYSUTCDATETIME(), 1, MAX([Id]), 1, N'Requester1' FROM [ReviewChains];
+
+            """)));
+
     private Task<SubmitCheckStarted> StartCheckAsync(int requestId, Guid? key = null) =>
         AsAsync<SubmitChecks, SubmitCheckStarted>(_requesterId, [AppRoles.Requester], s => s.StartAsync(new StartSubmitCheckCommand(key ?? Guid.NewGuid(), requestId), TestContext.CancellationToken));
 
@@ -176,4 +215,34 @@ public sealed partial class ChangeRequestServicePersistenceTests
         InScopeAsync<PlatformDbContext, List<string>>(async db =>
             (await db.Set<ReviewFinding>().Where(f => f.ChainId == chainId).OrderBy(f => f.Id).Select(f => new { f.Step, f.Code, f.Tier, f.Field }).ToListAsync(TestContext.CancellationToken))
                 .ConvertAll(f => $"{f.Step}:{f.Code}:{f.Tier}:{f.Field}"));
+}
+
+// Commits a competing row on its own connection just before the armed table's insert, as a second start would.
+internal sealed class RacingInsert : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+{
+    private string? _sql;
+
+    public bool Fired { get; private set; }
+
+    public void Arm(string sql) => _sql = sql;
+
+    public override async ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader>> ReaderExecutingAsync(
+        System.Data.Common.DbCommand command,
+        Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+        Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader> result,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        if (_sql is { } sql && command.CommandText.Contains("INSERT INTO [ReviewChains]", StringComparison.Ordinal))
+        {
+            _sql = null;
+            Fired = true;
+            await using var connection = new Microsoft.Data.SqlClient.SqlConnection(command.Connection!.ConnectionString);
+            await connection.OpenAsync(cancellationToken);
+            await using var competing = new Microsoft.Data.SqlClient.SqlCommand(sql, connection);
+            await competing.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        return await base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+    }
 }

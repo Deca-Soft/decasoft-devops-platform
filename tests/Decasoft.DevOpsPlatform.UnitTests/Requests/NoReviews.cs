@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using Decasoft.DevOpsPlatform.Domain.Conversations;
 using Decasoft.DevOpsPlatform.Domain.Reviews;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Requests;
@@ -28,6 +29,8 @@ internal sealed class NoReviews : IReviewRepository
 
     public Task<IReadOnlyList<ChainState>> ListChainsAsync(int changeRequestId, ReviewSide side, CancellationToken cancellationToken) => throw Unused();
 
+    public Task<IReadOnlyList<IReadOnlyList<StepEnd>>> ListRequesterOutcomesOfConversationAsync(int conversationId, CancellationToken cancellationToken) => throw Unused();
+
     public Task<IReadOnlyList<StepEnd>> ListOutcomesAsync(int chainId, CancellationToken cancellationToken) => throw Unused();
 
     public Task<IReadOnlyList<ChainFinding>> ListFindingsAsync(int chainId, CancellationToken cancellationToken) => throw Unused();
@@ -35,6 +38,12 @@ internal sealed class NoReviews : IReviewRepository
     public Task<IReadOnlyDictionary<int, string>> ListEvidenceAsync(int chainId, CancellationToken cancellationToken) => throw Unused();
 
     public Task<bool> TryCountChainStartAsync(int userId, DateOnly day, int max, CancellationToken cancellationToken) => throw Unused();
+
+    public Task<int?> FindReviewRequesterAsync(int turnId, CancellationToken cancellationToken) => throw Unused();
+
+    public Task<IReadOnlyList<EndedTurn>> InterruptExpiredReviewsAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken) => throw Unused();
+
+    public Task<bool> AnyExpiredReviewAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) => throw Unused();
 
     private static AssertFailedException Unused() => new("A form request's submit never reads the submit check.");
 }

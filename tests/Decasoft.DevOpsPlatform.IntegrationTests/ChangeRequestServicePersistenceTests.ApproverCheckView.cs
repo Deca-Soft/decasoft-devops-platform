@@ -1,6 +1,10 @@
 using Decasoft.DevOpsPlatform.Application.Reviews;
 using Decasoft.DevOpsPlatform.Application.Security;
+using Decasoft.DevOpsPlatform.Domain.Conversations;
+using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Domain.Reviews;
+using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
 
 namespace Decasoft.DevOpsPlatform.IntegrationTests;
 
@@ -46,6 +50,29 @@ public sealed partial class ChangeRequestServicePersistenceTests
         Assert.AreEqual("False|True", string.Join('|', approver.Chains.Select(c => c.AfterSubmission)));
         Assert.IsTrue(approver.RequesterReviewersDidNotRun);
         Assert.IsNull(requester, "The requester answers their own check; the approver's view of it is not theirs.");
+    }
+
+    [TestMethod]
+    public async Task ARequesterChainPastTheConversationsCapIsNotRunAgainAndTheApproverIsToldTheLimitWasReached()
+    {
+        var draft = await SavedDraftAsync("stapv03");
+        await SucceedPreviewAsync(draft.RequestId, "stapv03");
+        var capped = (await StartCheckAsync(draft.RequestId)).ChainId;
+        await SqlAsync(
+            $"""
+            UPDATE [AgentTurns] SET [Status] = N'{AgentTurnStatus.Interrupted}' WHERE [ChainId] = {capped};
+            INSERT INTO [ReviewStepOutcomes] ([ChainId], [Step], [Outcome], [ReasonCode], [RefusedFindingCount], [CutCount], [CompletedAtUtc])
+            SELECT {capped}, s.[Step], N'{ReviewStepOutcome.CapReached}', N'{ReviewErrorCodes.ChecksPerConversation}', 0, 0, SYSUTCDATETIME() FROM (VALUES (1), (2), (3)) s([Step]);
+            UPDATE [ChangeRequests] SET [Status] = N'{ChangeRequestStatus.Submitted}' WHERE [Id] = {draft.RequestId};
+            """);
+
+        var opened = await OpenForReviewAsync(_approverId, draft.RequestId);
+        var view = await ApproverViewAsync(_approverId, draft.RequestId);
+
+        Assert.AreEqual(
+            $"{ReviewSide.Requester}:1:{capped},{ReviewSide.Approver}:1:{opened!.ChainId}",
+            await InScopeAsync<PlatformDbContext, string>(async db => string.Join(',', (await db.Set<ReviewChain>().OrderBy(c => c.Id).ToListAsync(TestContext.CancellationToken)).Select(c => $"{c.Side}:{c.Run}:{c.Id}"))));
+        Assert.AreEqual("True|False", $"{view!.RequesterCapReached}|{view.RequesterReviewersDidNotRun}");
     }
 
     private Task<ApproverCheckDto?> ApproverViewAsync(int userId, int requestId, string[]? roles = null) =>

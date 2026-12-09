@@ -33,6 +33,20 @@ public sealed class ChatDraftPanelTests : ComponentTest
     }
 
     [TestMethod]
+    public void WhileTheAssistantAnswersSaveDraftAndConfirmAreDisabledAndThePanelSaysWhy()
+    {
+        Runner.Answer<ChatDraftViews, ChatDraftPanelDto>(Draft(confirmed: false) with { TurnActive = true });
+        using var context = CreateContext();
+
+        var panel = Render(context);
+
+        var confirm = panel.WaitForElement($"[data-testid={TestIds.ChatDraftConfirm}]");
+        Assert.AreEqual(
+            "True|True|Wait for the assistant to finish, then save.",
+            $"{confirm.HasAttribute("disabled")}|{panel.Find($"[data-testid={TestIds.ChatDraftSave}]").HasAttribute("disabled")}|{panel.Find($"[data-testid={TestIds.ChatDraftTurnActive}]").TextContent.Trim()}");
+    }
+
+    [TestMethod]
     public void BeforeTheFirstProposalThePanelSaysTheProposalBuildsAsThePersonAnswers()
     {
         Runner.Answer<ChatDraftViews, ChatDraftPanelDto>(new ChatDraftPanelDto(ConversationId, new DraftGetResult(0, null, null)));

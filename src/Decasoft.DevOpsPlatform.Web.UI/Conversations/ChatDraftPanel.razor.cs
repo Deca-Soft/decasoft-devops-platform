@@ -26,6 +26,8 @@ public sealed partial class ChatDraftPanel : IDisposable
     [Parameter]
     public Guid? ConversationPublicId { get; set; }
 
+    private bool TurnActive => shown?.TurnActive == true;
+
     [Inject]
     private IOperationRunner Runner { get; set; } = default!;
 

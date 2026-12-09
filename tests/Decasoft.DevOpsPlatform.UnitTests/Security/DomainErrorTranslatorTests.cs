@@ -1,8 +1,10 @@
 using Decasoft.DevOpsPlatform.Application.Blueprints;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Conversations;
 using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Requests;
+using Decasoft.DevOpsPlatform.Domain.Reviews;
 using Decasoft.DevOpsPlatform.Web.UI;
 
 namespace Decasoft.DevOpsPlatform.UnitTests.Security;
@@ -69,6 +71,16 @@ public sealed class DomainErrorTranslatorTests
         Assert.Contains("The requester can save a new version", message);
         Assert.DoesNotContain(". Save a new version", message);
     }
+
+    [TestMethod]
+    [DataRow(AgentErrors.TurnActive, "The assistant is still answering in this request's conversation. Wait for it to finish, then submit.")]
+    [DataRow(ReviewErrorCodes.NotDraftedByAssistant, "This version wasn't drafted with the assistant, so the assistant can't check it or make its next version. Use the form.")]
+    [DataRow(DraftErrorCodes.RequestMismatch, "This conversation drafts another request. Start a new conversation for this one.")]
+    [DataRow(DraftErrorCodes.Invalid, "The draft isn't complete yet. Ask the assistant to finish it, then save again.")]
+    [DataRow(DraftErrorCodes.EnvironmentNotAllowed, "The draft's blueprint can't be used in its environment. Ask the assistant for another environment.")]
+    [DataRow(DraftErrorCodes.TurnActive, "Wait for the assistant to finish, then save.")]
+    public void ARefusalOfTheAssistantsDraftOrItsCheckIsToldInPlainWords(string code, string message) =>
+        Assert.AreEqual(message, DomainErrorTranslator.Describe(code));
 
     [TestMethod]
     public void OtherKindsAreLeftToThePage()

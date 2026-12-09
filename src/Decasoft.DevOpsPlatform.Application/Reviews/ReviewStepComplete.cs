@@ -93,8 +93,8 @@ public sealed class ReviewStepComplete(
 
                 var now = time.GetUtcNow();
                 var usageJson = command.Usage?.GetRawText();
-                var charged = await turns.FindReviewRequesterAsync(ticket.TurnId, ct).ConfigureAwait(false) ?? throw new InvalidOperationException("A review turn always has a chain.");
-                var request = new ModelCallBudgetRequest(ticket.TurnId, ticket.ConversationId, charged, sequence, attempt, ModelCallScope.RequestReview);
+                var attributed = await reviews.FindReviewRequesterAsync(ticket.TurnId, ct).ConfigureAwait(false) ?? throw new InvalidOperationException("A review turn always has a chain.");
+                var request = new ModelCallBudgetRequest(ticket.TurnId, ticket.ConversationId, attributed, sequence, attempt, ModelCallScope.RequestReview);
                 var settled = await budget.SettleAsync(request, usageJson, command.ServedModel, ct).ConfigureAwait(false);
                 turns.AddModelCall(AgentModelCall.Record(
                     ticket.TurnId, sequence, attempt, command.StopReason, command.ServedModel, usageJson,

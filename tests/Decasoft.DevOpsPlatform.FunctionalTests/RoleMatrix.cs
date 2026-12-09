@@ -64,13 +64,13 @@ internal static class RoleMatrix
     public static IReadOnlyDictionary<AppAction, string> NoEntryPoint { get; } = new Dictionary<AppAction, string>
     {
         [AppAction.ApproveInventoryRemoval] = "Approve removal shows only on a refused removal of a finished scan, and a scan needs the inventory reader, which these tests refuse.",
-        [AppAction.ReadOwnConversations] = "No page shows a conversation until the New request page's chat column (DOP-165).",
-        [AppAction.Chat] = "No page sends a message or stops an answer until the New request page's chat column (DOP-165).",
+        [AppAction.ReadOwnConversations] = "Only the New request page's chat column shows a conversation, and the matrix's host serves no Internal Agent API, so the chat is never offered there; AgentChatOfferTests checks who is offered it and ServiceRoleCheckTests the role checks.",
+        [AppAction.Chat] = "Only the New request page's chat column sends a message or stops an answer, and the matrix's host never offers the chat (see ReadOwnConversations).",
         [AppAction.ListOwnProjects] = "Only the internal tool-call API runs it, for the agent's projects_list_mine_v1; no page does.",
         [AppAction.ListBlueprints] = "Only the internal tool-call API runs it, for the agent's blueprints_list_v1; no page does.",
         [AppAction.ListInventoryResources] = "Only the internal tool-call API runs it, for the agent's inventory tools; no page does.",
         [AppAction.ProposeDraft] = "Only the internal tool-call API runs it, for the agent's drafts_propose_* tools; no page does.",
-        [AppAction.ReadOwnDraft] = "Only the internal tool-call API runs it, for the agent's drafts_get_v1; no page does.",
+        [AppAction.ReadOwnDraft] = "The agent's drafts_get_v1 runs it, and on the New request page the chat column's draft panel, which the matrix's host never shows (see ReadOwnConversations); ServiceRoleCheckTests checks its role check.",
         [AppAction.RunRequest] = "Run shows only while platform execution is on, and the matrix runs with it off; the unit, component and SQL tests of DOP-170 check who is offered it.",
     };
 

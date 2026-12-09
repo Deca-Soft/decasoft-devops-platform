@@ -44,6 +44,7 @@ public sealed class ReviewStepEnds(
             AgentTurnStatus.Refused => new(turn.Step, ReviewStepOutcome.Failed, AgentErrors.ModelRefused),
             AgentTurnStatus.LimitReached => new(turn.Step, ReviewStepOutcome.LimitReached, AgentErrors.LimitRefused),
             AgentTurnStatus.Failed when turn.ErrorCode == AgentErrors.LimitRefused => new(turn.Step, ReviewStepOutcome.LimitReached, AgentErrors.LimitRefused),
+            AgentTurnStatus.Failed when turn.ErrorCode == ReviewErrorCodes.InputTooLarge => new(turn.Step, ReviewStepOutcome.LimitReached, ReviewErrorCodes.InputTooLarge),
             AgentTurnStatus.Failed => new(turn.Step, ReviewStepOutcome.Failed, turn.ErrorCode ?? ReviewErrorCodes.OutputMissing),
             _ => new(turn.Step, ReviewStepOutcome.Failed, ReviewErrorCodes.OutputMissing),
         };

@@ -45,6 +45,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
     private readonly FakeTimeProvider _time = new(At);
     private readonly Dictionary<int, Guid> _objectIds = [];
     private readonly LostCommitAnswer _commits = new();
+    private readonly RacingInsert _racingChain = new();
     private readonly AgentLimits _limits = new();
     private readonly AzureNow _azureNow = new();
     private readonly RecordedDeployments _deployments = new();
@@ -73,7 +74,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
         services.AddApplication();
         services.AddTestStepUpEvidence();
         services.AddPersistence($"{TestSqlServer.ConnectionString};Database=DevopsAppTest_{Guid.NewGuid():N}");
-        services.ConfigureDbContext<PlatformDbContext>(options => options.AddInterceptors(_failingInsert, _commits));
+        services.ConfigureDbContext<PlatformDbContext>(options => options.AddInterceptors(_failingInsert, _commits, _racingChain));
         services.AddSingleton<TimeProvider>(_time);
         services.AddSingleton(_ => _limits);
         services.AddScoped<ScopeUser>();

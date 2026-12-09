@@ -3,7 +3,11 @@
 
 <section class="panel" aria-label="AI check" data-testid="@TestIds.RequestApproverCheck">
     <h2 class="panel-title">AI check</h2>
-    @if (Check.RequesterReviewersDidNotRun)
+    @if (Check.RequesterCapReached)
+    {
+        <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" data-testid="@TestIds.RequestApproverCheckUnavailable">AI check limit reached for this conversation: review the request without the requester's reviewers.</FluentMessageBar>
+    }
+    else if (Check.RequesterReviewersDidNotRun)
     {
         <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" data-testid="@TestIds.RequestApproverCheckUnavailable">The requester's AI check did not run on this version: review the request without it.</FluentMessageBar>
     }

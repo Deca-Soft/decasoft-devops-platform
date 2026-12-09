@@ -115,8 +115,11 @@ public sealed class SubmitChecks(
             return null;
         }
 
-        // Once only: a run the approver side already started is not run again, however it ended.
-        var side = requesterRuns.Count > 0 && ReviewChainRules.MayRunAgain(requesterRuns[^1].Outcomes) && requesterRuns.All(c => c.StartedByUserId == request.RequesterUserId)
+        // Once only: a run the approver side already started is not run again, however it ended; nor one the conversation's cap stopped.
+        var side = requesterRuns.Count > 0
+            && ReviewChainRules.MayRunAgain(requesterRuns[^1].Outcomes)
+            && !ReviewChainRules.CapReached(requesterRuns[^1].Outcomes)
+            && requesterRuns.All(c => c.StartedByUserId == request.RequesterUserId)
             ? ReviewSide.Requester
             : ReviewSide.Approver;
         if (side == ReviewSide.Approver
@@ -157,11 +160,21 @@ public sealed class ReviewChainStarter(
     {
         ArgumentNullException.ThrowIfNull(request);
         SubmitCheckStarted? started = null;
-        await unitOfWork.ExecuteInTransactionAsync(
-            async ct => started = await StartInTransactionAsync(request, ct).ConfigureAwait(false),
-            cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await StartOnceAsync(request, s => started = s, cancellationToken).ConfigureAwait(false);
+        }
+        catch (DomainException error) when (error.Code == PersistenceErrorCodes.DuplicateKey)
+        {
+            // Another start of the same version took its run number first; run again to read that chain.
+            await StartOnceAsync(request, s => started = s, cancellationToken).ConfigureAwait(false);
+        }
+
         return started ?? throw new InvalidOperationException("The unit of work returned without running the operation.");
     }
+
+    private Task StartOnceAsync(ChainStartRequest request, Action<SubmitCheckStarted> done, CancellationToken cancellationToken) =>
+        unitOfWork.ExecuteInTransactionAsync(async ct => done(await StartInTransactionAsync(request, ct).ConfigureAwait(false)), cancellationToken);
 
     private async Task<SubmitCheckStarted> StartInTransactionAsync(ChainStartRequest request, CancellationToken cancellationToken)
     {
@@ -194,7 +207,9 @@ public sealed class ReviewChainStarter(
 
         var now = time.GetUtcNow();
         StepEnd? reviewersSkipped = null;
-        if (chains.Count(c => ReviewChainRules.IsCompleted(c.Outcomes)) >= limits.MaxSubmitChecksPerConversation)
+        if (request.Side == ReviewSide.Requester
+            && (await reviews.ListRequesterOutcomesOfConversationAsync(version.ConversationId, cancellationToken).ConfigureAwait(false)).Count(ReviewChainRules.IsCompleted)
+                >= limits.MaxSubmitChecksPerConversation)
         {
             reviewersSkipped = new StepEnd(0, ReviewStepOutcome.CapReached, ReviewErrorCodes.ChecksPerConversation);
         }

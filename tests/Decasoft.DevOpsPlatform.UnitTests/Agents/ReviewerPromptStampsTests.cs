@@ -10,14 +10,14 @@ namespace Decasoft.DevOpsPlatform.UnitTests.Agents;
 public sealed class ReviewerPromptStampsTests
 {
     [TestMethod]
-    public void TheHostOffersEachRequesterSideRoleWithItsOwnVersionAndItsPromptAndSchemaBytes()
+    public void TheHostOffersEveryReviewerRoleOfBothSidesWithItsOwnVersionAndItsPromptAndSchemaBytes()
     {
         var stamps = new ReviewerPromptStamps(new SettingsOnly("""{"model":"opus"}"""), ReviewerPrompts.SystemPrompt);
 
         var offers = stamps.Offers;
 
-        Assert.AreEqual("Requester1,Requester2,Requester3", string.Join(',', offers.Select(o => o.ReviewerRole)));
-        Assert.AreEqual(3, offers.Select(o => o.PromptVersion).Distinct().Count());
+        Assert.AreEqual("Requester1,Requester2,Requester3,Approver1,Approver2,Approver3", string.Join(',', offers.Select(o => o.ReviewerRole)));
+        Assert.AreEqual(6, offers.Select(o => o.PromptVersion).Distinct().Count());
         Assert.IsTrue(offers.All(o => o.PromptVersion.Length == 64 && o.PromptVersion.All(Uri.IsHexDigit)));
         Assert.AreEqual(
             string.Join(',', offers.Select(o => ReviewerPrompts.PromptBytes(Enum.Parse<ReviewerRole>(o.ReviewerRole)))),

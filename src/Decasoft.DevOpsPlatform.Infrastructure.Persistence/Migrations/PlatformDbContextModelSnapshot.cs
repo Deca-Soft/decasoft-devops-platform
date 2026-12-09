@@ -610,6 +610,9 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.Property<string>("DraftJson")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<int?>("DraftRequestExpectedVersion")
+                        .HasColumnType("int");
+
                     b.Property<int>("DraftVersion")
                         .HasColumnType("int");
 

@@ -15,9 +15,10 @@ public sealed record ApproverFindingDto(
 public sealed record ApproverChainDto(ReviewSide Side, bool AfterSubmission, bool Finished, IReadOnlyList<StepEnd> Outcomes);
 
 /// <param name="RequesterReviewersDidNotRun">No requester-side reviewer ran on this version, so the approver reviews without them.</param>
+/// <param name="RequesterCapReached">They did not run because the conversation had used its AI checks; the approver is told that instead.</param>
 /// <param name="ConversationIds">The requester's conversations bound to the request: the chain's steps are published on them.</param>
 public sealed record ApproverCheckDto(
-    int RequestVersion, IReadOnlyList<ApproverFindingDto> Findings, IReadOnlyList<ApproverChainDto> Chains, bool RequesterReviewersDidNotRun,
+    int RequestVersion, IReadOnlyList<ApproverFindingDto> Findings, IReadOnlyList<ApproverChainDto> Chains, bool RequesterReviewersDidNotRun, bool RequesterCapReached,
     IReadOnlyList<int> ConversationIds)
 {
     public bool Running => Chains.Any(c => !c.Finished);
@@ -84,12 +85,14 @@ public sealed class ApproverCheckViews(
         }
 
         var bound = await conversations.ListBoundToRequestAsync(changeRequestId, c => new OwnedConversation(c.Id, c.OwnerUserId, c.PublicId), cancellationToken).ConfigureAwait(false);
-        var didNotRun = !requesterRuns.Any(c => c.Outcomes.Any(o => o.Step >= 1 && o.Outcome == ReviewStepOutcome.Ran));
+        var noneRan = !requesterRuns.Any(c => c.Outcomes.Any(o => o.Step >= 1 && o.Outcome == ReviewStepOutcome.Ran));
+        var capReached = noneRan && requesterRuns.Any(c => ReviewChainRules.CapReached(c.Outcomes));
         return new ApproverCheckDto(
             request.VersionCount,
             [.. findings.OrderBy(f => f.Tier == ReviewFindingTier.MustAnswer ? 0 : 1).ThenBy(f => f.Side).ThenBy(f => f.Step).ThenBy(f => f.FindingId)],
             chains,
-            didNotRun,
+            noneRan && !capReached,
+            capReached,
             [.. bound.Where(c => c.OwnerUserId == request.RequesterUserId).Select(c => c.Id)]);
     }
 }

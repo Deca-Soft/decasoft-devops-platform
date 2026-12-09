@@ -169,6 +169,7 @@ public static class TestIds
     public const string ChatDraftConfirm = "chat-draft-confirm";
     public const string ChatDraftSave = "chat-draft-save";
     public const string ChatDraftSaved = "chat-draft-saved";
+    public const string ChatDraftTurnActive = "chat-draft-turn-active";
     public const string ChatDraftWritten = "chat-draft-written";
     public const string ChatDraftError = "chat-draft-error";
     public const string RequestCancel = "request-cancel";

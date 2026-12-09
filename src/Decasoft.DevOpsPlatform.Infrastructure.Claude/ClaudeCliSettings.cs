@@ -75,12 +75,13 @@ public static class ClaudeCliSettings
 
     /// <summary>
     /// Claude Code's built-in tools, all denied to a reviewer by name (docs/23 §4.4 "Fresh context, no tools"). A reviewer runs
-    /// without <c>--tools ""</c>, which the docs don't say leaves the tool <c>--json-schema</c> answers through.
+    /// without <c>--tools ""</c> until the first live run shows it keeps the tool <c>--json-schema</c> answers through (<c>StructuredOutput</c>).
     /// </summary>
     public static readonly IReadOnlyList<string> ReviewerDisallowedTools =
     [
         "Agent", "Task", "AskUserQuestion", "Bash", "BashOutput", "KillShell", "Edit", "MultiEdit", "Write", "Read", "NotebookEdit", "NotebookRead",
         "Glob", "Grep", "LS", "LSP", "WebFetch", "WebSearch", "TodoWrite", "Skill", "SlashCommand", "ToolSearch", "ExitPlanMode", "EnterPlanMode",
+        "PowerShell", "Monitor", "TaskOutput", "TaskStop", "SendMessage", "EnterWorktree", "ExitWorktree",
     ];
 
     /// <summary>
@@ -100,6 +101,7 @@ public static class ClaudeCliSettings
             "--settings", Path.Combine(sessionFolder, SettingsFile),
             "--strict-mcp-config",
             "--disallowedTools", string.Join(',', ReviewerDisallowedTools),
+            "--permission-prompts", "none",
             "--system-prompt-file", Path.Combine(sessionFolder, SystemPromptFile),
             "--model", options.Model,
             "--effort", options.Effort,

@@ -14,6 +14,7 @@ public static class DraftErrorCodes
     public const string RequestMismatch = "drafts.request_mismatch";
     public const string EnvironmentNotAllowed = "drafts.environment_not_allowed";
     public const string TargetOutsideEnvironment = "drafts.target_outside_environment";
+    public const string TurnActive = "drafts.turn_active";
 }
 
 /// <summary>
@@ -37,6 +38,9 @@ public sealed record DraftTarget(int ResourceRef, int? ConfirmedAtDraftVersion, 
 
 /// <summary>The draft version the person saved as a request version.</summary>
 public sealed record DraftSaved(int DraftVersion, int ChangeRequestId, int RequestVersion);
+
+/// <summary>What the person saved, as the submit check reads it: a later proposal does not change it (docs/23 §4.4).</summary>
+public sealed record DraftSnapshot(string BlueprintKey, int BlueprintVersion, IReadOnlyList<DraftTarget> Targets, string Summary, IReadOnlyList<string> OpenQuestions);
 
 /// <summary>What one <c>drafts_propose_*</c> call asks for, checked by the platform before it is stored (docs/23 §4.2).</summary>
 public sealed record DraftProposal(
@@ -68,7 +72,7 @@ public sealed partial class ConversationDraft
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    private ConversationDraft(DraftProposal proposal, IReadOnlyList<DraftTarget> targets, DraftSaved? saved)
+    private ConversationDraft(DraftProposal proposal, IReadOnlyList<DraftTarget> targets, DraftSaved? saved, DraftSnapshot? savedSnapshot)
     {
         BlueprintKey = proposal.BlueprintKey;
         BlueprintVersion = proposal.BlueprintVersion;
@@ -82,6 +86,7 @@ public sealed partial class ConversationDraft
         Summary = proposal.Summary;
         OpenQuestions = [.. proposal.OpenQuestions];
         Saved = saved;
+        SavedSnapshot = savedSnapshot;
     }
 
     public string BlueprintKey { get; }
@@ -109,6 +114,9 @@ public sealed partial class ConversationDraft
 
     public DraftSaved? Saved { get; }
 
+    /// <summary>The draft as <see cref="Saved"/> saved it; null on a draft never saved.</summary>
+    public DraftSnapshot? SavedSnapshot { get; }
+
     public bool AllTargetsConfirmed => Targets.All(t => t.IsConfirmed);
 
     public static ConversationDraft? Read(string? json)
@@ -122,11 +130,12 @@ public sealed partial class ConversationDraft
         return new ConversationDraft(
             new DraftProposal(stored.BlueprintKey, stored.BlueprintVersion, stored.ProjectId, stored.EnvironmentId, stored.ProjectKey, stored.EnvironmentName, stored.IsProduction, stored.Parameters, [], stored.Summary, stored.OpenQuestions),
             stored.Targets,
-            stored.Saved);
+            stored.Saved,
+            stored.SavedSnapshot);
     }
 
     public string Write() =>
-        JsonSerializer.Serialize(new Stored(BlueprintKey, BlueprintVersion, ProjectId, EnvironmentId, ProjectKey, EnvironmentName, IsProduction, Parameters, Targets, Summary, OpenQuestions, Saved), Json);
+        JsonSerializer.Serialize(new Stored(BlueprintKey, BlueprintVersion, ProjectId, EnvironmentId, ProjectKey, EnvironmentName, IsProduction, Parameters, Targets, Summary, OpenQuestions, Saved, SavedSnapshot), Json);
 
     /// <summary>
     /// The draft after a proposal: a change of blueprint, project, environment, any parameter or the target set clears every
@@ -138,7 +147,7 @@ public sealed partial class ConversationDraft
         var refs = proposal.TargetResourceRefs.Distinct().ToList();
         var carry = current is not null && current.SameChangeAs(proposal);
         IReadOnlyList<DraftTarget> targets = carry ? current!.Targets : [.. refs.Select(r => new DraftTarget(r, null, null))];
-        return new ConversationDraft(proposal, targets, current?.Saved);
+        return new ConversationDraft(proposal, targets, current?.Saved, current?.SavedSnapshot);
     }
 
     internal ConversationDraft Confirm(int resourceRef, int draftVersion, int userId)
@@ -150,13 +159,14 @@ public sealed partial class ConversationDraft
 
         return With(
             [.. Targets.Select(t => t.ResourceRef == resourceRef && !t.IsConfirmed ? t with { ConfirmedAtDraftVersion = draftVersion, ConfirmedByUserId = userId } : t)],
-            Saved);
+            Saved,
+            SavedSnapshot);
     }
 
-    internal ConversationDraft WithSaved(DraftSaved saved) => With(Targets, saved);
+    internal ConversationDraft WithSaved(DraftSaved saved) => With(Targets, saved, new DraftSnapshot(BlueprintKey, BlueprintVersion, Targets, Summary, OpenQuestions));
 
-    private ConversationDraft With(IReadOnlyList<DraftTarget> targets, DraftSaved? saved) =>
-        new(new DraftProposal(BlueprintKey, BlueprintVersion, ProjectId, EnvironmentId, ProjectKey, EnvironmentName, IsProduction, Parameters, [], Summary, OpenQuestions), targets, saved);
+    private ConversationDraft With(IReadOnlyList<DraftTarget> targets, DraftSaved? saved, DraftSnapshot? savedSnapshot) =>
+        new(new DraftProposal(BlueprintKey, BlueprintVersion, ProjectId, EnvironmentId, ProjectKey, EnvironmentName, IsProduction, Parameters, [], Summary, OpenQuestions), targets, saved, savedSnapshot);
 
     private bool SameChangeAs(DraftProposal proposal) =>
         string.Equals(BlueprintKey, proposal.BlueprintKey, StringComparison.Ordinal)
@@ -205,5 +215,6 @@ public sealed partial class ConversationDraft
         IReadOnlyList<DraftTarget> Targets,
         string Summary,
         IReadOnlyList<string> OpenQuestions,
-        DraftSaved? Saved);
+        DraftSaved? Saved,
+        DraftSnapshot? SavedSnapshot = null);
 }

@@ -37,9 +37,6 @@ public interface IAgentTurnRepository
     /// <returns>The Running turn whose lease <paramref name="claimKey"/> holds and is still valid at <paramref name="nowUtc"/>.</returns>
     Task<LeasedTurn?> FindLeasedAsync(Guid claimKey, DateTimeOffset nowUtc, CancellationToken cancellationToken);
 
-    /// <returns>For a review turn, the requester of the request its chain checks: every review step is charged to that User counter (docs/23 §15 item 8). Null for a chat turn.</returns>
-    Task<int?> FindReviewRequesterAsync(int turnId, CancellationToken cancellationToken);
-
     Task<bool> PromptVersionExistsAsync(string promptVersion, CancellationToken cancellationToken);
 
     void AddPromptVersion(AgentPromptVersion promptVersion);
@@ -60,12 +57,6 @@ public interface IAgentTurnRepository
     /// <paramref name="idleSinceUtc"/> while another version of that role claimed since (docs/23 §4.4 "Claim filter").
     /// </summary>
     Task<IReadOnlyList<EndedTurn>> FailReviewsOfRetiredAsync(DateTimeOffset nowUtc, DateTimeOffset idleSinceUtc, int maxCount, CancellationToken cancellationToken);
-
-    /// <summary>As <see cref="InterruptExpiredAsync"/>, for review turns only: the review sweep's statement.</summary>
-    Task<IReadOnlyList<EndedTurn>> InterruptExpiredReviewsAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken);
-
-    /// <summary>Whether <see cref="InterruptExpiredReviewsAsync"/> would end a turn now; a read only.</summary>
-    Task<bool> AnyExpiredReviewAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken);
 
     /// <summary>
     /// Takes the lowest claimable review turn whose role <paramref name="offers"/> names and whose prompt version is null or the

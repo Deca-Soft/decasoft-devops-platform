@@ -7,7 +7,7 @@ public partial class RequestDetail
 {
     private bool chatOffered;
 
-    private bool MayCreateV2 => chatOffered && !editing && page is { IsMine: true } && ChatDraftStarts.Statuses.Contains(page.Request.Summary.Status);
+    private bool MayCreateV2 => chatOffered && !editing && page is { IsMine: true } && ChatDraftStarts.Offered(page.Request.Summary);
 
     private Task CreateV2Async()
     {

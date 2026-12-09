@@ -1,5 +1,8 @@
 using System.Linq.Expressions;
+using Decasoft.DevOpsPlatform.Domain.Conversations;
+using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Domain.Reviews;
+using Decasoft.DevOpsPlatform.Infrastructure.Persistence.Conversations;
 using Microsoft.EntityFrameworkCore;
 
 namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Reviews;
@@ -68,6 +71,38 @@ internal sealed class ReviewRepository(PlatformDbContext db) : IReviewRepository
             .ConfigureAwait(false);
         return [.. rows.Select(c => new ChainState(c.Id, c.CreationKey, c.RequestVersion, c.Run, c.StartedByUserId, c.Outcomes))];
     }
+
+    public async Task<IReadOnlyList<IReadOnlyList<StepEnd>>> ListRequesterOutcomesOfConversationAsync(int conversationId, CancellationToken cancellationToken)
+    {
+        var outcomes = db.Set<ReviewStepOutcomeRecord>();
+        var turns = db.Set<AgentTurn>();
+        var rows = await db.Set<ReviewChain>()
+            .AsNoTracking()
+            .Where(c => c.Side == ReviewSide.Requester && turns.Any(t => t.ChainId == c.Id && t.ConversationId == conversationId))
+            .OrderBy(c => c.Id)
+            .Take(IReviewRepository.MaxChainsPerRequest)
+            .Select(c => outcomes.Where(o => o.ChainId == c.Id).OrderBy(o => o.Step).Select(o => new StepEnd(o.Step, o.Outcome, o.ReasonCode)).ToList())
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        return [.. rows];
+    }
+
+    public Task<int?> FindReviewRequesterAsync(int turnId, CancellationToken cancellationToken) =>
+        db.Set<AgentTurn>()
+            .AsNoTracking()
+            .Where(t => t.Id == turnId)
+            .Join(db.Set<ReviewChain>(), t => t.ChainId, c => (int?)c.Id, (t, c) => c.ChangeRequestId)
+            .Join(db.Set<ChangeRequest>(), id => id, r => r.Id, (id, r) => (int?)r.RequesterUserId)
+            .FirstOrDefaultAsync(cancellationToken);
+
+    public Task<IReadOnlyList<EndedTurn>> InterruptExpiredReviewsAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken) =>
+        AgentTurnRepository.EndAsync(db, ExpiredReview(nowUtc.ToUniversalTime()), AgentTurnStatus.Interrupted, AgentErrors.TurnInterrupted, maxCount, cancellationToken);
+
+    public Task<bool> AnyExpiredReviewAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+        db.Set<AgentTurn>().AnyAsync(ExpiredReview(nowUtc.ToUniversalTime()), cancellationToken);
+
+    private static Expression<Func<AgentTurn, bool>> ExpiredReview(DateTimeOffset now) =>
+        t => t.Kind == AgentTurnKind.Review && t.DeadlineUtc <= now && (t.Status == AgentTurnStatus.Queued || (t.Status == AgentTurnStatus.Running && t.LeaseExpiresAtUtc <= now));
 
     // Both statements lock the user's row for the day: two starts at once count one after the other, never past the cap.
     public async Task<bool> TryCountChainStartAsync(int userId, DateOnly day, int max, CancellationToken cancellationToken)

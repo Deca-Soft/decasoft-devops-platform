@@ -16,14 +16,6 @@ internal sealed class AgentTurnRepository(PlatformDbContext db) : IAgentTurnRepo
     // quotes, so it can't produce the match; a property name, such as a tag key, can.
     private const string UntrustedProperty = "\"untrusted\":";
 
-    public Task<int?> FindReviewRequesterAsync(int turnId, CancellationToken cancellationToken) =>
-        db.Set<AgentTurn>()
-            .AsNoTracking()
-            .Where(t => t.Id == turnId)
-            .Join(db.Set<ReviewChain>(), t => t.ChainId, c => (int?)c.Id, (t, c) => c.ChangeRequestId)
-            .Join(db.Set<ChangeRequest>(), id => id, r => r.Id, (id, r) => (int?)r.RequesterUserId)
-            .FirstOrDefaultAsync(cancellationToken);
-
     public Task<LeasedTurn?> FindLeasedAsync(Guid claimKey, DateTimeOffset nowUtc, CancellationToken cancellationToken)
     {
         var now = nowUtc.ToUniversalTime();
@@ -105,6 +97,7 @@ internal sealed class AgentTurnRepository(PlatformDbContext db) : IAgentTurnRepo
     {
         var readOnly = db.Set<Conversation>().Where(c => c.Status == ConversationStatus.ReadOnly).Select(c => c.Id);
         return EndAsync(
+            db,
             t => t.Kind == AgentTurnKind.Chat && t.Status == AgentTurnStatus.Queued && readOnly.Contains(t.ConversationId), AgentTurnStatus.Failed, AgentErrors.PromptVersionRetired, maxCount, cancellationToken);
     }
 
@@ -114,6 +107,7 @@ internal sealed class AgentTurnRepository(PlatformDbContext db) : IAgentTurnRepo
         var idleSince = idleSinceUtc.ToUniversalTime();
         var versions = db.Set<AgentPromptVersion>();
         return EndAsync(
+            db,
             t => t.Kind == AgentTurnKind.Review
                 && (t.Status == AgentTurnStatus.Queued || (t.Status == AgentTurnStatus.Running && t.LeaseExpiresAtUtc <= now))
                 && versions.Any(v => v.PromptVersion == t.PromptVersion && v.Role == t.ReviewerRole && (v.LastClaimUtc == null || v.LastClaimUtc < idleSince)
@@ -124,19 +118,11 @@ internal sealed class AgentTurnRepository(PlatformDbContext db) : IAgentTurnRepo
             cancellationToken);
     }
 
-    public Task<IReadOnlyList<EndedTurn>> InterruptExpiredReviewsAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken) =>
-        EndAsync(ExpiredReview(nowUtc.ToUniversalTime()), AgentTurnStatus.Interrupted, AgentErrors.TurnInterrupted, maxCount, cancellationToken);
-
-    public Task<bool> AnyExpiredReviewAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
-        db.Set<AgentTurn>().AnyAsync(ExpiredReview(nowUtc.ToUniversalTime()), cancellationToken);
-
-    private static Expression<Func<AgentTurn, bool>> ExpiredReview(DateTimeOffset now) =>
-        t => t.Kind == AgentTurnKind.Review && t.DeadlineUtc <= now && (t.Status == AgentTurnStatus.Queued || (t.Status == AgentTurnStatus.Running && t.LeaseExpiresAtUtc <= now));
-
     public Task<IReadOnlyList<EndedTurn>> CancelStoppedAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken)
     {
         var now = nowUtc.ToUniversalTime();
         return EndAsync(
+            db,
             t => t.CancelRequested && (t.Status == AgentTurnStatus.Queued || (t.Status == AgentTurnStatus.Running && t.LeaseExpiresAtUtc <= now)),
             AgentTurnStatus.Cancelled,
             errorCode: null,
@@ -148,6 +134,7 @@ internal sealed class AgentTurnRepository(PlatformDbContext db) : IAgentTurnRepo
     {
         var now = nowUtc.ToUniversalTime();
         return EndAsync(
+            db,
             t => t.DeadlineUtc <= now && (t.Status == AgentTurnStatus.Queued || (t.Status == AgentTurnStatus.Running && t.LeaseExpiresAtUtc <= now)),
             AgentTurnStatus.Interrupted,
             AgentErrors.TurnInterrupted,
@@ -159,6 +146,7 @@ internal sealed class AgentTurnRepository(PlatformDbContext db) : IAgentTurnRepo
     {
         var now = nowUtc.ToUniversalTime();
         return EndAsync(
+            db,
             t => t.Status == AgentTurnStatus.Running && t.LeaseExpiresAtUtc <= now && t.DeadlineUtc > now && t.Attempt >= AgentTurn.MaxAttempts,
             AgentTurnStatus.Failed,
             AgentErrors.TurnAbandoned,
@@ -377,7 +365,7 @@ internal sealed class AgentTurnRepository(PlatformDbContext db) : IAgentTurnRepo
     }
 
 
-    private async Task<IReadOnlyList<EndedTurn>> EndAsync(Expression<Func<AgentTurn, bool>> condition, AgentTurnStatus status, string? errorCode, int maxCount, CancellationToken cancellationToken)
+    internal static async Task<IReadOnlyList<EndedTurn>> EndAsync(PlatformDbContext db, Expression<Func<AgentTurn, bool>> condition, AgentTurnStatus status, string? errorCode, int maxCount, CancellationToken cancellationToken)
     {
         var ids = await db.Set<AgentTurn>().Where(condition).OrderBy(t => t.Id).Take(maxCount).Select(t => t.Id).ToListAsync(cancellationToken).ConfigureAwait(false);
         if (ids.Count == 0)

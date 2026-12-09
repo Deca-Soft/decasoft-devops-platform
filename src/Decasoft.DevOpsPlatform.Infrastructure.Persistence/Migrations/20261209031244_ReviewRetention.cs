@@ -21,7 +21,7 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
         // A conversation is deleted only while its draft request was never submitted, so every chain of that request belongs to a
         // never-submitted draft version (docs/23 §4.4 "Storage"). Frozen with the migration, like the procedure it changes.
-        private const string ReviewDeletes = """
+        internal const string ReviewDeletes = """
                     SELECT @DraftChangeRequestId = [DraftChangeRequestId] FROM [dbo].[Conversations] WHERE [Id] = @ConversationId;
                     DELETE a FROM [dbo].[ReviewFindingAnswers] a JOIN [dbo].[ReviewFindings] f ON f.[Id] = a.[FindingId]
                         JOIN [dbo].[ReviewChains] r ON r.[Id] = f.[ChainId] WHERE r.[ChangeRequestId] = @DraftChangeRequestId;
@@ -33,7 +33,7 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
             """;
 
-        private static string Procedure(string reviewDeletes) => $"""
+        internal static string Procedure(string reviewDeletes) => $"""
             ALTER PROCEDURE [dbo].[DeleteExpiredConversation]
                 @ConversationId int, @RetentionDays int, @NowUtc datetimeoffset, @Deleted int OUTPUT
             AS
@@ -74,6 +74,6 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
             """;
 
         // Through EXEC: a SQL script compiles each migration as one batch, and ALTER PROCEDURE must start its batch (DOP-150).
-        private static string Exec(string statement) => $"EXEC(N'{statement.Replace("'", "''", StringComparison.Ordinal)}');";
+        internal static string Exec(string statement) => $"EXEC(N'{statement.Replace("'", "''", StringComparison.Ordinal)}');";
     }
 }

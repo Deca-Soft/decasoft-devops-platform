@@ -303,8 +303,6 @@ public sealed partial class AgentChatPersistenceTests
 
         public Task<LeasedTurn?> FindLeasedAsync(Guid claimKey, DateTimeOffset nowUtc, CancellationToken cancellationToken) => inner.FindLeasedAsync(claimKey, nowUtc, cancellationToken);
 
-        public Task<int?> FindReviewRequesterAsync(int turnId, CancellationToken cancellationToken) => inner.FindReviewRequesterAsync(turnId, cancellationToken);
-
         public Task<bool> PromptVersionExistsAsync(string promptVersion, CancellationToken cancellationToken) => inner.PromptVersionExistsAsync(promptVersion, cancellationToken);
 
         public void AddPromptVersion(AgentPromptVersion promptVersion) => inner.AddPromptVersion(promptVersion);
@@ -319,11 +317,6 @@ public sealed partial class AgentChatPersistenceTests
 
         public Task<IReadOnlyList<EndedTurn>> FailReviewsOfRetiredAsync(DateTimeOffset nowUtc, DateTimeOffset idleSinceUtc, int maxCount, CancellationToken cancellationToken) =>
             inner.FailReviewsOfRetiredAsync(nowUtc, idleSinceUtc, maxCount, cancellationToken);
-
-        public Task<IReadOnlyList<EndedTurn>> InterruptExpiredReviewsAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken) =>
-            inner.InterruptExpiredReviewsAsync(nowUtc, maxCount, cancellationToken);
-
-        public Task<bool> AnyExpiredReviewAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) => inner.AnyExpiredReviewAsync(nowUtc, cancellationToken);
 
         public Task<bool> TryTakeReviewAsync(Guid claimKey, IReadOnlyList<ReviewerOffer> offers, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, CancellationToken cancellationToken) =>
             inner.TryTakeReviewAsync(claimKey, offers, nowUtc, leaseExpiresAtUtc, cancellationToken);

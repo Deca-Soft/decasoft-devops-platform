@@ -73,6 +73,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
     [DataRow(AgentTurnStatus.TimedOut, null, "Failed:agent.turn_timed_out", true)]
     [DataRow(AgentTurnStatus.Refused, null, "Failed:agent.model_refused", true)]
     [DataRow(AgentTurnStatus.Failed, "agent.limit_refused", "LimitReached:agent.limit_refused", true)]
+    [DataRow(AgentTurnStatus.Failed, "agent.review_input_too_large", "LimitReached:agent.review_input_too_large", true, DisplayName = "An input too large when rebuilt at claim, as at enqueue")]
     [DataRow(AgentTurnStatus.Failed, "agent.model_failed", "Failed:agent.model_failed", true)]
     [DataRow(AgentTurnStatus.Completed, null, "Failed:agent.review_output_missing", true)]
     [DataRow(AgentTurnStatus.Failed, "auth.session_ended", "Failed:auth.session_ended", false)]

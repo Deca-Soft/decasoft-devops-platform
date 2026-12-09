@@ -41,9 +41,7 @@ internal sealed class ReviewerPromptStamps
         });
     }
 
-    // Approver-side inputs come with part F of DOP-164; until then the host claims only requester-side steps.
     public IReadOnlyList<ReviewerOffer> Offers => [.. _stamps
-        .Where(s => s.Key.Side() == ReviewSide.Requester)
         .OrderBy(s => s.Key)
         .Select(s => new ReviewerOffer(s.Key.ToString(), s.Value.Version, s.Value.Bytes))];
 

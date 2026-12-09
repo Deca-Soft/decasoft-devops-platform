@@ -85,7 +85,7 @@ public sealed partial class AgentConversationStorageTests
         var draftOnlyRequest = await SeedChangeRequestAsync(owner, "data1");
         var otherRequest = await SeedChangeRequestAsync(owner, "data2");
         var expired = await SeedConversationAsync(owner, Now.AddDays(-Retention - 30), draftRequestId: draftOnlyRequest);
-        await SeedReviewRowsAsync(draftOnlyRequest, owner);
+        await SeedReviewRowsAsync(draftOnlyRequest, owner, expired.ConversationId);
         await SeedReviewRowsAsync(otherRequest, owner);
         await CreateProbeAsync();
 
@@ -101,6 +101,41 @@ public sealed partial class AgentConversationStorageTests
         Assert.AreEqual("0,0,0,0,0,0", string.Join(',', await ReviewCountsAsync(draftOnlyRequest)));
         Assert.AreEqual("2,1,1,3,2,1", string.Join(',', await ReviewCountsAsync(otherRequest)), "Another request's review rows stay.");
         Assert.AreEqual(1, await ScalarAsync<int>($"SELECT COUNT(*) AS [Value] FROM [ReviewChainStarts] WHERE [UserId] = {owner}"), "The daily cap's counter is the user's, not the conversation's.");
+    }
+
+    [TestMethod]
+    public async Task RetentionDeletesOnlyTheDeletedConversationsChainsAndWaitsWhileAnotherConversationOfTheRequestHasAnActiveTurn()
+    {
+        await MigrateAsync();
+        var owner = await RegisterAsync();
+        var request = await SeedChangeRequestAsync(owner, "data3");
+        var expired = await SeedConversationAsync(owner, Now.AddDays(-Retention - 30), draftRequestId: request);
+        var other = await SeedConversationAsync(owner, Now, turnStatus: "Running", draftRequestId: request);
+        await SeedReviewRowsAsync(request, owner, expired.ConversationId);
+        await SeedReviewRowsAsync(request, owner, other.ConversationId, run: 2);
+
+        var whileActive = await ProcedureAtAsync(expired.ConversationId, "SYSDATETIMEOFFSET()", Retention);
+        var countsWhileActive = string.Join(',', await ReviewCountsAsync(request));
+        await SqlAsync($"UPDATE [AgentTurns] SET [Status] = N'Completed' WHERE [Id] = {other.TurnId};");
+        var after = await ProcedureAtAsync(expired.ConversationId, "SYSDATETIMEOFFSET()", Retention);
+
+        Assert.AreEqual("0|4,2,2,6,4,2|1", $"{whileActive}|{countsWhileActive}|{after}");
+        Assert.AreEqual("2,1,1,3,2,1", string.Join(',', await ReviewCountsAsync(request)), "The other conversation's chains stay.");
+    }
+
+    [TestMethod]
+    public async Task AChainWhoseAnswerAnotherConversationsChainCarriedStaysAndTheConversationIsStillDeleted()
+    {
+        await MigrateAsync();
+        var owner = await RegisterAsync();
+        var request = await SeedChangeRequestAsync(owner, "data4");
+        var expired = await SeedConversationAsync(owner, Now.AddDays(-Retention - 30), draftRequestId: request);
+        var other = await SeedConversationAsync(owner, Now, draftRequestId: request);
+        await SeedReviewRowsAsync(request, owner, expired.ConversationId, secondConversationId: other.ConversationId);
+
+        var deleted = await ProcedureAtAsync(expired.ConversationId, "SYSDATETIMEOFFSET()", Retention);
+
+        Assert.AreEqual("1|2,1,1,3,2,1", $"{deleted}|{string.Join(',', await ReviewCountsAsync(request))}");
     }
 
     [TestMethod]
@@ -192,11 +227,11 @@ public sealed partial class AgentConversationStorageTests
     private Task<int> DeleteExpiredAsync(int conversationId, int retentionDays) =>
         InScopeAsync<TranscriptRetention, int>(r => r.DeleteAsync(conversationId, retentionDays, TestContext.CancellationToken));
 
-    private Task<int> ProcedureAtAsync(int conversationId, string nowUtcExpression) =>
+    private Task<int> ProcedureAtAsync(int conversationId, string nowUtcExpression, int retentionDays = Conversation.MinimumRetentionDays) =>
         RawScalarAsync(
             $"""
             DECLARE @Deleted int, @NowUtc datetimeoffset = {nowUtcExpression};
-            EXEC dbo.DeleteExpiredConversation @ConversationId = {conversationId}, @RetentionDays = {Conversation.MinimumRetentionDays}, @NowUtc = @NowUtc, @Deleted = @Deleted OUTPUT;
+            EXEC dbo.DeleteExpiredConversation @ConversationId = {conversationId}, @RetentionDays = {retentionDays}, @NowUtc = @NowUtc, @Deleted = @Deleted OUTPUT;
             SELECT @Deleted;
             """,
             asProbe: false);
@@ -271,14 +306,17 @@ public sealed partial class AgentConversationStorageTests
     }
 
     // Two versions' chains whose rows point at each other the way the submit check writes them: a duplicate, a carried answer.
-    private Task SeedReviewRowsAsync(int requestId, int owner) =>
+    // A conversationId links the chains to it through their step 0 entries, as the submit check writes them; the second chain, which
+    // carries an answer of the first, goes to secondConversationId when one is given.
+    private Task SeedReviewRowsAsync(int requestId, int owner, int? conversationId = null, int run = 1, int? secondConversationId = null) =>
         SqlAsync(
             $"""
             DECLARE @first int, @second int, @finding int, @carried int, @answer int;
-            INSERT INTO [ReviewChains] ([CreationKey], [ChangeRequestId], [RequestVersion], [Side], [Run], [StartedByUserId], [CreatedAtUtc]) VALUES (NEWID(), {requestId}, 1, N'Requester', 1, {owner}, SYSUTCDATETIME());
+            INSERT INTO [ReviewChains] ([CreationKey], [ChangeRequestId], [RequestVersion], [Side], [Run], [StartedByUserId], [CreatedAtUtc]) VALUES (NEWID(), {requestId}, 1, N'Requester', {run}, {owner}, SYSUTCDATETIME());
             SET @first = SCOPE_IDENTITY();
-            INSERT INTO [ReviewChains] ([CreationKey], [ChangeRequestId], [RequestVersion], [Side], [Run], [StartedByUserId], [CreatedAtUtc]) VALUES (NEWID(), {requestId}, 2, N'Requester', 1, {owner}, SYSUTCDATETIME());
+            INSERT INTO [ReviewChains] ([CreationKey], [ChangeRequestId], [RequestVersion], [Side], [Run], [StartedByUserId], [CreatedAtUtc]) VALUES (NEWID(), {requestId}, 2, N'Requester', {run}, {owner}, SYSUTCDATETIME());
             SET @second = SCOPE_IDENTITY();
+            {(conversationId is { } linked ? $"INSERT INTO [AuditEntries] ([CreationKey], [Action], [ActorUserId], [OccurredAtUtc], [ConversationId], [ReviewChainId], [ReviewStep], [ReviewOutcome]) SELECT NEWID(), N'agent.submit_check', {owner}, SYSUTCDATETIME(), CASE WHEN [Id] = @second THEN {secondConversationId ?? linked} ELSE {linked} END, [Id], 0, N'Ran' FROM [ReviewChains] WHERE [Id] IN (@first, @second);" : string.Empty)}
             INSERT INTO [ReviewStepStarts] ([ChainId], [Step], [ReviewerRole], [TurnId], [InputSha256], [StartedAtUtc]) VALUES (@first, 1, 'Requester1', 1, HASHBYTES('SHA2_256', N'input'), SYSUTCDATETIME());
             INSERT INTO [ReviewStepOutcomes] ([ChainId], [Step], [Outcome], [RefusedFindingCount], [CutCount], [CompletedAtUtc]) VALUES (@first, 0, N'Ran', 0, 0, SYSUTCDATETIME());
             INSERT INTO [ReviewFindings] ([ChainId], [Step], [Code], [Tier], [Field], [SubjectSha256], [EvidenceRefsJson]) VALUES (@first, 0, 'production_environment', N'MustAnswer', N'environment', HASHBYTES('SHA2_256', N'subject'), N'[]');

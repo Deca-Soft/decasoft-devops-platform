@@ -50,7 +50,10 @@ public sealed class ChangeRequestDrafts(
     /// <see cref="ChangeRequestErrorCodes.CreationKeyInUse"/>; a stack name Azure would refuse; <see cref="ChangeRequestErrorCodes.NameInUse"/>
     /// or another reason the name couldn't be checked (<see cref="RequestNameChecks"/>) before anything is written.
     /// </exception>
-    public async Task<int> CreateAsync(CreateChangeRequestCommand command, CancellationToken cancellationToken)
+    public Task<int> CreateAsync(CreateChangeRequestCommand command, CancellationToken cancellationToken) => CreateAsync(command, alongside: null, cancellationToken);
+
+    /// <param name="alongside">Runs in the transaction that creates the request, with its id and <c>Version</c>, and again on a retry that finds it.</param>
+    internal async Task<int> CreateAsync(CreateChangeRequestCommand command, Func<int, int, CancellationToken, Task>? alongside, CancellationToken cancellationToken)
     {
         var roles = await guard.DemandAsync(AppAction.DraftRequest, cancellationToken).ConfigureAwait(false);
         ArgumentNullException.ThrowIfNull(command);
@@ -76,6 +79,11 @@ public sealed class ChangeRequestDrafts(
                         if (await requests.GetForUpdateByCreationKeyAsync(command.CreationKey, ct).ConfigureAwait(false) is { } existing)
                         {
                             requestId = await SameCreateAsync(existing, command, actor, ct).ConfigureAwait(false);
+                            if (alongside is not null)
+                            {
+                                await alongside(requestId, existing.Version, ct).ConfigureAwait(false);
+                            }
+
                             return;
                         }
 
@@ -99,6 +107,10 @@ public sealed class ChangeRequestDrafts(
                         audit.Add(AuditEntry.RequestCreated(command.CreationKey, actor, request, time.GetUtcNow()));
                         requestId = request.Id;
                         changed = new ChangedRequest(request.Version, request.RequesterUserId);
+                        if (alongside is not null)
+                        {
+                            await alongside(requestId, request.Version, ct).ConfigureAwait(false);
+                        }
                     },
                     cancellationToken).ConfigureAwait(false);
                 notices.Publish(requestId, changed, []);

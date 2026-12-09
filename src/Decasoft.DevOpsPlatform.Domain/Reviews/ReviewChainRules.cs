@@ -113,4 +113,10 @@ public static class ReviewChainRules
         ArgumentNullException.ThrowIfNull(outcomes);
         return IsFinished(outcomes) && !outcomes.Any(o => o.Step >= 1 && o.Outcome == ReviewStepOutcome.Ran);
     }
+
+    public static bool CapReached(IReadOnlyCollection<StepEnd> outcomes)
+    {
+        ArgumentNullException.ThrowIfNull(outcomes);
+        return outcomes.Any(o => o.Outcome == ReviewStepOutcome.CapReached);
+    }
 }

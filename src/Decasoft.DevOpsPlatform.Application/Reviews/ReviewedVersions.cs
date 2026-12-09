@@ -107,20 +107,20 @@ public sealed class ReviewedVersions(
     }
 
     // The conversation whose draft was saved as this version; for a version made on the request page, the one that saved the newest earlier version.
-    private static (BoundConversation Conversation, ConversationDraft Draft)? Pick(IReadOnlyList<BoundConversation> bound, int changeRequestId, int requestVersion)
+    private static (BoundConversation Conversation, DraftSnapshot Draft)? Pick(IReadOnlyList<BoundConversation> bound, int changeRequestId, int requestVersion)
     {
         var drafted = bound
             .Select(c => (Conversation: c, Draft: ConversationDraft.Read(c.DraftJson)))
-            .Where(c => c.Draft?.Saved is { } saved && saved.ChangeRequestId == changeRequestId && saved.RequestVersion <= requestVersion)
+            .Where(c => c.Draft?.Saved is { } saved && c.Draft.SavedSnapshot is not null && saved.ChangeRequestId == changeRequestId && saved.RequestVersion <= requestVersion)
             .OrderByDescending(c => c.Draft!.Saved!.RequestVersion)
             .ThenByDescending(c => c.Conversation.Id)
             .FirstOrDefault();
-        return drafted.Conversation is null ? null : (drafted.Conversation, drafted.Draft!);
+        return drafted.Conversation is null ? null : (drafted.Conversation, drafted.Draft!.SavedSnapshot!);
     }
 
     // A value the requester saved unchanged keeps the provenance it had: only a different value is an edit (docs/23 §4.4).
     private async Task<List<CheckedParameter>> ParametersAsync(
-        int changeRequestId, List<VersionParameters> versions, Dictionary<string, string?> values, ConversationDraft draft, List<StoredRow> rows, CancellationToken cancellationToken)
+        int changeRequestId, List<VersionParameters> versions, Dictionary<string, string?> values, DraftSnapshot draft, List<StoredRow> rows, CancellationToken cancellationToken)
     {
         var blueprint = BlueprintRegistry.Find(draft.BlueprintKey, draft.BlueprintVersion);
         var earlierValues = new Dictionary<int, Dictionary<string, string?>>();

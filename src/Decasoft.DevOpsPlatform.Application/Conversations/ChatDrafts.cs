@@ -23,7 +23,7 @@ public sealed record SaveDraftCommand(Guid ConversationPublicId, int DraftVersio
 /// <param name="CreationKey">Created by the page once per click: a retried command finds the conversation its first attempt made.</param>
 public sealed record StartDraftForRequestCommand(Guid CreationKey, int ChangeRequestId);
 
-internal sealed record OwnedDraft(int Id, int DraftVersion, string? DraftJson, int? ChangeRequestId);
+internal sealed record OwnedDraft(int Id, int DraftVersion, string? DraftJson, int? ChangeRequestId, int? RequestExpectedVersion);
 
 internal sealed record DraftEnvironment(int Id, string Name, Guid SubscriptionId, string ResourceGroup);
 
@@ -32,7 +32,7 @@ public sealed class ChatDraftTargets(IConversationRepository conversations, IAud
 {
     /// <exception cref="DomainException">
     /// <see cref="ConversationErrorCodes.NotFound"/> for a conversation the person doesn't own; <see cref="DraftErrorCodes.VersionConflict"/>
-    /// when the draft changed since the panel showed it; <see cref="DraftErrorCodes.TargetNotFound"/>.
+    /// when the draft changed since the panel showed it; <see cref="DraftErrorCodes.TargetNotFound"/>; <see cref="DraftErrorCodes.TurnActive"/> while the assistant answers.
     /// </exception>
     public async Task ConfirmTargetAsync(ConfirmDraftTargetCommand command, CancellationToken cancellationToken)
     {
@@ -50,7 +50,7 @@ public sealed class ChatDraftTargets(IConversationRepository conversations, IAud
                     return;
                 }
 
-                await ReviewRunning.DemandNoneAsync(conversations, id, ct).ConfigureAwait(false);
+                await TurnRunning.DemandNoneAsync(conversations, id, ct).ConfigureAwait(false);
                 var conversation = await conversations.GetForUpdateAsync(id, ct).ConfigureAwait(false) ?? throw Conversation.NotFoundError();
                 var now = time.GetUtcNow();
                 if (conversation.ConfirmDraftTarget(command.DraftVersion, command.ResourceRef, actor, now))
@@ -72,7 +72,7 @@ public sealed class ChatDraftRequests(
     /// <returns>The request's id.</returns>
     /// <exception cref="DomainException">
     /// <see cref="ConversationErrorCodes.NotFound"/>; <see cref="DraftErrorCodes.NoDraft"/>; <see cref="DraftErrorCodes.VersionConflict"/>;
-    /// <see cref="DraftErrorCodes.TargetsUnconfirmed"/> until the person confirmed every target; any refusal of
+    /// <see cref="DraftErrorCodes.TargetsUnconfirmed"/> until the person confirmed every target; <see cref="DraftErrorCodes.TurnActive"/> while the assistant answers; any refusal of
     /// <see cref="ChangeRequestDrafts.CreateAsync"/>, <see cref="ChangeRequestDrafts.AddVersionAsync(AddRequestVersionCommand, DeploymentInputs, StackSettings, CancellationToken)"/>
     /// and <see cref="RequestPreviews.QueueAsync"/>.
     /// </exception>
@@ -81,9 +81,9 @@ public sealed class ChatDraftRequests(
         await guard.DemandAsync(AppAction.DraftRequest, cancellationToken).ConfigureAwait(false);
         ArgumentNullException.ThrowIfNull(command);
         var actor = user.UserId;
-        var own = await conversations.GetOwnedAsync(command.ConversationPublicId, actor, c => new OwnedDraft(c.Id, c.DraftVersion, c.DraftJson, c.DraftChangeRequestId), cancellationToken)
+        var own = await conversations.GetOwnedAsync(command.ConversationPublicId, actor, c => new OwnedDraft(c.Id, c.DraftVersion, c.DraftJson, c.DraftChangeRequestId, c.DraftRequestExpectedVersion), cancellationToken)
             .ConfigureAwait(false) ?? throw Conversation.NotFoundError();
-        await ReviewRunning.DemandNoneAsync(conversations, own.Id, cancellationToken).ConfigureAwait(false);
+        await TurnRunning.DemandNoneAsync(conversations, own.Id, cancellationToken).ConfigureAwait(false);
         if (own.DraftVersion != command.DraftVersion)
         {
             throw Conversation.DraftVersionConflictError();
@@ -105,16 +105,23 @@ public sealed class ChatDraftRequests(
         var blueprint = BlueprintRegistry.Find(draft.BlueprintKey, draft.BlueprintVersion)
             ?? throw new DomainException(Domain.Deployments.DeploymentErrorCodes.BlueprintUnknown, DomainErrorKind.NotFound, "No blueprint has that key.");
         var values = draft.Parameters.ToDictionary(p => p.Name, p => (string?)p.Value, StringComparer.Ordinal);
+        var expected = own.RequestExpectedVersion;
         var requestId = own.ChangeRequestId ?? await drafts.CreateAsync(
             new CreateChangeRequestCommand(Key(command, "create"), environment.Id, blueprint.Key, values.GetValueOrDefault(blueprint.InstanceField) ?? string.Empty, ChangeRequestOrigin.Assistant),
+            async (created, createdVersion, ct) =>
+            {
+                var conversation = await conversations.GetForUpdateAsync(own.Id, ct).ConfigureAwait(false) ?? throw Conversation.NotFoundError();
+                conversation.BindDraftRequest(created, createdVersion, actor);
+                expected = createdVersion;
+            },
             cancellationToken).ConfigureAwait(false);
 
         var inputs = new DeploymentInputs(
             blueprint.Key, blueprint.Version, draft.ProjectKey, environment.Id, environment.Name, ResourceGroupScope.Create(environment.SubscriptionId, environment.ResourceGroup), requestId, values);
         var settings = BlueprintRegistry.StackSettingsFor(blueprint.Key, blueprint.Version);
-        var expected = (await drafts.GetAsync(requestId, cancellationToken).ConfigureAwait(false)).Summary.Version;
+        expected ??= (await drafts.GetAsync(requestId, cancellationToken).ConfigureAwait(false)).Summary.Version;
         var provenance = draft.Parameters.ToDictionary(p => p.Name, p => Provenance(p.Source), StringComparer.Ordinal);
-        var number = await drafts.AddVersionAsync(new AddRequestVersionCommand(Key(command, "version"), requestId, expected), inputs, settings, provenance, cancellationToken)
+        var number = await drafts.AddVersionAsync(new AddRequestVersionCommand(Key(command, "version"), requestId, expected.Value), inputs, settings, provenance, cancellationToken)
             .ConfigureAwait(false);
         await previews.QueueAsync(new QueuePreviewCommand(requestId, number, Key(command, "preview")), inputs, settings, cancellationToken).ConfigureAwait(false);
 
@@ -122,7 +129,7 @@ public sealed class ChatDraftRequests(
             async ct =>
             {
                 var conversation = await conversations.GetForUpdateAsync(own.Id, ct).ConfigureAwait(false) ?? throw Conversation.NotFoundError();
-                conversation.RecordDraftSaved(command.DraftVersion, requestId, number, actor);
+                conversation.RecordDraftSaved(command.DraftVersion, requestId, number, requestVersionAfter: expected.Value + 1, actor);
             },
             cancellationToken).ConfigureAwait(false);
         return requestId;
@@ -148,17 +155,25 @@ public sealed class ChatDraftStarts(IConversationRepository conversations, IChan
     /// <summary>The statuses <see cref="ChangeRequest.AddVersion"/> takes a new version from.</summary>
     public static readonly IReadOnlyList<ChangeRequestStatus> Statuses = [ChangeRequestStatus.Draft, ChangeRequestStatus.Submitted, ChangeRequestStatus.Approved];
 
+    /// <summary>Whether the request is offered "Create v2 with the assistant": an assistant-drafted request in a status that takes a version.</summary>
+    public static bool Offered(ChangeRequestSummaryDto request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return request.Origin == ChangeRequestOrigin.Assistant && Statuses.Contains(request.Status);
+    }
+
     /// <returns>The conversation's public id.</returns>
     /// <exception cref="DomainException">
     /// <see cref="ChangeRequestErrorCodes.NotFound"/> also for a request outside the person's scope;
-    /// <see cref="ChangeRequestErrorCodes.NotRequester"/> for anyone but its requester; <see cref="ChangeRequestErrorCodes.NotAllowedInStatus"/>.
+    /// <see cref="ChangeRequestErrorCodes.NotRequester"/> for anyone but its requester; <see cref="ChangeRequestErrorCodes.NotAllowedInStatus"/>;
+    /// <see cref="Domain.Reviews.ReviewErrorCodes.NotDraftedByAssistant"/> for a request made in the form.
     /// </exception>
     public async Task<Guid> StartAsync(StartDraftForRequestCommand command, CancellationToken cancellationToken)
     {
         var roles = await guard.DemandAsync(AppAction.DraftRequest, cancellationToken).ConfigureAwait(false);
         ArgumentNullException.ThrowIfNull(command);
         var actor = user.UserId;
-        var request = await requests.GetVisibleAsync(command.ChangeRequestId, visibility.ResolveRequests(roles), r => new StartFacts(r.RequesterUserId, r.Status), cancellationToken)
+        var request = await requests.GetVisibleAsync(command.ChangeRequestId, visibility.ResolveRequests(roles), r => new StartFacts(r.RequesterUserId, r.Status, r.Origin, r.Version), cancellationToken)
             .ConfigureAwait(false) ?? throw ChangeRequest.NotFoundError();
         if (request.RequesterUserId != actor)
         {
@@ -170,6 +185,11 @@ public sealed class ChatDraftStarts(IConversationRepository conversations, IChan
             throw new DomainException(ChangeRequestErrorCodes.NotAllowedInStatus, DomainErrorKind.Rule, "A new version is made only of a draft, submitted or approved request.");
         }
 
+        if (request.Origin != ChangeRequestOrigin.Assistant)
+        {
+            throw new DomainException(Domain.Reviews.ReviewErrorCodes.NotDraftedByAssistant, DomainErrorKind.Rule, "Only a request the assistant drafted takes a version from the assistant.");
+        }
+
         Guid? publicId = null;
         await unitOfWork.ExecuteInTransactionAsync(
             async ct =>
@@ -178,30 +198,42 @@ public sealed class ChatDraftStarts(IConversationRepository conversations, IChan
                 publicId = await conversations.FindOpenForRequestAsync(actor, command.ChangeRequestId, ct).ConfigureAwait(false);
                 if (publicId is null)
                 {
-                    var conversation = Conversation.StartForRequest(command.CreationKey, actor, command.ChangeRequestId, time.GetUtcNow());
+                    var conversation = Conversation.StartForRequest(command.CreationKey, actor, command.ChangeRequestId, request.Version, time.GetUtcNow());
                     conversations.Add(conversation);
                     publicId = conversation.PublicId;
+                    return;
                 }
+
+                var id = await conversations.GetOwnedAsync(publicId.Value, actor, c => (int?)c.Id, ct).ConfigureAwait(false) ?? throw Conversation.NotFoundError();
+                var continued = await conversations.GetForUpdateAsync(id, ct).ConfigureAwait(false) ?? throw Conversation.NotFoundError();
+                continued.BindDraftRequest(command.ChangeRequestId, request.Version, actor);
             },
             cancellationToken).ConfigureAwait(false);
         return publicId ?? throw new InvalidOperationException("The unit of work returned without running the operation.");
     }
 
-    private sealed record StartFacts(int RequesterUserId, ChangeRequestStatus Status);
+    private sealed record StartFacts(int RequesterUserId, ChangeRequestStatus Status, ChangeRequestOrigin Origin, int Version);
 }
 
 internal sealed record LatestTurnState(AgentTurnKind Kind, AgentTurnStatus Status);
 
-/// <summary>While the draft's submit check is not finished, its next step's turn is active: Send and panel writes wait (docs/23 §4.4).</summary>
-internal static class ReviewRunning
+/// <summary>
+/// Panel writes wait for the conversation's active turn (docs/23 §6.1): a chat turn may propose a new draft meanwhile, and while the
+/// submit check is not finished its next step's turn is active (§4.4).
+/// </summary>
+internal static class TurnRunning
 {
     // A conversation has one active turn at most, and none starts while it is active, so the newest turn is the active one.
     public static async Task DemandNoneAsync(IConversationRepository conversations, int conversationId, CancellationToken cancellationToken)
     {
         var latest = await conversations.GetLatestTurnAsync(conversationId, t => new LatestTurnState(t.Kind, t.Status), cancellationToken).ConfigureAwait(false);
-        if (latest is { Kind: AgentTurnKind.Review, Status: AgentTurnStatus.Queued or AgentTurnStatus.Running })
+        if (latest is not { Status: AgentTurnStatus.Queued or AgentTurnStatus.Running })
         {
-            throw AgentErrors.ReviewRunningError();
+            return;
         }
+
+        throw latest.Kind == AgentTurnKind.Review
+            ? AgentErrors.ReviewRunningError()
+            : new DomainException(DraftErrorCodes.TurnActive, DomainErrorKind.Conflict, "Wait for the assistant to finish, then save.");
     }
 }
