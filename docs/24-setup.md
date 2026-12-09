@@ -378,6 +378,35 @@ Security defaults are not enough: they ask ordinary users for a second factor on
 
 **Check**, with the person who approves present: sign in, open a submitted request, Approve, confirm. Microsoft asks for the password and then the Authenticator (or the other method registered); back on the request, the dialog opens again and says you're back from Microsoft; confirm, and the request reads Approved. If instead the page says Microsoft didn't report a second factor and offers **Verify again**, step 1's `amr` or step 2 is missing.
 
+## 12. Platform execution: the deployment identity and its role (DOP-170)
+
+Run lets the platform deploy an approved request itself (phase 3). It is off on a new installation: an Admin turns it on in
+**Settings** (`/settings`), with a reason and a fresh verification with Microsoft (step 11). Turning it on grants nothing in
+Azure. The platform deploys with an identity of its own, `Azure:Execution`, never the inventory's (`Azure:ClientId`) or the
+preview's (`Azure:Preview`); the host refuses to start when it names either. Until it is set, every Run stops before Azure with
+"the platform's deployment identity couldn't sign in", and Mark as run keeps working as before.
+
+**Pending (DOP-216): the setup script doesn't create this identity or grant its role yet, and Claude doesn't create either.**
+Sebs, or the Admin who runs the setup, does it once per environment, in the subscription of the environment's resource group:
+
+1. **The identity.** In Azure: a user-assigned managed identity for the web app (for example `id-devopsapp-execution-<env>`),
+   attached to the App Service. Locally: an app registration with a certificate in `CurrentUser\My`, as the preview's (step 8).
+   One identity per environment, production its own (docs/07 §9).
+2. **The role, on the environment's resource group only**, never the subscription:
+   - **Contributor**, which manages stacks whose deny settings mode is `none`; and
+   - **Azure Deployment Stack Owner** when a blueprint's stack uses `denyDelete` or `denyWriteAndDelete`, which needs
+     `Microsoft.Resources/deploymentStacks/manageDenySetting/action`
+     ([deployment stack built-in roles](https://learn.microsoft.com/azure/azure-resource-manager/bicep/deployment-stacks#built-in-roles),
+     [stacks and the CD identity](https://learn.microsoft.com/azure/azure-resource-manager/bicep/validation-deployment-gates#use-deployment-stacks)).
+   - A blueprint that attaches user-assigned identities (the App Service blueprint, docs/22) also needs
+     `Microsoft.ManagedIdentity/userAssignedIdentities/assign/action` on those identities.
+3. **The settings** (none is a secret): `Azure:Execution:Credential` (`ManagedIdentity` or `CertificateFromUserStore`),
+   `Azure:Execution:ClientId`, and for a certificate `Azure:Execution:TenantId` and `Azure:Execution:CertificateThumbprint`.
+4. **Check and record.** `az role assignment list --assignee <client-id> --all --output table` lists only the resource group's
+   assignments; record the output with the environment's name (DOP-170 done-when 9).
+5. **Price** (DOP-170 done-when 10): a user-assigned managed identity and a role assignment cost nothing; Run adds one what-if
+   and one deployment per press, and no timer or job.
+
 ## Troubleshooting
 
 **People see "Need admin approval" at their first sign-in (AADSTS90094).** Nobody has granted consent for this registration yet. Assignment is required, so people cannot consent for themselves ([consent errors](https://learn.microsoft.com/entra/identity/enterprise-apps/application-sign-in-unexpected-user-consent-error)). A Cloud Application Administrator grants it once: step 2, "Grant consent for sign-in". If API permissions shows no `openid` or `profile`, run the script first: it declares them.
