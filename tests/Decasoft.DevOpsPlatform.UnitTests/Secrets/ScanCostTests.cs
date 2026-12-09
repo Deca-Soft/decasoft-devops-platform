@@ -165,7 +165,7 @@ public sealed class ScanCostTests
     }
 
     // A fresh scanner's first scan after the host's start-up warm-up is not refused: one attempt and the scanner's own retry,
-    // nothing repeated by the test.
+    // nothing repeated by the test. Compiled code is the process's, so only a run of this test alone in a new process measures a start.
     [TestMethod]
     public void AFreshScannersFirstScanOfAQuarterMegabyteFinishesWithinTheBudgetOfTheScaledClock()
     {
@@ -193,26 +193,18 @@ public sealed class ScanCostTests
     }
 
     // A clock that never moves lets every scan run to its end, so the wall clock reads its whole cost, past the budget too.
-    // Processor time is the whole process's, in steps of 15.6 ms on Windows. First, as in production after a start, the host's
-    // warm-up and then one scan in a fresh scanner on the real clock, which must not be refused.
+    // Processor time is the whole process's, in steps of 15.6 ms on Windows.
     [TestMethod]
     [DynamicData(nameof(TimedTexts), DynamicDataDisplayName = nameof(LabelOf))]
     public void EachQuarterMegabyteTextScansWithinTheBudgetByTheWallClock(string label, string text, bool withCanary)
     {
-        var canaries = withCanary ? CanarySet.FromValues([Canary("timed")]) : CanarySet.None;
-        SecretScannerWarmUp.Run(new SecretScanner(canaries, TimeProvider.System));
-        var firstStarted = TimeProvider.System.GetTimestamp();
-        var first = new SecretScanner(canaries, TimeProvider.System).Scan(text);
-        var firstWall = TimeProvider.System.GetElapsedTime(firstStarted);
-        var scanner = new SecretScanner(canaries, new FakeTimeProvider());
+        var scanner = new SecretScanner(withCanary ? CanarySet.FromValues([Canary("timed")]) : CanarySet.None, new FakeTimeProvider());
 
         var timings = Enumerable.Range(0, 6).Select(_ => Timed(() => scanner.Scan(text))).ToList();
 
         var fastest = timings.Skip(1).Min(timing => timing.Wall);
-        var firstOutcome = first.Incomplete?.ToString() ?? (firstWall > SecretScanner.TimeBudget ? "retried" : "complete");
         TestContext.WriteLine(string.Create(CultureInfo.InvariantCulture,
-            $"Scan time: {label} | first after warm-up ms {firstWall.TotalMilliseconds:F1} {firstOutcome} | wall ms {Milliseconds(timings.Select(timing => timing.Wall))} | processor ms {Milliseconds(timings.Select(timing => timing.Processor))}"));
-        Assert.IsNull(first.Incomplete, $"{label}: the first scan after the warm-up was refused after {firstWall.TotalMilliseconds} ms");
+            $"Scan time: {label} | wall ms {Milliseconds(timings.Select(timing => timing.Wall))} | processor ms {Milliseconds(timings.Select(timing => timing.Processor))}"));
         Assert.IsLessThan(SecretScanner.TimeBudget, fastest, $"{label}: fastest warm scan {fastest.TotalMilliseconds} ms");
     }
 

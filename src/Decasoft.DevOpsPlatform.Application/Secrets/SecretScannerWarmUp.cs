@@ -18,10 +18,10 @@ public sealed partial class SecretScannerWarmUp(IBackgroundOperationRunner runne
 
     private const int Repeats = 2;
 
-    /// <summary>Every shape the copies and detectors read, repeated so each per-line step runs many times.</summary>
+    /// <summary>Every shape the copies and detectors read; repeated twice, which measured as warm a first real scan as eight times.</summary>
     public static string Text { get; } = BuildText();
 
-    /// <summary>The one warm-up the host runs at start and the timing tests run before they measure.</summary>
+    /// <summary>Shared with the timing tests, so they measure what the host does after a start.</summary>
     public static SecretScannerWarmUpResult Run(ISecretScanner scanner)
     {
         ArgumentNullException.ThrowIfNull(scanner);
@@ -40,18 +40,18 @@ public sealed partial class SecretScannerWarmUp(IBackgroundOperationRunner runne
     }
 
     /// <summary>Never throws: a warm-up that fails or runs out of time is logged, and the host starts all the same.</summary>
-    public async Task RunAsync(CancellationToken cancellationToken)
+    public async Task RunAsync()
     {
         var started = time.GetTimestamp();
         try
         {
             var result = await runner.RunAsync<ISecretScanner, SecretScannerWarmUpResult>(
-                (scanner, _) => Task.FromResult(Run(scanner)), cancellationToken).ConfigureAwait(false);
+                (scanner, _) => Task.FromResult(Run(scanner)), CancellationToken.None).ConfigureAwait(false);
             var elapsed = Milliseconds(started);
             LogWarmedUp(logger, result.Outcome == Complete ? LogLevel.Information : LogLevel.Warning, elapsed, result.Scans, result.Outcome);
         }
 #pragma warning disable CA1031 // A warm-up is only a head start for the first real scan; its failure must never stop the host.
-        catch (Exception error) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception error)
 #pragma warning restore CA1031
         {
             var elapsed = Milliseconds(started);

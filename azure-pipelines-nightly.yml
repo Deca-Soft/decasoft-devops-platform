@@ -48,6 +48,20 @@ jobs:
           DEVOPSAPP_SQL_TESTS: 1
           DEVOPSAPP_SQL_CONTAINER: 1
 
+      # The scanner's code is compiled once per process, so only this test alone in a new process measures a start: the warm-up's
+      # time and scans, then the first real scan (DOP-194). In the timing step below it runs after other scans, already warm.
+      - script: |
+          set -uo pipefail
+          dotnet test --project tests/Decasoft.DevOpsPlatform.UnitTests -c $(configuration) --no-build --filter "FullyQualifiedName~AFreshScannersFirstScanOfAQuarterMegabyte" --report-trx --results-directory $(testResults)/timing-start
+          status=$?
+          grep -ho 'Scan time:[^<]*' $(testResults)/timing-start/*.trx
+          exit $status
+        displayName: Secret scanner first scan after a start
+        condition: and(succeededOrFailed(), eq(variables.built, 'true'))
+        env:
+          DEVOPSAPP_TIMING_TESTS: 1
+          DEVOPSAPP_TIMING_CLOCK_FACTOR: 1
+
       # Wall-clock bounds a busy CI agent would fail; the real clock (factor 1) because this agent stands in for F1 (DOP-182, DOP-149).
       # pcpu is a lifetime average: each process's CPU time before and after shows whether the SQL step left anything running.
       - script: |

@@ -246,7 +246,7 @@ _ = app.Services.GetRequiredService<Decasoft.DevOpsPlatform.Application.Conversa
 await TestAuthenticationGuard.ThrowIfTestSchemeOutsideTestingAsync(app.Services, builder.Services, app.Environment);
 EntraCheckStartup.LogIfOff(app.Services);
 // Before the host serves: F1 has no Always On, so otherwise the first scan after every start or idle unload pays for compiling the scanner.
-await app.Services.GetRequiredService<SecretScannerWarmUp>().RunAsync(CancellationToken.None);
+await app.Services.GetRequiredService<SecretScannerWarmUp>().RunAsync();
 
 app.MapDefaultEndpoints();
 
