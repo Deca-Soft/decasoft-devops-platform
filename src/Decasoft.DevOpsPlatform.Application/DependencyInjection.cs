@@ -45,6 +45,8 @@ public static class DependencyInjection
         // Singleton: immutable. No canary is configured yet (docs/23 §9); the scanner's own rules still run.
         services.AddSingleton(Secrets.CanarySet.None);
         services.AddScoped<Secrets.ISecretScanner, Secrets.SecretScanner>();
+        // Singleton: stateless; it opens its one scope through the IBackgroundOperationRunner (itself a Singleton).
+        services.AddSingleton<Secrets.SecretScannerWarmUp>();
         services.AddScoped<Blueprints.TemplateGate>();
 
         services.AddScoped<Previews.RequestPreviews>();
