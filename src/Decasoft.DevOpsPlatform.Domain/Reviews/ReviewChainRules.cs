@@ -3,6 +3,7 @@ namespace Decasoft.DevOpsPlatform.Domain.Reviews;
 public static class ReviewErrorCodes
 {
     public const string AnswerInvalid = "review.answer_invalid";
+    public const string RecordInvalid = "review.record_invalid";
     public const string ProductionNeedsButton = "review.production_needs_button";
     public const string NotProduction = "review.not_production";
     public const string ChainsPerDay = "agent.review_chains_per_day";
