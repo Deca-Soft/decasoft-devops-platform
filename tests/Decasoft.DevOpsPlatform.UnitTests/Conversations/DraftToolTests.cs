@@ -177,7 +177,7 @@ public sealed class DraftToolTests
     public async Task InAConversationBoundToARequestAProposalForAnotherStackIsAFinding()
     {
         var store = new FakeConversationStore();
-        var bound = Decasoft.DevOpsPlatform.Domain.Conversations.Conversation.StartForRequest(Guid.NewGuid(), Owner, 31, requestVersion: 1, Now);
+        var bound = Decasoft.DevOpsPlatform.Domain.Conversations.Conversation.StartForRequest(Guid.NewGuid(), Owner, 31, versionCount: 1, Now);
         _conversationId = store.Add(bound);
         var project = Decasoft.DevOpsPlatform.Domain.Projects.Project.Create(Guid.NewGuid(), "billing", "Billing");
         FakeRequestStore.SetId(project, 1);

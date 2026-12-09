@@ -79,6 +79,7 @@ public sealed class DomainErrorTranslatorTests
     [DataRow(DraftErrorCodes.Invalid, "The draft isn't complete yet. Ask the assistant to finish it, then save again.")]
     [DataRow(DraftErrorCodes.EnvironmentNotAllowed, "The draft's blueprint can't be used in its environment. Ask the assistant for another environment.")]
     [DataRow(DraftErrorCodes.TurnActive, "Wait for the assistant to finish, then save.")]
+    [DataRow(DraftErrorCodes.RequestEditedElsewhere, "The request has a newer version made outside this conversation. Open the request and choose Create v2 with the assistant.")]
     public void ARefusalOfTheAssistantsDraftOrItsCheckIsToldInPlainWords(string code, string message) =>
         Assert.AreEqual(message, DomainErrorTranslator.Describe(code));
 

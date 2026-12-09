@@ -69,6 +69,7 @@ public static class DomainErrorTranslator
         [DraftErrorCodes.Invalid] = "The draft isn't complete yet. Ask the assistant to finish it, then save again.",
         [DraftErrorCodes.EnvironmentNotAllowed] = "The draft's blueprint can't be used in its environment. Ask the assistant for another environment.",
         [DraftErrorCodes.TurnActive] = "Wait for the assistant to finish, then save.",
+        [DraftErrorCodes.RequestEditedElsewhere] = "The request has a newer version made outside this conversation. Open the request and choose Create v2 with the assistant.",
         [DraftErrorCodes.VersionConflict] = "The draft changed in another tab. Reload to see the latest version.",
         [DraftErrorCodes.TargetsUnconfirmed] = "Confirm every resource the draft changes before you save it.",
         [DraftErrorCodes.NoDraft] = "There is no draft to save yet.",

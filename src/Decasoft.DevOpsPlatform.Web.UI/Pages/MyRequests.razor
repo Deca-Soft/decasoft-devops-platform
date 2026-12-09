@@ -110,10 +110,10 @@ else
     }
 
     private RenderFragment? CreateV2Action(RequestListItem item) => chatOffered && takesNewVersion.Contains(item.ChangeRequestId)
-        ? @<FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Outline" Disabled="starting" OnClick="() => CreateV2Async(item.ChangeRequestId)" data-testid="@TestIds.RequestCreateV2" data-request="@item.ChangeRequestId">Create v2 with the assistant</FluentButton>
+        ? @<FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Outline" Disabled="starting" OnClick="() => CreateV2Async(item.ChangeRequestId, item.VersionCount)" data-testid="@TestIds.RequestCreateV2" data-request="@item.ChangeRequestId">Create v2 with the assistant</FluentButton>
         : null;
 
-    private async Task CreateV2Async(int changeRequestId)
+    private async Task CreateV2Async(int changeRequestId, int versionNumber)
     {
         if (starting)
         {
@@ -123,7 +123,7 @@ else
         starting = true;
         try
         {
-            var command = new StartDraftForRequestCommand(Guid.NewGuid(), changeRequestId);
+            var command = new StartDraftForRequestCommand(Guid.NewGuid(), changeRequestId, versionNumber);
             var conversation = await Runner.RunAsync<ChatDraftViews, Guid>((s, ct) => s.StartForRequestAsync(command, ct), CancellationToken.None);
             Navigation.NavigateTo($"/requests/new?conversation={conversation}");
         }

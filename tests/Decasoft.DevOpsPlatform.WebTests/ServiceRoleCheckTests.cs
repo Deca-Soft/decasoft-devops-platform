@@ -53,7 +53,7 @@ public sealed class ServiceRoleCheckTests
         [typeof(IReadOnlyDictionary<string, Domain.Requests.ParameterProvenance>)] = new Dictionary<string, Domain.Requests.ParameterProvenance>(StringComparer.Ordinal),
         [typeof(ConfirmDraftTargetCommand)] = new ConfirmDraftTargetCommand(Guid.NewGuid(), 1, 1),
         [typeof(SaveDraftCommand)] = new SaveDraftCommand(Guid.NewGuid(), 1),
-        [typeof(StartDraftForRequestCommand)] = new StartDraftForRequestCommand(Guid.NewGuid(), 1),
+        [typeof(StartDraftForRequestCommand)] = new StartDraftForRequestCommand(Guid.NewGuid(), 1, 1),
         [typeof(int)] = 1,
         [typeof(bool)] = true,
         [typeof(Guid)] = Guid.Parse("00000000-0000-0000-0000-0000000000b1"),

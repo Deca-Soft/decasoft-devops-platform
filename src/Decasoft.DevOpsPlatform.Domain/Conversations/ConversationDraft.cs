@@ -15,6 +15,7 @@ public static class DraftErrorCodes
     public const string EnvironmentNotAllowed = "drafts.environment_not_allowed";
     public const string TargetOutsideEnvironment = "drafts.target_outside_environment";
     public const string TurnActive = "drafts.turn_active";
+    public const string RequestEditedElsewhere = "drafts.request_edited_elsewhere";
 }
 
 /// <summary>

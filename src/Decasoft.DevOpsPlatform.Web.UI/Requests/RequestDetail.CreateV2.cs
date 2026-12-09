@@ -11,7 +11,7 @@ public partial class RequestDetail
 
     private Task CreateV2Async()
     {
-        var command = new StartDraftForRequestCommand(Guid.NewGuid(), ChangeRequestId);
+        var command = new StartDraftForRequestCommand(Guid.NewGuid(), ChangeRequestId, page!.Request.Summary.VersionCount);
         return SendAsync(
             async () =>
             {

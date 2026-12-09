@@ -3,6 +3,7 @@ using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
+using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -99,8 +100,67 @@ public sealed partial class ChangeRequestServicePersistenceTests
         var started = await StartV2Async(_requesterId, requestId);
         var afterCreateV2 = await SaveAsync(_requesterId, started, draftVersion: 2);
 
-        Assert.AreEqual(ChangeRequestErrorCodes.VersionConflict, afterFormEdit, "The form's version 2 is not silently followed by the chat's draft.");
+        Assert.AreEqual(DraftErrorCodes.RequestEditedElsewhere, afterFormEdit, "The form's version 2 is not silently followed by the chat's draft.");
         Assert.AreEqual($"{publicId}|{requestId}|3", $"{started}|{afterCreateV2}|{(await DetailAsync(requestId)).Versions.Count}", "Create v2 bases the draft on the request as it is now.");
+    }
+
+    [TestMethod]
+    public async Task SaveDraftAfterTheRequestWasSubmittedSavesTheNextVersionInTheSameConversation()
+    {
+        var draft = await SavedDraftAsync("stchat11");
+        await SucceedPreviewAsync(draft.RequestId, "stchat11");
+        var chain = await StartCheckAsync(draft.RequestId);
+        await FinishOutcomesAsync(chain.ChainId, Domain.Reviews.ReviewStepOutcome.Ran, Domain.Reviews.ReviewStepOutcome.Ran);
+        await AnswerAllAsync(draft.RequestId, chain.ChainId);
+        await SubmitDraftAsync(draft.RequestId);
+        await ProposeAsync(draft.PublicId, basedOn: 1, "stchat11", sku: "Standard_ZRS");
+
+        var saved = await SaveAsync(_requesterId, draft.PublicId, draftVersion: 2);
+
+        Assert.AreEqual($"{draft.RequestId}|2", $"{saved}|{(await DetailAsync(draft.RequestId)).Versions.Count}", "Submit moved the request's Version, not its version number.");
+    }
+
+    [TestMethod]
+    public async Task ASaveWhoseVersionWasAddedBeforeItStoppedIsFinishedByTheNextSaveNotRefusedAsAnEditElsewhere()
+    {
+        var publicId = await ConversationWithDraftAsync(_requesterId, "stchat12");
+        var requestId = await SaveAsync(_requesterId, publicId, draftVersion: 1);
+        await ProposeAsync(publicId, basedOn: 1, "stchat12", sku: "Standard_ZRS");
+        await DraftsAsync(_requesterId, async s => await s.AddVersionAsync(
+            new(AgentMessageGate.DerivedKey(publicId, "save/2/version"), requestId, await VersionOfAsync(requestId)), Inputs(requestId, "stchat12", sku: "Standard_ZRS"), StackSettings.Default, TestContext.CancellationToken));
+
+        var saved = await SaveAsync(_requesterId, publicId, draftVersion: 2);
+
+        Assert.AreEqual($"{requestId}|2", $"{saved}|{(await DetailAsync(requestId)).Versions.Count}", "The version the stopped save added is its own, and none is added twice.");
+    }
+
+    [TestMethod]
+    public async Task ThePanelTellsARunningCheckFromTheAssistantAnswering()
+    {
+        var answering = await ConversationWithDraftAsync(_requesterId, "stchat14");
+        await QueueChatTurnAsync(answering);
+        var checking = await SavedDraftAsync("stchat15");
+        await SucceedPreviewAsync(checking.RequestId, "stchat15");
+        await StartCheckAsync(checking.RequestId);
+
+        var chat = await PanelAsync(answering);
+        var review = await PanelAsync(checking.PublicId);
+
+        Assert.AreEqual("True|False;True|True", $"{chat.TurnActive}|{chat.ReviewRunning};{review.TurnActive}|{review.ReviewRunning}");
+    }
+
+    [TestMethod]
+    public async Task CreateV2FromAPageThatShowedAnOlderVersionNumberIsRefused()
+    {
+        var publicId = await ConversationWithDraftAsync(_requesterId, "stchat13");
+        var requestId = await SaveAsync(_requesterId, publicId, draftVersion: 1);
+        await AddVersionAsync(requestId, Guid.NewGuid(), "stchat13");
+
+        var stale = await CodeAsync(() => StartV2Async(_requesterId, requestId, versionNumber: 1));
+        var stored = await InScopeAsync<PlatformDbContext, int?>(db => db.Set<Conversation>().Where(c => c.PublicId == publicId).Select(c => c.DraftRequestVersionCount).SingleAsync(TestContext.CancellationToken));
+
+        Assert.AreEqual(ChangeRequestErrorCodes.VersionConflict, stale);
+        Assert.AreEqual(1, stored, "The refused start leaves the draft based on the version it was.");
     }
 
     [TestMethod]
@@ -226,6 +286,12 @@ public sealed partial class ChangeRequestServicePersistenceTests
     private Task<int> SaveAsync(int userId, Guid publicId, int draftVersion) =>
         AsAsync<ChatDraftRequests, int>(userId, [AppRoles.Requester], s => s.SaveDraftAsync(new(publicId, draftVersion), TestContext.CancellationToken));
 
-    private Task<Guid> StartV2Async(int userId, int requestId, string[]? roles = null, Guid? key = null) =>
-        AsAsync<ChatDraftStarts, Guid>(userId, roles ?? [AppRoles.Requester], s => s.StartAsync(new(key ?? Guid.NewGuid(), requestId), TestContext.CancellationToken));
+    private Task<ChatDraftPanelDto> PanelAsync(Guid publicId) =>
+        AsAsync<ChatDraftViews, ChatDraftPanelDto>(_requesterId, [AppRoles.Requester], s => s.GetAsync(publicId, TestContext.CancellationToken));
+
+    private async Task<Guid> StartV2Async(int userId, int requestId, string[]? roles = null, Guid? key = null, int? versionNumber = null)
+    {
+        var shown = versionNumber ?? (await DetailAsync(requestId)).Summary.VersionCount;
+        return await AsAsync<ChatDraftStarts, Guid>(userId, roles ?? [AppRoles.Requester], s => s.StartAsync(new(key ?? Guid.NewGuid(), requestId, shown), TestContext.CancellationToken));
+    }
 }

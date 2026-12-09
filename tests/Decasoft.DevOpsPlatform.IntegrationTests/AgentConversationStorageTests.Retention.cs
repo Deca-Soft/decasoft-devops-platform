@@ -305,9 +305,7 @@ public sealed partial class AgentConversationStorageTests
         return counts;
     }
 
-    // Two versions' chains whose rows point at each other the way the submit check writes them: a duplicate, a carried answer.
-    // A conversationId links the chains to it through their step 0 entries, as the submit check writes them; the second chain, which
-    // carries an answer of the first, goes to secondConversationId when one is given.
+    // Rows that point at each other across two chains (a duplicate, a carried answer): the references retention has to delete across, as the submit check writes them.
     private Task SeedReviewRowsAsync(int requestId, int owner, int? conversationId = null, int run = 1, int? secondConversationId = null) =>
         SqlAsync(
             $"""

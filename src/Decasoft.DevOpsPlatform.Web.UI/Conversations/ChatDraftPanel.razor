@@ -56,7 +56,11 @@
         {
             <p class="note" role="status" data-testid="@TestIds.ChatDraftSaved">Saved. <a href="@($"/requests/{requestId}")">Open the request</a> to preview it and submit it for approval.</p>
         }
-        @if (TurnActive)
+        @if (shown?.ReviewRunning == true)
+        {
+            <p class="note" role="status" data-testid="@TestIds.ChatDraftReviewRunning">The AI check is still running. Wait for it to finish.</p>
+        }
+        else if (TurnActive)
         {
             <p class="note" role="status" data-testid="@TestIds.ChatDraftTurnActive">Wait for the assistant to finish, then save.</p>
         }

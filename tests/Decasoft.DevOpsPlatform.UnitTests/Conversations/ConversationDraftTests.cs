@@ -119,19 +119,19 @@ public sealed class ConversationDraftTests
         var conversation = Open();
         conversation.ProposeDraft(0, Proposal(), Now);
 
-        conversation.RecordDraftSaved(1, changeRequestId: 31, requestVersion: 1, requestVersionAfter: 4, Owner);
+        conversation.RecordDraftSaved(1, changeRequestId: 31, requestVersion: 1, Owner);
 
-        Assert.AreEqual("31|4", $"{conversation.DraftChangeRequestId}|{conversation.DraftRequestExpectedVersion}");
+        Assert.AreEqual("31|1", $"{conversation.DraftChangeRequestId}|{conversation.DraftRequestVersionCount}");
         Assert.AreEqual(new DraftSaved(1, 31, 1), conversation.Draft!.Saved);
-        Assert.AreEqual(DraftErrorCodes.RequestMismatch, Assert.ThrowsExactly<DomainException>(() => conversation.RecordDraftSaved(1, 32, 1, 4, Owner)).Code);
+        Assert.AreEqual(DraftErrorCodes.RequestMismatch, Assert.ThrowsExactly<DomainException>(() => conversation.RecordDraftSaved(1, 32, 1, Owner)).Code);
     }
 
     [TestMethod]
     public void AConversationForARequestStartsBoundToIt()
     {
-        var conversation = Conversation.StartForRequest(Guid.NewGuid(), Owner, 31, requestVersion: 6, Now);
+        var conversation = Conversation.StartForRequest(Guid.NewGuid(), Owner, 31, versionCount: 6, Now);
 
-        Assert.AreEqual($"31|6|0|{ConversationStatus.Open}", $"{conversation.DraftChangeRequestId}|{conversation.DraftRequestExpectedVersion}|{conversation.DraftVersion}|{conversation.Status}");
+        Assert.AreEqual($"31|6|0|{ConversationStatus.Open}", $"{conversation.DraftChangeRequestId}|{conversation.DraftRequestVersionCount}|{conversation.DraftVersion}|{conversation.Status}");
     }
 
     internal static DraftProposal Proposal(

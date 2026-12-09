@@ -61,10 +61,10 @@ public sealed class Conversation
     public int? DraftChangeRequestId { get; private set; }
 
     /// <summary>
-    /// The request's <c>Version</c> the draft builds on, from Create v2 or the last save: Save draft passes it as the expected version, so
-    /// an edit made meanwhile in the form is a conflict, never overwritten.
+    /// The request's version number the draft builds on, from Create v2 or the last save. Save draft compares it, not the request's
+    /// <c>Version</c>, which Submit and Approve also move: a version added meanwhile in the form is refused, never overwritten.
     /// </summary>
-    public int? DraftRequestExpectedVersion { get; private set; }
+    public int? DraftRequestVersionCount { get; private set; }
 
     public ConversationStatus Status { get; private set; }
 
@@ -173,17 +173,17 @@ public sealed class Conversation
     /// "Create v2 with the assistant" (docs/23 §6.1): the requester's own conversation, bound from the start to the request whose
     /// next version it proposes.
     /// </summary>
-    /// <param name="requestVersion">The request's <c>Version</c> now: the draft builds on it.</param>
-    public static Conversation StartForRequest(Guid creationKey, int ownerUserId, int changeRequestId, int requestVersion, DateTimeOffset nowUtc)
+    /// <param name="versionCount">The request's version number now: the draft builds on it.</param>
+    public static Conversation StartForRequest(Guid creationKey, int ownerUserId, int changeRequestId, int versionCount, DateTimeOffset nowUtc)
     {
-        if (changeRequestId < 1 || requestVersion < 1)
+        if (changeRequestId < 1 || versionCount < 0)
         {
             throw new DomainException(ConversationErrorCodes.ReferenceInvalid, DomainErrorKind.Validation, "A conversation for a request needs the request.");
         }
 
         var conversation = Start(creationKey, ownerUserId, nowUtc);
         conversation.DraftChangeRequestId = changeRequestId;
-        conversation.DraftRequestExpectedVersion = requestVersion;
+        conversation.DraftRequestVersionCount = versionCount;
         return conversation;
     }
 
@@ -232,8 +232,7 @@ public sealed class Conversation
     /// <see cref="ConversationErrorCodes.NotFound"/> for anyone but the owner; <see cref="DraftErrorCodes.VersionConflict"/>;
     /// <see cref="DraftErrorCodes.RequestMismatch"/> for another request than the one the conversation is bound to.
     /// </exception>
-    /// <param name="requestVersionAfter">The request's <c>Version</c> once the save added its version: the next save builds on it.</param>
-    public void RecordDraftSaved(int draftVersion, int changeRequestId, int requestVersion, int requestVersionAfter, int userId)
+    public void RecordDraftSaved(int draftVersion, int changeRequestId, int requestVersion, int userId)
     {
         RequireOwner(userId);
         RequireDraftVersion(draftVersion);
@@ -250,19 +249,19 @@ public sealed class Conversation
         }
 
         DraftChangeRequestId = changeRequestId;
-        DraftRequestExpectedVersion = requestVersionAfter;
+        DraftRequestVersionCount = requestVersion;
         DraftJson = draft.WithSaved(saved).Write();
         Version++;
     }
 
     /// <summary>
-    /// Binds the draft to a request and bases it on the request's <c>Version</c> now: in the transaction that creates the request (so a
+    /// Binds the draft to a request and bases it on the request's version number now: in the transaction that creates the request (so a
     /// later failed step leaves no unbound request), and when the requester presses Create v2 again.
     /// </summary>
     /// <exception cref="DomainException">
     /// <see cref="ConversationErrorCodes.NotFound"/> for anyone but the owner; <see cref="DraftErrorCodes.RequestMismatch"/> when bound to another request.
     /// </exception>
-    public void BindDraftRequest(int changeRequestId, int requestVersion, int userId)
+    public void BindDraftRequest(int changeRequestId, int versionCount, int userId)
     {
         RequireOwner(userId);
         if (DraftChangeRequestId is { } bound && bound != changeRequestId)
@@ -270,13 +269,13 @@ public sealed class Conversation
             throw new DomainException(DraftErrorCodes.RequestMismatch, DomainErrorKind.Conflict, "The conversation's draft belongs to another request.");
         }
 
-        if (DraftChangeRequestId == changeRequestId && DraftRequestExpectedVersion == requestVersion)
+        if (DraftChangeRequestId == changeRequestId && DraftRequestVersionCount == versionCount)
         {
             return;
         }
 
         DraftChangeRequestId = changeRequestId;
-        DraftRequestExpectedVersion = requestVersion;
+        DraftRequestVersionCount = versionCount;
         Version++;
     }
 

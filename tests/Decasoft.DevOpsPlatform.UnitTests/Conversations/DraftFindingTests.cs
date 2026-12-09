@@ -158,7 +158,7 @@ public sealed class DraftFindingTests
     {
         var conversation = Decasoft.DevOpsPlatform.Domain.Conversations.Conversation.Start(Guid.NewGuid(), Owner, Now);
         conversation.ProposeDraft(0, ConversationDraftTests.Proposal(targets: [4812]), Now);
-        conversation.RecordDraftSaved(1, RequestId, requestVersion: 1, requestVersionAfter: 2, Owner);
+        conversation.RecordDraftSaved(1, RequestId, requestVersion: 1, Owner);
         return _store.Add(conversation);
     }
 

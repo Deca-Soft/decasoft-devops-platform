@@ -47,6 +47,20 @@ public sealed class ChatDraftPanelTests : ComponentTest
     }
 
     [TestMethod]
+    public void WhileTheAICheckRunsThePanelSaysTheCheckIsRunningNotThatTheAssistantAnswers()
+    {
+        Runner.Answer<ChatDraftViews, ChatDraftPanelDto>(Draft(confirmed: true) with { TurnActive = true, ReviewRunning = true });
+        using var context = CreateContext();
+
+        var panel = Render(context);
+
+        var save = panel.WaitForElement($"[data-testid={TestIds.ChatDraftSave}]");
+        Assert.AreEqual(
+            "True|The AI check is still running. Wait for it to finish.|0",
+            $"{save.HasAttribute("disabled")}|{panel.Find($"[data-testid={TestIds.ChatDraftReviewRunning}]").TextContent.Trim()}|{panel.FindAll($"[data-testid={TestIds.ChatDraftTurnActive}]").Count}");
+    }
+
+    [TestMethod]
     public void BeforeTheFirstProposalThePanelSaysTheProposalBuildsAsThePersonAnswers()
     {
         Runner.Answer<ChatDraftViews, ChatDraftPanelDto>(new ChatDraftPanelDto(ConversationId, new DraftGetResult(0, null, null)));
