@@ -169,6 +169,14 @@ public sealed class PlatformRunExecutorTests
         Assert.Contains("Azure:Execution:CertificateThumbprint is required for CertificateFromUserStore.", result.FailureMessage ?? string.Empty);
     }
 
+    [TestMethod]
+    public void TheDevelopersAzureCliNeedsNoClientTenantOrThumbprint() =>
+        Assert.IsTrue(Validate(new ExecutionIdentityOptions { Credential = PreviewCredentialKind.AzureCli }).Succeeded);
+
+    [TestMethod]
+    public void TheDevelopersAzureCliSignsInThroughTheAzureCliCredential() =>
+        Assert.IsInstanceOfType<AzureCliCredential>(PreviewCredentialFactory.Create(new ExecutionIdentityOptions { Credential = PreviewCredentialKind.AzureCli }));
+
     private static ApprovalBundle Bundle() => ApprovalBundle.Create(DeploymentFixture.Prepare(), StackSettings.Default, DeploymentScriptGenerator.Version);
 
     private static global::Azure.ResourceManager.Resources.DeploymentStacks.DeploymentStackData Stack(DeploymentStackProvisioningState state, string? tag, ResponseError? error) =>

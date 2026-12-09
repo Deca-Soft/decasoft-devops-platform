@@ -27,5 +27,8 @@ internal sealed class ExecutionIdentityOptionsValidator(IOptions<AzureAdapterOpt
     // reported a second time here.
     public ValidateOptionsResult Validate(string? name, ExecutionIdentityOptions options) =>
         WorkloadIdentityRules.Validate(
-            options, adapter.Value.ClientId, [(PreviewIdentityOptions.SectionName, configuration.GetValue<Guid>($"{PreviewIdentityOptions.SectionName}:ClientId"))]);
+            options,
+            adapter.Value.ClientId,
+            [(PreviewIdentityOptions.SectionName, configuration.GetValue<Guid>($"{PreviewIdentityOptions.SectionName}:ClientId"))],
+            allowsAzureCli: true);
 }

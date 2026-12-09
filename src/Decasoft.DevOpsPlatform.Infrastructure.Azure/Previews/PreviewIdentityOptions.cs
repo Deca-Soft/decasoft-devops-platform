@@ -23,6 +23,12 @@ public enum PreviewCredentialKind
 
     /// <summary>In Azure: a user-assigned managed identity, chosen by client ID.</summary>
     ManagedIdentity,
+
+    /// <summary>
+    /// The developer's own <c>az login</c>, for the execution identity in Development only: the web host refuses it elsewhere and the
+    /// preview refuses it always. In Azure the execution identity is a managed identity.
+    /// </summary>
+    AzureCli,
 }
 
 /// <summary>An identity of its own for one kind of Azure call: the preview's reads and what-if, or a platform run's writes.</summary>
@@ -58,13 +64,16 @@ public sealed class PreviewIdentityOptions : WorkloadIdentityOptions
 /// <summary>Fails the host at start when the preview identity is incomplete, or is the inventory's identity.</summary>
 internal sealed class PreviewIdentityOptionsValidator(IOptions<AzureAdapterOptions> adapter) : IValidateOptions<PreviewIdentityOptions>
 {
-    public ValidateOptionsResult Validate(string? name, PreviewIdentityOptions options) => WorkloadIdentityRules.Validate(options, adapter.Value.ClientId, []);
+    public ValidateOptionsResult Validate(string? name, PreviewIdentityOptions options) =>
+        WorkloadIdentityRules.Validate(options, adapter.Value.ClientId, [], allowsAzureCli: false);
 }
 
 internal static class WorkloadIdentityRules
 {
     /// <param name="otherIdentities">The client IDs of the platform's other identities, by their section, that this one must not be.</param>
-    public static ValidateOptionsResult Validate(WorkloadIdentityOptions options, Guid inventoryClientId, IReadOnlyList<(string Section, Guid ClientId)> otherIdentities)
+    /// <param name="allowsAzureCli">Whether this identity may be the developer's <c>az login</c>; the host still limits it to Development.</param>
+    public static ValidateOptionsResult Validate(
+        WorkloadIdentityOptions options, Guid inventoryClientId, IReadOnlyList<(string Section, Guid ClientId)> otherIdentities, bool allowsAzureCli)
     {
         ArgumentNullException.ThrowIfNull(options);
         if (options.Credential == PreviewCredentialKind.None)
@@ -73,10 +82,17 @@ internal static class WorkloadIdentityRules
         }
 
         var section = options.Section;
+        if (options.Credential == PreviewCredentialKind.AzureCli)
+        {
+            return allowsAzureCli
+                ? ValidateOptionsResult.Success
+                : ValidateOptionsResult.Fail($"{section}:Credential AzureCli is only for the execution identity, in Development; the {options.Name} calls run under their own identity.");
+        }
+
         var failures = new List<string>();
         if (!Enum.IsDefined(options.Credential))
         {
-            failures.Add($"{section}:Credential must be None, CertificateFromUserStore or ManagedIdentity.");
+            failures.Add($"{section}:Credential must be None, CertificateFromUserStore, ManagedIdentity or AzureCli.");
         }
 
         if (options.ClientId == Guid.Empty)
@@ -122,6 +138,7 @@ internal static class PreviewCredentialFactory
             PreviewCredentialKind.CertificateFromUserStore => FromUserStore(options),
             PreviewCredentialKind.ManagedIdentity => new ManagedIdentityCredential(
                 ManagedIdentityId.FromUserAssignedClientId(options.ClientId.ToString())),
+            PreviewCredentialKind.AzureCli => new AzureCliCredential(),
             _ => new UnavailableCredential($"The {options.Name} identity is not configured ({options.Section}:Credential)."),
         };
     }

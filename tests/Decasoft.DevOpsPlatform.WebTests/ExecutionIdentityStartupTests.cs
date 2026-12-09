@@ -36,6 +36,26 @@ public sealed class ExecutionIdentityStartupTests
     }
 
     [TestMethod]
+    public void TheHostStartsInDevelopmentWithRunsSigningInAsTheDevelopersAzureCli()
+    {
+        using var factory = new WebHostFactory("Development", settings: new Dictionary<string, string> { ["Azure:Execution:Credential"] = "AzureCli" });
+
+        using var client = factory.CreateHttpsClient();
+
+        Assert.IsNotNull(client);
+    }
+
+    [TestMethod]
+    public void TheDevelopersAzureCliStopsTheHostOutsideDevelopment()
+    {
+        using var factory = new WebHostFactory(settings: new Dictionary<string, string> { ["Azure:Execution:Credential"] = "AzureCli" });
+
+        var exception = Assert.Throws<OptionsValidationException>(() => factory.CreateHttpsClient());
+
+        Assert.Contains("Azure:Execution:Credential AzureCli is only for Development", exception.Message);
+    }
+
+    [TestMethod]
     public void AnExecutionIdentityWithoutItsClientIdStopsTheHost()
     {
         using var factory = new WebHostFactory(settings: new Dictionary<string, string> { ["Azure:Execution:Credential"] = "ManagedIdentity" });

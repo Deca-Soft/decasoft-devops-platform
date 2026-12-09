@@ -474,8 +474,9 @@ no pass took queues no check and returns the request to Approved.
 Sebs, or the Admin who runs the setup, does it once per environment, in the subscription of the environment's resource group:
 
 1. **The identity.** In Azure: a user-assigned managed identity for the web app (for example `id-devopsapp-execution-<env>`),
-   attached to the App Service. Locally: an app registration with a certificate in `CurrentUser\My`, as the preview's (step 8).
-   One identity per environment, production its own (docs/07 §9).
+   attached to the App Service. Locally: an app registration with a certificate in `CurrentUser\My`, as the preview's (step 8),
+   or, in `Development` only, the developer's own `az login` (`AzureCli`, below): runs then deploy as that person, with that
+   person's roles. One identity per environment, production its own (docs/07 §9).
 2. **The role, on the environment's resource group only**, never the subscription:
    - **Contributor**, which manages stacks whose deny settings mode is `none`; and
    - **Azure Deployment Stack Owner** when a blueprint's stack uses `denyDelete` or `denyWriteAndDelete`, which needs
@@ -484,8 +485,14 @@ Sebs, or the Admin who runs the setup, does it once per environment, in the subs
      [stacks and the CD identity](https://learn.microsoft.com/azure/azure-resource-manager/bicep/validation-deployment-gates#use-deployment-stacks)).
    - A blueprint that attaches user-assigned identities (the App Service blueprint, docs/22) also needs
      `Microsoft.ManagedIdentity/userAssignedIdentities/assign/action` on those identities.
-3. **The settings** (none is a secret): `Azure:Execution:Credential` (`ManagedIdentity` or `CertificateFromUserStore`),
-   `Azure:Execution:ClientId`, and for a certificate `Azure:Execution:TenantId` and `Azure:Execution:CertificateThumbprint`.
+3. **The settings** (none is a secret): `Azure:Execution:Credential` (`ManagedIdentity`, `CertificateFromUserStore` or
+   `AzureCli`), `Azure:Execution:ClientId`, and for a certificate `Azure:Execution:TenantId` and
+   `Azure:Execution:CertificateThumbprint`. `AzureCli` takes none of the three: it signs in with
+   [AzureCliCredential](https://learn.microsoft.com/dotnet/api/azure.identity.azureclicredential), the account signed in
+   with `az login` on that machine, in that sign-in's default tenant: a developer tool credential meant for local development only
+   ([authentication best practices](https://learn.microsoft.com/dotnet/azure/sdk/authentication/best-practices)). The web host
+   refuses to start with it outside `Development`, and the preview identity refuses it always. In Azure the execution identity
+   is a managed identity.
 4. **Check and record.** `az role assignment list --assignee <client-id> --all --output table` lists only the resource group's
    assignments; record the output with the environment's name (DOP-170 done-when 9).
 5. **Price** (DOP-170 done-when 10): a user-assigned managed identity and a role assignment cost nothing; Run adds one what-if
