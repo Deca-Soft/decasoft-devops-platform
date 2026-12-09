@@ -40,6 +40,7 @@ else
 {
     var request = page.Request.Summary;
     var view = View;
+    <div class="request">
     <section class="panel head" aria-label="@view.Code" data-testid="@TestIds.RequestHeader">
         <p class="caption">@view.Code · @(page.IsMine ? "requested by you" : "requested by another person")@(page.Target is { } target ? $" · {target.ProjectName} project (key {target.ProjectKey})" : string.Empty)</p>
         <div class="title-line">
@@ -80,6 +81,20 @@ else
             </ul>
         }
     </section>
+
+    @if (Actions.Count > 0)
+    {
+        <div class="action-bar" role="group" aria-label="Request actions" data-testid="@TestIds.RequestActions">
+            @foreach (var action in Actions)
+            {
+                @action
+            }
+        </div>
+    }
+    @if (SubmitHint is { } hint)
+    {
+        <p class="note" data-testid="@TestIds.RequestSubmitHint">@hint</p>
+    }
 
     <div class="messages">
         @if (stale)
@@ -197,7 +212,8 @@ else
         }
     </section>
 
-    <RequestRunPanel @ref="runPanel" Page="page" Access="runAccess" Busy="busy" OpenDialog="OpenDialogAsync" Send="DecideAsync" BeginStepUp="StepUp.Begin" />
+    <RequestRunPanel @ref="runPanel" Page="page" Access="runAccess" Busy="busy" OpenDialog="OpenDialogAsync" Send="DecideAsync" StartFix="StartEditing" BeginStepUp="StepUp.Begin" />
+    <RequestRunHistory History="page.RunHistory" TimeZoneId="@TimeZone.TimeZoneId" />
 
     <section class="panel" aria-label="History" data-testid="@TestIds.RequestHistory">
         <h2 class="panel-title">History</h2>
@@ -229,9 +245,9 @@ else
 
     @if (editing && editValues is not null)
     {
-        <section class="panel" aria-label="Edit parameters" data-testid="@TestIds.RequestEdit">
+        <section class="panel" aria-label="Edit parameters" tabindex="-1" @ref="editor" data-testid="@TestIds.RequestEdit">
             <h2 class="panel-title">Edit parameters</h2>
-            <p class="note">Saving makes version @(request.VersionCount + 1) and previews it. @(request.Status == ChangeRequestStatus.Approved ? "The approval of the current version will no longer apply." : string.Empty)</p>
+            <p class="note">Saving makes version @(request.VersionCount + 1) and previews it. @(request.Status switch { ChangeRequestStatus.Approved => "The approval of the current version will no longer apply.", ChangeRequestStatus.Failed => "The new version needs its own approval before it runs.", _ => string.Empty })</p>
             <div class="fields">
                 <RequestFields Values="editValues" InstanceLocked="true" KeptLocked="KeepsValues" />
             </div>
@@ -241,16 +257,7 @@ else
             </div>
         </section>
     }
-
-    @if (Actions.Count > 0)
-    {
-        <div class="action-bar" role="group" aria-label="Request actions" data-testid="@TestIds.RequestActions">
-            @foreach (var action in Actions)
-            {
-                @action
-            }
-        </div>
-    }
+    </div>
 }
 
 @code {

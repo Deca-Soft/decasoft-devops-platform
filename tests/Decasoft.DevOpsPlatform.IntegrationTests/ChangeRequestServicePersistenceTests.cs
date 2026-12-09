@@ -19,6 +19,7 @@ using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Inventory;
 using Decasoft.DevOpsPlatform.Domain.Previews;
+using Decasoft.DevOpsPlatform.Application.Azure.Names;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
@@ -45,6 +46,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
     private readonly LostCommitAnswer _commits = new();
     private readonly AzureNow _azureNow = new();
     private readonly RecordedDeployments _deployments = new();
+    private readonly ScriptedNameCheck _names = new();
     private ServiceProvider? _services;
     private int _requesterId;
     private int _approverId;
@@ -78,6 +80,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
         services.AddSingleton<IRunVerificationReader>(new RefusedVerificationReader());
         services.AddSingleton<IPreviewService>(_azureNow);
         services.AddSingleton<IDeploymentExecutor>(_deployments);
+        services.AddSingleton<IAzureNameCheck>(_names);
         services.AddSingleton<IEntraDirectory>(new WebTests.EntitledEntraDirectory());
         services.AddSingleton(new EntraCheckSettings(Application: null));
         services.AddSingleton<IInventorySyncTrigger>(new NoScans());
@@ -592,6 +595,9 @@ public sealed partial class ChangeRequestServicePersistenceTests
 
         public Func<Task>? AfterLoadWithVersions { get; init; }
 
+        /// <summary>Runs once, after the first check for an open request on a stack.</summary>
+        public Func<Task>? AfterStackCheck { get; set; }
+
         public void Add(ChangeRequest request) => inner.Add(request);
 
         public Task<ChangeRequest?> GetForUpdateAsync(int changeRequestId, CancellationToken cancellationToken) => inner.GetForUpdateAsync(changeRequestId, cancellationToken);
@@ -627,8 +633,11 @@ public sealed partial class ChangeRequestServicePersistenceTests
         public Task<IReadOnlyList<TResult>> ListAwaitingDecisionAsync<TResult>(int approverUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
             inner.ListAwaitingDecisionAsync(approverUserId, scope, selector, cancellationToken);
 
-        public Task<IReadOnlyList<TResult>> ListApprovedAsync<TResult>(int? requesterUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
-            inner.ListApprovedAsync(requesterUserId, scope, selector, cancellationToken);
+        public Task<IReadOnlyList<TResult>> ListInStatusAsync<TResult>(ChangeRequestStatus status, int? requesterUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+            inner.ListInStatusAsync(status, requesterUserId, scope, selector, cancellationToken);
+
+        public Task<IReadOnlyList<TResult>> ListInStatusByLastChangeAsync<TResult>(ChangeRequestStatus status, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+            inner.ListInStatusByLastChangeAsync(status, scope, selector, cancellationToken);
 
         public Task<bool> AnyInEnvironmentAsync(int environmentId, CancellationToken cancellationToken) => inner.AnyInEnvironmentAsync(environmentId, cancellationToken);
 
@@ -643,7 +652,22 @@ public sealed partial class ChangeRequestServicePersistenceTests
             return any;
         }
 
-        public Task<bool> AnyOpenOnStackAsync(int environmentId, string stackKey, CancellationToken cancellationToken) => inner.AnyOpenOnStackAsync(environmentId, stackKey, cancellationToken);
+        public async Task<bool> AnyOpenOnStackAsync(int environmentId, string stackKey, CancellationToken cancellationToken)
+        {
+            var any = await inner.AnyOpenOnStackAsync(environmentId, stackKey, cancellationToken);
+            if (AfterStackCheck is { } other)
+            {
+                AfterStackCheck = null;
+                await other();
+            }
+
+            return any;
+        }
+
+        public Task<bool> AnyRunOnStackAfterAsync(int environmentId, string stackKey, int exceptChangeRequestId, DateTimeOffset afterUtc, CancellationToken cancellationToken) =>
+            inner.AnyRunOnStackAfterAsync(environmentId, stackKey, exceptChangeRequestId, afterUtc, cancellationToken);
+
+        public Task<ChangeRequest?> GetForUpdateWithRunsAsync(int changeRequestId, CancellationToken cancellationToken) => inner.GetForUpdateWithRunsAsync(changeRequestId, cancellationToken);
     }
 
     // Another session's commit right after the command read the environment, once.

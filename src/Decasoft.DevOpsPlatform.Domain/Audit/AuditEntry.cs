@@ -60,6 +60,8 @@ public sealed class AuditEntry
 
     public const string ChangeRequestVerificationQueued = "change_request.verification_queued";
 
+    public const string ChangeRequestRetried = "change_request.retried";
+
     public const string ChangeRequestPreviewQueued = "change_request.preview_queued";
 
     public const string ChangeRequestScriptDownloaded = "change_request.script_downloaded";
@@ -78,7 +80,7 @@ public sealed class AuditEntry
         [ProjectCreated, ProjectRenamed, ProjectDeleted, EnvironmentAdded, EnvironmentChanged, EnvironmentRemoved, MemberAdded, MemberRemoved];
 
     private static readonly HashSet<string> ChangeRequestActions =
-        [ChangeRequestCreated, ChangeRequestVersionAdded, ChangeRequestSubmitted, ChangeRequestApproved, ChangeRequestRejected, ChangeRequestCancelled, ChangeRequestMarkedRun, ChangeRequestVerified, ChangeRequestFailed, ChangeRequestVerificationQueued, ChangeRequestPreviewQueued, ChangeRequestScriptDownloaded, ChangeRequestRunStarted, ChangeRequestRunFinished];
+        [ChangeRequestCreated, ChangeRequestVersionAdded, ChangeRequestSubmitted, ChangeRequestApproved, ChangeRequestRejected, ChangeRequestCancelled, ChangeRequestMarkedRun, ChangeRequestVerified, ChangeRequestFailed, ChangeRequestVerificationQueued, ChangeRequestRetried, ChangeRequestPreviewQueued, ChangeRequestScriptDownloaded, ChangeRequestRunStarted, ChangeRequestRunFinished];
 
     private AuditEntry()
     {
@@ -188,6 +190,9 @@ public sealed class AuditEntry
 
     public static AuditEntry RequestVerificationQueued(Guid creationKey, int actorUserId, ChangeRequest request, DateTimeOffset occurredAtUtc) =>
         Request(creationKey, ChangeRequestVerificationQueued, actorUserId, request, occurredAtUtc);
+
+    public static AuditEntry RequestRetried(Guid creationKey, int actorUserId, ChangeRequest request, DateTimeOffset occurredAtUtc) =>
+        Request(creationKey, ChangeRequestRetried, actorUserId, request, occurredAtUtc);
 
     public static AuditEntry RequestApproved(Guid creationKey, ChangeRequestDecision decision, DateTimeOffset occurredAtUtc) =>
         Decision(creationKey, ChangeRequestApproved, ChangeRequestOutcome.Approved, decision, occurredAtUtc);

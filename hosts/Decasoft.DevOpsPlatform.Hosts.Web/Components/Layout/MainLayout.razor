@@ -59,6 +59,10 @@
                             <FluentNavItem Href="approvals" IconRest="@(new Icons.Regular.Size20.TaskListSquareLtr())" IconActive="@(new Icons.Filled.Size20.TaskListSquareLtr())"
                                            data-testid="@TestIds.LayoutNavApprovals">Approvals</FluentNavItem>
                         </AuthorizeView>
+                        <AuthorizeView Roles="@RequestRoles.Scoped" Context="requestScope">
+                            <FluentNavItem Href="execution" IconRest="@(new Icons.Regular.Size20.Play())" IconActive="@(new Icons.Filled.Size20.Play())"
+                                           data-testid="@TestIds.LayoutNavExecution">Execution</FluentNavItem>
+                        </AuthorizeView>
                     </AuthorizeView>
                     <AuthorizeView Roles="@AppRoles.Admin">
                         <FluentNavSectionHeader Title="Manage" />

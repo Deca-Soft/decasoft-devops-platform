@@ -45,6 +45,26 @@ public sealed record AgentToolRegistration(string Name, AppAction Action, Type I
 
 public static class AgentToolServices
 {
+    /// <summary>The catalog's tools as the Agents host lists them to the model; the Web host registers the same ones with their services.</summary>
+    public static IReadOnlyList<AgentToolRegistration> Catalog { get; } =
+    [
+        Registration<ProjectsListMineTool, NoInput>(),
+        Registration<BlueprintsListTool, NoInput>(),
+        Registration<InventoryListResourcesTool, ListResourcesInput>(),
+        Registration<InventoryGetResourceTool, GetResourceInput>(),
+        Registration<InventoryResolveNamesTool, ResolveNamesInput>(),
+        Registration<InventoryCompareEnvironmentsTool, CompareEnvironmentsInput>(),
+    ];
+
+    public static IServiceCollection AddCatalogTools(this IServiceCollection services) =>
+        services
+            .AddAgentTool<ProjectsListMineTool, NoInput>()
+            .AddAgentTool<BlueprintsListTool, NoInput>()
+            .AddAgentTool<InventoryListResourcesTool, ListResourcesInput>()
+            .AddAgentTool<InventoryGetResourceTool, GetResourceInput>()
+            .AddAgentTool<InventoryResolveNamesTool, ResolveNamesInput>()
+            .AddAgentTool<InventoryCompareEnvironmentsTool, CompareEnvironmentsInput>();
+
     /// <summary>The tool, Scoped as the services it reads, and its registration, a Singleton the catalog reads at start.</summary>
     public static IServiceCollection AddAgentTool<TTool, TInput>(this IServiceCollection services)
         where TTool : AgentTool<TInput>, IAgentToolDescription

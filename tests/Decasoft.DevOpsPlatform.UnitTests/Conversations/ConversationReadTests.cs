@@ -111,6 +111,37 @@ public sealed class ConversationReadTests
     }
 
     [TestMethod]
+    public async Task TheChatStateNamesTheLatestTurnWithHowItEnded()
+    {
+        var store = new FakeConversationStore();
+        var conversation = Conversation.Start(Guid.NewGuid(), Reader, Now);
+        var id = store.Add(conversation);
+        store.Turns.Add(Turn(id, Now.AddMinutes(-2), 1));
+        store.Turns.Add(Turn(id, Now.AddMinutes(-1), 2));
+        store.Turns.Add(Turn(store.Add(Conversation.Start(Guid.NewGuid(), Reader, Now)), Now, 3));
+
+        var state = await Reads(store, AppRoles.Requester).GetChatStateAsync(conversation.PublicId, TestContext.CancellationToken);
+
+        Assert.AreEqual(
+            $"{id}|{ConversationStatus.Open}|2|{AgentTurnStatus.Queued}|False",
+            $"{state.ConversationId}|{state.Status}|{state.LatestTurn?.TurnId}|{state.LatestTurn?.Status}|{state.LatestTurn?.CancelRequested}");
+    }
+
+    [TestMethod]
+    public async Task AnotherPersonsChatStateReadsExactlyAsOneThatDoesNotExist()
+    {
+        var store = new FakeConversationStore();
+        var others = Conversation.Start(Guid.NewGuid(), SomeoneElse, Now);
+        store.Turns.Add(Turn(store.Add(others), Now, 1));
+        var reads = Reads(store, AppRoles.Requester);
+
+        var hidden = await Assert.ThrowsExactlyAsync<DomainException>(() => reads.GetChatStateAsync(others.PublicId, TestContext.CancellationToken));
+        var missing = await Assert.ThrowsExactlyAsync<DomainException>(() => reads.GetChatStateAsync(Guid.NewGuid(), TestContext.CancellationToken));
+
+        Assert.AreEqual($"{missing.Code}|{missing.Kind}|{missing.Message}", $"{hidden.Code}|{hidden.Kind}|{hidden.Message}");
+    }
+
+    [TestMethod]
     public void NoActionLetsAnyoneReadAnotherPersonsConversation()
     {
         var conversationActions = Enum.GetValues<AppAction>().Where(a => a.ToString().Contains("Conversation", StringComparison.Ordinal)).ToArray();
@@ -122,6 +153,13 @@ public sealed class ConversationReadTests
     {
         var user = new FakeCurrentUser(role);
         return new ConversationReads(store, new RoleAuthorizer(user), user);
+    }
+
+    private static AgentTurn Turn(int conversationId, DateTimeOffset queuedAt, int id)
+    {
+        var turn = AgentTurn.QueueChat(Guid.NewGuid(), conversationId, queuedAt.AddMinutes(5), queuedAt, DevOpsPlatform.Domain.Users.UserRoles.Requester, queuedAt);
+        typeof(AgentTurn).GetProperty(nameof(AgentTurn.Id))!.SetValue(turn, id);
+        return turn;
     }
 
     private static ConversationMessage Message(int conversationId, int sequence, string text) =>

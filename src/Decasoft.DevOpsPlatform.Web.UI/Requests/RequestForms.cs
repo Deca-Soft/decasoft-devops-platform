@@ -45,6 +45,7 @@ public sealed partial class RequestFieldValues
 
     private readonly Dictionary<string, string?> values = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> errors = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> notes = new(StringComparer.Ordinal);
     private readonly int? instanceMaxLength;
 
     /// <param name="instanceMaxLength">What the stack name leaves for the instance in the chosen project and environment.</param>
@@ -67,7 +68,15 @@ public sealed partial class RequestFieldValues
 
     public string? Error(string name) => errors.GetValueOrDefault(name);
 
-    public string? InstanceName => Blueprint.Fields.FirstOrDefault(candidate => candidate.IsInstance) is { } instance ? values.GetValueOrDefault(instance.Name) : null;
+    /// <summary>Not an error in what was typed: something about the value that couldn't be found out, such as whether Azure has the name.</summary>
+    public string? Note(string name) => notes.GetValueOrDefault(name);
+
+    public BlueprintFieldDto? InstanceField => Blueprint.Fields.FirstOrDefault(candidate => candidate.IsInstance);
+
+    public string? InstanceName => InstanceField is { } instance ? values.GetValueOrDefault(instance.Name) : null;
+
+    /// <summary>The instance name is typed in full by the field's own rules, so Azure can be asked about it.</summary>
+    public bool InstanceNameIsWellFormed => InstanceField is { } instance && Check(instance, values.GetValueOrDefault(instance.Name)) is null;
 
     public IReadOnlyDictionary<string, string?> Values => values;
 
@@ -75,6 +84,22 @@ public sealed partial class RequestFieldValues
     {
         values[name] = value;
         errors.Remove(name);
+        notes.Remove(name);
+    }
+
+    public void Refuse(string name, string error)
+    {
+        errors[name] = error;
+        notes.Remove(name);
+    }
+
+    public void SetNote(string name, string note) => notes[name] = note;
+
+    /// <summary>A later check found the value fine: an earlier refusal or note of that check no longer applies.</summary>
+    public void Accept(string name)
+    {
+        errors.Remove(name);
+        notes.Remove(name);
     }
 
     public bool Validate()

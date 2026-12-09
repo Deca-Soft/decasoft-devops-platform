@@ -18,6 +18,7 @@ Every value below in angle brackets is a placeholder: `<tenant-id>`, `<client-id
 | Privileged Role Administrator, only for step 4's Microsoft Graph application permissions | Cloud Application Administrator cannot consent to them ([grant admin consent](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-admin-consent)) |
 | SQL Server 2022 (Express is enough) with Windows authentication | The app's database |
 | Reader on each Azure resource group the inventory should scan | Step 8 |
+| For the Azure CLI account, on the subscription of every environment, `Microsoft.Storage/checknameavailability/read`, `Microsoft.Web/checknameavailability/read`, `Microsoft.KeyVault/checkNameAvailability/read` and `Microsoft.Sql/checkNameAvailability/action`. Reader there covers the first three; the SQL one is an action Reader lacks, held by Contributor or by a custom role with only that action | The new request form checks names unique across Azure (storage accounts, web apps, SQL servers, key vaults) before it creates a request; each check is a subscription action (docs/22) |
 | The repository cloned; run every command from its root | Paths below are relative to it |
 
 ## 2. Create the app registrations and their roles
@@ -233,7 +234,7 @@ $env:EntraCheck__ServicePrincipalId = '<service-principal-id>'
 | `AzureAd:TenantId`, `AzureAd:ClientId` | The tenant people sign in to and the registration's client ID, from step 2 | Yes |
 | `AzureAd:Instance` and the sign-in certificate | Microsoft's sign-in host, and the certificate of step 6 by its subject | Already in `appsettings.Development.json` |
 | `ConnectionStrings:platformdb` | The database of step 7; the app stops at start without it | Yes |
-| `Azure:Credential` | How the app calls Azure and Graph: `AzureCli` locally. It defaults to `None`, and then every inventory scan fails at once, in a few milliseconds | Yes |
+| `Azure:Credential` | How the app calls Azure and Graph: `AzureCli` locally. It defaults to `None`, and then every inventory scan fails at once, in a few milliseconds. The same account checks names unique across Azure, with the subscription-level permissions of step 1 | Yes |
 | `Azure:TenantId` | The tenant Azure CLI signs in to; it must equal `AzureAd:TenantId` while `EntraCheck:ServicePrincipalId` is set | With `Azure:Credential` |
 | `EntraCheck:ServicePrincipalId` | The service principal's object ID, from step 2. Unset, the account check before write actions is off and the app logs that at start | Locally no; outside `Development` yes |
 | `Inventory:ResourceGroups:<n>:SubscriptionId`, `Inventory:ResourceGroups:<n>:ResourceGroup` | Extra resource groups to scan, `<n>` counting from 0 | No |
@@ -269,6 +270,7 @@ $env:Inventory__ResourceGroups__0__ResourceGroup = '<resource-group>'
 These gaps never stop it:
 
 - without `Azure:Credential`, every scan fails;
+- without the subscription-level name-check permissions of step 1, the new request form says the name couldn't be checked because the platform's Azure account lacks the permission, and Create refuses the request;
 - without `Azure:Preview:Credential` (allowed only in `Development`), every preview fails;
 - without `EntraCheck:ServicePrincipalId`, the account check before write actions is off (allowed only in `Development`);
 - with no group to scan, the Inventory page says "Not configured";
@@ -312,6 +314,7 @@ Open `https://localhost:7082` and sign in with the account you made Admin in ste
 | Inventory, Scan now: the scan completes | Azure CLI and Reader on the groups work. It needs a group to scan: a project environment from DOP-86 on, and before DOP-86 an `Inventory:ResourceGroups` entry |
 | Inventory: "Not configured" | There is no group to scan: step 8, "What the inventory scans" |
 | Inventory: every scan fails within a few milliseconds | `Azure:Credential` is unset: step 8 |
+| New request, under the name of a storage account, web app, SQL server or key vault: "the platform's Azure account lacks the permission to check names in this subscription" | The Azure CLI account lacks that provider's name-check permission on the environment's subscription: step 1 |
 | Projects, Add member: "Directory search is unavailable" | Graph refused the search: step 4 |
 
 ## 10. Internal Agent API registrations (agent chat)
@@ -378,7 +381,65 @@ Security defaults are not enough: they ask ordinary users for a second factor on
 
 **Check**, with the person who approves present: sign in, open a submitted request, Approve, confirm. Microsoft asks for the password and then the Authenticator (or the other method registered); back on the request, the dialog opens again and says you're back from Microsoft; confirm, and the request reads Approved. If instead the page says Microsoft didn't report a second factor and offers **Verify again**, step 1's `amr` or step 2 is missing.
 
-## 12. Platform execution: the deployment identity and its role (DOP-170)
+## 12. Run the agent chat locally (Claude subscription)
+
+The chat needs a second process next to the Web host: the Agents host (`hosts/Decasoft.DevOpsPlatform.Hosts.Agents`). It takes each message from the Web host's Internal Agent API and answers it through the `claude` CLI (Claude Code) on your own Claude subscription, with Claude Code's built-in **Concise** output style ([docs/23](23-agent-chat-design.md) §8.2). Nothing in DevopsApp reads, stores or sends your Claude sign-in.
+
+**Once per machine.**
+
+1. Install Claude Code and sign in with your Claude subscription: run `claude`, type `/login`, finish the sign-in in the browser, then `/exit`. `claude --version` shows the version; the host was built against 2.1.337.
+2. Step 10, Development: the development registration exists and your account is assigned to it.
+
+**The Web host.** In the PowerShell session of step 8, besides its variables (the client IDs come from step 10's script output, your object ID from `az ad signed-in-user show --query id -o tsv`):
+
+```powershell
+$env:InternalAgent__TenantId = '<tenant-id>'
+$env:InternalAgent__ClientId = '<hosted registration client-id>'
+$env:InternalAgent__DevelopmentClientId = '<development registration client-id>'
+$env:InternalAgent__DevelopmentCallerObjectIds__0 = '<your object-id>'
+az login --tenant <tenant-id>
+dotnet run --project hosts/Decasoft.DevOpsPlatform.Hosts.Web --launch-profile https
+```
+
+**The Agents host**, in a second PowerShell session. It gets its token for the Internal Agent API from the same Azure CLI sign-in, and calls the Web host at `https://localhost:7082/` (`InternalAgent:WebBaseUrl` in its `appsettings.Development.json`):
+
+```powershell
+$env:InternalAgent__DevelopmentClientId = '<development registration client-id>'
+dotnet run --project hosts/Decasoft.DevOpsPlatform.Hosts.Agents
+```
+
+By default it uses your Claude Code sign-in (`Claude:Credential:Kind` `ClaudeCli`, nothing to set). To use a subscription token instead, run `claude setup-token`, then keep the token in the host's user-secrets, never in a file of the repository or a command line others can read:
+
+```powershell
+dotnet user-secrets set <key> <value> --project hosts/Decasoft.DevOpsPlatform.Hosts.Agents
+```
+
+once for each of the two settings.
+
+| Setting | Value |
+| --- | --- |
+| `Claude:Credential:Kind` | `ClaudeCliToken` |
+| `Claude:Credential:Secret` | The text `claude setup-token` printed |
+
+PowerShell's PSReadLine saves every typed command to a history file: run `Set-PSReadLineOption -HistorySaveStyle SaveNothing` in that session before the second command.
+
+An `ANTHROPIC_API_KEY` in your environment does no harm: the host removes every `ANTHROPIC_*` variable and `CLAUDE_CODE_OAUTH_TOKEN` from the CLI's environment before it starts it.
+
+**Use it.** Open `https://localhost:7082/requests/new`. The page opens on **Ask the assistant**; **Fill in the form** switches to the form. Ask, for example, "Which projects can I see?", "What blueprints can I request for billing dev?", "List the resources in billing dev" or "How does billing dev differ from billing test?".
+
+**Check.**
+
+| You see | It means |
+| --- | --- |
+| The page has no **Ask the assistant** button | The Web host has no `InternalAgent:ClientId`, or `Agent:Enabled` is `false` |
+| The Agents host logs `Claimed turn …`, then `The claude CLI session started with output style Concise`, and the reply appears on the page | Everything works. If the style logged is not `Concise`, tell Claude: the prompt's own style section is the fallback (DOP-161 comment 10186) |
+| "The assistant hasn't picked up your message yet" | The Agents host is not running, or its claims fail: its log says why. `The claim failed with AuthenticationFailedException` or `CredentialUnavailableException`: run `az login --tenant <tenant-id>`. `HttpRequestException`: the Web host is not at `InternalAgent:WebBaseUrl`. `refused the claim with … (401)` or `(403)`: the Web host's development settings above, or your assignment in step 10 |
+| "The assistant's sign-in to Claude was refused" | Claude Code is not signed in: run `claude` and `/login` again (or `claude setup-token` for the token kind) |
+| "The assistant is busy" | Your subscription's usage limit or Anthropic's rate limit: try again later |
+| The Agents host stops at start with `Claude:Credential:Kind ClaudeCli is only for Development` | It was started outside `Development`: use `dotnet run` as above, whose launch profile sets it |
+| The Agents host stops at start saying the `ApiKey` kind is refused | The Console kind waits for the chat's spend limits (DOP-188, DOP-189) |
+
+## 13. Platform execution: the deployment identity and its role (DOP-170)
 
 Run lets the platform deploy an approved request itself (phase 3). It is off on a new installation: an Admin turns it on in
 **Settings** (`/settings`), with a reason and a fresh verification with Microsoft (step 11). Turning it on grants nothing in

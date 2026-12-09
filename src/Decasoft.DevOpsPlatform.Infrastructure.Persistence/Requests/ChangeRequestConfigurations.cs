@@ -36,6 +36,7 @@ internal sealed class ChangeRequestConfiguration : IEntityTypeConfiguration<Chan
         builder.HasIndex(r => new { r.ProjectId, r.Id }).HasDatabaseName("IX_ChangeRequests_ProjectId_Id");
         builder.HasIndex(r => new { r.Status, r.Id }).HasDatabaseName("IX_ChangeRequests_Status_Id");
         builder.HasIndex(r => new { r.RequesterUserId, r.Id }).HasDatabaseName("IX_ChangeRequests_RequesterUserId_Id");
+        builder.HasIndex(r => new { r.Status, r.ModifiedAtUtc, r.Id }).HasDatabaseName("IX_ChangeRequests_Status_ModifiedAtUtc_Id");
 
         // The open-stack index below is filtered, so it serves neither the environment's foreign key nor a check across statuses.
         builder.HasIndex(r => new { r.EnvironmentId, r.ProjectId }).HasDatabaseName("IX_ChangeRequests_EnvironmentId_ProjectId");
@@ -150,13 +151,15 @@ internal sealed class ChangeRequestRunConfiguration : IEntityTypeConfiguration<C
         {
             table.HasCheckConstraint("CK_ChangeRequestRuns_Attempt", $"[Attempt] BETWEEN 1 AND {ChangeRequestRun.MaxAttemptsPerVersion}");
             table.HasCheckConstraint("CK_ChangeRequestRuns_BundleHash", BundleHashColumn.IsLowerHex("BundleHash"));
-            table.HasCheckConstraint("CK_ChangeRequestRuns_Kind", "[Kind] IN (1, 2)");
+            table.HasCheckConstraint("CK_ChangeRequestRuns_Kind", "([MarkedAtUtc] IS NULL AND [Kind] IS NULL) OR ([MarkedAtUtc] IS NOT NULL AND [Kind] IN (1, 2))");
+            // An attempt a Retry added is not run yet: who marked it and when come together.
+            table.HasCheckConstraint(
+                "CK_ChangeRequestRuns_Marked", "([MarkedByUserId] IS NULL AND [MarkedAtUtc] IS NULL) OR ([MarkedByUserId] IS NOT NULL AND [MarkedAtUtc] IS NOT NULL)");
         });
         builder.HasKey(r => r.Id);
 
         builder.Property(r => r.BundleHash).HasMaxLength(ChangeRequestVersion.BundleHashLength).IsFixedLength().IsUnicode(false).IsRequired();
         // Every run before DOP-170 was marked by hand.
-        builder.Property(r => r.Kind).HasDefaultValue(ChangeRequestRunKind.Manual).HasSentinel((ChangeRequestRunKind)0);
 
         builder.HasIndex(r => r.CreationKey).IsUnique().HasDatabaseName("UX_ChangeRequestRuns_CreationKey");
         builder.HasIndex(r => new { r.ChangeRequestId, r.VersionNumber, r.Attempt }).IsUnique().HasDatabaseName("UX_ChangeRequestRuns_ChangeRequestId_VersionNumber_Attempt");

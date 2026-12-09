@@ -12,8 +12,8 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 {
     [DbContext(typeof(PlatformDbContext))]
-    [Migration("20261209013408_PlatformRuns")]
-    partial class PlatformRuns
+    [Migration("20261209011629_RequestsByLastChange")]
+    partial class RequestsByLastChange
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1663,6 +1663,9 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.HasIndex("EnvironmentId", "StackKey", "Id")
                         .HasDatabaseName("IX_ChangeRequests_EnvironmentId_StackKey_Id");
 
+                    b.HasIndex("Status", "ModifiedAtUtc", "Id")
+                        .HasDatabaseName("IX_ChangeRequests_Status_ModifiedAtUtc_Id");
+
                     b.ToTable("ChangeRequests", null, t =>
                         {
                             t.HasCheckConstraint("CK_ChangeRequests_FirstApproverIsNotRequester", "[FirstApproverUserId] <> [RequesterUserId]");
@@ -1815,15 +1818,10 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("CreationKey")
                         .HasColumnType("uniqueidentifier");
 
-                    b.Property<int>("Kind")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("int")
-                        .HasDefaultValue(1);
-
-                    b.Property<DateTimeOffset>("MarkedAtUtc")
+                    b.Property<DateTimeOffset?>("MarkedAtUtc")
                         .HasColumnType("datetimeoffset");
 
-                    b.Property<int>("MarkedByUserId")
+                    b.Property<int?>("MarkedByUserId")
                         .HasColumnType("int");
 
                     b.Property<int>("VersionNumber")
@@ -1849,7 +1847,7 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                             t.HasCheckConstraint("CK_ChangeRequestRuns_BundleHash", "[BundleHash] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
 
-                            t.HasCheckConstraint("CK_ChangeRequestRuns_Kind", "[Kind] IN (1, 2)");
+                            t.HasCheckConstraint("CK_ChangeRequestRuns_Marked", "([MarkedByUserId] IS NULL AND [MarkedAtUtc] IS NULL) OR ([MarkedByUserId] IS NOT NULL AND [MarkedAtUtc] IS NOT NULL)");
                         });
                 });
 
@@ -2512,8 +2510,7 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.HasOne("Decasoft.DevOpsPlatform.Domain.Users.User", null)
                         .WithMany()
                         .HasForeignKey("MarkedByUserId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("Decasoft.DevOpsPlatform.Domain.Requests.ChangeRequestVersion", null)
                         .WithMany()

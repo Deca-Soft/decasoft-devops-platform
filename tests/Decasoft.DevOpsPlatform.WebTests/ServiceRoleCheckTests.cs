@@ -5,6 +5,7 @@ using Decasoft.DevOpsPlatform.Application.Azure.Executions;
 using Decasoft.DevOpsPlatform.Application.Azure.Previews;
 using Decasoft.DevOpsPlatform.Application.Azure.Verifications;
 using Decasoft.DevOpsPlatform.Application.Azure.Inventory;
+using Decasoft.DevOpsPlatform.Application.Azure.Names;
 using Decasoft.DevOpsPlatform.Application.Blueprints;
 using Decasoft.DevOpsPlatform.Application.Conversations;
 using Decasoft.DevOpsPlatform.Application.Deployments;
@@ -99,6 +100,7 @@ public sealed class ServiceRoleCheckTests
         typeof(IChangeRequestRepository),
         typeof(IEntraPeopleSearch),
         typeof(IAzureScopeDirectory),
+        typeof(IAzureNameCheck),
         typeof(IPreviewRunRepository),
         typeof(IPreviewQueueTrigger),
         typeof(IRequestEventPublisher),
@@ -115,19 +117,21 @@ public sealed class ServiceRoleCheckTests
 
     // Hold no data a role check protects: the signed-in user the authorizer itself reads, the scope the role table gives
     // that same user, the clock, the groups the host's configuration lists, and the template gate, the secret scanner and the
-    // script generator, which only read or build the text they are handed; the notifications' and the chat gate's loggers only
-    // write; the chat's limits are configuration, and its turn signal only wakes this process's waiting claims.
+    // script generator, which only read or build the text they are handed; the notifications', the chat gate's and the name
+    // check's loggers only write; the chat's limits and whether the host serves the Internal Agent API are configuration, and its
+    // turn signal only wakes this process's waiting claims, as its conversation notifier only wakes this process's open chats.
     private static readonly HashSet<Type> AmbientConstructorParameters =
     [
         typeof(ICurrentUser), typeof(IVisibleScopeResolver), typeof(TimeProvider), typeof(InventoryConfiguredGroups), typeof(TemplateGate),
         typeof(Application.Secrets.ISecretScanner), typeof(DeploymentScriptGenerator), typeof(Microsoft.Extensions.Logging.ILogger<RequestNotifications>),
-        typeof(Microsoft.Extensions.Logging.ILogger<AgentMessageGate>), typeof(AgentLimits), typeof(AgentTurnSignal),
+        typeof(Microsoft.Extensions.Logging.ILogger<AgentMessageGate>), typeof(Microsoft.Extensions.Logging.ILogger<RequestNameChecks>), typeof(AgentLimits), typeof(AgentTurnSignal),
+        typeof(AgentChatAvailability), typeof(AgentConversationNotifier),
     ];
 
     // Reach data only through what they take, which this test checks in turn.
     private static readonly HashSet<Type> CountedThroughTheirPorts =
-        [typeof(InventoryGroups), typeof(RequestNotifications), typeof(RequestDraftNotices), typeof(NotificationItems), typeof(RequestRunRecorder),
-        typeof(AgentNewTurnCheck), typeof(AgentMessageGate), typeof(AgentSendStore), typeof(VerificationQueuing), typeof(SettingStore),
+        [typeof(InventoryGroups), typeof(RequestNotifications), typeof(RequestDraftNotices), typeof(NotificationItems), typeof(RequestRunRecorder), typeof(RequestRetries), typeof(ApprovedScripts), typeof(RequestNameChecks),
+        typeof(AgentNewTurnCheck), typeof(AgentMessageGate), typeof(AgentSendStore), typeof(VerificationQueuing), typeof(SettingStore), typeof(AgentChat),
         typeof(PlatformRunChecks), typeof(PlatformRunRecorder), typeof(PreviewExecution)];
 
     // Closed list (docs/17 "Security patterns in code"): job-only services that take IAuthorizer to ask it for the internal API
@@ -154,6 +158,7 @@ public sealed class ServiceRoleCheckTests
         Assert.Contains(typeof(ChangeRequestViews), services);
         Assert.Contains(typeof(ChangeRequestDownloads), services);
         Assert.Contains(typeof(ChangeRequestRuns), services);
+        Assert.Contains(typeof(RequestNameChecks), services);
         Assert.Contains(typeof(NotificationInbox), services);
         Assert.Contains(typeof(AgentChat), services);
         Assert.Contains(typeof(PlatformSettings), services);
@@ -181,6 +186,7 @@ public sealed class ServiceRoleCheckTests
         var directory = new CountingEntraDirectory();
         var people = new CountingPeopleSearch();
         var scopes = new CountingScopeDirectory();
+        var names = new CountingNameCheck();
         var unitOfWork = new TouchCountingUnitOfWork();
         var previews = new CountingPreviewRuns();
         var requestEvents = new CountingRequestEvents();
@@ -201,6 +207,8 @@ public sealed class ServiceRoleCheckTests
             services.AddSingleton<IEntraPeopleSearch>(people);
             services.RemoveAll<IAzureScopeDirectory>();
             services.AddSingleton<IAzureScopeDirectory>(scopes);
+            services.RemoveAll<IAzureNameCheck>();
+            services.AddSingleton<IAzureNameCheck>(names);
             previews.Replace(services);
             requestEvents.Replace(services);
             services.RemoveAll<INotificationRepository>();
@@ -232,6 +240,7 @@ public sealed class ServiceRoleCheckTests
         Assert.AreEqual(0, directory.Calls, "The guard checks the token's roles before asking Entra ID.");
         Assert.AreEqual(0, people.Calls, "Nobody is looked up in Entra ID before the role check.");
         Assert.AreEqual(0, scopes.Calls, "No subscription or group is read from Azure before the role check.");
+        Assert.AreEqual(0, names.Calls, "No name is checked in Azure before the role check.");
         Assert.AreEqual(0, previews.Calls, "No preview is read, queued or woken before the role check.");
         Assert.AreEqual(0, requestEvents.Calls, "No open request page is told to read again before the role check.");
         Assert.AreEqual(tokensBefore, tokens.Count, "No download token is issued before the role check.");
@@ -316,7 +325,7 @@ public sealed class ServiceRoleCheckTests
         {
             awaiter = result => (Task)result!;
         }
-        else if (returnType == typeof(void) || returnType.IsPrimitive)
+        else if (returnType == typeof(void) || returnType.IsPrimitive || returnType.IsEnum)
         {
             // A synchronous method's refusal is thrown by the call itself, before there is a result to await.
             awaiter = _ => Task.CompletedTask;
@@ -384,6 +393,19 @@ public sealed class ServiceRoleCheckTests
         {
             Interlocked.Increment(ref _calls);
             return Task.FromResult<IReadOnlyList<EntraPerson>>([]);
+        }
+    }
+
+    private sealed class CountingNameCheck : IAzureNameCheck
+    {
+        private int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public Task<NameCheckResult> CheckAsync(GlobalNameKind kind, ResourceGroupScope scope, string name, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _calls);
+            return Task.FromResult(NameCheckResult.Available);
         }
     }
 
@@ -471,6 +493,9 @@ public sealed class ServiceRoleCheckTests
 
         public Task<TResult?> GetLatestForRequestAsync<TResult>(int changeRequestId, Expression<Func<RunVerification, TResult>> selector, CancellationToken cancellationToken) =>
             Counted<TResult?>(default);
+
+        public Task<IReadOnlyList<TResult>> ListLatestPerRunAsync<TResult>(int changeRequestId, Expression<Func<RunVerification, TResult>> selector, CancellationToken cancellationToken) =>
+            Counted<IReadOnlyList<TResult>>([]);
 
         private Task<T> Counted<T>(T value)
         {
@@ -565,6 +590,9 @@ public sealed class ServiceRoleCheckTests
         public Task<SendKeyUse?> FindSendAsync(Guid messageKey, Guid turnKey, CancellationToken cancellationToken) => Counted<SendKeyUse?>(null);
 
         public Task<bool> HasActiveTurnAsync(Guid publicId, CancellationToken cancellationToken) => Counted(false);
+
+        public Task<TResult?> GetLatestTurnAsync<TResult>(int conversationId, Expression<Func<AgentTurn, TResult>> selector, CancellationToken cancellationToken) =>
+            Counted<TResult?>(default);
 
         public Task<bool> IsPromptVersionRetiredAsync(string promptVersion, DateTimeOffset idleSinceUtc, CancellationToken cancellationToken) => Counted(false);
 

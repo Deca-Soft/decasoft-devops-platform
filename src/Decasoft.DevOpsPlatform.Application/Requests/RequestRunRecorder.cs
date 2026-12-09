@@ -48,7 +48,7 @@ public sealed class RequestRunRecorder(
                 var facts = await requests.GetVisibleAsync(command.ChangeRequestId, marker.Scope, RunFactsOf, ct).ConfigureAwait(false)
                     ?? throw ChangeRequest.NotFoundError();
                 RequireMarker(facts.RequesterUserId, marker);
-                var request = await requests.GetForUpdateAsync(command.ChangeRequestId, ct).ConfigureAwait(false) ?? throw ChangeRequest.NotFoundError();
+                var request = await requests.GetForUpdateWithRunsAsync(command.ChangeRequestId, ct).ConfigureAwait(false) ?? throw ChangeRequest.NotFoundError();
                 // The approvals were counted on the request as the first read saw it; one changed since is refused, never recounted.
                 if (facts.Version != request.Version)
                 {
@@ -57,6 +57,13 @@ public sealed class RequestRunRecorder(
 
                 var environment = await environments.GetAsync(request.EnvironmentId, e => new EnvironmentRule(e.IsProduction), ct).ConfigureAwait(false)
                     ?? throw ChangeRequest.EnvironmentNotFoundError();
+                // A check of an earlier attempt or version, started by Verify again before a Retry or a fix, holds the request's one open slot.
+                if (request.Status == ChangeRequestStatus.Approved && await verifications.GetOpenAsync(request.Id, ct).ConfigureAwait(false) is not null)
+                {
+                    throw new DomainException(
+                        VerificationErrorCodes.OpenExists, DomainErrorKind.Conflict, "A check of an earlier run is still waiting or running; mark the request as run once it finishes.");
+                }
+
                 request.MarkRun(command.ExpectedVersion, command.CommandKey, marker.UserId, facts.Approvals, environment.IsProduction, time.GetUtcNow());
                 audit.Add(AuditEntry.RequestMarkedRun(command.CommandKey, marker.UserId, request, time.GetUtcNow()));
                 verifications.Add(command.CommandKey, request, marker.UserId);
@@ -137,7 +144,7 @@ public sealed class RequestRunRecorder(
         return queued;
     }
 
-    private static void RequireMarker(int requesterUserId, RunMarker marker)
+    internal static void RequireMarker(int requesterUserId, RunMarker marker)
     {
         if (requesterUserId != marker.UserId && !marker.MarksAnyRequest)
         {
@@ -145,7 +152,7 @@ public sealed class RequestRunRecorder(
         }
     }
 
-    private static DomainException VersionConflict() =>
+    internal static DomainException VersionConflict() =>
         new(ChangeRequestErrorCodes.VersionConflict, DomainErrorKind.Conflict, "The change request changed after it was read.");
 
     private sealed record RequesterFact(int RequesterUserId);

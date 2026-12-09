@@ -62,6 +62,7 @@ public static class DependencyInjection
 
         services.AddScoped<Deployments.DeploymentScriptGenerator>();
         services.AddScoped<Requests.ChangeRequestDrafts>();
+        services.AddScoped<Requests.RequestNameChecks>();
         services.AddScoped<Requests.RequestDraftNotices>();
         services.AddScoped<Requests.ChangeRequestApprovals>();
         services.AddScoped<Requests.ChangeRequestViews>();
@@ -71,6 +72,8 @@ public static class DependencyInjection
         services.AddScoped<Requests.ChangeRequestPlatformRuns>();
         services.AddScoped<Requests.PlatformRunChecks>();
         services.AddScoped<Requests.PlatformRunRecorder>();
+        services.AddScoped<Requests.RequestRetries>();
+        services.AddScoped<Requests.ApprovedScripts>();
         // Singleton: a token issued in the circuit's scope is redeemed in the download request's scope. In memory, so a token
         // reaching another process or outliving a restart is refused: the user clicks Download again.
         services.AddSingleton<Requests.ScriptDownloadTokens>();
@@ -88,6 +91,7 @@ public static class DependencyInjection
         services.AddScoped<Conversations.AgentMessageGate>();
         services.AddScoped<Conversations.AgentSendStore>();
         services.AddScoped<Conversations.AgentChat>();
+        services.AddScoped<Conversations.AgentChatOffers>();
         services.AddScoped<Conversations.AgentTurnClaims>();
         services.AddScoped<Conversations.AgentTurnLeases>();
         services.AddScoped<Conversations.AgentTurnFinish>();
@@ -95,12 +99,7 @@ public static class DependencyInjection
         services.AddScoped<Conversations.AgentOutputCheck>();
         services.AddScoped<Conversations.AgentModelCallReserve>();
         services.AddScoped<Conversations.AgentModelCallComplete>();
-        services.AddAgentTool<Conversations.Tools.ProjectsListMineTool, Conversations.Tools.NoInput>();
-        services.AddAgentTool<Conversations.Tools.BlueprintsListTool, Conversations.Tools.NoInput>();
-        services.AddAgentTool<Conversations.Tools.InventoryListResourcesTool, Conversations.Tools.ListResourcesInput>();
-        services.AddAgentTool<Conversations.Tools.InventoryGetResourceTool, Conversations.Tools.GetResourceInput>();
-        services.AddAgentTool<Conversations.Tools.InventoryResolveNamesTool, Conversations.Tools.ResolveNamesInput>();
-        services.AddAgentTool<Conversations.Tools.InventoryCompareEnvironmentsTool, Conversations.Tools.CompareEnvironmentsInput>();
+        services.AddCatalogTools();
 
         // Singleton: built once from the tools' registrations, so the host checks the catalog before it serves anything.
         services.AddSingleton<Conversations.Tools.AgentToolCatalog>();
@@ -108,6 +107,11 @@ public static class DependencyInjection
         services.AddScoped<Conversations.Tools.AgentToolResults>();
         services.AddScoped<Conversations.Tools.AgentToolRunner>();
         services.AddScoped<Conversations.Tools.AgentToolCalls>();
+        // Singleton: the Internal Agent API and every open chat of this process must share it; it holds those pages' handlers
+        // (docs/17 "Dependency injection").
+        services.AddSingleton<Conversations.AgentConversationNotifier>();
+        // Singleton: the pages' side of that one notifier.
+        services.AddSingleton(sp => sp.GetRequiredService<Conversations.AgentConversationNotifier>().Events);
 
         services.AddScoped<Settings.SettingStore>();
         services.AddScoped<Settings.PlatformSettings>();

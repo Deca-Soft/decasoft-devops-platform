@@ -49,14 +49,18 @@ public sealed class AgentTurnClaims(
 
     /// <summary>Waits up to <see cref="AgentLimits.ClaimWait"/> for a turn; a Send of this process wakes the wait.</summary>
     /// <returns>Null when no turn was free, or the agent is off, until the wait ended.</returns>
-    public async Task<ClaimedTurn?> ClaimAsync(ClaimRequest request, CancellationToken cancellationToken)
+    public Task<ClaimedTurn?> ClaimAsync(ClaimRequest request, CancellationToken cancellationToken) => ClaimAsync(request, Unheard, cancellationToken);
+
+    /// <param name="changed">Called after each commit with each conversation whose turn the claim ended or which it retired.</param>
+    public async Task<ClaimedTurn?> ClaimAsync(ClaimRequest request, Action<int> changed, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(changed);
         Validate(request);
         var until = time.GetUtcNow() + limits.ClaimWait;
         while (true)
         {
             var queued = signal.Next;
-            if (await ClaimOnceAsync(request, cancellationToken).ConfigureAwait(false) is { } claimed)
+            if (await ClaimOnceAsync(request, changed, cancellationToken).ConfigureAwait(false) is { } claimed)
             {
                 return claimed;
             }
@@ -75,8 +79,12 @@ public sealed class AgentTurnClaims(
     }
 
     /// <returns>Null when no turn is free or the agent is off.</returns>
-    public async Task<ClaimedTurn?> ClaimOnceAsync(ClaimRequest request, CancellationToken cancellationToken)
+    public Task<ClaimedTurn?> ClaimOnceAsync(ClaimRequest request, CancellationToken cancellationToken) => ClaimOnceAsync(request, Unheard, cancellationToken);
+
+    /// <param name="changed">Called after the commit with each conversation whose turn the claim ended or which it retired.</param>
+    public async Task<ClaimedTurn?> ClaimOnceAsync(ClaimRequest request, Action<int> changed, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(changed);
         Validate(request);
         if (await newTurn.RefusalAsync(promptVersion: null, cancellationToken).ConfigureAwait(false) is not null)
         {
@@ -84,6 +92,7 @@ public sealed class AgentTurnClaims(
         }
 
         LeasedTurn? leased = null;
+        var ended = new HashSet<int>();
         for (var attempt = 1; ; attempt++)
         {
             try
@@ -92,7 +101,8 @@ public sealed class AgentTurnClaims(
                     async ct =>
                     {
                         leased = null;
-                        leased = await ClaimInTransactionAsync(request, ct).ConfigureAwait(false);
+                        ended.Clear();
+                        leased = await ClaimInTransactionAsync(request, ended, ct).ConfigureAwait(false);
                     },
                     cancellationToken).ConfigureAwait(false);
                 break;
@@ -101,6 +111,11 @@ public sealed class AgentTurnClaims(
             {
                 // Another claim registered the same new prompt version first; it exists now.
             }
+        }
+
+        foreach (var conversationId in ended.Order())
+        {
+            changed(conversationId);
         }
 
         if (leased is null)
@@ -120,7 +135,7 @@ public sealed class AgentTurnClaims(
         [.. window.SkipWhile(m => m.Role != MessageRole.User || m.Origin == MessageOrigin.ToolResults)];
 
     // Each step re-runs whole after a lost commit, and the first finds the turn the lost attempt took.
-    private async Task<LeasedTurn?> ClaimInTransactionAsync(ClaimRequest request, CancellationToken cancellationToken)
+    private async Task<LeasedTurn?> ClaimInTransactionAsync(ClaimRequest request, HashSet<int> changed, CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow();
         if (await turns.FindLeasedAsync(request.ClaimKey, now, cancellationToken).ConfigureAwait(false) is { } held)
@@ -135,21 +150,27 @@ public sealed class AgentTurnClaims(
         }
 
         await turns.MarkPromptVersionClaimedAsync(request.PromptVersion, now, cancellationToken).ConfigureAwait(false);
-        await turns.RetireConversationsAsync(ChatRole, now - AgentNewTurnCheck.RetiredAfter, MaxEndedPerClaim, cancellationToken).ConfigureAwait(false);
-        await turns.FailQueuedOfRetiredAsync(MaxEndedPerClaim, cancellationToken).ConfigureAwait(false);
+        changed.UnionWith(await turns.RetireConversationsAsync(ChatRole, now - AgentNewTurnCheck.RetiredAfter, MaxEndedPerClaim, cancellationToken).ConfigureAwait(false));
+        changed.UnionWith((await turns.FailQueuedOfRetiredAsync(MaxEndedPerClaim, cancellationToken).ConfigureAwait(false)).Select(turn => turn.ConversationId));
         List<EndedTurn> ended =
         [
+            .. await turns.CancelStoppedAsync(now, MaxEndedPerClaim, cancellationToken).ConfigureAwait(false),
             .. await turns.InterruptExpiredAsync(now, MaxEndedPerClaim, cancellationToken).ConfigureAwait(false),
             .. await turns.AbandonExpiredAsync(now, MaxEndedPerClaim, cancellationToken).ConfigureAwait(false),
         ];
         foreach (var turn in ended)
         {
+            changed.Add(turn.ConversationId);
             await toolResults.ClosePendingAsync(turn.ConversationId, turn.TurnId, cancellationToken).ConfigureAwait(false);
         }
 
         return await turns.TryTakeAsync(request.ClaimKey, request.PromptVersion, now, now + limits.LeaseDuration, cancellationToken).ConfigureAwait(false)
             ? await turns.FindLeasedAsync(request.ClaimKey, now, cancellationToken).ConfigureAwait(false)
             : null;
+    }
+
+    private static void Unheard(int conversationId)
+    {
     }
 
     private static void Validate(ClaimRequest request)

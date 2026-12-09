@@ -54,4 +54,19 @@ internal sealed class RunVerificationRepository(PlatformDbContext db) : IRunVeri
             .Select(selector)
             .FirstOrDefaultAsync(cancellationToken);
     }
+
+    public async Task<IReadOnlyList<TResult>> ListLatestPerRunAsync<TResult>(int changeRequestId, Expression<Func<RunVerification, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        var verifications = db.Set<RunVerification>();
+        return await verifications
+            .Where(v => v.ChangeRequestId == changeRequestId
+                && !verifications.Any(newer => newer.ChangeRequestId == v.ChangeRequestId && newer.VersionNumber == v.VersionNumber && newer.Attempt == v.Attempt && newer.Id > v.Id))
+            .OrderByDescending(v => v.VersionNumber)
+            .ThenByDescending(v => v.Attempt)
+            .Take(Domain.Requests.ChangeRequest.ListMaxCount)
+            .Select(selector)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
 }

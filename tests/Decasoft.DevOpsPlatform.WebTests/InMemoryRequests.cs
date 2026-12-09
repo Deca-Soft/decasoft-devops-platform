@@ -85,6 +85,8 @@ internal sealed class InMemoryRequests(InMemoryProjects projects, TimeProvider t
 
     public Task<ChangeRequest?> GetForUpdateWithVersionsAsync(int changeRequestId, CancellationToken cancellationToken) => GetForUpdateAsync(changeRequestId, cancellationToken);
 
+    public Task<ChangeRequest?> GetForUpdateWithRunsAsync(int changeRequestId, CancellationToken cancellationToken) => GetForUpdateAsync(changeRequestId, cancellationToken);
+
     public Task<ChangeRequest?> GetForUpdateByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) =>
         Locked(() => _requests.FirstOrDefault(r => r.CreationKey == creationKey));
 
@@ -114,14 +116,19 @@ internal sealed class InMemoryRequests(InMemoryProjects projects, TimeProvider t
         Locked<IReadOnlyList<TResult>>(() => [.. Visible(scope).Where(r => r.RequesterUserId == requesterUserId).OrderByDescending(r => r.Id)
             .Take(ChangeRequest.ListMaxCount + 1).AsQueryable().Select(selector)]);
 
+    // This store stamps no modification time: a request's creation time stands in for it, as the projection's fallback does.
+    public Task<IReadOnlyList<TResult>> ListInStatusByLastChangeAsync<TResult>(ChangeRequestStatus status, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+        Locked<IReadOnlyList<TResult>>(() => [.. Visible(scope).Where(r => r.Status == status).OrderByDescending(r => r.ModifiedAtUtc ?? r.CreatedAtUtc).ThenByDescending(r => r.Id)
+            .Take(ChangeRequest.ListMaxCount + 1).AsQueryable().Select(selector)]);
+
     public Task<IReadOnlyList<TResult>> ListAwaitingDecisionAsync<TResult>(int approverUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
         Locked<IReadOnlyList<TResult>>(() => [.. Visible(scope)
             .Where(r => r.Status == ChangeRequestStatus.Submitted && r.RequesterUserId != approverUserId && r.FirstApproverUserId != approverUserId)
             .OrderBy(r => r.Id).Take(ChangeRequest.ListMaxCount + 1).AsQueryable().Select(selector)]);
 
-    public Task<IReadOnlyList<TResult>> ListApprovedAsync<TResult>(int? requesterUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+    public Task<IReadOnlyList<TResult>> ListInStatusAsync<TResult>(ChangeRequestStatus status, int? requesterUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
         Locked<IReadOnlyList<TResult>>(() => [.. Visible(scope)
-            .Where(r => r.Status == ChangeRequestStatus.Approved && (requesterUserId is null || r.RequesterUserId == requesterUserId))
+            .Where(r => r.Status == status && (requesterUserId is null || r.RequesterUserId == requesterUserId))
             .OrderBy(r => r.Id).Take(ChangeRequest.ListMaxCount + 1).AsQueryable().Select(selector)]);
 
     public Task<bool> AnyInEnvironmentAsync(int environmentId, CancellationToken cancellationToken) => Locked(() => _requests.Any(r => r.EnvironmentId == environmentId));
@@ -131,6 +138,9 @@ internal sealed class InMemoryRequests(InMemoryProjects projects, TimeProvider t
 
     public Task<bool> AnyOpenOnStackAsync(int environmentId, string stackKey, CancellationToken cancellationToken) =>
         Locked(() => _requests.Any(r => r.EnvironmentId == environmentId && r.StackKey == stackKey && ChangeRequest.OpenStatuses.Contains(r.Status)));
+
+    public Task<bool> AnyRunOnStackAfterAsync(int environmentId, string stackKey, int exceptChangeRequestId, DateTimeOffset afterUtc, CancellationToken cancellationToken) =>
+        Locked(() => _requests.Any(r => r.EnvironmentId == environmentId && r.StackKey == stackKey && r.Id != exceptChangeRequestId && r.Runs.Any(run => run.MarkedAtUtc > afterUtc)));
 
     void IPreviewRunRepository.Add(PreviewRun run)
     {

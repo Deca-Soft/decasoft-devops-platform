@@ -1,3 +1,4 @@
+using Decasoft.DevOpsPlatform.Application.Conversations;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
@@ -30,6 +31,8 @@ internal static class InternalAgentAuthentication
             .ValidateOnStart();
         // Singleton: stateless, like the validators the options system registers itself.
         builder.Services.AddSingleton<IValidateOptions<InternalAgentOptions>, InternalAgentOptionsValidator>();
+        // Singleton: immutable, read from the validated options once.
+        builder.Services.AddSingleton(sp => new AgentChatAvailability(sp.GetRequiredService<IOptions<InternalAgentOptions>>().Value.IsEnabled));
         // Singleton: stateless over the host's one key ring; a ticket minted by one request is verified by later ones.
         builder.Services.AddSingleton<AgentTickets>();
         if (string.IsNullOrEmpty(builder.Configuration[$"{InternalAgentOptions.SectionName}:{nameof(InternalAgentOptions.ClientId)}"]))

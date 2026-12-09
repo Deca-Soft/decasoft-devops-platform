@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\hosts\Decasoft.DevOpsPlatform.Hosts.Web\Decasoft.DevOpsPlatform.Hosts.Web.csproj" />
+    <ProjectReference Include="..\..\hosts\Decasoft.DevOpsPlatform.Hosts.Agents\Decasoft.DevOpsPlatform.Hosts.Agents.csproj" />
     <ProjectReference Include="..\Decasoft.DevOpsPlatform.TestAuth\Decasoft.DevOpsPlatform.TestAuth.csproj" />
     <ProjectReference Include="..\..\tools\LocalOidc\Decasoft.DevOpsPlatform.Tools.LocalOidc.csproj" />
   </ItemGroup>

@@ -17,12 +17,13 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                 name: "Kind",
                 table: "ChangeRequestRuns",
                 type: "int",
-                nullable: false,
-                defaultValue: 1);
+                nullable: true);
 
             // A SQL script runs the whole migration as one batch, which is compiled before the column above exists; EXEC compiles
-            // the statement only when it runs (DOP-150).
-            migrationBuilder.Sql("EXEC(N'ALTER TABLE [ChangeRequestRuns] ADD CONSTRAINT [CK_ChangeRequestRuns_Kind] CHECK ([Kind] IN (1, 2))');");
+            // each statement only when it runs (DOP-150). Every run marked before DOP-170 was marked by hand.
+            migrationBuilder.Sql("EXEC(N'UPDATE [ChangeRequestRuns] SET [Kind] = 1 WHERE [MarkedAtUtc] IS NOT NULL');");
+            migrationBuilder.Sql(
+                "EXEC(N'ALTER TABLE [ChangeRequestRuns] ADD CONSTRAINT [CK_ChangeRequestRuns_Kind] CHECK (([MarkedAtUtc] IS NULL AND [Kind] IS NULL) OR ([MarkedAtUtc] IS NOT NULL AND [Kind] IN (1, 2)))');");
         }
 
         /// <inheritdoc />

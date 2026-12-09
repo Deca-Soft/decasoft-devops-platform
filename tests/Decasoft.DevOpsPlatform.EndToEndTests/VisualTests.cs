@@ -46,6 +46,10 @@ public sealed class VisualTests : BrowserTest
     [DataRow(Screen.RequestApproved, PhoneWidth)]
     [DataRow(Screen.RequestVerified, DesktopWidth)]
     [DataRow(Screen.RequestVerified, PhoneWidth)]
+    [DataRow(Screen.RequestFailed, DesktopWidth)]
+    [DataRow(Screen.RequestFailed, PhoneWidth)]
+    [DataRow(Screen.RequestPreviewFailed, DesktopWidth)]
+    [DataRow(Screen.RequestPreviewFailed, PhoneWidth)]
     [DataRow(Screen.Approvals, DesktopWidth)]
     [DataRow(Screen.Approvals, PhoneWidth)]
     [DataRow(Screen.ApprovalsReadyToRun, DesktopWidth)]
@@ -58,6 +62,8 @@ public sealed class VisualTests : BrowserTest
     [DataRow(Screen.HomeRequester, PhoneWidth)]
     [DataRow(Screen.HomeViewer, DesktopWidth)]
     [DataRow(Screen.HomeViewer, PhoneWidth)]
+    [DataRow(Screen.Execution, DesktopWidth)]
+    [DataRow(Screen.Execution, PhoneWidth)]
     public async Task EachScreenMatchesItsApprovedImage(Screen screen, int width)
     {
         var name = ScreenName(screen, width);

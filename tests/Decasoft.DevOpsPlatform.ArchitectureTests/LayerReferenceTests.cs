@@ -15,6 +15,7 @@ public sealed class LayerReferenceTests
 {
     private const string Prefix = "Decasoft.DevOpsPlatform.";
     private static readonly string[] ProductionFolders = ["src", "hosts"];
+    private static readonly string[] AgentsHostPackages = ["Azure.Identity"];
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -37,6 +38,49 @@ public sealed class LayerReferenceTests
     [TestMethod]
     public void WebUiReferencesOnlyApplication() =>
         AssertReferences("src", "Web.UI", "Application");
+
+    [TestMethod]
+    public void TheClaudeAdapterReferencesOnlyApplication() =>
+        AssertReferences("src", "Infrastructure.Claude", "Application");
+
+    // docs/23 §2: the process that reads untrusted model output holds nothing that reads Azure or SQL.
+    [TestMethod]
+    public void TheAgentsHostReferencesOnlyApplicationTheClaudeAdapterAndServiceDefaults() =>
+        AssertReferences("hosts", "Hosts.Agents", "Application", "Infrastructure.Claude", "ServiceDefaults");
+
+    [TestMethod]
+    public void TheAgentsHostTakesNoDatabaseAzureEstateOrAzurePortPackageOrType()
+    {
+        var folder = Path.Combine(RepositoryRoot(), "hosts", Prefix + "Hosts.Agents");
+        var packages = XDocument.Load(Path.Combine(folder, Prefix + "Hosts.Agents.csproj")).Descendants("PackageReference")
+            .Select(element => (string?)element.Attribute("Include") ?? string.Empty)
+            .ToArray();
+        var sources = Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories)
+            .Where(file => !file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .Where(file => Regex.IsMatch(File.ReadAllText(file), @"Application\.Azure|Infrastructure\.(Azure|Persistence)|EntityFrameworkCore|Azure\.ResourceManager|Microsoft\.Data\.SqlClient|Azure\.Security\.KeyVault"))
+            .Select(Path.GetFileName)
+            .ToArray();
+
+        CollectionAssert.AreEqual(AgentsHostPackages, packages, "Azure.Identity only for its own Layer 1 token (docs/23 §2).");
+        Assert.IsEmpty(sources, $"The Agents host names an Azure port, the database or an Azure estate client in: {string.Join(", ", sources)}.");
+    }
+
+    [TestMethod]
+    public void NoProjectReferencesAClaudeAgentSdkAndOnlyTheClaudeAdapterMayTakeTheClaudeSdk()
+    {
+        var root = RepositoryRoot();
+        var offenders = Directory.EnumerateFiles(root, "*.csproj", SearchOption.AllDirectories)
+            .Where(project => !project.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .SelectMany(project => XDocument.Load(project).Descendants("PackageReference")
+                .Select(element => (Project: Path.GetFileNameWithoutExtension(project), Package: (string?)element.Attribute("Include") ?? string.Empty)))
+            .Where(reference =>
+                Regex.IsMatch(reference.Package, @"claude.*agent|agent.*sdk", RegexOptions.IgnoreCase)
+                || (reference.Package.Contains("Anthropic", StringComparison.OrdinalIgnoreCase) && reference.Project != Prefix + "Infrastructure.Claude"))
+            .Select(reference => $"{reference.Project}: {reference.Package}")
+            .ToArray();
+
+        Assert.IsEmpty(offenders, string.Join(Environment.NewLine, offenders));
+    }
 
     [TestMethod]
     public async Task ComponentTestsReferenceOnlyWebUiAndApplication()

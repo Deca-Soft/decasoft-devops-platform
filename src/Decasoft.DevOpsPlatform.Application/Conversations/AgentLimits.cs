@@ -60,7 +60,7 @@ public sealed class AgentLimits
     /// </summary>
     public TimeSpan LeaseDuration { get; init; } = TimeSpan.FromSeconds(210);
 
-    /// <summary>The worker's heartbeat interval; at most a quarter of <see cref="LeaseDuration"/>.</summary>
+    /// <summary>The longest wait between the worker's heartbeats, which beat every 5 s when this is longer; at most a quarter of <see cref="LeaseDuration"/>.</summary>
     public TimeSpan LeaseRenewAfter { get; init; } = TimeSpan.FromSeconds(30);
 
     /// <summary>How long a claim waits for a turn before it answers that there is none.</summary>

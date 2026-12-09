@@ -109,6 +109,8 @@ builder.Services.AddOptions<AgentLimits>()
     .ValidateOnStart();
 // Singleton: stateless, like the validators the options system registers itself.
 builder.Services.AddSingleton<IValidateOptions<AgentLimits>, AgentLimitsValidator>();
+// Singleton: stateless, like the validators the options system registers itself.
+builder.Services.AddSingleton<IValidateOptions<AgentLimits>, NoClaudeCredentialValidator>();
 // Singleton: immutable, the validated options themselves.
 builder.Services.AddSingleton(sp => sp.GetRequiredService<IOptions<AgentLimits>>().Value);
 

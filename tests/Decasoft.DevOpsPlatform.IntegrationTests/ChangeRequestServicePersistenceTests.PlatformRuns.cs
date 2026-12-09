@@ -20,7 +20,7 @@ namespace Decasoft.DevOpsPlatform.IntegrationTests;
 // answer, and the migration that adds the run's kind.
 public sealed partial class ChangeRequestServicePersistenceTests
 {
-    private const string MigrationBeforePlatformRuns = "20261208234326_PlatformSettings";
+    private const string MigrationBeforePlatformRuns = "20261209011629_RequestsByLastChange";
     private const string PlatformRunsMigration = "PlatformRuns";
 
     [TestMethod]
@@ -85,7 +85,7 @@ public sealed partial class ChangeRequestServicePersistenceTests
         Assert.IsTrue(
             (await InScopeAsync<PlatformDbContext, IEnumerable<string>>(db => db.Database.GetAppliedMigrationsAsync(TestContext.CancellationToken))).Last().EndsWith($"_{PlatformRunsMigration}", StringComparison.Ordinal),
             "The script recorded the migration as applied.");
-        Assert.AreEqual(ChangeRequestRunKind.Manual, Assert.ContainsSingle(await InScopeAsync<PlatformDbContext, List<ChangeRequestRunKind>>(db =>
+        Assert.AreEqual(ChangeRequestRunKind.Manual, Assert.ContainsSingle(await InScopeAsync<PlatformDbContext, List<ChangeRequestRunKind?>>(db =>
             db.Set<ChangeRequestRun>().Select(r => r.Kind).ToListAsync(TestContext.CancellationToken))));
     }
 

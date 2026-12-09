@@ -23,7 +23,7 @@ public sealed class WriteActionGuardTests
         ("ChangeRequestApprovals.cs", "ListAwaitingDecisionAsync"),
         ("ChangeRequestApprovals.cs", "GetDecisionAccessAsync"),
         ("RequestPreviews.cs", "QueueRefusal"),
-        ("ChangeRequestRuns.cs", "ListReadyToMarkAsync"),
+        ("ChangeRequestRuns.cs", "ListMarkableAsync"),
         ("ChangeRequestRuns.cs", "MayMark"),
         ("AgentChat.cs", "MayChat"),
         ("ChangeRequestPlatformRuns.cs", "GetAccessAsync"),

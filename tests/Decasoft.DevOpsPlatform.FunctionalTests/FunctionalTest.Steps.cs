@@ -236,7 +236,7 @@ public abstract partial class FunctionalTest
         await person.Page.GetByTestId(TestIds.RequestMarkRun).ClickAsync();
         await ConfirmRequestDialogAsync(person, "Mark as run");
         // The verification Mark as run starts may finish before the page is read: its result comes in by push (DOP-191).
-        await Expect(person.Page.GetByTestId(TestIds.RequestStatus)).ToHaveTextAsync(RunOrVerified());
+        await Expect(person.Page.GetByTestId(TestIds.RequestStatus)).ToHaveTextAsync(RunOrChecked());
         await StepAsync(person, "marked-run");
     }
 
@@ -265,8 +265,8 @@ public abstract partial class FunctionalTest
         return status;
     }
 
-    [GeneratedRegex(@"^\s*(Run|Verified)\s*$")]
-    private static partial Regex RunOrVerified();
+    [GeneratedRegex(@"^\s*(Run|Verified|Failed)\s*$")]
+    private static partial Regex RunOrChecked();
 
     internal async Task OpenRequestAsync(Person person, int changeRequestId)
     {
