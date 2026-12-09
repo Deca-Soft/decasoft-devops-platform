@@ -17,6 +17,7 @@ public sealed partial class RequestFlowTests
         await GoToAsync(requester, "/requests/new");
         await requester.GetByTestId(TestIds.NewRequestProject).SelectOptionAsync(new SelectOptionValue { Label = "platform" });
         await requester.GetByTestId(TestIds.NewRequestEnvironment).SelectOptionAsync(new SelectOptionValue { Label = $"{DevEnvironment} · Development" });
+        await requester.GetByTestId(TestIds.NewRequestBlueprint).SelectOptionAsync(new SelectOptionValue { Label = "Private storage account" });
         var account = requester.Locator("[data-field='accountName'] input");
 
         await account.FillAsync(ScriptedPreviews.InUseAccount);
