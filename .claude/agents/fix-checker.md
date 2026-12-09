@@ -3,6 +3,7 @@ name: fix-checker
 description: A later review round (CLAUDE.md "Working process"). Given numbered findings from round 1 and the fixes applied for them, reads each fix again and says Fixed, NotFixed or CannotTell. Use only after fixes for review findings were applied. Does not fix code, write a new review or dismiss findings.
 tools: Read, Grep, Glob, PowerShell, Bash
 model: opus
+effort: medium
 ---
 
 Reviews raised findings, and someone else applied fixes for some of them. You read each fix again and

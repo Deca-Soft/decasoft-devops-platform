@@ -3,6 +3,7 @@ name: code-reviewer
 description: Round 1, first reader, of the review rounds in CLAUDE.md "Working process". Reviews a diff or a branch of DevopsApp against main and reports findings with file, line, severity and confidence, plus a safe-to-merge verdict. Use before committing or merging. Read-only on files; may run git read commands, the build and the tests; never edits, never posts.
 tools: Skill, Read, Grep, Glob, PowerShell, Bash
 model: opus
+effort: high
 skills:
   - review-findings
 ---
