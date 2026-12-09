@@ -62,6 +62,9 @@ public enum ChangeRequestStatus
 public enum ChangeRequestOrigin
 {
     Form = 1,
+
+    /// <summary>Saved by the requester from a draft the assistant proposed (docs/23 §6.1).</summary>
+    Assistant = 2,
 }
 
 /// <summary>
@@ -134,7 +137,8 @@ public sealed class ChangeRequest : AuditableEntity
     }
 
     /// <param name="project">The saved project: its id and its key, which names the stack (docs/06), come from the one row.</param>
-    public static ChangeRequest Create(Guid creationKey, Project project, int environmentId, string blueprintKey, string instanceName, int requesterUserId)
+    public static ChangeRequest Create(
+        Guid creationKey, Project project, int environmentId, string blueprintKey, string instanceName, int requesterUserId, ChangeRequestOrigin origin = ChangeRequestOrigin.Form)
     {
         ArgumentNullException.ThrowIfNull(project);
         RequireKey(creationKey);
@@ -153,7 +157,7 @@ public sealed class ChangeRequest : AuditableEntity
             StackKey = StackKeyOf(stackName),
             RequesterUserId = requesterUserId,
             Status = ChangeRequestStatus.Draft,
-            Origin = ChangeRequestOrigin.Form,
+            Origin = Enum.IsDefined(origin) ? origin : throw new DomainException(ChangeRequestErrorCodes.ReferenceInvalid, DomainErrorKind.Validation, "A change request needs a known origin."),
         };
     }
 

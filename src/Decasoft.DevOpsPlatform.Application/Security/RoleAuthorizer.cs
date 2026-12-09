@@ -42,6 +42,8 @@ public static class AuthorizationTable
 
         [AppAction.ReadPlatformSettings] = new[] { AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
         [AppAction.ChangePlatformSettings] = new[] { AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
+        [AppAction.ProposeDraft] = new[] { AppRoles.Requester, AppRoles.Approver, AppRoles.BackupApprover, AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
+        [AppAction.ReadOwnDraft] = new[] { AppRoles.Requester, AppRoles.Approver, AppRoles.BackupApprover, AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
 
         // Only an Admin presses Run (DOP-170); the service also asks that they approved the version.
         [AppAction.RunRequest] = new[] { AppRoles.Admin }.ToFrozenSet(StringComparer.Ordinal),
@@ -53,6 +55,7 @@ public static class AuthorizationTable
         {
             AppAction.ReadInventory, AppAction.ReadProjects, AppAction.SearchPeople, AppAction.ListAzureScopes, AppAction.ReadPreviews, AppAction.ReadAnyRequestPreview,
             AppAction.ReadRequests, AppAction.ReadOwnConversations, AppAction.ListOwnProjects, AppAction.ListBlueprints, AppAction.ListInventoryResources, AppAction.ReadPlatformSettings,
+            AppAction.ReadOwnDraft,
         }.ToFrozenSet();
 
     public static bool IsWrite(AppAction action) => !Reads.Contains(action);

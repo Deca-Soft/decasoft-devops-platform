@@ -6,6 +6,7 @@ using Decasoft.DevOpsPlatform.Application.Users;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
+using Decasoft.DevOpsPlatform.Domain.Reviews;
 using Decasoft.DevOpsPlatform.Domain.Users;
 using Decasoft.DevOpsPlatform.UnitTests.Inventory;
 using Decasoft.DevOpsPlatform.UnitTests.Secrets;
@@ -45,6 +46,23 @@ public sealed class AgentTurnLifecycleTests
         var other = await Assert.ThrowsExactlyAsync<DomainException>(() => setup.Leases.VerifyAsync(setup.Ticket(), TurnId, TestContext.CancellationToken));
 
         Assert.AreEqual(AgentErrors.TicketRejected, other.Code);
+    }
+
+    [TestMethod]
+    public async Task AFinishedReviewTurnHandsItsStepEndToTheChainAndAChatTurnDoesNot()
+    {
+        var chat = new Setup();
+        var review = new Setup();
+        Set(review.Turn, nameof(AgentTurn.Kind), AgentTurnKind.Review);
+        Set(review.Turn, nameof(AgentTurn.ChainId), (int?)7);
+        Set(review.Turn, nameof(AgentTurn.Step), (byte?)2);
+
+        await chat.Finish.FinishAsync(chat.Ticket(), new FinishTurn(AgentTurnStatus.TimedOut, null, null), TestContext.CancellationToken);
+        await review.Finish.FinishAsync(review.Ticket(), new FinishTurn(AgentTurnStatus.TimedOut, null, null), TestContext.CancellationToken);
+
+        Assert.IsEmpty(chat.ReviewEnds.Ended);
+        var (conversationId, ended) = Assert.ContainsSingle(review.ReviewEnds.Ended);
+        Assert.AreEqual($"{review.Turn.ConversationId}|7|2|{AgentTurnStatus.TimedOut}|{AgentErrors.TurnTimedOut}", $"{conversationId}|{ended.ChainId}|{ended.Step}|{ended.Status}|{ended.ErrorCode}");
     }
 
     [TestMethod]
@@ -201,6 +219,59 @@ public sealed class AgentTurnLifecycleTests
         Assert.AreEqual($"1|{Now.AddSeconds(210):O}", $"{setup.Turn.ModelCalls}|{setup.Turn.LeaseExpiresAtUtc:O}");
     }
 
+    [TestMethod]
+    public async Task AReviewTurnReservesOnTheRequestReviewScopeForTheReviewMaxTokens()
+    {
+        var setup = new Setup();
+        Set(setup.Turn, nameof(AgentTurn.Kind), AgentTurnKind.Review);
+        var budget = new RecordingBudget(new UnmeteredModelCallBudget(new AgentLimits { ReviewMaxTokens = 3_000 }));
+
+        var reserved = await setup.Reserve(budget).ReserveAsync(setup.Ticket(), sequence: 1, attempt: 1, afterSequence: 0, TestContext.CancellationToken);
+
+        Assert.AreEqual($"3000|{ModelCallScope.RequestReview}", $"{reserved.MaxTokens}|{budget.Scope}");
+    }
+
+    [TestMethod]
+    public async Task AReviewStepIsChargedToTheRequestersUserCounterWhoeverHoldsItsTicket()
+    {
+        var setup = new Setup();
+        Set(setup.Turn, nameof(AgentTurn.Kind), AgentTurnKind.Review);
+        setup.Turns.ReviewRequester = Owner + 40;
+        var budget = new RecordingBudget(new UnmeteredModelCallBudget(new AgentLimits()));
+
+        await setup.Reserve(budget).ReserveAsync(setup.Ticket(), sequence: 1, attempt: 1, afterSequence: 0, TestContext.CancellationToken);
+
+        Assert.AreEqual(Owner + 40, budget.UserId, "An approver-side step charges the requester (docs/23 §15 item 8), not the approver on the ticket.");
+    }
+
+    [TestMethod]
+    public async Task AChatTurnReservesOnTheChatScope()
+    {
+        var setup = new Setup();
+        var budget = new RecordingBudget(new UnmeteredModelCallBudget(new AgentLimits { ReviewMaxTokens = 3_000 }));
+
+        var reserved = await setup.Reserve(budget).ReserveAsync(setup.Ticket(), sequence: 1, attempt: 1, afterSequence: 0, TestContext.CancellationToken);
+
+        Assert.AreEqual($"8000|{ModelCallScope.Chat}", $"{reserved.MaxTokens}|{budget.Scope}");
+    }
+
+    private sealed class RecordingBudget(IModelCallBudget inner) : IModelCallBudget
+    {
+        public ModelCallScope? Scope { get; private set; }
+
+        public int? UserId { get; private set; }
+
+        public Task<ModelCallBudget> ReserveAsync(ModelCallBudgetRequest request, CancellationToken cancellationToken)
+        {
+            Scope = request.Scope;
+            UserId = request.UserId;
+            return inner.ReserveAsync(request, cancellationToken);
+        }
+
+        public Task<long?> SettleAsync(ModelCallBudgetRequest request, string? usageJson, string? servedModel, CancellationToken cancellationToken) =>
+            inner.SettleAsync(request, usageJson, servedModel, cancellationToken);
+    }
+
     private static void Set(object target, string property, object? value) => target.GetType().GetProperty(property)!.SetValue(target, value);
 
     private sealed class RefusingBudget : IModelCallBudget
@@ -228,13 +299,16 @@ public sealed class AgentTurnLifecycleTests
             Turns.Rows.Add(Turn);
             Users.Register(Owner);
             var time = new FakeTimeProvider(Now);
-            Finish = new AgentTurnFinish(Turns, Store, Store, Store, new AgentToolResults(new FakeToolCalls(), Turns, Store, Store, Store, time), time, new RecordingLogger<AgentTurnFinish>());
+            Finish = new AgentTurnFinish(
+                Turns, Store, Store, Store, new AgentTurnEnds(new AgentToolResults(new FakeToolCalls(), Turns, Store, Store, Store, time), ReviewEnds), time, new RecordingLogger<AgentTurnFinish>());
             Leases = new AgentTurnLeases(Turns, new UserSessions(Users, Store, new SessionEndNotifier(new RecordingLogger<SessionEndNotifier>()), time), Finish, new AgentLimits(), time);
         }
 
         public FakeConversationStore Store { get; } = new();
 
         public FakeAgentTurns Turns { get; } = new();
+
+        public RecordingReviewEnds ReviewEnds { get; } = new();
 
         public SessionUsers Users { get; } = new();
 
@@ -251,7 +325,7 @@ public sealed class AgentTurnLifecycleTests
             var time = new FakeTimeProvider(Now);
             var gate = new AgentMessageGate(
                 ScanAnswers.Scanner(ScanAnswers.Finishing), Store, Store, new SessionUser(Owner, SessionIssued, AppRoles.Requester), new AgentLimits(), time, new RecordingLogger<AgentMessageGate>());
-            return new AgentModelCallReserve(Turns, Store, budget, gate, new AgentLimits(), time);
+            return new AgentModelCallReserve(Turns, Turns, Store, budget, gate, new AgentLimits(), time);
         }
 
         public AgentTicket Ticket() =>
@@ -260,10 +334,10 @@ public sealed class AgentTurnLifecycleTests
 }
 
 /// <summary>
-/// The turn rows a lease check, a heartbeat and a finish read; a claim's statements are SQL's and the SQL tests run them. A tool
+/// The turn rows a lease check, a heartbeat, a finish and the review sweep read; a claim's statements are SQL's and the SQL tests run them. A tool
 /// call's fence holds while <see cref="LeaseHeld"/> is true.
 /// </summary>
-internal sealed class FakeAgentTurns : IAgentTurnRepository
+internal sealed class FakeAgentTurns : IAgentTurnRepository, IReviewRepository
 {
     public List<AgentTurn> Rows { get; } = [];
 
@@ -271,7 +345,13 @@ internal sealed class FakeAgentTurns : IAgentTurnRepository
 
     public bool LeaseHeld { get; set; } = true;
 
+    public int? ReviewRequester { get; set; }
+
     public int ToolCalls { get; private set; }
+
+    public bool ExpiredReview { get; set; }
+
+    public int ReviewSweeps { get; private set; }
 
     public Task<bool> FenceAsync(int turnId, Guid leaseOwner, DateTimeOffset nowUtc, CancellationToken cancellationToken) => Task.FromResult(LeaseHeld);
 
@@ -298,6 +378,9 @@ internal sealed class FakeAgentTurns : IAgentTurnRepository
 
     public Task<LeasedTurn?> FindLeasedAsync(Guid claimKey, DateTimeOffset nowUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
 
+    public Task<int?> FindReviewRequesterAsync(int turnId, CancellationToken cancellationToken) =>
+        Task.FromResult(Rows.Any(t => t.Id == turnId && t.Kind == AgentTurnKind.Review) ? ReviewRequester ?? 0 : (int?)null);
+
     public Task<bool> PromptVersionExistsAsync(string promptVersion, CancellationToken cancellationToken) => throw new NotSupportedException();
 
     public void AddPromptVersion(AgentPromptVersion promptVersion) => throw new NotSupportedException();
@@ -307,6 +390,52 @@ internal sealed class FakeAgentTurns : IAgentTurnRepository
     public Task<IReadOnlyList<int>> RetireConversationsAsync(string role, DateTimeOffset idleSinceUtc, int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
 
     public Task<IReadOnlyList<EndedTurn>> FailQueuedOfRetiredAsync(int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<IReadOnlyList<EndedTurn>> FailReviewsOfRetiredAsync(DateTimeOffset nowUtc, DateTimeOffset idleSinceUtc, int maxCount, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<IReadOnlyList<EndedTurn>> InterruptExpiredReviewsAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken)
+    {
+        ReviewSweeps++;
+        return Task.FromResult<IReadOnlyList<EndedTurn>>([]);
+    }
+
+    public Task<bool> AnyExpiredReviewAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken) => Task.FromResult(ExpiredReview);
+
+    public Task<bool> TryTakeReviewAsync(Guid claimKey, IReadOnlyList<ReviewerOffer> offers, DateTimeOffset nowUtc, DateTimeOffset leaseExpiresAtUtc, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public void AddChain(ReviewChain chain) => throw new NotSupportedException();
+
+    public void AddStepStart(ReviewStepStart start) => throw new NotSupportedException();
+
+    public void AddOutcome(ReviewStepOutcomeRecord outcome) => throw new NotSupportedException();
+
+    public void AddFinding(ReviewFinding finding) => throw new NotSupportedException();
+
+    public void AddAnswer(ReviewFindingAnswer answer) => throw new NotSupportedException();
+
+    public void AddInformationalAck(ReviewInformationalAck acknowledgement) => throw new NotSupportedException();
+
+    public Task<IReadOnlyList<RecordedAnswer>> ListAnswersAsync(int changeRequestId, ReviewSide side, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<bool> IsAcknowledgedAsync(int chainId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<TResult?> GetChainAsync<TResult>(int chainId, Expression<Func<ReviewChain, TResult>> selector, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<ReviewChain?> FindChainByCreationKeyAsync(Guid creationKey, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<IReadOnlyList<ChainState>> ListChainsAsync(int changeRequestId, ReviewSide side, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<IReadOnlyList<IReadOnlyList<StepEnd>>> ListRequesterOutcomesOfConversationAsync(int conversationId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<IReadOnlyList<StepEnd>> ListOutcomesAsync(int chainId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<IReadOnlyList<ChainFinding>> ListFindingsAsync(int chainId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<IReadOnlyDictionary<int, string>> ListEvidenceAsync(int chainId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<bool> TryCountChainStartAsync(int userId, DateOnly day, int max, CancellationToken cancellationToken) => throw new NotSupportedException();
 
     public Task<IReadOnlyList<EndedTurn>> CancelStoppedAsync(DateTimeOffset nowUtc, int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
 
@@ -381,4 +510,16 @@ internal sealed class SessionUsers : IUserRepository
     public Task<IReadOnlyList<int>> ListIdsSignedInWithAnyAsync(UserRoles roles, int maxCount, CancellationToken cancellationToken) => throw new NotSupportedException();
 
     private static DateTimeOffset Now => new(2026, 12, 8, 9, 0, 0, TimeSpan.Zero);
+}
+
+/// <summary>Stands in for the review chain: what a turn's end handed it.</summary>
+internal sealed class RecordingReviewEnds : IReviewTurnEnds
+{
+    public List<(int ConversationId, EndedReviewTurn Turn)> Ended { get; } = [];
+
+    public Task EndedAsync(int conversationId, EndedReviewTurn turn, CancellationToken cancellationToken)
+    {
+        Ended.Add((conversationId, turn));
+        return Task.CompletedTask;
+    }
 }

@@ -6,6 +6,7 @@ using Decasoft.DevOpsPlatform.Application.Blueprints;
 using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Application.Requests;
+using Decasoft.DevOpsPlatform.Application.Reviews;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
@@ -83,6 +84,22 @@ public sealed partial class RequestPagesTests : ComponentTest
 
         Assert.HasCount(shown ? 2 : 0, page.FindAll($"[data-testid={TestIds.RequestApprove}], [data-testid={TestIds.RequestReject}]"));
         Assert.HasCount(1, page.FindAll($"[data-testid={TestIds.RequestNoAiCheck}]"));
+    }
+
+    [TestMethod]
+    public void AnApproverOfARequestDraftedWithTheAssistantReadsThatNoAiCheckRanOnIt()
+    {
+        Decides(true);
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(origin: ChangeRequestOrigin.Assistant));
+        Runner.Answer<SubmitCheckViews, SubmitCheckStarted?>(null);
+        Runner.Answer<ApproverCheckViews, ApproverCheckDto?>(null);
+        using var context = CreateContext();
+
+        var page = RenderDetail(context);
+
+        Assert.AreEqual(
+            "Drafted with the assistant: no AI check ran on it. Review the parameters and the preview yourself.",
+            page.Find($"[data-testid={TestIds.RequestNoAiCheck}]").TextContent.Trim());
     }
 
     [TestMethod]
@@ -1026,12 +1043,13 @@ public sealed partial class RequestPagesTests : ComponentTest
         bool previewed = true,
         string? previewRefusalCode = null,
         bool mayMarkRun = false,
-        RequestRunHistoryDto? runHistory = null)
+        RequestRunHistoryDto? runHistory = null,
+        ChangeRequestOrigin origin = ChangeRequestOrigin.Form)
     {
         var versionCount = superseded ? 2 : 1;
         var summary = new ChangeRequestSummaryDto(
             RequestId, RequestVersion, ProjectId: 1, EnvironmentId: 2, "stack-billing.e2.storage-private.stbilling01", status, RequesterUserId: Requester, versionCount, Now,
-            ChangeRequestOrigin.Form, awaitingSecond);
+            origin, awaitingSecond);
         IReadOnlyList<ChangeRequestVersionDto> versions = superseded
             ? [new(1, new string('a', 64), 7, Now, SupersededAtUtc: Now, []), new(2, LatestHash, 7, Now, null, [])]
             : [new(1, LatestHash, 7, Now, null, [])];

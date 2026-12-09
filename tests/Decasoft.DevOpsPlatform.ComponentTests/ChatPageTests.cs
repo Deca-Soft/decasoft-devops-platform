@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Bunit;
 using Decasoft.DevOpsPlatform.Application.Conversations;
+using Decasoft.DevOpsPlatform.Application.Conversations.Tools;
 using Decasoft.DevOpsPlatform.Application.Requests;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
 using Decasoft.DevOpsPlatform.Web.UI;
@@ -63,6 +64,23 @@ public sealed class ChatPageTests : ComponentTest
         Assert.IsEmpty(log.QuerySelectorAll("b, a, script, strong, h1"), "No markup from a message reaches the page.");
         var messages = page.FindAll($"[data-testid={TestIds.ChatMessage}]").Select(m => m.TextContent).ToList();
         CollectionAssert.AreEqual(new[] { $"You: {TypedText}", $"Assistant: {Reply}" }, messages);
+    }
+
+    [TestMethod]
+    public void EachMessageHasOneAnchorTheSubmitCheckLinksTo()
+    {
+        using var context = CreateContext();
+        Offered();
+        Conversation(
+            Turn(AgentTurnStatus.Completed),
+            Typed(1, "What's in billing dev?"),
+            Assistant(2, """[{"type":"text","text":"Let me look."},{"type":"tool_use","id":"toolu_01","name":"inventory_list_resources_v1","input":{}}]"""),
+            new ConversationMessageDto(3, MessageRole.User, MessageOrigin.ToolResults, """[{"type":"tool_result","tool_use_id":"toolu_01","content":"{}"}]""", true, Now));
+
+        var page = Open(context);
+
+        Assert.AreEqual("msg-1|msg-2", string.Join('|', page.FindAll("[id^=msg-]").Select(e => e.Id)));
+        Assert.AreEqual("msg-2", page.Find($"[data-testid={TestIds.ChatMessage}]:not(#msg-1)").Id, "The message's first line holds its anchor; its tool line has none.");
     }
 
     [TestMethod]
@@ -167,12 +185,12 @@ public sealed class ChatPageTests : ComponentTest
         var context = CreateContext();
         Offered();
         Conversation(Turn(AgentTurnStatus.Completed), Typed(1, "Hello."));
-        Open(context);
-        var whileOpen = ChatEvents.SubscriberCount;
+        var page = Open(context);
+        page.WaitForAssertion(() => Assert.AreEqual(2, ChatEvents.SubscriberCount, "The chat column and the proposal panel each listen to the conversation."));
 
         await context.DisposeAsync();
 
-        Assert.AreEqual("1|0", $"{whileOpen}|{ChatEvents.SubscriberCount}");
+        Assert.AreEqual(0, ChatEvents.SubscriberCount);
     }
 
     [TestMethod]
@@ -224,6 +242,7 @@ public sealed class ChatPageTests : ComponentTest
     {
         Runner.Answer<ConversationReads, ConversationDto>(new ConversationDto(PublicId, status, null, Now, 1, messages, MoreMessages: false));
         Runner.Answer<ConversationReads, ChatStateDto>(new ChatStateDto(ConversationId, status, turn));
+        Runner.Answer<ChatDraftViews, ChatDraftPanelDto>(new ChatDraftPanelDto(ConversationId, new DraftGetResult(0, null, null)));
     }
 
     private static ChatTurnDto Turn(AgentTurnStatus status, string? code = null) => new(7, status, code, CancelRequested: false, Now.AddSeconds(-5));

@@ -111,6 +111,19 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .HasColumnType("binary(32)")
                         .IsFixedLength();
 
+                    b.Property<int?>("ReviewChainId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("ReviewFindingId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ReviewOutcome")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<byte?>("ReviewStep")
+                        .HasColumnType("tinyint");
+
                     b.Property<string>("ReviewerPromptVersion")
                         .HasMaxLength(64)
                         .IsUnicode(false)
@@ -594,6 +607,15 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.Property<int?>("DraftChangeRequestId")
                         .HasColumnType("int");
 
+                    b.Property<string>("DraftJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int?>("DraftRequestVersionCount")
+                        .HasColumnType("int");
+
+                    b.Property<int>("DraftVersion")
+                        .HasColumnType("int");
+
                     b.Property<DateTimeOffset>("LastActivityUtc")
                         .HasColumnType("datetimeoffset");
 
@@ -640,6 +662,8 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                     b.ToTable("Conversations", null, t =>
                         {
+                            t.HasCheckConstraint("CK_Conversations_Draft", "([DraftVersion] = 0 AND [DraftJson] IS NULL) OR ([DraftVersion] > 0 AND [DraftJson] IS NOT NULL)");
+
                             t.HasCheckConstraint("CK_Conversations_PromptVersion", "[PromptVersion] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
 
                             t.HasCheckConstraint("CK_Conversations_Status", "[Status] COLLATE Latin1_General_100_BIN2 IN (N'Open', N'Closed', N'ReadOnly')");
@@ -1671,7 +1695,7 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                             t.HasCheckConstraint("CK_ChangeRequests_LatestBundleHash", "[LatestBundleHash] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
 
-                            t.HasCheckConstraint("CK_ChangeRequests_Origin", "[Origin] COLLATE Latin1_General_100_BIN2 IN (N'Form')");
+                            t.HasCheckConstraint("CK_ChangeRequests_Origin", "[Origin] COLLATE Latin1_General_100_BIN2 IN (N'Form', N'Assistant')");
 
                             t.HasCheckConstraint("CK_ChangeRequests_RequesterIsCreator", "[RequesterUserId] = [CreatedByUserId]");
 
@@ -1787,7 +1811,7 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
 
                     b.ToTable("ChangeRequestParameters", null, t =>
                         {
-                            t.HasCheckConstraint("CK_ChangeRequestParameters_Provenance", "[Provenance] COLLATE Latin1_General_100_BIN2 IN (N'Person')");
+                            t.HasCheckConstraint("CK_ChangeRequestParameters_Provenance", "[Provenance] COLLATE Latin1_General_100_BIN2 IN (N'Person', N'Assistant', N'BlueprintDefault')");
                         });
                 });
 
@@ -2014,6 +2038,335 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("CK_PlatformRuns_Outcome", "[Outcome] NOT LIKE '%[^a-z0-9._]%' COLLATE Latin1_General_100_BIN2");
 
                             t.HasCheckConstraint("CK_PlatformRuns_Status", "[Status] COLLATE Latin1_General_100_BIN2 IN (N'Queued', N'Running', N'Finished', N'NotFinished')");
+                        });
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Reviews.ReviewChain", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("ChangeRequestId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("CreationKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("RequestVersion")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Run")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Side")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<int>("StartedByUserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreationKey")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ReviewChains_CreationKey");
+
+                    b.HasIndex("StartedByUserId")
+                        .HasDatabaseName("IX_ReviewChains_StartedByUserId");
+
+                    b.HasIndex("ChangeRequestId", "RequestVersion", "Side", "Run")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ReviewChains_ChangeRequestId_RequestVersion_Side_Run");
+
+                    b.ToTable("ReviewChains", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ReviewChains_Numbers", "[RequestVersion] > 0 AND [Run] > 0");
+
+                            t.HasCheckConstraint("CK_ReviewChains_Side", "[Side] COLLATE Latin1_General_100_BIN2 IN (N'Requester', N'Approver')");
+                        });
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Reviews.ReviewChainStart", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("Count")
+                        .HasColumnType("int");
+
+                    b.Property<DateOnly>("Day")
+                        .HasColumnType("date");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "Day")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ReviewChainStarts_UserId_Day");
+
+                    b.ToTable("ReviewChainStarts", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ReviewChainStarts_Count", "[Count] >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Reviews.ReviewFinding", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("ChainId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<int?>("DisputesFindingId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("DuplicateOfFindingId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("EvidenceRefsJson")
+                        .IsRequired()
+                        .HasMaxLength(16384)
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Field")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<int>("Step")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("SubjectSha256")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("binary(32)")
+                        .IsFixedLength();
+
+                    b.Property<string>("Tier")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DisputesFindingId");
+
+                    b.HasIndex("DuplicateOfFindingId");
+
+                    b.HasIndex("ChainId", "Step", "Id")
+                        .HasDatabaseName("IX_ReviewFindings_ChainId_Step_Id");
+
+                    b.ToTable("ReviewFindings", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ReviewFindings_Code", "[Code] COLLATE Latin1_General_100_BIN2 IN (N'target_not_named', N'parameter_not_from_requester', N'value_from_azure_text', N'change_larger_than_asked', N'production_environment', N'production_target', N'security_sensitive_field')");
+
+                            t.HasCheckConstraint("CK_ReviewFindings_Dispute", "[DisputesFindingId] IS NULL OR [Step] = 3");
+
+                            t.HasCheckConstraint("CK_ReviewFindings_Step", "[Step] BETWEEN 0 AND 3");
+
+                            t.HasCheckConstraint("CK_ReviewFindings_Tier", "[Tier] COLLATE Latin1_General_100_BIN2 IN (N'MustAnswer', N'Informational')");
+                        });
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Reviews.ReviewFindingAnswer", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTimeOffset>("AnsweredAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int?>("CarriedFromAnswerId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("FindingId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CarriedFromAnswerId");
+
+                    b.HasIndex("FindingId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ReviewFindingAnswers_FindingId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("ReviewFindingAnswers", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ReviewFindingAnswers_Kind", "[Kind] COLLATE Latin1_General_100_BIN2 IN (N'Reason', N'ProductionConfirmed')");
+
+                            t.HasCheckConstraint("CK_ReviewFindingAnswers_Reason", "([Kind] = N'Reason' AND [Reason] IS NOT NULL) OR ([Kind] = N'ProductionConfirmed' AND [Reason] IS NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Reviews.ReviewInformationalAck", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTimeOffset>("AcknowledgedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("ChainId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChainId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ReviewInformationalAcks_ChainId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("ReviewInformationalAcks", (string)null);
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Reviews.ReviewStepOutcomeRecord", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("ChainId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset>("CompletedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("CutCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<string>("PromptVersion")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("char(64)")
+                        .IsFixedLength();
+
+                    b.Property<string>("ReasonCode")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<int>("RefusedFindingCount")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Step")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChainId", "Step")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ReviewStepOutcomes_ChainId_Step");
+
+                    b.ToTable("ReviewStepOutcomes", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ReviewStepOutcomes_Counts", "[RefusedFindingCount] >= 0 AND [CutCount] >= 0");
+
+                            t.HasCheckConstraint("CK_ReviewStepOutcomes_Outcome", "[Outcome] COLLATE Latin1_General_100_BIN2 IN (N'Ran', N'NotNeeded', N'NotFinished', N'Failed', N'LimitReached', N'CapReached')");
+
+                            t.HasCheckConstraint("CK_ReviewStepOutcomes_PromptVersion", "[PromptVersion] NOT LIKE '%[^0-9a-f]%' COLLATE Latin1_General_100_BIN2");
+
+                            t.HasCheckConstraint("CK_ReviewStepOutcomes_ReasonCode", "[ReasonCode] NOT LIKE '%[^a-z0-9._]%' COLLATE Latin1_General_100_BIN2");
+
+                            t.HasCheckConstraint("CK_ReviewStepOutcomes_Step", "[Step] BETWEEN 0 AND 3");
+                        });
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Reviews.ReviewStepStart", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("ChainId")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("InputSha256")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("binary(32)")
+                        .IsFixedLength();
+
+                    b.Property<string>("ReviewerRole")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(32)");
+
+                    b.Property<DateTimeOffset>("StartedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("Step")
+                        .HasColumnType("int");
+
+                    b.Property<int>("TurnId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChainId", "Step")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ReviewStepStarts_ChainId_Step");
+
+                    b.ToTable("ReviewStepStarts", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ReviewStepStarts_ReviewerRole", "[ReviewerRole] COLLATE Latin1_General_100_BIN2 IN (N'Requester1', N'Requester2', N'Requester3', N'Approver1', N'Approver2', N'Approver3')");
+
+                            t.HasCheckConstraint("CK_ReviewStepStarts_Step", "[Step] BETWEEN 1 AND 3");
                         });
                 });
 
@@ -2659,6 +3012,102 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("ChangeRequestId", "VersionNumber", "Attempt", "BundleHash")
                         .HasPrincipalKey("ChangeRequestId", "VersionNumber", "Attempt", "BundleHash")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Reviews.ReviewChain", b =>
+                {
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Requests.ChangeRequest", null)
+                        .WithMany()
+                        .HasForeignKey("ChangeRequestId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Users.User", null)
+                        .WithMany()
+                        .HasForeignKey("StartedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Reviews.ReviewChainStart", b =>
+                {
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Users.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Reviews.ReviewFinding", b =>
+                {
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Reviews.ReviewChain", null)
+                        .WithMany()
+                        .HasForeignKey("ChainId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Reviews.ReviewFinding", null)
+                        .WithMany()
+                        .HasForeignKey("DisputesFindingId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Reviews.ReviewFinding", null)
+                        .WithMany()
+                        .HasForeignKey("DuplicateOfFindingId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Reviews.ReviewFindingAnswer", b =>
+                {
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Reviews.ReviewFindingAnswer", null)
+                        .WithMany()
+                        .HasForeignKey("CarriedFromAnswerId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Reviews.ReviewFinding", null)
+                        .WithMany()
+                        .HasForeignKey("FindingId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Users.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Reviews.ReviewInformationalAck", b =>
+                {
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Reviews.ReviewChain", null)
+                        .WithMany()
+                        .HasForeignKey("ChainId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Users.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Reviews.ReviewStepOutcomeRecord", b =>
+                {
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Reviews.ReviewChain", null)
+                        .WithMany()
+                        .HasForeignKey("ChainId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Decasoft.DevOpsPlatform.Domain.Reviews.ReviewStepStart", b =>
+                {
+                    b.HasOne("Decasoft.DevOpsPlatform.Domain.Reviews.ReviewChain", null)
+                        .WithMany()
+                        .HasForeignKey("ChainId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

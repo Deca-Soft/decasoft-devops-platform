@@ -300,7 +300,7 @@ public sealed class InventoryToolTests
 
         public Task<ScopedEnvironment?> FindEnvironmentAsync(string projectKey, string environment, InventoryScope scope, CancellationToken cancellationToken) =>
             Task.FromResult(Environments.Where(e => string.Equals(e.ProjectKey, projectKey, StringComparison.OrdinalIgnoreCase) && string.Equals(e.Name, environment, StringComparison.OrdinalIgnoreCase))
-                .Select(e => new ScopedEnvironment(e.ProjectKey, e.Name, e.Kind, e.SubscriptionId, ResourceGroupNames.KeyOf(e.ResourceGroup), Sees(scope, e)))
+                .Select(e => new ScopedEnvironment(e.ProjectKey, e.Name, e.Kind, e.SubscriptionId, ResourceGroupNames.KeyOf(e.ResourceGroup), Sees(scope, e), Environments.IndexOf(e) + 1, Environments.Select(x => x.ProjectKey).Distinct().ToList().IndexOf(e.ProjectKey) + 1, e.Kind == Decasoft.DevOpsPlatform.Domain.Projects.EnvironmentKind.Prod))
                 .FirstOrDefault());
 
         public Task<IReadOnlyList<TResult>> ListInGroupAsync<TResult>(

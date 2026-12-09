@@ -22,6 +22,8 @@ public static class DependencyInjection
         services.AddSingleton<McpEndpointAddress>();
         // Singleton: stateless per call; a turn's state lives in its own call.
         services.AddSingleton<IAgentModel, ClaudeCliModel>();
+        // Singleton: stateless per call; a review step's state lives in its own call.
+        services.AddSingleton<IReviewModel, ClaudeCliReviewer>();
         return services;
     }
 }

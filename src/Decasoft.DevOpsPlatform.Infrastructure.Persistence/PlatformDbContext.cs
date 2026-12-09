@@ -51,6 +51,13 @@ internal sealed class PlatformDbContext(
         modelBuilder.ApplyConfiguration(new Conversations.AgentToolCallResultConfiguration());
         modelBuilder.ApplyConfiguration(new Conversations.AgentPromptVersionConfiguration());
         modelBuilder.ApplyConfiguration(new Settings.PlatformSettingConfiguration());
+        modelBuilder.ApplyConfiguration(new Reviews.ReviewChainConfiguration());
+        modelBuilder.ApplyConfiguration(new Reviews.ReviewStepStartConfiguration());
+        modelBuilder.ApplyConfiguration(new Reviews.ReviewStepOutcomeConfiguration());
+        modelBuilder.ApplyConfiguration(new Reviews.ReviewFindingConfiguration());
+        modelBuilder.ApplyConfiguration(new Reviews.ReviewFindingAnswerConfiguration());
+        modelBuilder.ApplyConfiguration(new Reviews.ReviewInformationalAckConfiguration());
+        modelBuilder.ApplyConfiguration(new Reviews.ReviewChainStartConfiguration());
         base.OnModelCreating(modelBuilder);
     }
 

@@ -75,7 +75,7 @@ public sealed partial class ClaudeCliModel(
             using var turn = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             using var registration = sessions.Open(token, new ToolSession(ledger, sink, time, ToolCallMatchWait, turn.Token));
             process = launcher.Start(new ClaudeProcessStart(
-                executable, ClaudeCliSettings.Arguments(folder.FullName, cliOptions.Value), folder.FullName, SessionEnvironment(token, input.MaxOutputTokens)));
+                executable, ClaudeCliSettings.Arguments(folder.FullName, cliOptions.Value), folder.FullName, SessionEnvironment(credential.Value, token, input.MaxOutputTokens)));
             using var kill = turn.Token.Register(process.Kill);
             var errors = DrainAsync(process.Errors);
 
@@ -231,7 +231,7 @@ public sealed partial class ClaudeCliModel(
         return ending;
     }
 
-    private Dictionary<string, string?> SessionEnvironment(string mcpToken, int? maxOutputTokens)
+    internal static Dictionary<string, string?> SessionEnvironment(ClaudeCredentialOptions credential, string? mcpToken, int? maxOutputTokens)
     {
         var environment = new Dictionary<string, string?>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         foreach (DictionaryEntry entry in System.Environment.GetEnvironmentVariables())
@@ -239,13 +239,13 @@ public sealed partial class ClaudeCliModel(
             environment[(string)entry.Key] = (string?)entry.Value;
         }
 
-        var subscriptionToken = credential.Value.Kind == ClaudeCredentialKind.ClaudeCliToken ? credential.Value.Secret : null;
+        var subscriptionToken = credential.Kind == ClaudeCredentialKind.ClaudeCliToken ? credential.Secret : null;
         ClaudeCliSettings.ApplyEnvironment(environment, mcpToken, subscriptionToken, maxOutputTokens);
         return environment;
     }
 
     // Kept only to classify a failure; the CLI's own messages may quote the conversation, so they are never logged.
-    private static async Task<string> DrainAsync(TextReader errors)
+    internal static async Task<string> DrainAsync(TextReader errors)
     {
         var tail = new StringBuilder();
         while (await errors.ReadLineAsync().ConfigureAwait(false) is { } line)

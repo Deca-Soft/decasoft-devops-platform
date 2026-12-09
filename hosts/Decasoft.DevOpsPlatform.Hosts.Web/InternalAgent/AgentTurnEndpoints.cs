@@ -1,20 +1,24 @@
 using Decasoft.DevOpsPlatform.Application.Conversations;
 using Decasoft.DevOpsPlatform.Application.Conversations.Tools;
+using Decasoft.DevOpsPlatform.Application.Reviews;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
+using Decasoft.DevOpsPlatform.Domain.Reviews;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Decasoft.DevOpsPlatform.Hosts.Web.InternalAgent;
 
-internal sealed record ClaimBody(Guid ClaimKey, string? PromptVersion, int PromptBytes, string? FallbackModels);
+internal sealed record ReviewerOfferBody(string? ReviewerRole, string? PromptVersion, int PromptBytes);
+
+internal sealed record ClaimBody(Guid ClaimKey, string? PromptVersion, int PromptBytes, string? FallbackModels, IReadOnlyList<ReviewerOfferBody>? Reviewers = null);
 
 internal sealed record ContextMessage(int Sequence, string Role, string Origin, string ContentJson);
 
 internal sealed record ClaimAnswer(
     int TurnId, int ConversationId, Guid LeaseOwner, DateTimeOffset LeaseExpiresAtUtc, DateTimeOffset DeadlineUtc, int Attempt, string Ticket,
-    IReadOnlyList<ContextMessage> Messages, bool OlderMessages);
+    IReadOnlyList<ContextMessage> Messages, bool OlderMessages, string Kind, string? ReviewerRole, string? ReviewInput, string? ReviewInputError);
 
 internal sealed record FinishBody(string? Outcome, string? ErrorCode, string? RefusalCategory);
 
@@ -36,7 +40,7 @@ internal sealed record ToolCallResponse(string Content, bool IsError);
 /// The turn lifecycle of the Internal Agent API (docs/23 §6.2): claim, then heartbeat and finish, each of these with the
 /// ticket the claim gave, in the <see cref="TicketHeader"/> header.
 /// </summary>
-internal static class AgentTurnEndpoints
+internal static partial class AgentTurnEndpoints
 {
     public const string TicketHeader = "Agent-Ticket";
 
@@ -97,12 +101,15 @@ internal static class AgentTurnEndpoints
         AgentTickets tickets,
         AgentTurnLeases leases,
         AgentModelCallComplete complete,
+        ReviewStepComplete reviewComplete,
         AgentConversationNotifier notifier,
         OperationUser user,
         CancellationToken cancellationToken) =>
         WithTicketAsync(turnId, ticket, tickets, leases.VerifyAsync, notifier, user, async verified =>
         {
-            var completed = await complete.CompleteAsync(verified, sequence, Attempt(attempt), new CompleteModelCall(body.Role, body.Content, body.Usage, body.StopReason, body.ServedModel), cancellationToken);
+            var command = new CompleteModelCall(body.Role, body.Content, body.Usage, body.StopReason, body.ServedModel);
+            var completed = await reviewComplete.CompleteIfReviewAsync(verified, sequence, Attempt(attempt), command, cancellationToken)
+                ?? await complete.CompleteAsync(verified, sequence, Attempt(attempt), command, cancellationToken);
             notifier.Publish(verified.ConversationId);
             return Results.Ok(new CompleteAnswer(completed.Sequence, completed.Withheld, completed.Code));
         }, cancellationToken);
@@ -112,11 +119,19 @@ internal static class AgentTurnEndpoints
 
     private static ContextMessage Context(ConversationMessageDto message) => new(message.Sequence, message.Role.ToString(), message.Origin.ToString(), message.ContentJson);
 
-    private static async Task<IResult> ClaimAsync(ClaimBody body, AgentTurnClaims claims, AgentTickets tickets, AgentConversationNotifier notifier, CancellationToken cancellationToken)
+    private static async Task<IResult> ClaimAsync(
+        ClaimBody body,
+        AgentTurnClaims claims,
+        ReviewStepInputs reviewInputs,
+        AgentTickets tickets,
+        AgentConversationNotifier notifier,
+        ILoggerFactory loggers,
+        CancellationToken cancellationToken)
     {
         try
         {
-            var claimed = await claims.ClaimAsync(new ClaimRequest(body.ClaimKey, body.PromptVersion ?? "", body.PromptBytes, body.FallbackModels), notifier.Publish, cancellationToken);
+            var reviewers = body.Reviewers?.Select(r => new ReviewerPrompt(r?.ReviewerRole ?? "", r?.PromptVersion ?? "", r?.PromptBytes ?? 0)).ToList();
+            var claimed = await claims.ClaimAsync(new ClaimRequest(body.ClaimKey, body.PromptVersion ?? "", body.PromptBytes, body.FallbackModels, reviewers), notifier.Publish, cancellationToken);
             if (claimed is null)
             {
                 return Results.NoContent();
@@ -124,6 +139,7 @@ internal static class AgentTurnEndpoints
 
             var turn = claimed.Turn;
             notifier.Publish(turn.ConversationId);
+            var review = await ReviewInputAsync(reviewInputs, turn, loggers, cancellationToken);
             return Results.Ok(new ClaimAnswer(
                 turn.TurnId,
                 turn.ConversationId,
@@ -132,14 +148,36 @@ internal static class AgentTurnEndpoints
                 turn.DeadlineUtc,
                 turn.Attempt,
                 tickets.Protect(claimed.Ticket),
-                [.. claimed.Messages.Select(Context)],
-                claimed.OlderMessages));
+                review is null ? [.. claimed.Messages.Select(Context)] : [],
+                review is null && claimed.OlderMessages,
+                review is null ? nameof(AgentTurnKind.Chat) : nameof(AgentTurnKind.Review),
+                turn.ReviewerRole,
+                review?.Json,
+                review?.ErrorCode));
         }
         catch (DomainException error)
         {
             return Refusal(error);
         }
     }
+
+    // The turn is already leased: a fault here must still give the host a code to end the step with, not a 500 that leaves it Running.
+    private static async Task<ReviewClaimInput?> ReviewInputAsync(ReviewStepInputs reviewInputs, LeasedTurn turn, ILoggerFactory loggers, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await reviewInputs.ForClaimAsync(turn, cancellationToken);
+        }
+        catch (Exception error) when (error is not DomainException and not OperationCanceledException)
+        {
+            // The type only: the exception's message could quote the draft the input is built from.
+            LogReviewInputUnbuilt(loggers.CreateLogger(typeof(AgentTurnEndpoints)), turn.TurnId, error.GetType().Name);
+            return new ReviewClaimInput(null, ReviewErrorCodes.VersionUnreadable);
+        }
+    }
+
+    [LoggerMessage(EventId = 1, EventName = "ReviewInputUnbuilt", Level = LogLevel.Error, Message = "The review input of turn {TurnId} could not be built ({ExceptionType}); the claim answers it as unreadable.")]
+    private static partial void LogReviewInputUnbuilt(ILogger logger, int turnId, string exceptionType);
 
     private static Task<IResult> HeartbeatAsync(
         int turnId,

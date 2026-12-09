@@ -178,7 +178,7 @@ internal sealed class WebHostFactory(
                 && descriptor.ImplementationFactory?.Method.ReturnType.Name == name));
         }
 
-        foreach (var name in new[] { "NotificationCleanupJob", "TranscriptRetentionJob" })
+        foreach (var name in new[] { "NotificationCleanupJob", "TranscriptRetentionJob", "ReviewSweepJob" })
         {
             services.Remove(services.Single(descriptor => descriptor.ServiceType == typeof(IHostedService) && descriptor.ImplementationType?.Name == name));
         }

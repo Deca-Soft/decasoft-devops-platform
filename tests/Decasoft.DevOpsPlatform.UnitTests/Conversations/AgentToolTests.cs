@@ -52,6 +52,9 @@ public sealed class AgentToolTests
     [DataRow("inventory_get_resource_v1", "resourceRef")]
     [DataRow("inventory_resolve_names_v1", "environment,names,projectKey")]
     [DataRow("inventory_compare_environments_v1", "projectKey,sourceEnvironment,targetEnvironment")]
+    [DataRow("drafts_get_v1", "")]
+    [DataRow("drafts_explain_finding_v1", "findingId")]
+    [DataRow("drafts_propose_keyvault_private_v1", "basedOnDraftVersion,environment,openQuestions,parameters,projectKey,summary,targetResourceRefs")]
     public void EachToolsSchemaIsStrictClosedAndRequiresEveryProperty(string name, string properties)
     {
         var definition = new AgentToolCatalog(RealTools).Definitions.Single(d => d.Name == name);
@@ -62,11 +65,11 @@ public sealed class AgentToolTests
     }
 
     [TestMethod]
-    public void TheCatalogHasSixToolsEachWithADescriptionAndCompareSaysWhatItDoesNotCompare()
+    public void TheCatalogHasTwelveToolsEachWithADescriptionAndCompareSaysWhatItDoesNotCompare()
     {
         var definitions = new AgentToolCatalog(RealTools).Definitions;
 
-        Assert.HasCount(6, definitions);
+        Assert.HasCount(12, definitions);
         Assert.IsTrue(definitions.All(d => !string.IsNullOrWhiteSpace(d.Description)));
         Assert.Contains("not that the resources are identical", definitions.Single(d => d.Name == InventoryCompareEnvironmentsTool.ToolName).Description, StringComparison.Ordinal);
     }

@@ -52,6 +52,12 @@ public enum AppAction
 
     /// <summary>Run an approved request by the platform (DOP-170): an Admin who approved its version, with a step-up verification.</summary>
     RunRequest = 23,
+
+    /// <summary>The agent's <c>drafts_propose_*</c>: a new version of the conversation's own draft, never a request.</summary>
+    ProposeDraft = 24,
+
+    /// <summary>The agent's <c>drafts_get_v1</c>: the conversation's own draft.</summary>
+    ReadOwnDraft = 25,
 }
 
 /// <summary>Decides for the operation's current user. Deny by default: an action with no row, or a user with no listed role, is refused.</summary>

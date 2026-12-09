@@ -27,6 +27,48 @@ public interface IAgentTool
 
     /// <returns>A DTO projection, never raw Azure JSON; the dispatcher curates it.</returns>
     Task<object> RunAsync(object input, CancellationToken cancellationToken);
+
+    /// <summary>What the dispatcher calls: a tool about the conversation's own draft reads <paramref name="scope"/>.</summary>
+    Task<ToolDenial?> CheckAsync(object input, ToolScope scope, CancellationToken cancellationToken) => CheckAsync(input, cancellationToken);
+
+    Task<object> RunAsync(object input, ToolScope scope, CancellationToken cancellationToken) => RunAsync(input, cancellationToken);
+}
+
+/// <summary>The call's conversation and person, from the ticket (docs/23 §3), never from the tool's input.</summary>
+public sealed record ToolScope(int ConversationId, int UserId);
+
+/// <summary>
+/// A <c>drafts_*</c> tool that changes the conversation's draft: <see cref="IAgentTool.RunAsync(object, ToolScope, CancellationToken)"/>
+/// checks outside any transaction and returns what to write; <see cref="WriteAsync"/> writes it inside the transaction that also
+/// stores the call's result row, so a resumed turn never applies it twice (docs/23 §4.1 step 10).
+/// </summary>
+public interface IAgentDraftTool : IAgentTool
+{
+    /// <returns>The tool's result DTO; the dispatcher curates it.</returns>
+    Task<object> WriteAsync(object prepared, ToolScope scope, CancellationToken cancellationToken);
+}
+
+/// <summary>A tool that needs the call's conversation.</summary>
+public abstract class ConversationTool<TInput> : IAgentTool
+    where TInput : class
+{
+    public abstract string Name { get; }
+
+    public abstract AppAction Action { get; }
+
+    public Type InputType => typeof(TInput);
+
+    public Task<ToolDenial?> CheckAsync(object input, CancellationToken cancellationToken) => throw new InvalidOperationException($"{Name} needs the call's conversation.");
+
+    public Task<object> RunAsync(object input, CancellationToken cancellationToken) => throw new InvalidOperationException($"{Name} needs the call's conversation.");
+
+    public Task<ToolDenial?> CheckAsync(object input, ToolScope scope, CancellationToken cancellationToken) => CheckAsync((TInput)input, scope, cancellationToken);
+
+    public async Task<object> RunAsync(object input, ToolScope scope, CancellationToken cancellationToken) => await RunAsync((TInput)input, scope, cancellationToken).ConfigureAwait(false);
+
+    protected virtual Task<ToolDenial?> CheckAsync(TInput input, ToolScope scope, CancellationToken cancellationToken) => Task.FromResult<ToolDenial?>(null);
+
+    protected abstract Task<object> RunAsync(TInput input, ToolScope scope, CancellationToken cancellationToken);
 }
 
 /// <summary>What the catalog knows of a tool before any scope exists: the host checks it at start (docs/23 §4.2).</summary>
@@ -54,6 +96,12 @@ public static class AgentToolServices
         Registration<InventoryGetResourceTool, GetResourceInput>(),
         Registration<InventoryResolveNamesTool, ResolveNamesInput>(),
         Registration<InventoryCompareEnvironmentsTool, CompareEnvironmentsInput>(),
+        Registration<DraftsGetTool, NoInput>(),
+        Registration<DraftsExplainFindingTool, ExplainFindingInput>(),
+        Registration<StoragePrivateDraftTool, DraftProposeInput<StoragePrivateParameters>>(),
+        Registration<AppServicePrivateDraftTool, DraftProposeInput<AppServicePrivateParameters>>(),
+        Registration<SqlDatabasePrivateDraftTool, DraftProposeInput<SqlDatabasePrivateParameters>>(),
+        Registration<KeyVaultPrivateDraftTool, DraftProposeInput<KeyVaultPrivateParameters>>(),
     ];
 
     public static IServiceCollection AddCatalogTools(this IServiceCollection services) =>
@@ -63,11 +111,17 @@ public static class AgentToolServices
             .AddAgentTool<InventoryListResourcesTool, ListResourcesInput>()
             .AddAgentTool<InventoryGetResourceTool, GetResourceInput>()
             .AddAgentTool<InventoryResolveNamesTool, ResolveNamesInput>()
-            .AddAgentTool<InventoryCompareEnvironmentsTool, CompareEnvironmentsInput>();
+            .AddAgentTool<InventoryCompareEnvironmentsTool, CompareEnvironmentsInput>()
+            .AddAgentTool<DraftsGetTool, NoInput>()
+            .AddAgentTool<DraftsExplainFindingTool, ExplainFindingInput>()
+            .AddAgentTool<StoragePrivateDraftTool, DraftProposeInput<StoragePrivateParameters>>()
+            .AddAgentTool<AppServicePrivateDraftTool, DraftProposeInput<AppServicePrivateParameters>>()
+            .AddAgentTool<SqlDatabasePrivateDraftTool, DraftProposeInput<SqlDatabasePrivateParameters>>()
+            .AddAgentTool<KeyVaultPrivateDraftTool, DraftProposeInput<KeyVaultPrivateParameters>>();
 
     /// <summary>The tool, Scoped as the services it reads, and its registration, a Singleton the catalog reads at start.</summary>
     public static IServiceCollection AddAgentTool<TTool, TInput>(this IServiceCollection services)
-        where TTool : AgentTool<TInput>, IAgentToolDescription
+        where TTool : class, IAgentTool, IAgentToolDescription
         where TInput : class
     {
         services.AddScoped<IAgentTool, TTool>();
@@ -75,7 +129,7 @@ public static class AgentToolServices
     }
 
     public static AgentToolRegistration Registration<TTool, TInput>()
-        where TTool : AgentTool<TInput>, IAgentToolDescription
+        where TTool : class, IAgentTool, IAgentToolDescription
         where TInput : class =>
         new(TTool.ToolName, TTool.ToolAction, typeof(TInput), TTool.ToolDescription);
 }

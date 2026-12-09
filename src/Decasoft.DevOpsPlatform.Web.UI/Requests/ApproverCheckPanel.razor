@@ -1,0 +1,60 @@
+@using Decasoft.DevOpsPlatform.Application.Reviews
+@using Decasoft.DevOpsPlatform.Domain.Reviews
+
+<section class="panel" aria-label="AI check" data-testid="@TestIds.RequestApproverCheck">
+    <h2 class="panel-title">AI check</h2>
+    @if (Check.RequesterCapReached)
+    {
+        <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" data-testid="@TestIds.RequestApproverCheckUnavailable">AI check limit reached for this conversation: review the request without the requester's reviewers.</FluentMessageBar>
+    }
+    else if (Check.RequesterReviewersDidNotRun)
+    {
+        <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" data-testid="@TestIds.RequestApproverCheckUnavailable">The requester's AI check did not run on this version: review the request without it.</FluentMessageBar>
+    }
+    @if (Check.Running)
+    {
+        <p class="note pending" role="status" data-testid="@TestIds.RequestApproverCheckRunning">The AI check for approvers is running…</p>
+    }
+    <p class="note" data-testid="@TestIds.RequestApproverCheckCounts">@MustAnswerCount must answer · @(Check.Findings.Count - MustAnswerCount) for information</p>
+    @if (Check.Findings.Count > 0)
+    {
+        <ul class="findings">
+            @foreach (var finding in Check.Findings)
+            {
+                <li class="finding" data-testid="@TestIds.RequestApproverCheckFinding" data-finding="@finding.FindingId">
+                    <span class="finding-text">
+                        @SubmitCheckWording.ForApprover(finding.Code)
+                        <span class="meta">Field <span class="mono">@finding.Field</span>@if (finding.Value is not null)
+                            {
+                                <text> = </text><span class="mono">@finding.Value</span>
+                            } · @SubmitCheckWording.Side(finding.Side) · @SubmitCheckWording.Step(finding.Step)@(finding.Disputed ? " · Reviewer 3 disagreed" : null)@(finding.Tier == ReviewFindingTier.MustAnswer ? " · must answer" : " · for information")</span>
+                        @if (finding.AfterSubmission)
+                        {
+                            <span class="meta">Found after submission; the requester did not answer</span>
+                        }
+                    </span>
+                    @if (finding.AnswerKind is not null)
+                    {
+                        <span class="answer" data-testid="@TestIds.RequestApproverCheckAnswer">@Answer(finding)</span>
+                    }
+                </li>
+            }
+        </ul>
+    }
+    <ul class="findings">
+        @foreach (var chain in Check.Chains)
+        {
+            <li class="meta" data-testid="@TestIds.RequestApproverCheckOutcome">@SubmitCheckWording.Chain(chain)</li>
+        }
+    </ul>
+</section>
+
+@code {
+    [Parameter, EditorRequired]
+    public required ApproverCheckDto Check { get; set; }
+
+    private int MustAnswerCount => Check.Findings.Count(f => f.Tier == ReviewFindingTier.MustAnswer);
+
+    private static string Answer(ApproverFindingDto finding) =>
+        finding.AnswerKind == ReviewAnswerKind.ProductionConfirmed ? "The requester confirmed: yes, production" : $"Written by the requester: {finding.AnswerReason}";
+}

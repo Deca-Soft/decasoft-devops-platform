@@ -39,6 +39,7 @@ internal sealed class AuditEntryConfiguration : IEntityTypeConfiguration<AuditEn
         builder.Property(a => a.ResultSha256).HasMaxLength(AuditEntry.Sha256Length).IsFixedLength();
         builder.Property(a => a.OutcomeCode).HasMaxLength(AuditEntry.OutcomeCodeMaxLength).IsUnicode(false);
         builder.Property(a => a.ReviewerPromptVersion).HasMaxLength(AgentPromptVersion.PromptVersionLength).IsFixedLength().IsUnicode(false);
+        builder.Property(a => a.ReviewOutcome).HasMaxLength(32);
 
         builder.HasIndex(a => a.CreationKey)
             .IsUnique()

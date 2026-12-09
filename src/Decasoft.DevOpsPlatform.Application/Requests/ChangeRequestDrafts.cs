@@ -15,7 +15,8 @@ using Decasoft.DevOpsPlatform.Domain.Requests;
 namespace Decasoft.DevOpsPlatform.Application.Requests;
 
 /// <param name="CreationKey">Created by the page once per click: a retried command finds the request its first attempt made.</param>
-public sealed record CreateChangeRequestCommand(Guid CreationKey, int EnvironmentId, string BlueprintKey, string InstanceName);
+/// <param name="Origin">Assistant when the requester saves a draft the assistant proposed (docs/23 §6.1).</param>
+public sealed record CreateChangeRequestCommand(Guid CreationKey, int EnvironmentId, string BlueprintKey, string InstanceName, ChangeRequestOrigin Origin = ChangeRequestOrigin.Form);
 
 /// <param name="CreationKey">Created by the page once per click: a retried command finds the version its first attempt added.</param>
 public sealed record AddRequestVersionCommand(Guid CreationKey, int ChangeRequestId, int ExpectedVersion);
@@ -39,6 +40,7 @@ public sealed class ChangeRequestDrafts(
     ICurrentUser user,
     RequestDraftNotices notices,
     RequestNameChecks names,
+    Reviews.SubmitCheckGate submitChecks,
     TimeProvider time)
 {
     /// <returns>The request's id; the same id for a command repeated with its key.</returns>
@@ -48,7 +50,10 @@ public sealed class ChangeRequestDrafts(
     /// <see cref="ChangeRequestErrorCodes.CreationKeyInUse"/>; a stack name Azure would refuse; <see cref="ChangeRequestErrorCodes.NameInUse"/>
     /// or another reason the name couldn't be checked (<see cref="RequestNameChecks"/>) before anything is written.
     /// </exception>
-    public async Task<int> CreateAsync(CreateChangeRequestCommand command, CancellationToken cancellationToken)
+    public Task<int> CreateAsync(CreateChangeRequestCommand command, CancellationToken cancellationToken) => CreateAsync(command, alongside: null, cancellationToken);
+
+    /// <param name="alongside">Runs in the transaction that creates the request, with its id and <c>Version</c>, and again on a retry that finds it.</param>
+    internal async Task<int> CreateAsync(CreateChangeRequestCommand command, Func<int, int, CancellationToken, Task>? alongside, CancellationToken cancellationToken)
     {
         var roles = await guard.DemandAsync(AppAction.DraftRequest, cancellationToken).ConfigureAwait(false);
         ArgumentNullException.ThrowIfNull(command);
@@ -74,6 +79,11 @@ public sealed class ChangeRequestDrafts(
                         if (await requests.GetForUpdateByCreationKeyAsync(command.CreationKey, ct).ConfigureAwait(false) is { } existing)
                         {
                             requestId = await SameCreateAsync(existing, command, actor, ct).ConfigureAwait(false);
+                            if (alongside is not null)
+                            {
+                                await alongside(requestId, existing.Version, ct).ConfigureAwait(false);
+                            }
+
                             return;
                         }
 
@@ -84,7 +94,7 @@ public sealed class ChangeRequestDrafts(
                         }
 
                         var project = await projects.GetForUpdateAsync(environment.ProjectId, ct).ConfigureAwait(false) ?? throw ChangeRequest.EnvironmentNotFoundError();
-                        var request = ChangeRequest.Create(command.CreationKey, project, environment.Id, command.BlueprintKey, command.InstanceName, actor);
+                        var request = ChangeRequest.Create(command.CreationKey, project, environment.Id, command.BlueprintKey, command.InstanceName, actor, command.Origin);
                         stackKey = request.StackKey;
                         if (await requests.AnyOpenOnStackAsync(environment.Id, request.StackKey, ct).ConfigureAwait(false))
                         {
@@ -97,6 +107,10 @@ public sealed class ChangeRequestDrafts(
                         audit.Add(AuditEntry.RequestCreated(command.CreationKey, actor, request, time.GetUtcNow()));
                         requestId = request.Id;
                         changed = new ChangedRequest(request.Version, request.RequesterUserId);
+                        if (alongside is not null)
+                        {
+                            await alongside(requestId, request.Version, ct).ConfigureAwait(false);
+                        }
                     },
                     cancellationToken).ConfigureAwait(false);
                 notices.Publish(requestId, changed, []);
@@ -135,7 +149,13 @@ public sealed class ChangeRequestDrafts(
     /// <see cref="ChangeRequestErrorCodes.StackHasOpenRequest"/> for a failed request whose stack another request holds now; a
     /// refusal of the gate, the parameters or <see cref="DeploymentScriptGenerator.DemandDeployable"/>.
     /// </exception>
-    public async Task<int> AddVersionAsync(AddRequestVersionCommand command, DeploymentInputs inputs, StackSettings settings, CancellationToken cancellationToken)
+    public Task<int> AddVersionAsync(AddRequestVersionCommand command, DeploymentInputs inputs, StackSettings settings, CancellationToken cancellationToken) =>
+        AddVersionAsync(command, inputs, settings, provenance: null, cancellationToken);
+
+    /// <param name="provenance">Where each value came from, when the assistant proposed it; null when a person filled every value.</param>
+    /// <inheritdoc cref="AddVersionAsync(AddRequestVersionCommand, DeploymentInputs, StackSettings, CancellationToken)"/>
+    public async Task<int> AddVersionAsync(
+        AddRequestVersionCommand command, DeploymentInputs inputs, StackSettings settings, IReadOnlyDictionary<string, ParameterProvenance>? provenance, CancellationToken cancellationToken)
     {
         var roles = await guard.DemandAsync(AppAction.DraftRequest, cancellationToken).ConfigureAwait(false);
         ArgumentNullException.ThrowIfNull(command);
@@ -149,7 +169,7 @@ public sealed class ChangeRequestDrafts(
         var prepared = PreparedDeployment.Prepare(gate, inputs);
         DeploymentScriptGenerator.DemandDeployable(prepared, settings);
         var bundleHash = ApprovalBundle.Create(prepared, settings, DeploymentScriptGenerator.Version).Sha256;
-        IReadOnlyList<ParameterSource> parameters = [.. prepared.Blueprint.Fields.Select(field => new ParameterSource(field.Name, ParameterProvenance.Person))];
+        IReadOnlyList<ParameterSource> parameters = [.. prepared.Blueprint.Fields.Select(field => new ParameterSource(field.Name, provenance?.GetValueOrDefault(field.Name, ParameterProvenance.Person) ?? ParameterProvenance.Person))];
         var scope = visibility.ResolveRequests(roles);
         var actor = user.UserId;
         var number = 0;
@@ -224,6 +244,7 @@ public sealed class ChangeRequestDrafts(
     /// <exception cref="DomainException">
     /// <see cref="ChangeRequestErrorCodes.NotFound"/>; <see cref="ChangeRequestErrorCodes.NotRequester"/>;
     /// <see cref="ChangeRequestErrorCodes.PreviewRequired"/> unless the latest preview of the current version succeeded;
+    /// for an assistant's draft, the refusals of <see cref="Reviews.SubmitCheckGate"/>;
     /// <see cref="ChangeRequestErrorCodes.CreationKeyInUse"/> for a key another command used.
     /// </exception>
     public async Task SubmitAsync(ChangeRequestStepCommand command, CancellationToken cancellationToken)
@@ -248,6 +269,7 @@ public sealed class ChangeRequestDrafts(
                         ChangeRequestErrorCodes.PreviewRequired, DomainErrorKind.Rule, "A version is submitted once its latest preview has succeeded (docs/23 §4.4).");
                 }
 
+                await submitChecks.DemandReadyAsync(request, command.CommandKey, user.UserId, ct).ConfigureAwait(false);
                 return AuditEntry.RequestSubmitted(command.CommandKey, user.UserId, request, time.GetUtcNow());
             },
             notices.AddApprovalNeededAsync,

@@ -1,5 +1,6 @@
 using System.Globalization;
 using Decasoft.DevOpsPlatform.Application.Azure;
+using Decasoft.DevOpsPlatform.Application.Conversations;
 using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Application.Requests;
@@ -137,14 +138,19 @@ public partial class RequestDetail
                 actions.Add(Button("Reject", ButtonAppearance.Outline, RejectAsync, TestIds.RequestReject));
             }
 
-            if (page.IsMine && request.Status == ChangeRequestStatus.Draft && PreviewSucceeded)
+            if (page.IsMine && request.Status == ChangeRequestStatus.Draft && PreviewSucceeded && SubmitAction is { } submit)
             {
-                actions.Add(Button("Submit for approval", ButtonAppearance.Primary, SubmitAsync, TestIds.RequestSubmit));
+                actions.Add(submit);
             }
 
             if (page.IsMine && open && page.Blueprint is not null && page.Target is not null && !editing)
             {
                 actions.Add(Button("Edit parameters", FixInParameters ? ButtonAppearance.Primary : ButtonAppearance.Default, StartEditing, TestIds.RequestEditParameters));
+            }
+
+            if (MayCreateV2)
+            {
+                actions.Add(Button("Create v2 with the assistant", ButtonAppearance.Default, CreateV2Async, TestIds.RequestCreateV2));
             }
 
             if (page.IsMine && open && !PreviewPending && !PreviewSucceeded && unpreviewed is null && page.Deployment is { Values.Count: > 0, BlueprintKey.Length: > 0 })
@@ -177,6 +183,17 @@ public partial class RequestDetail
             RequestsLog.LoadFailed(Logger, exception.GetType().Name);
             canDecide = false;
         }
+
+        try
+        {
+            chatOffered = await Runner.RunAsync<AgentChatOffers, ChatOffer>((s, ct) => Task.FromResult(s.Get()), CancellationToken.None) is ChatOffer.Available;
+        }
+#pragma warning disable CA1031 // Without this answer the page only hides Create v2 with the assistant.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            RequestsLog.LoadFailed(Logger, exception.GetType().Name);
+        }
     }
 
     protected override async Task OnParametersSetAsync()
@@ -192,6 +209,11 @@ public partial class RequestDetail
             stale = false;
             editing = false;
             unpreviewed = null;
+            check = null;
+            checkReadFailed = false;
+            approverCheck = null;
+            approverCheckReadFailed = false;
+            StopListeningToCheck();
             await LoadAsync();
             StepUp.Loaded();
         }
@@ -238,6 +260,7 @@ public partial class RequestDetail
     {
         disposed = true;
         eventSubscription?.Dispose();
+        StopListeningToCheck();
         StopPreviewCheck();
         GC.SuppressFinalize(this);
     }
@@ -318,6 +341,8 @@ public partial class RequestDetail
             {
                 unpreviewed = null;
             }
+
+            await LoadCheckAsync();
         }
         catch (DomainException exception) when (exception.Code == ChangeRequestErrorCodes.NotFound)
         {
@@ -733,6 +758,8 @@ public partial class RequestDetail
         page = null;
         commandError = null;
         notice = null;
+        check = null;
+        StopListeningToCheck();
         StopPreviewCheck();
     }
 

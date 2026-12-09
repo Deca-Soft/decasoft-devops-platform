@@ -15,10 +15,16 @@ public sealed class AgentLimits
     public const int ToolResultBytesCeiling = 64 * 1024;
     public const int MaxTokensPerCallCeiling = 32_000;
     public const int AssistantMessageBytesCeiling = 512 * 1024;
+    public const int ReviewMaxInputBytesCeiling = 200 * 1024;
+    public const int ReviewMaxTokensCeiling = 8_000;
+    public const int ReviewRecentMessagesCeiling = 40;
+    public const int SubmitChecksPerConversationCeiling = 10;
+    public const int ReviewChainsPerUserPerDayCeiling = 50;
 
     public static readonly TimeSpan MessageDeadlineCeiling = TimeSpan.FromSeconds(600);
     public static readonly TimeSpan ToolTimeoutCeiling = TimeSpan.FromSeconds(60);
     public static readonly TimeSpan ClaimWaitCeiling = TimeSpan.FromSeconds(25);
+    public static readonly TimeSpan ReviewStepDeadlineCeiling = TimeSpan.FromSeconds(600);
 
     /// <summary>The Agents host's timeout for one tool call: a lease must outlast it, and a model call, by <see cref="LeaseMargin"/>.</summary>
     public static readonly TimeSpan ToolCallClientTimeout = TimeSpan.FromSeconds(75);
@@ -65,4 +71,22 @@ public sealed class AgentLimits
 
     /// <summary>How long a claim waits for a turn before it answers that there is none.</summary>
     public TimeSpan ClaimWait { get; init; } = TimeSpan.FromSeconds(25);
+
+    /// <summary>From a review step's enqueue to its turn's <c>DeadlineUtc</c> (docs/23 §4.4 "Every step ends with an outcome").</summary>
+    public TimeSpan ReviewStepDeadline { get; init; } = TimeSpan.FromSeconds(300);
+
+    /// <summary>A reviewer's built input, not counting its own prompt (docs/23 §4.4 "Input cap and cut order").</summary>
+    public int ReviewMaxInputBytes { get; init; } = 61_440;
+
+    /// <summary>The newest requester messages the cut order never drops.</summary>
+    public int ReviewRecentMessages { get; init; } = 10;
+
+    /// <summary>A review step's <c>max_tokens</c>, never lowered near a budget: a step that does not fit is refused (docs/23 §4.4 "Cost").</summary>
+    public int ReviewMaxTokens { get; init; } = 4_000;
+
+    /// <summary>Completed chains a conversation gets; past it a new version gets step 0 only (docs/23 §4.4 "Re-runs and the cap").</summary>
+    public int MaxSubmitChecksPerConversation { get; init; } = 3;
+
+    /// <summary>Chains a person may start per UTC day, both sides counted (docs/23 §4.4 "Limits").</summary>
+    public int MaxReviewChainsPerUserPerDay { get; init; } = 10;
 }

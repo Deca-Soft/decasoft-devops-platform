@@ -122,8 +122,8 @@ public sealed partial class ChangeRequestServicePersistenceTests
     [TestMethod]
     public async Task TheLastChangeIndexMigrationAppliesAsASqlScriptWithQuotedIdentifierOffOverRequestsAlreadyStored()
     {
-        await InScopeAsync<PlatformDbContext>(db => db.Database.MigrateAsync(MigrationBeforeLastChange, TestContext.CancellationToken));
         var requestId = await ApprovedAsync();
+        await InScopeAsync<PlatformDbContext>(db => db.Database.MigrateAsync(MigrationBeforeLastChange, TestContext.CancellationToken));
         var script = await InScopeAsync<PlatformDbContext, string>(db => Task.FromResult(db.GetService<IMigrator>().GenerateScript(MigrationBeforeLastChange, LastChangeMigration)));
 
         await InScopeAsync<PlatformDbContext>(db => MigrationScript.RunAsSqlcmdAsync(db.Database.GetConnectionString()!, script, TestContext.CancellationToken));

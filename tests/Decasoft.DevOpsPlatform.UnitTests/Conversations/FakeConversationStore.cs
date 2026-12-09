@@ -162,6 +162,22 @@ internal sealed class FakeConversationStore : IConversationRepository, IUnitOfWo
     public Task<bool> IsPromptVersionRetiredAsync(string promptVersion, DateTimeOffset idleSinceUtc, CancellationToken cancellationToken) =>
         Task.FromResult(RetiredPromptVersions.Contains(promptVersion));
 
+    public Task<TResult?> GetOwnedByIdAsync<TResult>(int conversationId, int ownerUserId, Expression<Func<Conversation, TResult>> selector, CancellationToken cancellationToken)
+    {
+        var found = _conversations.Where(c => c.Id == conversationId && c.Conversation.OwnerUserId == ownerUserId).ToList();
+        return Task.FromResult(found.Count == 0 ? default : selector.Compile()(WithId(found[0])));
+    }
+
+    public Task<IReadOnlyList<TResult>> ListBoundToRequestAsync<TResult>(int changeRequestId, Expression<Func<Conversation, TResult>> selector, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<Guid?> FindOpenForRequestAsync(int ownerUserId, int changeRequestId, CancellationToken cancellationToken) =>
+        Task.FromResult(_conversations
+            .Where(c => c.Conversation.OwnerUserId == ownerUserId && c.Conversation.DraftChangeRequestId == changeRequestId && c.Conversation.Status == ConversationStatus.Open)
+            .OrderByDescending(c => c.Id)
+            .Select(c => (Guid?)c.Conversation.PublicId)
+            .FirstOrDefault());
+
     public Task<Conversation?> GetForUpdateAsync(int conversationId, CancellationToken cancellationToken) =>
         Task.FromResult(_conversations.Where(c => c.Id == conversationId).Select(WithId).FirstOrDefault());
 

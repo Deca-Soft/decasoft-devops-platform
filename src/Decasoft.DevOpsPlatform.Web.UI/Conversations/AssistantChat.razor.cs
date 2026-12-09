@@ -285,4 +285,8 @@ public sealed partial class AssistantChat : IDisposable
             queuedAlert = Time.CreateTimer(_ => _ = InvokeAsync(StateHasChanged), null, left, Timeout.InfiniteTimeSpan);
         }
     }
+
+    // The submit check links a finding to its message as #msg-<sequence>; a message shown as several lines gets one anchor.
+    private static string? Anchor(HashSet<int> anchored, ChatLine line) =>
+        anchored.Add(line.Sequence) ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"msg-{line.Sequence}") : null;
 }
