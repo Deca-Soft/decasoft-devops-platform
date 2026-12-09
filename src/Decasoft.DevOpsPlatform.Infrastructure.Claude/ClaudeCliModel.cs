@@ -28,7 +28,7 @@ public sealed partial class ClaudeCliModel(
     ILogger<ClaudeCliModel> logger) : IAgentModel
 {
     /// <summary>How long a tool call waits for the message that holds it to be stored.</summary>
-    public static readonly TimeSpan ToolCallMatchWait = TimeSpan.FromSeconds(30);
+    public TimeSpan ToolCallMatchWait { get; init; } = TimeSpan.FromSeconds(30);
 
     private static readonly TimeSpan ExitWait = TimeSpan.FromSeconds(10);
 
@@ -72,7 +72,7 @@ public sealed partial class ClaudeCliModel(
             await File.WriteAllTextAsync(Path.Combine(folder.FullName, ClaudeCliSettings.SystemPromptFile), ChatPrompt.SystemPrompt, utf8, cancellationToken).ConfigureAwait(false);
 
             using var turn = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            using var registration = sessions.Open(token, new ToolSession(ledger, sink, time, turn.Token));
+            using var registration = sessions.Open(token, new ToolSession(ledger, sink, time, ToolCallMatchWait, turn.Token));
             using var process = launcher.Start(new ClaudeProcessStart(
                 executable, ClaudeCliSettings.Arguments(folder.FullName, cliOptions.Value), folder.FullName, SessionEnvironment(token)));
             using var kill = turn.Token.Register(process.Kill);
@@ -229,12 +229,12 @@ public sealed partial class ClaudeCliModel(
     [LoggerMessage(EventId = 4, Level = LogLevel.Warning, Message = "A CLI session folder could not be deleted and stays in the temporary folder.")]
     private static partial void LogFolderKept(ILogger logger);
 
-    private sealed class ToolSession(ToolUseLedger ledger, IModelTurnSink sink, TimeProvider time, CancellationToken turn) : IMcpToolSession
+    private sealed class ToolSession(ToolUseLedger ledger, IModelTurnSink sink, TimeProvider time, TimeSpan matchWait, CancellationToken turn) : IMcpToolSession
     {
         public async Task<ToolOutcome> CallAsync(string name, JsonNode? arguments, CancellationToken cancellationToken)
         {
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(turn, cancellationToken);
-            var id = await ledger.TakeAsync(name, arguments, ToolCallMatchWait, time, linked.Token).ConfigureAwait(false);
+            var id = await ledger.TakeAsync(name, arguments, matchWait, time, linked.Token).ConfigureAwait(false);
             return id is null
                 ? new ToolOutcome("""{"error":{"code":"agent.tool_call.unknown_tool_use","message":"The call matches no tool use of the stored reply."}}""", IsError: true)
                 : await sink.CallToolAsync(id, linked.Token).ConfigureAwait(false);

@@ -283,7 +283,7 @@ public sealed class AgentSendTests
         return conversation;
     }
 
-    private static AgentChat Chat(
+    internal static AgentChat Chat(
         FakeConversationStore store,
         string role = AppRoles.Requester,
         AgentLimits? limits = null,
