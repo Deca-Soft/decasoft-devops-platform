@@ -1,4 +1,5 @@
 using Decasoft.DevOpsPlatform.Application.Conversations;
+using Microsoft.Extensions.Logging.Abstractions;
 using Decasoft.DevOpsPlatform.Application.Secrets;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Abstractions;
@@ -283,7 +284,7 @@ public sealed class AgentSendTests
         return conversation;
     }
 
-    private static AgentChat Chat(
+    internal static AgentChat Chat(
         FakeConversationStore store,
         string role = AppRoles.Requester,
         AgentLimits? limits = null,
@@ -297,7 +298,7 @@ public sealed class AgentSendTests
         limits ??= new AgentLimits();
         var clock = time ?? new FakeTimeProvider(Now);
         var gate = new AgentMessageGate(scanner ?? ScanAnswers.Scanner(ScanAnswers.Finishing), store, store, user, limits, clock, logger ?? new RecordingLogger<AgentMessageGate>());
-        var newTurn = new AgentNewTurnCheck(limits, store, signal ?? new AgentTurnSignal(), clock);
+        var newTurn = new AgentNewTurnCheck(limits, store, signal ?? new AgentTurnSignal(), new AgentConversationNotifier(NullLogger<AgentConversationNotifier>.Instance), clock);
         return new AgentChat(store, new RoleAuthorizer(user), new TokenRoleGuard(user), user, newTurn, gate, new AgentSendStore(store, store, user, newTurn, limits, clock));
     }
 }

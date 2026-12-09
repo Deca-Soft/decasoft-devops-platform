@@ -20,6 +20,7 @@
     <ProjectReference Include="..\..\src\Decasoft.DevOpsPlatform.Application\Decasoft.DevOpsPlatform.Application.csproj" />
     <ProjectReference Include="..\..\src\Decasoft.DevOpsPlatform.Web.UI\Decasoft.DevOpsPlatform.Web.UI.csproj" />
     <ProjectReference Include="..\..\hosts\Decasoft.DevOpsPlatform.Hosts.Web\Decasoft.DevOpsPlatform.Hosts.Web.csproj" />
+    <ProjectReference Include="..\..\hosts\Decasoft.DevOpsPlatform.Hosts.Agents\Decasoft.DevOpsPlatform.Hosts.Agents.csproj" />
   </ItemGroup>
 
 </Project>

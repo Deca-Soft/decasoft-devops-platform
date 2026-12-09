@@ -128,3 +128,9 @@ public sealed class JsRuntimeProbe : ComponentBase
     [Inject]
     public IJSRuntime Js { get; set; } = default!;
 }
+
+public sealed class ChatNotifierProbe : ComponentBase
+{
+    [Inject]
+    public Application.Conversations.AgentConversationNotifier Notifier { get; set; } = default!;
+}

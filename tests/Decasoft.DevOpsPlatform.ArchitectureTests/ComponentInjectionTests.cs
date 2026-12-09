@@ -36,6 +36,7 @@ public sealed class ComponentInjectionTests
         typeof(IUserTimeZone),
         typeof(IInventoryRunEvents),
         typeof(IRequestEvents),
+        typeof(Application.Conversations.IAgentConversationEvents),
         typeof(TimeProvider),
     ];
 
@@ -49,7 +50,7 @@ public sealed class ComponentInjectionTests
         Assert.IsTrue(components.Any(component => InjectedProperties(component).Any(property => property.PropertyType == typeof(IOperationRunner))),
             "No component injects IOperationRunner: the check no longer sees the components.");
         Assert.IsEmpty(offenders,
-            $"Components may take no constructor arguments and may inject only IOperationRunner, NavigationManager, ILogger<T>, IUserTimeZone, IInventoryRunEvents, IRequestEvents, TimeProvider, IDialogService, INotificationService and IThemeService; found: {string.Join(", ", offenders)}.");
+            $"Components may take no constructor arguments and may inject only IOperationRunner, NavigationManager, ILogger<T>, IUserTimeZone, IInventoryRunEvents, IRequestEvents, IAgentConversationEvents, TimeProvider, IDialogService, INotificationService and IThemeService; found: {string.Join(", ", offenders)}.");
     }
 
     [TestMethod]

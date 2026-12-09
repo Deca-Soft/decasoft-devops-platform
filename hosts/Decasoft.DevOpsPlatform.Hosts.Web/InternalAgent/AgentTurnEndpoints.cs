@@ -1,5 +1,6 @@
 using Decasoft.DevOpsPlatform.Application.Conversations;
 using Decasoft.DevOpsPlatform.Application.Conversations.Tools;
+using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
 using System.Text.Json;
@@ -59,11 +60,13 @@ internal static class AgentTurnEndpoints
         AgentTickets tickets,
         AgentTurnLeases leases,
         AgentToolCalls toolCalls,
+        AgentConversationNotifier notifier,
         OperationUser user,
         CancellationToken cancellationToken) =>
-        WithTicketAsync(turnId, ticket, tickets, leases.VerifyAsync, user, async verified =>
+        WithTicketAsync(turnId, ticket, tickets, leases.VerifyToStepAsync, notifier, user, async verified =>
         {
             var answer = await toolCalls.CallAsync(verified, toolUseId, cancellationToken);
+            notifier.Publish(verified.ConversationId);
             return Results.Ok(new ToolCallResponse(answer.Content, answer.IsError));
         }, cancellationToken);
 
@@ -76,9 +79,10 @@ internal static class AgentTurnEndpoints
         AgentTickets tickets,
         AgentTurnLeases leases,
         AgentModelCallReserve reserve,
+        AgentConversationNotifier notifier,
         OperationUser user,
         CancellationToken cancellationToken) =>
-        WithTicketAsync(turnId, ticket, tickets, leases.VerifyAsync, user, async verified =>
+        WithTicketAsync(turnId, ticket, tickets, leases.VerifyToStepAsync, notifier, user, async verified =>
         {
             var reserved = await reserve.ReserveAsync(verified, sequence, Attempt(attempt), body.AfterSequence, cancellationToken);
             return Results.Ok(new ReserveAnswer(reserved.MaxTokens, reserved.SystemNoticeCode, [.. reserved.Messages.Select(Context)], reserved.MoreMessages));
@@ -93,11 +97,13 @@ internal static class AgentTurnEndpoints
         AgentTickets tickets,
         AgentTurnLeases leases,
         AgentModelCallComplete complete,
+        AgentConversationNotifier notifier,
         OperationUser user,
         CancellationToken cancellationToken) =>
-        WithTicketAsync(turnId, ticket, tickets, leases.VerifyAsync, user, async verified =>
+        WithTicketAsync(turnId, ticket, tickets, leases.VerifyAsync, notifier, user, async verified =>
         {
             var completed = await complete.CompleteAsync(verified, sequence, Attempt(attempt), new CompleteModelCall(body.Role, body.Content, body.Usage, body.StopReason, body.ServedModel), cancellationToken);
+            notifier.Publish(verified.ConversationId);
             return Results.Ok(new CompleteAnswer(completed.Sequence, completed.Withheld, completed.Code));
         }, cancellationToken);
 
@@ -106,17 +112,18 @@ internal static class AgentTurnEndpoints
 
     private static ContextMessage Context(ConversationMessageDto message) => new(message.Sequence, message.Role.ToString(), message.Origin.ToString(), message.ContentJson);
 
-    private static async Task<IResult> ClaimAsync(ClaimBody body, AgentTurnClaims claims, AgentTickets tickets, CancellationToken cancellationToken)
+    private static async Task<IResult> ClaimAsync(ClaimBody body, AgentTurnClaims claims, AgentTickets tickets, AgentConversationNotifier notifier, CancellationToken cancellationToken)
     {
         try
         {
-            var claimed = await claims.ClaimAsync(new ClaimRequest(body.ClaimKey, body.PromptVersion ?? "", body.PromptBytes, body.FallbackModels), cancellationToken);
+            var claimed = await claims.ClaimAsync(new ClaimRequest(body.ClaimKey, body.PromptVersion ?? "", body.PromptBytes, body.FallbackModels), notifier.Publish, cancellationToken);
             if (claimed is null)
             {
                 return Results.NoContent();
             }
 
             var turn = claimed.Turn;
+            notifier.Publish(turn.ConversationId);
             return Results.Ok(new ClaimAnswer(
                 turn.TurnId,
                 turn.ConversationId,
@@ -135,8 +142,14 @@ internal static class AgentTurnEndpoints
     }
 
     private static Task<IResult> HeartbeatAsync(
-        int turnId, [FromHeader(Name = TicketHeader)] string? ticket, AgentTickets tickets, AgentTurnLeases leases, OperationUser user, CancellationToken cancellationToken) =>
-        WithTicketAsync(turnId, ticket, tickets, leases.VerifyAsync, user, async verified => Results.Ok(await leases.HeartbeatAsync(verified, cancellationToken)), cancellationToken);
+        int turnId,
+        [FromHeader(Name = TicketHeader)] string? ticket,
+        AgentTickets tickets,
+        AgentTurnLeases leases,
+        AgentConversationNotifier notifier,
+        OperationUser user,
+        CancellationToken cancellationToken) =>
+        WithTicketAsync(turnId, ticket, tickets, leases.VerifyAsync, notifier, user, async verified => Results.Ok(await leases.HeartbeatAsync(verified, cancellationToken)), cancellationToken);
 
     private static Task<IResult> FinishAsync(
         int turnId,
@@ -145,9 +158,10 @@ internal static class AgentTurnEndpoints
         AgentTickets tickets,
         AgentTurnLeases leases,
         AgentTurnFinish finish,
+        AgentConversationNotifier notifier,
         OperationUser user,
         CancellationToken cancellationToken) =>
-        WithTicketAsync(turnId, ticket, tickets, leases.VerifyForFinishAsync, user, async verified =>
+        WithTicketAsync(turnId, ticket, tickets, leases.VerifyForFinishAsync, notifier, user, async verified =>
         {
             if (FinishOutcomes.FirstOrDefault(candidate => candidate.ToString() == body.Outcome) is var outcome && outcome == default)
             {
@@ -155,6 +169,7 @@ internal static class AgentTurnEndpoints
             }
 
             var finished = await finish.FinishAsync(verified, new FinishTurn(outcome, body.ErrorCode, body.RefusalCategory), cancellationToken);
+            notifier.Publish(verified.ConversationId);
             return Results.Ok(new FinishAnswer(finished.Status.ToString(), finished.ErrorCode));
         }, cancellationToken);
 
@@ -163,19 +178,27 @@ internal static class AgentTurnEndpoints
         string? protectedTicket,
         AgentTickets tickets,
         Func<AgentTicket?, int, CancellationToken, Task> verify,
+        AgentConversationNotifier notifier,
         OperationUser user,
         Func<AgentTicket, Task<IResult>> act,
         CancellationToken cancellationToken)
     {
+        AgentTicket? ticket = null;
         try
         {
-            var ticket = tickets.Unprotect(protectedTicket);
+            ticket = tickets.Unprotect(protectedTicket);
             await verify(ticket, turnId, cancellationToken);
             user.SignInForTurn(new TicketUser(ticket!));
             return await act(ticket!);
         }
         catch (DomainException error)
         {
+            // The check failed the turn for the ended session: its open chat hears the end.
+            if (error.Code == AuthErrorCodes.SessionEnded && ticket is not null)
+            {
+                notifier.Publish(ticket.ConversationId);
+            }
+
             return Refusal(error);
         }
     }

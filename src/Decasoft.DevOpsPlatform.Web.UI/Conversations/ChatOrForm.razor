@@ -1,0 +1,17 @@
+@using Decasoft.DevOpsPlatform.Application.Conversations
+@if (offer == ChatOffer.Available && !Blocked)
+{
+    <div class="modes" role="group" aria-label="How to work on the request" data-testid="@TestIds.NewRequestModes">
+        <FluentButton Appearance="@(ChatMode ? ButtonAppearance.Primary : ButtonAppearance.Default)" aria-pressed="@(ChatMode ? "true" : "false")" OnClick="() => useForm = false" data-testid="@TestIds.NewRequestUseChat">Ask the assistant</FluentButton>
+        <FluentButton Appearance="@(ChatMode ? ButtonAppearance.Default : ButtonAppearance.Primary)" aria-pressed="@(ChatMode ? "false" : "true")" OnClick="() => useForm = true" data-testid="@TestIds.NewRequestUseForm">Fill in the form</FluentButton>
+    </div>
+}
+
+@if (ChatMode)
+{
+    <AssistantChat ConversationPublicId="ConversationPublicId" ConversationChanged="ConversationChangedAsync" />
+}
+else
+{
+    @ChildContent
+}

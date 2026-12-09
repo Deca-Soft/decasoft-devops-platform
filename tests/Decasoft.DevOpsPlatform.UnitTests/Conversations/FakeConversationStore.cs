@@ -147,6 +147,12 @@ internal sealed class FakeConversationStore : IConversationRepository, IUnitOfWo
         return Task.FromResult<SendKeyUse?>(new SendKeyUse(conversation.PublicId, conversation.OwnerUserId, message.Message.Origin, turn?.Id));
     }
 
+    public Task<TResult?> GetLatestTurnAsync<TResult>(int conversationId, Expression<Func<AgentTurn, TResult>> selector, CancellationToken cancellationToken)
+    {
+        var latest = Turns.Where(t => t.ConversationId == conversationId).OrderByDescending(t => t.Id).FirstOrDefault();
+        return Task.FromResult(latest is null ? default : selector.Compile()(latest));
+    }
+
     public Task<bool> HasActiveTurnAsync(Guid publicId, CancellationToken cancellationToken)
     {
         var ids = _conversations.Where(c => c.Conversation.PublicId == publicId).Select(c => c.Id).ToHashSet();

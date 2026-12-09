@@ -25,6 +25,17 @@ public sealed class AgentLimitsConfigurationTests
     }
 
     [TestMethod]
+    public void AClaudeCredentialInTheWebHostsConfigurationStopsTheWebHost()
+    {
+        using var factory = new WebHostFactory(settings: new Dictionary<string, string> { ["Claude:Credential:Secret"] = "not-a-real-credential" });
+
+        var exception = Assert.Throws<OptionsValidationException>(() => factory.CreateHttpsClient());
+
+        Assert.Contains("Claude:Credential:Secret is set", exception.Message);
+        Assert.DoesNotContain("not-a-real-credential", exception.Message);
+    }
+
+    [TestMethod]
     [DataRow("MaxMessageCharacters", "0")]
     [DataRow("MessageDeadline", "00:00:00")]
     public void AValueOfNothingStopsTheHost(string setting, string value)

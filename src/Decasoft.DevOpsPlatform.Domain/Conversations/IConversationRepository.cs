@@ -27,13 +27,19 @@ public interface IConversationRepository
 
     Task<bool> HasActiveTurnAsync(Guid publicId, CancellationToken cancellationToken);
 
+    /// <returns>The conversation's newest turn, by id; null before its first.</returns>
+    Task<TResult?> GetLatestTurnAsync<TResult>(int conversationId, Expression<Func<AgentTurn, TResult>> selector, CancellationToken cancellationToken);
+
     /// <summary>
     /// Whether <paramref name="promptVersion"/> last claimed before <paramref name="idleSinceUtc"/>, or never, while another
     /// version of its role claimed since then (docs/23 §6.2 step 6).
     /// </summary>
     Task<bool> IsPromptVersionRetiredAsync(string promptVersion, DateTimeOffset idleSinceUtc, CancellationToken cancellationToken);
 
-    /// <summary>Stop: one conditional UPDATE of a Queued or Running turn of the conversation not yet asked to stop.</summary>
+    /// <summary>
+    /// Stop: one conditional UPDATE of a Queued or Running turn of the conversation not yet asked to stop. A Queued turn no worker
+    /// holds ends as Cancelled at once; a Running one is flagged, and its worker stops at its next heartbeat, reserve or tool call.
+    /// </summary>
     /// <returns>1 when it asked the turn to stop; 0 when the turn had finished, was asked already or isn't the conversation's.</returns>
     Task<int> RequestStopAsync(int turnId, int conversationId, CancellationToken cancellationToken);
 

@@ -142,6 +142,31 @@ public sealed partial class AgentTurnApiTests : IDisposable
     }
 
     [TestMethod]
+    public async Task TheOwnersOpenChatHearsTheClaimTheReplyAndTheFinishOfItsConversationOnly()
+    {
+        await using var factory = Host();
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+        using var agents = AgentsClient(factory);
+        var sent = await SendAsync(circuit, "Hello.");
+        var conversationId = await InDatabaseAsync(db => db.Set<Conversation>().Where(c => c.PublicId == sent.ConversationPublicId).Select(c => c.Id).SingleAsync(TestContext.CancellationToken));
+        var notifier = factory.Services.GetRequiredService<AgentConversationNotifier>();
+        var heard = 0;
+        var heardByOthers = 0;
+        using var chat = notifier.Subscribe(conversationId, () => Interlocked.Increment(ref heard));
+        using var other = notifier.Subscribe(conversationId + 1, () => Interlocked.Increment(ref heardByOthers));
+
+        var ticket = (await JsonAsync(await ClaimAsync(agents, Guid.NewGuid()))).GetProperty("ticket").GetString()!;
+        var afterClaim = heard;
+        using var complete = await PostAsync(
+            agents, $"/internal/v1/agent/turns/{sent.TurnId}/model-calls/1/1/complete", ticket, new { role = "assistant", content = new[] { new { type = "text", text = "Hi." } }, stopReason = "end_turn" });
+        var afterReply = heard;
+        using var finish = await PostAsync(agents, $"/internal/v1/agent/turns/{sent.TurnId}/finish", ticket, new { outcome = "Completed" });
+
+        Assert.AreEqual($"{HttpStatusCode.OK}|{HttpStatusCode.OK}", $"{complete.StatusCode}|{finish.StatusCode}");
+        Assert.AreEqual("1|2|3|0", $"{afterClaim}|{afterReply}|{heard}|{heardByOthers}");
+    }
+
+    [TestMethod]
     public async Task AWorkerWhoseDeadlineFiredFinishesItsTurnAsTimedOutWithTheTimedOutCode()
     {
         await using var factory = Host();
@@ -219,6 +244,96 @@ public sealed partial class AgentTurnApiTests : IDisposable
         Assert.AreEqual(HttpStatusCode.OK, finished.StatusCode);
         Assert.AreEqual($"{HttpStatusCode.OK}|{AgentTurnStatus.Completed}", $"{finishedAgain.StatusCode}|{(await JsonAsync(finishedAgain)).GetProperty("status")}", "A finish whose answer was lost is answered again.");
         Assert.AreEqual(HttpStatusCode.Forbidden, afterwards.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task AClaimThatEndsAnExpiredTurnTellsItsOpenChatEvenWhenItTakesNoTurn()
+    {
+        await using var factory = Host();
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+        using var agents = AgentsClient(factory);
+        var sent = await SendAsync(circuit, "Hello.");
+        var conversationId = await ConversationIdAsync(sent);
+        using var claimed = await ClaimAsync(agents, Guid.NewGuid());
+        var heard = 0;
+        using var chat = factory.Services.GetRequiredService<AgentConversationNotifier>().Subscribe(conversationId, () => Interlocked.Increment(ref heard));
+        _time.Advance(TimeSpan.FromSeconds(301));
+
+        var claim = ClaimAsync(agents, Guid.NewGuid());
+        await WaitUntilAsync(() => heard > 0);
+        using var answer = await PassThePollAsync(claim);
+
+        Assert.AreEqual($"{HttpStatusCode.NoContent}|{AgentTurnStatus.Interrupted}", $"{answer.StatusCode}|{await StatusOfAsync(sent.TurnId)}");
+        Assert.IsGreaterThanOrEqualTo(1, heard, "The open chat heard the interrupted turn while the claim still waited for one to take.");
+    }
+
+    [TestMethod]
+    public async Task AStoppedQueuedTurnEndsAsStoppedAtOnceIsNeverClaimedAndItsOpenChatHearsIt()
+    {
+        await using var factory = Host();
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+        using var agents = AgentsClient(factory);
+        var sent = await SendAsync(circuit, "Hello.");
+        var heard = 0;
+        using var chat = factory.Services.GetRequiredService<AgentConversationNotifier>().Subscribe(await ConversationIdAsync(sent), () => Interlocked.Increment(ref heard));
+
+        var stopped = await circuit.Runner.RunAsync<AgentChat, bool>((c, ct) => c.StopAsync(sent.ConversationPublicId, sent.TurnId, ct), TestContext.CancellationToken);
+        var statusAfterStop = await StatusOfAsync(sent.TurnId);
+        var heardAfterStop = heard;
+        using var answer = await PassThePollAsync(ClaimAsync(agents, Guid.NewGuid()));
+
+        Assert.AreEqual($"True|{AgentTurnStatus.Cancelled}|1", $"{stopped}|{statusAfterStop}|{heardAfterStop}");
+        Assert.AreEqual($"{HttpStatusCode.NoContent}|{AgentTurnStatus.Cancelled}", $"{answer.StatusCode}|{await StatusOfAsync(sent.TurnId)}");
+    }
+
+    [TestMethod]
+    public async Task AfterStopReserveAndAToolCallAreRefusedSoTheWorkerStopsBeforeItsNextStep()
+    {
+        await using var factory = Host();
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+        using var agents = AgentsClient(factory);
+        var sent = await SendAsync(circuit, "Hello.");
+        var ticket = (await JsonAsync(await ClaimAsync(agents, Guid.NewGuid()))).GetProperty("ticket").GetString()!;
+        await circuit.Runner.RunAsync<AgentChat, bool>((c, ct) => c.StopAsync(sent.ConversationPublicId, sent.TurnId, ct), TestContext.CancellationToken);
+
+        using var reserve = await PostAsync(agents, $"/internal/v1/agent/turns/{sent.TurnId}/model-calls/1/1/reserve", ticket, new { afterSequence = 0 });
+        using var tool = await PostAsync(agents, $"/internal/v1/agent/turns/{sent.TurnId}/tool-calls/toolu_01", ticket);
+        using var finish = await PostAsync(agents, $"/internal/v1/agent/turns/{sent.TurnId}/finish", ticket, new { outcome = "Cancelled" });
+
+        Assert.AreEqual(
+            $"{HttpStatusCode.Conflict}|{AgentErrors.StopRequested}|{HttpStatusCode.Conflict}|{AgentErrors.StopRequested}",
+            $"{reserve.StatusCode}|{(await JsonAsync(reserve)).GetProperty("code")}|{tool.StatusCode}|{(await JsonAsync(tool)).GetProperty("code")}");
+        Assert.AreEqual($"{HttpStatusCode.OK}|{AgentTurnStatus.Cancelled}", $"{finish.StatusCode}|{await StatusOfAsync(sent.TurnId)}");
+    }
+
+    [TestMethod]
+    public async Task ATurnFailedBecauseItsSendersSessionEndedIsPushedToItsOpenChat()
+    {
+        await using var factory = Host();
+        await using var circuit = await TestCircuit.SignInAndOpenAsync(factory, TestContext.CancellationToken);
+        using var agents = AgentsClient(factory);
+        var sent = await SendAsync(circuit, "Hello.");
+        var ticket = (await JsonAsync(await ClaimAsync(agents, Guid.NewGuid()))).GetProperty("ticket").GetString()!;
+        var heard = 0;
+        using var chat = factory.Services.GetRequiredService<AgentConversationNotifier>().Subscribe(await ConversationIdAsync(sent), () => Interlocked.Increment(ref heard));
+        _time.Advance(TimeSpan.FromSeconds(1));
+        var userId = (await circuit.RunReadingTheCurrentUserAsync(TestContext.CancellationToken)).UserId;
+        await InDatabaseAsync(db => db.Set<User>().Where(u => u.Id == userId).ExecuteUpdateAsync(set => set.SetProperty(u => u.SessionsRevokedAtUtc, _time.GetUtcNow()), TestContext.CancellationToken));
+
+        using var heartbeat = await PostAsync(agents, $"/internal/v1/agent/turns/{sent.TurnId}/heartbeat", ticket);
+
+        Assert.AreEqual($"{HttpStatusCode.Forbidden}|{AgentTurnStatus.Failed}|1", $"{heartbeat.StatusCode}|{await StatusOfAsync(sent.TurnId)}|{heard}");
+    }
+
+    private Task<int> ConversationIdAsync(MessageSent sent) =>
+        InDatabaseAsync(db => db.Set<Conversation>().Where(c => c.PublicId == sent.ConversationPublicId).Select(c => c.Id).SingleAsync(TestContext.CancellationToken));
+
+    private async Task WaitUntilAsync(Func<bool> condition)
+    {
+        for (var tries = 0; tries < 100 && !condition(); tries++)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(50), TestContext.CancellationToken);
+        }
     }
 
     private WebHostFactory Host(params (string Key, string Value)[] settings) => Host(services: null, settings);

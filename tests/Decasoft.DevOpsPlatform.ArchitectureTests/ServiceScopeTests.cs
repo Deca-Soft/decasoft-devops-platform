@@ -15,10 +15,12 @@ public sealed partial class ServiceScopeTests
     [
         Path.Combine("hosts", "Decasoft.DevOpsPlatform.Hosts.Web", "ScopedOperationRunner.cs"),
         Path.Combine("hosts", "Decasoft.DevOpsPlatform.Hosts.Web", "BackgroundOperationRunner.cs"),
+        // The Agents host's worker: one scope per claim and its turn (docs/23 §8 "HTTP clients").
+        Path.Combine("hosts", "Decasoft.DevOpsPlatform.Hosts.Agents", "AgentWorker.cs"),
     ];
 
     [TestMethod]
-    public void OnlyTheCircuitRunnerAndTheBackgroundJobRunnerOpenScopes()
+    public void OnlyTheOperationRunnersAndTheAgentsWorkerOpenScopes()
     {
         var root = RepositoryRoot();
         var offenders = ProductionFolders
@@ -30,7 +32,7 @@ public sealed partial class ServiceScopeTests
             .Where(file => !AllowedFiles.Contains(file, StringComparer.OrdinalIgnoreCase))
             .ToArray();
 
-        Assert.IsEmpty(offenders, $"Only the two operation runners may open DI scopes; found in: {string.Join(", ", offenders)}.");
+        Assert.IsEmpty(offenders, $"Only the two operation runners and the Agents host's worker may open DI scopes; found in: {string.Join(", ", offenders)}.");
     }
 
     [TestMethod]

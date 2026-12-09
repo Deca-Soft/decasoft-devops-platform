@@ -14,6 +14,11 @@ public sealed record ConversationDto(
     Guid PublicId, ConversationStatus Status, int? DraftChangeRequestId, DateTimeOffset LastActivityUtc, int Version,
     IReadOnlyList<ConversationMessageDto> Messages, bool MoreMessages);
 
+public sealed record ChatTurnDto(int TurnId, AgentTurnStatus Status, string? ErrorCode, bool CancelRequested, DateTimeOffset CreatedAtUtc);
+
+/// <param name="ConversationId">What the chat's push names the conversation by; never shown.</param>
+public sealed record ChatStateDto(int ConversationId, ConversationStatus Status, ChatTurnDto? LatestTurn);
+
 /// <summary>
 /// The owner's read of a conversation (docs/23 D10). Anyone else, approvers and Admin included, gets the same not-found answer
 /// as for a conversation that doesn't exist.
@@ -48,6 +53,18 @@ public sealed class ConversationReads(IConversationRepository conversations, IAu
             conversation.Version,
             messages,
             more);
+    }
+
+    /// <summary>The conversation's state and its newest turn, for the owner's chat (docs/23 §13).</summary>
+    /// <exception cref="Domain.Common.DomainException">As <see cref="GetAsync"/>.</exception>
+    public async Task<ChatStateDto> GetChatStateAsync(Guid publicId, CancellationToken cancellationToken)
+    {
+        authorizer.Demand(AppAction.ReadOwnConversations);
+        var conversation = await conversations.GetOwnedAsync(publicId, user.UserId, ConversationProjections.Header, cancellationToken).ConfigureAwait(false)
+            ?? throw Conversation.NotFoundError();
+        var latest = await conversations.GetLatestTurnAsync(
+            conversation.ConversationId, t => new ChatTurnDto(t.Id, t.Status, t.ErrorCode, t.CancelRequested, t.CreatedAtUtc), cancellationToken).ConfigureAwait(false);
+        return new ChatStateDto(conversation.ConversationId, conversation.Status, latest);
     }
 
     // The first message always counts, so a page never comes back empty while messages follow.
