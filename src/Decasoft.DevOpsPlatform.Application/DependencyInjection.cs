@@ -99,6 +99,7 @@ public static class DependencyInjection
         services.AddScoped<Reviews.ReviewedVersions>();
         services.AddScoped<Reviews.ReviewStepInputs>();
         services.AddScoped<Reviews.ReviewStepEnds>();
+        services.AddScoped<Reviews.ReviewStepComplete>();
         services.AddScoped<Reviews.ReviewChainStarter>();
         services.AddScoped<Reviews.SubmitChecks>();
         services.AddScoped<Conversations.IReviewTurnEnds>(sp => sp.GetRequiredService<Reviews.ReviewStepEnds>());

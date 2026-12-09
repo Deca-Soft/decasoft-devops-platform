@@ -6,13 +6,15 @@ using Decasoft.DevOpsPlatform.Application.Conversations;
 
 namespace Decasoft.DevOpsPlatform.Hosts.Agents;
 
-internal sealed record ClaimBody(Guid ClaimKey, string PromptVersion, int PromptBytes, string? FallbackModels);
+internal sealed record ReviewerOffer(string ReviewerRole, string PromptVersion, int PromptBytes);
+
+internal sealed record ClaimBody(Guid ClaimKey, string PromptVersion, int PromptBytes, string? FallbackModels, IReadOnlyList<ReviewerOffer>? Reviewers = null);
 
 internal sealed record ContextMessage(int Sequence, string Role, string Origin, string ContentJson);
 
 internal sealed record ClaimedTurn(
     int TurnId, int ConversationId, Guid LeaseOwner, DateTimeOffset LeaseExpiresAtUtc, DateTimeOffset DeadlineUtc, int Attempt, string Ticket,
-    IReadOnlyList<ContextMessage> Messages, bool OlderMessages);
+    IReadOnlyList<ContextMessage> Messages, bool OlderMessages, string Kind = "Chat", string? ReviewerRole = null, string? ReviewInput = null, string? ReviewInputError = null);
 
 internal sealed record HeartbeatAnswer(bool Renewed, bool CancelRequested);
 

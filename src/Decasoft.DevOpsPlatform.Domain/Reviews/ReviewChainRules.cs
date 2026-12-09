@@ -24,6 +24,9 @@ public static class ReviewErrorCodes
 
     /// <summary>The turn ended without <c>complete</c> storing a valid output.</summary>
     public const string OutputMissing = "agent.review_output_missing";
+
+    /// <summary>The output reached <c>complete</c> but failed the schema as a whole.</summary>
+    public const string OutputInvalid = "agent.review_output_invalid";
 }
 
 /// <summary>A finding as the chain keeps it: step 0's or a reviewer's, a duplicate sharing an earlier one's answer, or reviewer 3's dispute of one.</summary>

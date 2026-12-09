@@ -1,3 +1,4 @@
+using Decasoft.DevOpsPlatform.Application.Reviews;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Options;
@@ -72,6 +73,39 @@ public static class ClaudeCliSettings
     /// </summary>
     public const int McpToolTimeoutMilliseconds = 90_000;
 
+    /// <summary>
+    /// Claude Code's built-in tools, all denied to a reviewer by name (docs/23 §4.4 "Fresh context, no tools"). A reviewer runs
+    /// without <c>--tools ""</c>, which the docs don't say leaves the tool <c>--json-schema</c> answers through.
+    /// </summary>
+    public static readonly IReadOnlyList<string> ReviewerDisallowedTools =
+    [
+        "Agent", "Task", "AskUserQuestion", "Bash", "BashOutput", "KillShell", "Edit", "MultiEdit", "Write", "Read", "NotebookEdit", "NotebookRead",
+        "Glob", "Grep", "LS", "LSP", "WebFetch", "WebSearch", "TodoWrite", "Skill", "SlashCommand", "ToolSearch", "ExitPlanMode", "EnterPlanMode",
+    ];
+
+    /// <summary>
+    /// A reviewer step (docs/23 §4.4): one structured answer, read as the <c>structured_output</c> of <c>--output-format json</c>;
+    /// the schema inline, the input on standard input, no MCP server and no built-in tool.
+    /// </summary>
+    public static IReadOnlyList<string> ReviewArguments(string sessionFolder, ClaudeCliOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return
+        [
+            "--print",
+            "--output-format", "json",
+            "--json-schema", ReviewOutputSchema.Json,
+            "--no-session-persistence",
+            "--setting-sources", string.Empty,
+            "--settings", Path.Combine(sessionFolder, SettingsFile),
+            "--strict-mcp-config",
+            "--disallowedTools", string.Join(',', ReviewerDisallowedTools),
+            "--system-prompt-file", Path.Combine(sessionFolder, SystemPromptFile),
+            "--model", options.Model,
+            "--effort", options.Effort,
+        ];
+    }
+
     public static IReadOnlyList<string> Arguments(string sessionFolder, ClaudeCliOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -127,8 +161,9 @@ public static class ClaudeCliSettings
     /// The subprocess's environment, from a copy of the host's: every inherited <c>ANTHROPIC_*</c> variable and
     /// <c>CLAUDE_CODE_OAUTH_TOKEN</c> removed, so none can replace the chosen credential (docs/23 §8.2).
     /// </summary>
+    /// <param name="mcpToken">Null for a session with no MCP server, such as a reviewer's.</param>
     /// <param name="subscriptionToken">Under <see cref="ClaudeCredentialKind.ClaudeCliToken"/> only; null keeps the CLI's own sign-in.</param>
-    public static void ApplyEnvironment(IDictionary<string, string?> environment, string mcpToken, string? subscriptionToken, int? maxOutputTokens = null)
+    public static void ApplyEnvironment(IDictionary<string, string?> environment, string? mcpToken, string? subscriptionToken, int? maxOutputTokens = null)
     {
         ArgumentNullException.ThrowIfNull(environment);
         foreach (var key in environment.Keys.ToList())
@@ -149,8 +184,12 @@ public static class ClaudeCliSettings
         {
             environment["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = maxOutputTokens.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
-        environment["MCP_TOOL_TIMEOUT"] = McpToolTimeoutMilliseconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        environment[McpTokenVariable] = mcpToken;
+        if (mcpToken is not null)
+        {
+            environment["MCP_TOOL_TIMEOUT"] = McpToolTimeoutMilliseconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            environment[McpTokenVariable] = mcpToken;
+        }
+
         if (subscriptionToken is not null)
         {
             environment["CLAUDE_CODE_OAUTH_TOKEN"] = subscriptionToken;

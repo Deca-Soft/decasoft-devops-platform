@@ -4,7 +4,7 @@ namespace Decasoft.DevOpsPlatform.Hosts.Agents;
 /// Long-polls <c>claim</c> and runs each turn it gets, one at a time (docs/23 §6.2). The claim key stays the same until a
 /// reply arrives, so a lost reply is answered again with the same lease. Each claim and its turn run in a scope of their own.
 /// </summary>
-internal sealed partial class AgentWorker(IServiceScopeFactory scopes, AgentPromptStamp stamp, IHostApplicationLifetime lifetime, TimeProvider time, ILogger<AgentWorker> logger)
+internal sealed partial class AgentWorker(IServiceScopeFactory scopes, AgentPromptStamp stamp, ReviewerPromptStamps reviewers, IHostApplicationLifetime lifetime, TimeProvider time, ILogger<AgentWorker> logger)
     : BackgroundService
 {
     private static readonly TimeSpan FirstBackoff = TimeSpan.FromSeconds(2);
@@ -23,7 +23,7 @@ internal sealed partial class AgentWorker(IServiceScopeFactory scopes, AgentProm
             ClaimedTurn? turn;
             try
             {
-                turn = await api.ClaimAsync(new ClaimBody(claimKey, stamp.Version, stamp.Bytes, FallbackModels: null), stoppingToken).ConfigureAwait(false);
+                turn = await api.ClaimAsync(new ClaimBody(claimKey, stamp.Version, stamp.Bytes, FallbackModels: null, reviewers.Offers), stoppingToken).ConfigureAwait(false);
                 claimKey = Guid.NewGuid();
                 backoff = FirstBackoff;
             }

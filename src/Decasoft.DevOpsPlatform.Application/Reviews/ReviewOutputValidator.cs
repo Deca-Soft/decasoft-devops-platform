@@ -83,7 +83,7 @@ public static class ReviewOutputValidator
     private static ReviewOutputCheck FailedCheck { get; } = new(true, [], [], 0);
 
     private static bool RefsValid(JsonElement refs, ReviewerRole role, ReviewOutputContext context) =>
-        refs.EnumerateArray().All(r =>
+        refs.GetRawText().Length <= ReviewFinding.EvidenceRefsMaxLength && refs.EnumerateArray().All(r =>
         {
             var sequence = r.GetProperty("sequence");
             var toolUseId = r.GetProperty("toolUseId");

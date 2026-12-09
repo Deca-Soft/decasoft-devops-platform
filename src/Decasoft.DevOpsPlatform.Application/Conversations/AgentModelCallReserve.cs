@@ -9,7 +9,7 @@ namespace Decasoft.DevOpsPlatform.Application.Conversations;
 public sealed record ModelCallReserved(int MaxTokens, string? SystemNoticeCode, IReadOnlyList<ConversationMessageDto> Messages, bool MoreMessages);
 
 internal sealed record TurnCallState(
-    AgentTurnStatus Status, Guid? LeaseOwner, DateTimeOffset? LeaseExpiresAtUtc, DateTimeOffset DeadlineUtc, int ModelCalls, int ConversationId, Guid CreationKey);
+    AgentTurnStatus Status, Guid? LeaseOwner, DateTimeOffset? LeaseExpiresAtUtc, DateTimeOffset DeadlineUtc, int ModelCalls, int ConversationId, Guid CreationKey, AgentTurnKind Kind);
 
 /// <summary>
 /// <c>reserve</c> (docs/23 §6.2 step 3, §10): renews the lease and counts the model call in one conditional UPDATE, asks the
@@ -31,6 +31,7 @@ public sealed class AgentModelCallReserve(IAgentTurnRepository turns, IUnitOfWor
 
         ModelCallBudget? granted = null;
         TurnCallState? overLimit = null;
+        var review = false;
         await unitOfWork.ExecuteInTransactionAsync(
             async ct =>
             {
@@ -39,13 +40,15 @@ public sealed class AgentModelCallReserve(IAgentTurnRepository turns, IUnitOfWor
                 var now = time.GetUtcNow();
                 var state = await StateAsync(ticket, ct).ConfigureAwait(false);
                 Demand(state, ticket, now);
+                review = state.Kind == AgentTurnKind.Review;
                 if (sequence > state.ModelCalls && sequence > limits.MaxModelCallsPerMessage)
                 {
                     overLimit = state;
                     return;
                 }
 
-                granted = await budget.ReserveAsync(new ModelCallBudgetRequest(ticket.TurnId, ticket.ConversationId, ticket.UserId, sequence, attempt), ct).ConfigureAwait(false);
+                var scope = review ? ModelCallScope.RequestReview : ModelCallScope.Chat;
+                granted = await budget.ReserveAsync(new ModelCallBudgetRequest(ticket.TurnId, ticket.ConversationId, ticket.UserId, sequence, attempt, scope), ct).ConfigureAwait(false);
                 if (!await turns.RenewForModelCallAsync(ticket.TurnId, ticket.LeaseOwner, now, now + limits.LeaseDuration, sequence, limits.MaxModelCallsPerMessage, ct).ConfigureAwait(false))
                 {
                     // The row changed since the read: say why from what it holds now.
@@ -61,6 +64,12 @@ public sealed class AgentModelCallReserve(IAgentTurnRepository turns, IUnitOfWor
         }
 
         var reserved = granted ?? throw new InvalidOperationException("The unit of work returned without running the operation.");
+        if (review)
+        {
+            // A reviewer reads only the input its claim built, never the chat (docs/23 §4.4 "Fresh context, no tools").
+            return new ModelCallReserved(reserved.MaxTokens, reserved.SystemNoticeCode, [], MoreMessages: false);
+        }
+
         var messages = await turns.ListContextAfterAsync(ticket.ConversationId, afterSequence, ConversationMessage.ReadMaxCount + 1, ConversationProjections.Message, cancellationToken)
             .ConfigureAwait(false);
         var more = messages.Count > ConversationMessage.ReadMaxCount;
@@ -70,7 +79,7 @@ public sealed class AgentModelCallReserve(IAgentTurnRepository turns, IUnitOfWor
     private async Task<TurnCallState> StateAsync(AgentTicket ticket, CancellationToken cancellationToken) =>
         await turns.GetAsync(
             ticket.TurnId,
-            t => new TurnCallState(t.Status, t.LeaseOwner, t.LeaseExpiresAtUtc, t.DeadlineUtc, t.ModelCalls, t.ConversationId, t.CreationKey),
+            t => new TurnCallState(t.Status, t.LeaseOwner, t.LeaseExpiresAtUtc, t.DeadlineUtc, t.ModelCalls, t.ConversationId, t.CreationKey, t.Kind),
             cancellationToken).ConfigureAwait(false) ?? throw AgentErrors.LeaseLostError();
 
     private static void Demand(TurnCallState state, AgentTicket ticket, DateTimeOffset now)

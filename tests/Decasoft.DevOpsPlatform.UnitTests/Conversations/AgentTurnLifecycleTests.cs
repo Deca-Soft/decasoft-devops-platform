@@ -218,6 +218,43 @@ public sealed class AgentTurnLifecycleTests
         Assert.AreEqual($"1|{Now.AddSeconds(210):O}", $"{setup.Turn.ModelCalls}|{setup.Turn.LeaseExpiresAtUtc:O}");
     }
 
+    [TestMethod]
+    public async Task AReviewTurnReservesOnTheRequestReviewScopeForTheReviewMaxTokens()
+    {
+        var setup = new Setup();
+        Set(setup.Turn, nameof(AgentTurn.Kind), AgentTurnKind.Review);
+        var budget = new RecordingBudget(new UnmeteredModelCallBudget(new AgentLimits { ReviewMaxTokens = 3_000 }));
+
+        var reserved = await setup.Reserve(budget).ReserveAsync(setup.Ticket(), sequence: 1, attempt: 1, afterSequence: 0, TestContext.CancellationToken);
+
+        Assert.AreEqual($"3000|{ModelCallScope.RequestReview}", $"{reserved.MaxTokens}|{budget.Scope}");
+    }
+
+    [TestMethod]
+    public async Task AChatTurnReservesOnTheChatScope()
+    {
+        var setup = new Setup();
+        var budget = new RecordingBudget(new UnmeteredModelCallBudget(new AgentLimits { ReviewMaxTokens = 3_000 }));
+
+        var reserved = await setup.Reserve(budget).ReserveAsync(setup.Ticket(), sequence: 1, attempt: 1, afterSequence: 0, TestContext.CancellationToken);
+
+        Assert.AreEqual($"8000|{ModelCallScope.Chat}", $"{reserved.MaxTokens}|{budget.Scope}");
+    }
+
+    private sealed class RecordingBudget(IModelCallBudget inner) : IModelCallBudget
+    {
+        public ModelCallScope? Scope { get; private set; }
+
+        public Task<ModelCallBudget> ReserveAsync(ModelCallBudgetRequest request, CancellationToken cancellationToken)
+        {
+            Scope = request.Scope;
+            return inner.ReserveAsync(request, cancellationToken);
+        }
+
+        public Task<long?> SettleAsync(ModelCallBudgetRequest request, string? usageJson, string? servedModel, CancellationToken cancellationToken) =>
+            inner.SettleAsync(request, usageJson, servedModel, cancellationToken);
+    }
+
     private static void Set(object target, string property, object? value) => target.GetType().GetProperty(property)!.SetValue(target, value);
 
     private sealed class RefusingBudget : IModelCallBudget

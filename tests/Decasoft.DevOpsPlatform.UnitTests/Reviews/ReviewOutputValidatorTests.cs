@@ -27,6 +27,17 @@ public sealed class ReviewOutputValidatorTests
     }
 
     [TestMethod]
+    public void RefsLongerThanAFindingStoresAreRefusedAndCountedNotLeftToFailTheStore()
+    {
+        var refs = string.Join(',', Enumerable.Repeat("""{"kind":"user_message","sequence":1,"toolUseId":null,"path":null}""", 300));
+
+        var check = ReviewOutputValidator.Validate($$"""{"findings":[{"code":"target_not_named","field":"target:41","evidenceRefs":[{{refs}}]}],"disputes":[]}""", ReviewerRole.Requester2, Context);
+
+        Assert.IsGreaterThan(ReviewFinding.EvidenceRefsMaxLength, refs.Length + 2);
+        Assert.AreEqual("0|1", $"{check.Findings.Count}|{check.RefusedCount}");
+    }
+
+    [TestMethod]
     [DataRow("""{"code":"looks_fine","field":"owner","evidenceRefs":[{"kind":"draft_field","sequence":null,"toolUseId":null,"path":"owner"}]}""", DisplayName = "unknown code")]
     [DataRow("""{"code":"value_from_azure_text","field":"sku","evidenceRefs":[{"kind":"draft_field","sequence":null,"toolUseId":null,"path":"sku"}]}""", DisplayName = "unknown field")]
     [DataRow("""{"code":"value_from_azure_text","field":"owner","evidenceRefs":[{"kind":"user_message","sequence":3,"toolUseId":null,"path":null}]}""", DisplayName = "unknown ref")]

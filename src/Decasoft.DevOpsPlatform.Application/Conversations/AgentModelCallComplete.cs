@@ -144,7 +144,7 @@ public sealed class AgentModelCallComplete(
         throw AgentErrors.AppendRefusedError(reason);
     }
 
-    private static long Tokens(JsonElement? usage, string name) =>
+    internal static long Tokens(JsonElement? usage, string name) =>
         usage is { ValueKind: JsonValueKind.Object } value && value.TryGetProperty(name, out var tokens) && tokens.ValueKind == JsonValueKind.Number
         && tokens.TryGetInt64(out var count) && count >= 0 ? count : 0;
 }

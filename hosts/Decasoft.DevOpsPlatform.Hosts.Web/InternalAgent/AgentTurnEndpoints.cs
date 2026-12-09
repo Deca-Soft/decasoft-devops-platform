@@ -1,5 +1,6 @@
 using Decasoft.DevOpsPlatform.Application.Conversations;
 using Decasoft.DevOpsPlatform.Application.Conversations.Tools;
+using Decasoft.DevOpsPlatform.Application.Reviews;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
@@ -8,13 +9,15 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Decasoft.DevOpsPlatform.Hosts.Web.InternalAgent;
 
-internal sealed record ClaimBody(Guid ClaimKey, string? PromptVersion, int PromptBytes, string? FallbackModels);
+internal sealed record ReviewerOfferBody(string? ReviewerRole, string? PromptVersion, int PromptBytes);
+
+internal sealed record ClaimBody(Guid ClaimKey, string? PromptVersion, int PromptBytes, string? FallbackModels, IReadOnlyList<ReviewerOfferBody>? Reviewers = null);
 
 internal sealed record ContextMessage(int Sequence, string Role, string Origin, string ContentJson);
 
 internal sealed record ClaimAnswer(
     int TurnId, int ConversationId, Guid LeaseOwner, DateTimeOffset LeaseExpiresAtUtc, DateTimeOffset DeadlineUtc, int Attempt, string Ticket,
-    IReadOnlyList<ContextMessage> Messages, bool OlderMessages);
+    IReadOnlyList<ContextMessage> Messages, bool OlderMessages, string Kind, string? ReviewerRole, string? ReviewInput, string? ReviewInputError);
 
 internal sealed record FinishBody(string? Outcome, string? ErrorCode, string? RefusalCategory);
 
@@ -97,12 +100,15 @@ internal static class AgentTurnEndpoints
         AgentTickets tickets,
         AgentTurnLeases leases,
         AgentModelCallComplete complete,
+        ReviewStepComplete reviewComplete,
         AgentConversationNotifier notifier,
         OperationUser user,
         CancellationToken cancellationToken) =>
         WithTicketAsync(turnId, ticket, tickets, leases.VerifyAsync, notifier, user, async verified =>
         {
-            var completed = await complete.CompleteAsync(verified, sequence, Attempt(attempt), new CompleteModelCall(body.Role, body.Content, body.Usage, body.StopReason, body.ServedModel), cancellationToken);
+            var command = new CompleteModelCall(body.Role, body.Content, body.Usage, body.StopReason, body.ServedModel);
+            var completed = await reviewComplete.CompleteIfReviewAsync(verified, sequence, Attempt(attempt), command, cancellationToken)
+                ?? await complete.CompleteAsync(verified, sequence, Attempt(attempt), command, cancellationToken);
             notifier.Publish(verified.ConversationId);
             return Results.Ok(new CompleteAnswer(completed.Sequence, completed.Withheld, completed.Code));
         }, cancellationToken);
@@ -112,11 +118,13 @@ internal static class AgentTurnEndpoints
 
     private static ContextMessage Context(ConversationMessageDto message) => new(message.Sequence, message.Role.ToString(), message.Origin.ToString(), message.ContentJson);
 
-    private static async Task<IResult> ClaimAsync(ClaimBody body, AgentTurnClaims claims, AgentTickets tickets, AgentConversationNotifier notifier, CancellationToken cancellationToken)
+    private static async Task<IResult> ClaimAsync(
+        ClaimBody body, AgentTurnClaims claims, ReviewStepInputs reviewInputs, AgentTickets tickets, AgentConversationNotifier notifier, CancellationToken cancellationToken)
     {
         try
         {
-            var claimed = await claims.ClaimAsync(new ClaimRequest(body.ClaimKey, body.PromptVersion ?? "", body.PromptBytes, body.FallbackModels), notifier.Publish, cancellationToken);
+            var reviewers = body.Reviewers?.Select(r => new ReviewerPrompt(r?.ReviewerRole ?? "", r?.PromptVersion ?? "", r?.PromptBytes ?? 0)).ToList();
+            var claimed = await claims.ClaimAsync(new ClaimRequest(body.ClaimKey, body.PromptVersion ?? "", body.PromptBytes, body.FallbackModels, reviewers), notifier.Publish, cancellationToken);
             if (claimed is null)
             {
                 return Results.NoContent();
@@ -124,6 +132,7 @@ internal static class AgentTurnEndpoints
 
             var turn = claimed.Turn;
             notifier.Publish(turn.ConversationId);
+            var review = await reviewInputs.ForClaimAsync(turn, cancellationToken);
             return Results.Ok(new ClaimAnswer(
                 turn.TurnId,
                 turn.ConversationId,
@@ -132,8 +141,12 @@ internal static class AgentTurnEndpoints
                 turn.DeadlineUtc,
                 turn.Attempt,
                 tickets.Protect(claimed.Ticket),
-                [.. claimed.Messages.Select(Context)],
-                claimed.OlderMessages));
+                review is null ? [.. claimed.Messages.Select(Context)] : [],
+                review is null && claimed.OlderMessages,
+                review is null ? nameof(AgentTurnKind.Chat) : nameof(AgentTurnKind.Review),
+                turn.ReviewerRole,
+                review?.Json,
+                review?.ErrorCode));
         }
         catch (DomainException error)
         {
