@@ -45,6 +45,25 @@ public sealed partial class RequestPagesTests
         Assert.AreNotEqual("primary", page.Find(EditParameters).GetAttribute("appearance"));
     }
 
+    // Only a refusal a new version can fix points to Edit parameters; the others say what the preview below says to do.
+    [TestMethod]
+    [DataRow(PreviewFailureCodes.AzureError, "AuthorizationFailed", "Submit for approval becomes available once a preview succeeds. An Admin must grant the access the preview below names, then use Preview again.")]
+    [DataRow(PreviewFailureCodes.AzureError, "LinkedAuthorizationFailed", "Submit for approval becomes available once a preview succeeds. An Admin must grant the access the preview below names, then use Preview again.")]
+    [DataRow(PreviewFailureCodes.IdentityUnavailable, null, "Submit for approval becomes available once a preview succeeds. The preview couldn't sign in to Azure: use Preview again later.")]
+    [DataRow(PreviewFailureCodes.TimedOut, null, "Submit for approval becomes available once a preview succeeds. Use Preview again.")]
+    public void ADraftWhosePreviewFailedForWhatANewVersionCannotFixDoesNotPointToEditParameters(string failureCode, string? azureCode, string hint)
+    {
+        Decides(false);
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(WithPreview(
+            Page(isMine: true, status: ChangeRequestStatus.Draft), Failed(azureCode ?? string.Empty) with { FailureCode = failureCode, AzureErrorCode = azureCode }));
+        using var context = CreateContext();
+
+        var page = RenderDetail(context);
+
+        Assert.AreEqual(hint, page.Find(SubmitHint).TextContent.Trim());
+        Assert.AreNotEqual("primary", page.Find(EditParameters).GetAttribute("appearance"));
+    }
+
     [TestMethod]
     public void AStorageNameAlreadyTakenInAzureSaysTheNameIsInUseAndThatTheRequestKeepsIt()
     {
@@ -99,5 +118,23 @@ public sealed partial class RequestPagesTests
         page.Find(EditParameters).Click();
 
         Assert.Contains("The name can't change in a request; it names the deployment.", page.Find($"[data-testid={TestIds.RequestEdit}]").TextContent);
+    }
+    // Focusing the editor also scrolls it into view: the browser's default when focus() isn't told otherwise.
+    [TestMethod]
+    [DataRow(ChangeRequestStatus.Draft, TestIds.RequestEditParameters)]
+    [DataRow(ChangeRequestStatus.Failed, TestIds.RequestFixVersion)]
+    public void OpeningTheParameterEditorMovesFocusToIt(ChangeRequestStatus status, string opener)
+    {
+        Decides(false);
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(isMine: true, status: status, mayMarkRun: true));
+        using var context = CreateContext();
+        var page = RenderDetail(context);
+
+        page.Find($"[data-testid={opener}]").Click();
+
+        var editor = page.WaitForElement($"[data-testid={TestIds.RequestEdit}]");
+        var focused = context.JSInterop.VerifyFocusAsyncInvoke();
+        Assert.AreEqual(editor.GetAttribute("blazor:elementReference"), ((Microsoft.AspNetCore.Components.ElementReference)focused.Arguments[0]!).Id);
+        Assert.IsFalse((bool)focused.Arguments[1]!, "Not told to keep from scrolling.");
     }
 }

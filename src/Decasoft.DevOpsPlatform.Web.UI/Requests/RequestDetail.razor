@@ -245,7 +245,7 @@ else
 
     @if (editing && editValues is not null)
     {
-        <section class="panel" aria-label="Edit parameters" data-testid="@TestIds.RequestEdit">
+        <section class="panel" aria-label="Edit parameters" tabindex="-1" @ref="editor" data-testid="@TestIds.RequestEdit">
             <h2 class="panel-title">Edit parameters</h2>
             <p class="note">Saving makes version @(request.VersionCount + 1) and previews it. @(request.Status switch { ChangeRequestStatus.Approved => "The approval of the current version will no longer apply.", ChangeRequestStatus.Failed => "The new version needs its own approval before it runs.", _ => string.Empty })</p>
             <div class="fields">

@@ -11,6 +11,7 @@ using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Web.UI.Time;
 using Microsoft.AspNetCore.Components;
+using Microsoft.JSInterop;
 using Microsoft.FluentUI.AspNetCore.Components;
 
 namespace Decasoft.DevOpsPlatform.Web.UI.Requests;
@@ -95,7 +96,13 @@ public partial class RequestDetail
         {
             PreviewRunStatus.Failed when page.LatestPreview.AzureErrorCode == AzureErrorCodes.NameTaken =>
                 "Submit for approval becomes available once a preview succeeds. The name can't change in a request: cancel it and start a new request with a different name.",
-            PreviewRunStatus.Failed => "Submit for approval becomes available once a preview succeeds. Fix the cause in the preview below with Edit parameters, which saves a new version and previews it.",
+            PreviewRunStatus.Failed when FixInParameters =>
+                "Submit for approval becomes available once a preview succeeds. Fix the cause in the preview below with Edit parameters, which saves a new version and previews it.",
+            PreviewRunStatus.Failed when AzureRefusalText.IsMissingPermission(page.LatestPreview.AzureErrorCode) =>
+                "Submit for approval becomes available once a preview succeeds. An Admin must grant the access the preview below names, then use Preview again.",
+            PreviewRunStatus.Failed when page.LatestPreview.FailureCode == PreviewFailureCodes.IdentityUnavailable =>
+                "Submit for approval becomes available once a preview succeeds. The preview couldn't sign in to Azure: use Preview again later.",
+            PreviewRunStatus.Failed => "Submit for approval becomes available once a preview succeeds. Use Preview again.",
             PreviewRunStatus.Queued or PreviewRunStatus.Running => "Submit for approval becomes available when the preview finishes.",
             PreviewRunStatus.NotFinished => "The preview didn't finish. Use Preview again.",
             _ => null,
@@ -192,6 +199,20 @@ public partial class RequestDetail
         if (firstRender && await TimeZone.ReadAfterFirstRenderAsync(errorType => RequestsLog.TimeZoneReadFailed(Logger, errorType)) && !disposed)
         {
             StateHasChanged();
+        }
+
+        // focus() also scrolls the editor into view, as it isn't told to prevent scrolling.
+        if (focusEditor && editing && !disposed)
+        {
+            focusEditor = false;
+            try
+            {
+                await editor.FocusAsync(preventScroll: false);
+            }
+            catch (JSDisconnectedException)
+            {
+                // The page closed before the editor could take focus.
+            }
         }
 
         // Back from the verification Approve asked for: the approver confirms again what the page now shows.
@@ -454,6 +475,9 @@ public partial class RequestDetail
         }
     }
 
+    private ElementReference editor;
+    private bool focusEditor;
+
     private bool KeepsValues => page?.Deployment is { Values.Count: > 0 };
 
     private Task StartEditing()
@@ -462,6 +486,7 @@ public partial class RequestDetail
         {
             editValues = new RequestFieldValues(blueprint, page.Deployment?.Values, page.InstanceName);
             editing = true;
+            focusEditor = true;
             notice = null;
         }
 
