@@ -76,7 +76,7 @@ else
                     <h3>Run failed</h3>
                     <span class="group-count">@(recoverCutShort ? MoreThan(recoverTotal) : Count(recoverTotal))</span>
                 </div>
-                <p class="group-sub">The check after the run found differences. Choose how to recover on the request's page: retry the same version, or fix it as a new version.</p>
+                <p class="group-sub">The check after the run found differences. Choose how to recover on the request's page: retry the same version or, as its requester, fix it as a new version.</p>
                 <RequestList Items="toRecover" Href="RequestText.Href" Label="Failed runs to recover" TestId="@TestIds.HomeRecoverList" TimeZoneId="@TimeZoneId" />
             </div>
         }

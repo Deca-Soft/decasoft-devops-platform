@@ -28,7 +28,7 @@ public sealed partial class ChangeRequestServiceTests
     }
 
     [TestMethod]
-    public async Task ACreateWhenAzureCouldNotBeAskedWritesNothingAndSaysTheNameWasNotChecked()
+    public async Task ACreateWhoseNameCheckThePlatformMayNotRunWritesNothingAndSaysThePermissionIsMissing()
     {
         var setup = new Setup();
         setup.Names.Answer = NameCheckResult.NotChecked(NameCheckFailureCodes.PermissionMissing);
@@ -36,7 +36,7 @@ public sealed partial class ChangeRequestServiceTests
         var error = await CodeAsync(() => setup.Drafts(new RequestUser(Requester, AppRoles.Requester))
             .CreateAsync(new(Guid.NewGuid(), DeploymentFixture.EnvironmentId, BlueprintRegistry.StoragePrivate.Key, DeploymentFixture.AccountName), CancellationToken.None));
 
-        Assert.AreEqual(ChangeRequestErrorCodes.NameNotChecked, error);
+        Assert.AreEqual(NameCheckFailureCodes.PermissionMissing, error);
         Assert.IsEmpty(setup.Store.Requests);
         Assert.IsEmpty(setup.Store.Audit);
         var logged = Assert.ContainsSingle(setup.NameCheckLog.Entries);

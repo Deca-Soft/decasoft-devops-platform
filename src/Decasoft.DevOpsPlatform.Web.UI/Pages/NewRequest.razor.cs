@@ -1,6 +1,5 @@
 using System.Globalization;
 using Decasoft.DevOpsPlatform.Application.Azure;
-using Decasoft.DevOpsPlatform.Application.Azure.Names;
 using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Application.Operations;
 using Decasoft.DevOpsPlatform.Application.Previews;
@@ -9,7 +8,6 @@ using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Deployments;
-using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Web.UI.Requests;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.Logging;
@@ -59,8 +57,6 @@ public partial class NewRequest
 
     private IReadOnlyList<BlueprintDto> Blueprints =>
         environment is null || form is null ? [] : [.. form.Blueprints.Where(b => b.EnvironmentKinds.Contains(environment.Kind))];
-
-    internal const string NameNotCheckedYet = "This name couldn't be checked in Azure yet. Create checks it again.";
 
     private string CreateLabel => created is null ? "Create and preview" : addedVersion is null ? "Save version 1 and preview" : "Preview version 1";
 
@@ -150,56 +146,6 @@ public partial class NewRequest
         return Task.CompletedTask;
     }
 
-    // Create asks Azure again before it writes anything; this answer only tells the person early.
-    private async Task CheckNameAsync()
-    {
-        if (TargetLocked || environment is null || blueprint is null || values is not { InstanceField: { } instance, InstanceNameIsWellFormed: true })
-        {
-            return;
-        }
-
-        var name = values.InstanceName!;
-        var (environmentId, blueprintKey, checkedValues) = (environment.EnvironmentId, blueprint.Key, values);
-        NameCheckResult result;
-        try
-        {
-            result = await Runner.RunAsync<RequestNameChecks, NameCheckResult>((s, ct) => s.CheckAsync(environmentId, blueprintKey, name, ct), CancellationToken.None);
-        }
-        catch (DomainException exception) when (exception.Code is AuthErrorCodes.SessionEnded or AuthErrorCodes.AccountRevoked)
-        {
-            RequestsLog.Refused(Logger, exception.Code);
-            blocked = DomainErrorTranslator.Translate(exception);
-            return;
-        }
-        catch (DomainException exception)
-        {
-            RequestsLog.Refused(Logger, exception.Code);
-            result = NameCheckResult.NotChecked(exception.Code);
-        }
-#pragma warning disable CA1031 // An exception escaping an event handler would end the user's circuit.
-        catch (Exception exception)
-#pragma warning restore CA1031
-        {
-            RequestsLog.LoadFailed(Logger, exception.GetType().Name);
-            result = NameCheckResult.NotChecked(NameCheckFailureCodes.NoAnswer);
-        }
-
-        if (!ReferenceEquals(values, checkedValues) || values.InstanceName != name || environment?.EnvironmentId != environmentId)
-        {
-            return;
-        }
-
-        switch (result.Outcome)
-        {
-            case NameCheckOutcome.InUse:
-                values.Refuse(instance.Name, DomainErrorTranslator.Describe(ChangeRequestErrorCodes.NameInUse)!);
-                break;
-            case NameCheckOutcome.NotChecked:
-                values.SetNote(instance.Name, NameNotCheckedYet);
-                break;
-        }
-    }
-
     private async Task CreateAsync()
     {
         if (busy || project is null || environment is null || blueprint is null || values is null || (!ValuesLocked && !values.Validate()))
@@ -246,17 +192,11 @@ public partial class NewRequest
             RequestsLog.Refused(Logger, exception.Code);
             blocked = DomainErrorTranslator.Translate(exception);
         }
-        catch (DomainException exception) when (exception.Code == ChangeRequestErrorCodes.NameInUse && values.InstanceField is { } instance)
-        {
-            RequestsLog.Refused(Logger, exception.Code);
-            NewKeysAfterRefusal();
-            values.Refuse(instance.Name, DomainErrorTranslator.Describe(exception.Code)!);
-        }
         catch (DomainException exception)
         {
             RequestsLog.Refused(Logger, exception.Code);
             NewKeysAfterRefusal();
-            error = DomainErrorTranslator.Describe(exception.Code) ?? DomainErrorTranslator.Translate(exception)?.Text ?? "The request couldn't be saved. Try again in a moment.";
+            error = InstanceNameCheck.Refusal(values, exception);
         }
 #pragma warning disable CA1031 // An exception escaping an event handler would end the user's circuit.
         catch (Exception exception)

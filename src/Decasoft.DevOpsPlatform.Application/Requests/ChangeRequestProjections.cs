@@ -49,7 +49,8 @@ public sealed record ExecutionListDto(IReadOnlyList<ExecutionGroupDto> Groups);
 
 /// <param name="MarkedBy">Null while the attempt a Retry added waits to be marked as run.</param>
 /// <param name="Verification">The attempt's newest check as a reader should take it; null when nothing checked it.</param>
-public sealed record RunHistoryEntryDto(int VersionNumber, int Attempt, DateTimeOffset? MarkedAtUtc, RequestActor? MarkedBy, VerificationStatus? Verification);
+/// <param name="Waiting">Not marked as run yet, on the current version of a request still approved: an attempt that can still be marked.</param>
+public sealed record RunHistoryEntryDto(int VersionNumber, int Attempt, DateTimeOffset? MarkedAtUtc, RequestActor? MarkedBy, VerificationStatus? Verification, bool Waiting = false);
 
 /// <param name="Runs">Every attempt of every version, the latest first.</param>
 /// <param name="MoreThanListed">The request has more than <see cref="ChangeRequest.ListMaxCount"/> attempts: the latest are listed.</param>

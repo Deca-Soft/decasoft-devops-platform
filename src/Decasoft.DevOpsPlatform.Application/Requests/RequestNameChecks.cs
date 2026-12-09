@@ -34,8 +34,8 @@ public sealed partial class RequestNameChecks(
 
     /// <summary>For Create, which has already demanded its action and resolved its scope from the verified roles.</summary>
     /// <exception cref="DomainException">
-    /// <see cref="ChangeRequestErrorCodes.NameInUse"/>, or <see cref="ChangeRequestErrorCodes.NameNotChecked"/> when Azure couldn't
-    /// say: a request is never created on a name nobody checked.
+    /// <see cref="ChangeRequestErrorCodes.NameInUse"/>; <see cref="ChangeRequestErrorCodes.NameNotChecked"/> when Azure didn't answer in time, or
+    /// the <see cref="NameCheckFailureCodes"/> code of any other reason it couldn't say: a request is never created on a name nobody checked.
     /// </exception>
     internal async Task DemandFreeAsync(int environmentId, string blueprintKey, string instanceName, RequestScope scope, CancellationToken cancellationToken)
     {
@@ -45,7 +45,10 @@ public sealed partial class RequestNameChecks(
             case NameCheckOutcome.InUse:
                 throw new DomainException(ChangeRequestErrorCodes.NameInUse, DomainErrorKind.Conflict, "The name is already in use in Azure.");
             case NameCheckOutcome.NotChecked:
-                throw new DomainException(ChangeRequestErrorCodes.NameNotChecked, DomainErrorKind.Conflict, "The name couldn't be checked in Azure.");
+                throw new DomainException(
+                    result.FailureCode is null or NameCheckFailureCodes.NoAnswer or NameCheckFailureCodes.TimedOut ? ChangeRequestErrorCodes.NameNotChecked : result.FailureCode,
+                    DomainErrorKind.Conflict,
+                    "The name couldn't be checked in Azure.");
         }
     }
 

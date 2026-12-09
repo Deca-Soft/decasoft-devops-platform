@@ -35,7 +35,7 @@ public sealed partial class RequestPagesTests
 
         var page = context.Render<Execution>();
 
-        Assert.AreEqual("Ready to run|Failed|Executed, verifying|Verified", string.Join('|', page.FindAll(".inbox-list h2").Select(h => h.TextContent.Trim())));
+        Assert.AreEqual("Ready to run|Failed|Run|Verified", string.Join('|', page.FindAll(".inbox-list h2").Select(h => h.TextContent.Trim())));
         Assert.AreEqual(
             "11|12|13,14|15",
             string.Join('|', new[] { TestIds.ExecutionReady, TestIds.ExecutionFailed, TestIds.ExecutionVerifying, TestIds.ExecutionVerified }
@@ -81,6 +81,20 @@ public sealed partial class RequestPagesTests
     }
 
     [TestMethod]
+    public void AnAttemptStillWaitingOnTheApprovedCurrentVersionSaysItWaitsToBeMarkedAsRun()
+    {
+        Decides(false);
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(isMine: true, status: ChangeRequestStatus.Approved, runHistory: new(
+            [new RunHistoryEntryDto(1, 2, null, null, null, Waiting: true), new RunHistoryEntryDto(1, 1, Now, RequestActor.You, VerificationStatus.Differences)], MoreThanListed: false)));
+        using var context = CreateContext();
+
+        var page = RenderDetail(context);
+
+        var entry = page.FindAll($"[data-testid={TestIds.RequestRunHistoryEntry}]")[0];
+        Assert.AreEqual("Version 1 · attempt 2 / Waiting to be marked as run / Not run yet", string.Join(" / ", entry.Children.Select(c => c.TextContent.Trim())));
+    }
+
+    [TestMethod]
     public void TheRunHistoryListsEveryAttemptOfEveryVersionWithItsCheck()
     {
         Decides(false);
@@ -93,7 +107,7 @@ public sealed partial class RequestPagesTests
         Assert.HasCount(3, entries);
         Assert.StartsWith("Version 2 · attempt 1 / Marked as run by you", entries[0]);
         Assert.EndsWith("/ Verified", entries[0]);
-        Assert.AreEqual("Version 1 · attempt 2 / Waiting to be marked as run / Not run yet", entries[1]);
+        Assert.AreEqual("Version 1 · attempt 2 / Not marked as run / Not run", entries[1], "Version 2 replaced the attempt before it was run.");
         Assert.StartsWith("Version 1 · attempt 1 / Marked as run by an approver", entries[2]);
         Assert.EndsWith("/ Differences found", entries[2]);
         Assert.IsEmpty(page.FindAll($"[data-testid={TestIds.RequestRunHistoryCapped}]"));
@@ -125,12 +139,9 @@ public sealed partial class RequestPagesTests
 
         execution.WaitForElement($"[data-testid={TestIds.RequestRunHistory}]");
         request.WaitForElement($"[data-testid={TestIds.RequestRunHistory}]");
-        var shownOnExecution = Assert.ContainsSingle(execution.FindComponents<RequestRunHistory>());
-        var shownOnRequest = Assert.ContainsSingle(request.FindComponents<RequestRunHistory>());
-        Assert.AreSame(History, shownOnRequest.Instance.History);
-        Assert.AreSame(History, shownOnExecution.Instance.History);
-        Assert.AreEqual(HistoryText(shownOnRequest), HistoryText(shownOnExecution));
-        Assert.HasCount(3, request.FindAll($"[data-testid={TestIds.RequestRunHistoryEntry}]"));
+        string[] seen = ["Version 2 · attempt 1|Marked as run by you|Verified", "Version 1 · attempt 2|Not marked as run|Not run", "Version 1 · attempt 1|Marked as run by an approver|Differences found"];
+        CollectionAssert.AreEqual(seen, HistoryLines(request), "On the request page.");
+        CollectionAssert.AreEqual(seen, HistoryLines(execution), "On the Execution page.");
     }
 
     [TestMethod]
@@ -175,7 +186,7 @@ public sealed partial class RequestPagesTests
     }
 
     [TestMethod]
-    public void AnOpenExecutionPageMovesARequestToExecutedVerifyingWhenAnotherPersonMarksItAsRun()
+    public void AnOpenExecutionPageMovesARequestToRunWhenAnotherPersonMarksItAsRun()
     {
         Decides(false);
         Runner.Answer<ChangeRequestRuns, ExecutionListDto>(Groups((ChangeRequestStatus.Approved, RequestId)));
@@ -217,7 +228,7 @@ public sealed partial class RequestPagesTests
     }
 
     [TestMethod]
-    public void TheExecutionPagesRunPanelIsTheOneTheRequestPageUses()
+    public void TheExecutionPageOffersTheRunControlsTheRequestPageOffers()
     {
         Decides(false);
         Runner.Answer<ChangeRequestRuns, ExecutionListDto>(Groups((ChangeRequestStatus.Approved, RequestId)));
@@ -230,10 +241,8 @@ public sealed partial class RequestPagesTests
 
         execution.WaitForElement($"[data-testid={TestIds.RequestMarkRun}]");
         request.WaitForElement($"[data-testid={TestIds.RequestMarkRun}]");
-        var onExecution = Assert.ContainsSingle(execution.FindComponents<RequestRunPanel>());
-        var onRequest = Assert.ContainsSingle(request.FindComponents<RequestRunPanel>());
-        Assert.AreEqual(onRequest.Instance.Page, onExecution.Instance.Page);
-        Assert.AreEqual(string.Join('|', onRequest.FindAll("fluent-button").Select(b => b.TextContent.Trim())), string.Join('|', onExecution.FindAll("fluent-button").Select(b => b.TextContent.Trim())));
+        Assert.AreEqual("Mark as run", RunControls(request), "On the request page.");
+        Assert.AreEqual("Mark as run", RunControls(execution), "On the Execution page.");
     }
 
     private static ExecutionListDto Groups(params (ChangeRequestStatus Status, int ChangeRequestId)[] requests) =>
@@ -243,6 +252,11 @@ public sealed partial class RequestPagesTests
     private static ExecutionItemDto Item(ChangeRequestStatus status, int changeRequestId) =>
         new(Page().Request.Summary with { ChangeRequestId = changeRequestId, Status = status }, Now);
 
-    private static string HistoryText(IRenderedComponent<RequestRunHistory> history) =>
-        string.Join(';', history.FindAll($"[data-testid={TestIds.RequestRunHistoryEntry}]").Select(entry => entry.TextContent.Trim()));
+    private static string RunControls<TPage>(IRenderedComponent<TPage> page) where TPage : Microsoft.AspNetCore.Components.IComponent =>
+        string.Join('|', page.FindAll($"[data-testid={TestIds.RequestRun}] fluent-button").Select(b => b.TextContent.Trim()));
+
+    // Each entry's title, who marked it and its badge; the local time beside the mark is left out.
+    private static string[] HistoryLines<TPage>(IRenderedComponent<TPage> page) where TPage : Microsoft.AspNetCore.Components.IComponent =>
+        [.. page.FindAll($"[data-testid={TestIds.RequestRunHistoryEntry}]").Select(entry => string.Join('|',
+            entry.QuerySelector(".run-title")!.TextContent.Trim(), entry.QuerySelector(".run-marked")!.ChildNodes[0].TextContent.Trim(), entry.QuerySelector("fluent-badge")!.TextContent.Trim()))];
 }

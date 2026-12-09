@@ -6,13 +6,13 @@ using static Microsoft.Playwright.Assertions;
 namespace Decasoft.DevOpsPlatform.EndToEndTests;
 
 // The Execution page (DOP-193): an approver finds an approved request under Ready to run, marks it as run there, and finds it
-// under Executed, verifying, at desktop and phone width.
+// under Run, at desktop and phone width.
 public sealed partial class RequestFlowTests
 {
     [TestMethod]
     [DataRow(DesktopWidth)]
     [DataRow(PhoneWidth)]
-    public async Task AnApproverMarksAnApprovedRequestAsRunOnTheExecutionPageAndFindsItUnderExecutedVerifying(int width)
+    public async Task AnApproverMarksAnApprovedRequestAsRunOnTheExecutionPageAndFindsItUnderRun(int width)
     {
         // Held, so the request stays in Run for the page's checks; the host's shutdown then stops the check, which writes nothing.
         var approver = await OpenAsync(width, previews: new ScriptedPreviews { VerificationHeld = new(TaskCreationOptions.RunContinuationsAsynchronously) });

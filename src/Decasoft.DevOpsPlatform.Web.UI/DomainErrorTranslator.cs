@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using Decasoft.DevOpsPlatform.Application.Azure.Names;
 using Decasoft.DevOpsPlatform.Application.Blueprints;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
@@ -8,6 +9,7 @@ using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Domain.Verifications;
+using Decasoft.DevOpsPlatform.Web.UI.Requests;
 
 namespace Decasoft.DevOpsPlatform.Web.UI;
 
@@ -45,6 +47,10 @@ public static class DomainErrorTranslator
         [ChangeRequestErrorCodes.StackHasOpenRequest] = "Another open request already changes this instance. Finish or cancel that request first.",
         [ChangeRequestErrorCodes.NameInUse] = "This name is already in use in Azure. Choose a different one.",
         [ChangeRequestErrorCodes.NameNotChecked] = "The name couldn't be checked in Azure, so the request wasn't created. Try again in a moment.",
+        [NameCheckFailureCodes.PermissionMissing] = NameCheckText.Refusals[NameCheckFailureCodes.PermissionMissing],
+        [NameCheckFailureCodes.IdentityUnavailable] = NameCheckText.Refusals[NameCheckFailureCodes.IdentityUnavailable],
+        [NameCheckFailureCodes.AzureRefused] = NameCheckText.Refusals[NameCheckFailureCodes.AzureRefused],
+        [NameCheckFailureCodes.NameNotAccepted] = NameCheckText.Refusals[NameCheckFailureCodes.NameNotAccepted],
         [ChangeRequestErrorCodes.PreviewRequired] = "The latest version needs a successful preview first. Preview it, then try again.",
         [ChangeRequestErrorCodes.CreationKeyInUse] = "The change couldn't be saved. Reload the page and try again.",
         [ChangeRequestErrorCodes.DeploymentMismatch] = "The environment changed since you opened the request. Reload and save the version again.",

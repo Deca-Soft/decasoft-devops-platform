@@ -96,6 +96,33 @@ public sealed partial class ChangeRequestServiceTests
     }
 
     [TestMethod]
+    [DataRow("approved", true)]
+    [DataRow("superseded", false)]
+    [DataRow("cancelled", false)]
+    public async Task AnAttemptNotMarkedAsRunWaitsOnlyWhileItsVersionIsTheApprovedCurrentOne(string then, bool waits)
+    {
+        var setup = new Setup();
+        var requestId = await setup.ApprovedAsync();
+        var requester = new RequestUser(Requester, AppRoles.Requester);
+        await MarkRunAsync(setup, requestId, requester);
+        setup.Reader.Changes = [new(Storage, PreviewChangeKind.Create, [])];
+        await setup.PassAsync();
+        await setup.Runs(requester).RetryAsync(new(Guid.NewGuid(), requestId, setup.Request(requestId).Version), CancellationToken.None);
+        if (then == "superseded")
+        {
+            await FixAsync(setup, requestId, requester);
+        }
+        else if (then == "cancelled")
+        {
+            await setup.Drafts(requester).CancelAsync(new(Guid.NewGuid(), requestId, setup.Request(requestId).Version), CancellationToken.None);
+        }
+
+        var history = (await setup.Views(requester).GetPageAsync(requestId, CancellationToken.None)).RunHistory!;
+
+        Assert.AreEqual($"1|2|{waits};1|1|False", string.Join(';', history.Runs.Select(r => $"{r.VersionNumber}|{r.Attempt}|{r.Waiting}")));
+    }
+
+    [TestMethod]
     public async Task ARequestNeverRunHasNoRunHistory()
     {
         var setup = new Setup();

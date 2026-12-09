@@ -222,10 +222,10 @@ public sealed class ChangeRequestViews(
             RequestPreviews.QueueRefusal(authorizer, isMine, summary.Status),
             ChangeRequestRuns.MayMark(authorizer, isMine),
             latestVerification,
-            await RunHistoryAsync(changeRequestId, summary.RequesterUserId, cancellationToken).ConfigureAwait(false));
+            await RunHistoryAsync(changeRequestId, summary, cancellationToken).ConfigureAwait(false));
     }
 
-    private async Task<RequestRunHistoryDto?> RunHistoryAsync(int changeRequestId, int requesterUserId, CancellationToken cancellationToken)
+    private async Task<RequestRunHistoryDto?> RunHistoryAsync(int changeRequestId, ChangeRequestSummaryDto summary, CancellationToken cancellationToken)
     {
         var runs = (await requests.GetAsync(changeRequestId, ChangeRequestProjections.Runs, cancellationToken).ConfigureAwait(false))?.Runs ?? [];
         if (runs.Count == 0)
@@ -241,8 +241,9 @@ public sealed class ChangeRequestViews(
                 run.VersionNumber,
                 run.Attempt,
                 run.MarkedAtUtc,
-                run.MarkedByUserId is { } markedBy ? ActorOf(markedBy, requesterUserId) : null,
-                checkOf.TryGetValue((run.VersionNumber, run.Attempt), out var check) ? RunVerification.Expiry.StatusAt(check.Status, check.ExpiresAtUtc, now) : null))],
+                run.MarkedByUserId is { } markedBy ? ActorOf(markedBy, summary.RequesterUserId) : null,
+                checkOf.TryGetValue((run.VersionNumber, run.Attempt), out var check) ? RunVerification.Expiry.StatusAt(check.Status, check.ExpiresAtUtc, now) : null,
+                run.MarkedByUserId is null && summary.Status == ChangeRequestStatus.Approved && run.VersionNumber == summary.VersionCount))],
             runs.Count > ChangeRequest.ListMaxCount);
     }
 

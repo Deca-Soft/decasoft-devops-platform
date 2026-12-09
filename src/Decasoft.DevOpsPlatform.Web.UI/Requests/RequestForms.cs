@@ -90,6 +90,13 @@ public sealed partial class RequestFieldValues
 
     public void SetNote(string name, string note) => notes[name] = note;
 
+    /// <summary>A later check found the value fine: an earlier refusal or note of that check no longer applies.</summary>
+    public void Accept(string name)
+    {
+        errors.Remove(name);
+        notes.Remove(name);
+    }
+
     public bool Validate()
     {
         errors.Clear();

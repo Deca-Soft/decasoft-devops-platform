@@ -111,7 +111,8 @@ public static class RunVerificationText
         ArgumentNullException.ThrowIfNull(run);
         return run.MarkedBy switch
         {
-            null => "Waiting to be marked as run",
+            null when run.Waiting => "Waiting to be marked as run",
+            null => "Not marked as run",
             RequestActor.You => "Marked as run by you",
             RequestActor.Requester => "Marked as run by the requester",
             _ => "Marked as run by an approver",
@@ -130,12 +131,13 @@ public static class RunVerificationText
             VerificationStatus.NotFinished => new("Check not finished", BadgeColor.Informative, NeedsAttention: false),
             VerificationStatus.Queued => new("Check waiting", BadgeColor.Informative, NeedsAttention: false),
             VerificationStatus.Running => new("Checking", BadgeColor.Informative, NeedsAttention: false),
-            _ when run.MarkedBy is null => new("Not run yet", BadgeColor.Informative, NeedsAttention: false),
+            _ when run.MarkedBy is null && run.Waiting => new("Not run yet", BadgeColor.Informative, NeedsAttention: false),
+            _ when run.MarkedBy is null => new("Not run", BadgeColor.Informative, NeedsAttention: false),
             _ => new("Not checked", BadgeColor.Informative, NeedsAttention: false),
         };
     }
 
-    public const string TemplateHashNotChecked ="Template hash not checked: the platform can't read it from the deployment yet.";
+    public const string TemplateHashNotChecked = "Template hash not checked: the platform can't read it from the deployment yet.";
 
     private static string PropertyChange(PropertyChangeKind? kind) => kind switch
     {

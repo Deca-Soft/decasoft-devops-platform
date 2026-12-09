@@ -110,6 +110,66 @@ public sealed partial class RequestPagesTests
         Assert.IsFalse(Runner.WasCalled<RequestPreviews, int>());
     }
 
+    [TestMethod]
+    [DataRow(NameCheckFailureCodes.NoAnswer, "This name couldn't be checked in Azure yet. Create checks it again.")]
+    [DataRow(NameCheckFailureCodes.TimedOut, "This name couldn't be checked in Azure yet. Create checks it again.")]
+    [DataRow(NameCheckFailureCodes.PermissionMissing, "This name couldn't be checked: the platform's Azure account lacks the permission to check names in this subscription. An Admin must grant it.")]
+    [DataRow(NameCheckFailureCodes.IdentityUnavailable, "This name couldn't be checked: the platform couldn't sign in to Azure. An Admin must fix its Azure account.")]
+    [DataRow(NameCheckFailureCodes.AzureRefused, "This name couldn't be checked: Azure refused the check.")]
+    [DataRow(NameCheckFailureCodes.NameNotAccepted, "Azure doesn't accept this name for this kind of resource. Choose a different one.")]
+    public void AStorageNameNobodyCouldCheckSaysWhyUnderTheField(string failureCode, string note)
+    {
+        Runner.Answer<ChangeRequestViews, RequestFormDto>(Form());
+        Runner.Answer<RequestNameChecks, NameCheckResult>(NameCheckResult.NotChecked(failureCode));
+        using var context = CreateContext();
+        var page = FormWithName(context, "stbilling01");
+
+        page.Find($"[data-testid={TestIds.RequestInstanceField}]").FocusOut();
+        WaitForTheDispatcher(page);
+
+        Assert.AreEqual(note, NameMessage(page).TextContent.Trim());
+    }
+
+    [TestMethod]
+    [DataRow(NameCheckFailureCodes.PermissionMissing, "The name couldn't be checked, so the request wasn't created: the platform's Azure account lacks the permission to check names in this subscription. An Admin must grant it.")]
+    [DataRow(NameCheckFailureCodes.IdentityUnavailable, "The name couldn't be checked, so the request wasn't created: the platform couldn't sign in to Azure. An Admin must fix its Azure account.")]
+    [DataRow(NameCheckFailureCodes.AzureRefused, "The name couldn't be checked, so the request wasn't created: Azure refused the check.")]
+    [DataRow(NameCheckFailureCodes.NameNotAccepted, "Azure doesn't accept this name for this kind of resource, so the request wasn't created. Choose a different one.")]
+    public void ACreateWhoseNameCheckFailedSaysWhyWithoutAskingToTryAgainForWhatOnlyAnAdminCanFix(string failureCode, string refusal)
+    {
+        Runner.Answer<ChangeRequestViews, RequestFormDto>(Form());
+        Runner.Fail<ChangeRequestDrafts, int>(new DomainException(failureCode, DomainErrorKind.Conflict, "The name couldn't be checked in Azure."));
+        using var context = CreateContext();
+        var page = FormWithName(context, "stbilling01");
+
+        page.Find($"[data-testid={TestIds.NewRequestCreate}]").Click();
+        WaitForTheDispatcher(page);
+
+        Assert.AreEqual(refusal, page.Find($"[data-testid={TestIds.NewRequestError}]").TextContent.Trim());
+    }
+
+    [TestMethod]
+    [DataRow(NameCheckOutcome.InUse)]
+    [DataRow(NameCheckOutcome.NotChecked)]
+    public void ALaterCheckThatFindsTheNameFreeClearsTheEarlierMessage(NameCheckOutcome first)
+    {
+        Runner.Answer<ChangeRequestViews, RequestFormDto>(Form());
+        Runner.Answer<RequestNameChecks, NameCheckResult>(new NameCheckResult(first, first == NameCheckOutcome.NotChecked ? NameCheckFailureCodes.NoAnswer : null));
+        using var context = CreateContext();
+        var page = FormWithName(context, "stbilling01");
+        page.Find($"[data-testid={TestIds.RequestInstanceField}]").FocusOut();
+        WaitForTheDispatcher(page);
+        Assert.Contains(first == NameCheckOutcome.InUse ? "already in use" : "Create checks it again", NameMessage(page).TextContent, "Arranged: a message under the field.");
+
+        Runner.Answer<RequestNameChecks, NameCheckResult>(NameCheckResult.Available);
+        page.Find($"[data-testid={TestIds.RequestInstanceField}]").FocusOut();
+        WaitForTheDispatcher(page);
+
+        Assert.DoesNotContain("var(--error)", MessageIcon(page));
+        Assert.DoesNotContain("var(--warning)", MessageIcon(page));
+        Assert.DoesNotContain("Azure", page.Find($"[data-testid={TestIds.RequestInstanceField}]").TextContent);
+    }
+
     private static IRenderedComponent<NewRequest> FormWithName(BunitContext context, string name)
     {
         var page = context.Render<NewRequest>();

@@ -78,7 +78,7 @@ else
             @if (values is not null)
             {
                 <h3>Values</h3>
-                <RequestFields @key="values" Values="values" InstanceLocked="TargetLocked" Locked="ValuesLocked" Changed="StateHasChanged" InstanceLeft="CheckNameAsync" />
+                <RequestFields @key="values" Values="values" InstanceLocked="TargetLocked" Locked="ValuesLocked" Changed="StateHasChanged" InstanceLeft="@(async () => blocked ??= await new InstanceNameCheck(Runner, Logger).CheckAsync(TargetLocked ? null : values, environment?.EnvironmentId, blueprint?.Key, () => (values, environment?.EnvironmentId)))" />
             }
             <div class="row-buttons">
                 <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Primary" Disabled="@(busy || values is null)" OnClick="CreateAsync" data-testid="@TestIds.NewRequestCreate">@CreateLabel</FluentButton>

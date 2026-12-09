@@ -204,7 +204,7 @@ else
             {
                 ChangeRequestStatus.Approved => ("Ready to run", TestIds.ExecutionReady),
                 ChangeRequestStatus.Failed => ("Failed", TestIds.ExecutionFailed),
-                ChangeRequestStatus.Run => ("Executed, verifying", TestIds.ExecutionVerifying),
+                ChangeRequestStatus.Run => ("Run", TestIds.ExecutionVerifying),
                 ChangeRequestStatus.Verified => ("Verified", TestIds.ExecutionVerified),
                 _ => throw new InvalidOperationException($"The Execution page has no group for {group.Status}."),
             };

@@ -46,7 +46,7 @@ public sealed class ChangeRequestDrafts(
     /// <see cref="ChangeRequestErrorCodes.EnvironmentNotFound"/> also for an environment of a project the user isn't a member
     /// of; <see cref="DeploymentErrorCodes.BlueprintUnknown"/>; <see cref="ChangeRequestErrorCodes.StackHasOpenRequest"/>;
     /// <see cref="ChangeRequestErrorCodes.CreationKeyInUse"/>; a stack name Azure would refuse; <see cref="ChangeRequestErrorCodes.NameInUse"/>
-    /// or <see cref="ChangeRequestErrorCodes.NameNotChecked"/> before anything is written.
+    /// or another reason the name couldn't be checked (<see cref="RequestNameChecks"/>) before anything is written.
     /// </exception>
     public async Task<int> CreateAsync(CreateChangeRequestCommand command, CancellationToken cancellationToken)
     {
