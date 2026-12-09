@@ -142,6 +142,10 @@ internal static class StreamLines
     public static string Unstreamed(string id, string text) =>
         Line(new { type = "assistant", message = new { id, role = "assistant", model = "claude-opus-5-5", content = new[] { new { type = "text", text } }, stop_reason = "end_turn" }, parent_tool_use_id = (string?)null });
 
+    /// <summary>The message the CLI writes itself when an API error ends the turn: model <c>&lt;synthetic&gt;</c>, with the error's kind.</summary>
+    public static string SyntheticError(string error, string text) =>
+        Line(new { type = "assistant", message = new { id = Guid.NewGuid().ToString(), model = "<synthetic>", role = "assistant", content = new[] { new { type = "text", text } } }, error, parent_tool_use_id = (string?)null });
+
     public static string Result(bool isError = false, string subtype = "success", string result = "") =>
         Line(new { type = "result", subtype, is_error = isError, result, total_cost_usd = 0.01 });
 

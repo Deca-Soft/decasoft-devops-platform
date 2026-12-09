@@ -23,6 +23,12 @@ internal sealed record SessionStarted(string? OutputStyle) : StreamEvent;
 internal sealed record UnstreamedMessage : StreamEvent;
 
 /// <summary>
+/// The message the CLI writes itself when an API error ends the turn (model <c>&lt;synthetic&gt;</c>, an <c>error</c> kind such as
+/// <c>authentication_failed</c> or <c>rate_limit</c>): it classifies the ending and is never stored.
+/// </summary>
+internal sealed record CliErrorSeen(string? Kind) : StreamEvent;
+
+/// <summary>
 /// Reads the CLI's <c>stream-json</c> output, one line at a time, and rebuilds each API message from its raw stream events
 /// (<c>--include-partial-messages</c>): a message is whole at its <c>message_stop</c>, with every block, its stop reason and
 /// its usage, the shape <c>complete</c> takes (docs/23 §4.1).
@@ -38,6 +44,8 @@ internal sealed class ClaudeStreamReader
     private JsonObject _usage = [];
     private string? _model;
     private string? _stopReason;
+    private const string SyntheticModel = "<synthetic>";
+
     private readonly HashSet<string> _streamed = new(StringComparer.Ordinal);
     private bool _inMessage;
 
@@ -70,6 +78,7 @@ internal sealed class ClaudeStreamReader
             "stream_event" when frame["event"] is JsonObject streamEvent => Stream(streamEvent),
             "system" when Text(frame["subtype"]) == "init" => [new SessionStarted(Text(frame["output_style"]))],
             "system" when Text(frame["subtype"]) is "api_error" or "api_retry" => [ApiError(frame)],
+            "assistant" when Text(frame["error"]) is { } || Text(frame["message"]?["model"]) == SyntheticModel => [new CliErrorSeen(Text(frame["error"]))],
             "assistant" when Text(frame["message"]?["id"]) is not { } id || !_streamed.Contains(id) => [new UnstreamedMessage()],
             "result" => [Result(frame)],
             _ => [],

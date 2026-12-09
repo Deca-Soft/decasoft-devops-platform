@@ -119,7 +119,7 @@ public sealed partial class ClaudeCliModel(
         }
     }
 
-    internal static ModelTurnEnding Classify(TurnResult? result, int? lastStatus, string? lastStopReason, string errors)
+    internal static ModelTurnEnding Classify(TurnResult? result, int? lastStatus, string? lastStopReason, string errors, string? errorKind = null)
     {
         if (result is { IsError: false, Subtype: "success" })
         {
@@ -129,6 +129,16 @@ public sealed partial class ClaudeCliModel(
                 "max_tokens" => ModelTurnEnding.TooLong,
                 _ => ModelTurnEnding.Completed,
             };
+        }
+
+        switch (errorKind)
+        {
+            case "authentication_failed":
+                return ModelTurnEnding.CredentialRejected;
+            case "rate_limit":
+                return ModelTurnEnding.Busy;
+            case "max_output_tokens":
+                return ModelTurnEnding.TooLong;
         }
 
         var text = $"{result?.Text} {errors}";
@@ -142,7 +152,12 @@ public sealed partial class ClaudeCliModel(
             return ModelTurnEnding.Busy;
         }
 
-        return lastStopReason == "refusal" ? ModelTurnEnding.Refused : ModelTurnEnding.Failed;
+        return lastStopReason switch
+        {
+            "refusal" => ModelTurnEnding.Refused,
+            "max_tokens" => ModelTurnEnding.TooLong,
+            _ => ModelTurnEnding.Failed,
+        };
     }
 
     private async Task<ModelTurnEnding> ReadAsync(IClaudeProcess process, ToolUseLedger ledger, IModelTurnSink sink, Task<string> errors, CancellationTokenSource turn)
@@ -152,6 +167,7 @@ public sealed partial class ClaudeCliModel(
         int? lastStatus = null;
         string? lastStopReason = null;
         var delivered = 0;
+        string? errorKind = null;
         while (result is null && await process.Output.ReadLineAsync(turn.Token).ConfigureAwait(false) is { } line)
         {
             foreach (var streamEvent in reader.Read(line))
@@ -179,6 +195,9 @@ public sealed partial class ClaudeCliModel(
                     case ApiErrorSeen error:
                         lastStatus = error.Status ?? lastStatus;
                         break;
+                    case CliErrorSeen cliError:
+                        errorKind = cliError.Kind ?? errorKind;
+                        break;
                     case TurnResult ended:
                         result = ended;
                         break;
@@ -197,7 +216,7 @@ public sealed partial class ClaudeCliModel(
             process.Kill();
         }
 
-        var ending = Classify(result, lastStatus, lastStopReason, await errors.ConfigureAwait(false));
+        var ending = Classify(result, lastStatus, lastStopReason, await errors.ConfigureAwait(false), errorKind);
         if (ending == ModelTurnEnding.Completed && delivered == 0)
         {
             // A success with no stored message would finish the turn with no reply.

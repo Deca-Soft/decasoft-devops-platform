@@ -169,6 +169,36 @@ public sealed class ClaudeCliModelTests
     }
 
     [TestMethod]
+    [DataRow("authentication_failed", 401, "Invalid API key · Please run /login", ModelTurnEnding.CredentialRejected, DisplayName = "Refused sign-in")]
+    [DataRow("rate_limit", 429, "Claude usage limit reached", ModelTurnEnding.Busy, DisplayName = "Usage limit")]
+    public async Task TheClisSyntheticErrorMessageIsClassifiedNotTakenForALostReply(string error, int status, string text, ModelTurnEnding expected)
+    {
+        var sessions = new McpSessions();
+        var claude = new ScriptedClaude(sessions, run =>
+        {
+            run.Emit(StreamLines.Init(), StreamLines.ApiError(status), StreamLines.SyntheticError(error, text), StreamLines.Result(isError: true, "error_during_execution", text));
+            return Task.CompletedTask;
+        });
+
+        Assert.AreEqual(expected, await Model(claude, sessions).RunTurnAsync(new ModelTurnInput("Go."), new RecordingSink(), TestContext.CancellationToken));
+    }
+
+    [TestMethod]
+    public async Task AReplyCutAtItsOutputLimitThenTheClisErrorFrameIsTooLong()
+    {
+        var sessions = new McpSessions();
+        var claude = new ScriptedClaude(sessions, run =>
+        {
+            run.Emit(StreamLines.Text("msg_1", "A long answer that stops", "max_tokens"));
+            run.Emit(StreamLines.SyntheticError("max_output_tokens", "Claude's response exceeded the output token maximum."));
+            run.Emit(StreamLines.Result(isError: true, "error_during_execution", "Claude's response exceeded the output token maximum."));
+            return Task.CompletedTask;
+        });
+
+        Assert.AreEqual(ModelTurnEnding.TooLong, await Model(claude, sessions).RunTurnAsync(new ModelTurnInput("Go."), new RecordingSink(), TestContext.CancellationToken));
+    }
+
+    [TestMethod]
     public async Task ASuccessfulResultWithNoReplyFailsTheTurn()
     {
         var sessions = new McpSessions();
