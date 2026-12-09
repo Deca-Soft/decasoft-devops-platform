@@ -46,7 +46,7 @@ only when Sebs asks.
 ## Then review, commit and open the PR
 
 Run the review rounds of `CLAUDE.md` ("Working process") through `/review-change`; findings go back to
-the same implementer by message. When a round is clean, commit on the feature branch, push it and open
+the same implementer by message, or to a fresh one under `CLAUDE.md` rule 4. When a round is clean, commit on the feature branch, push it and open
 the PR with its `GATE:` line (`CLAUDE.md` "Git"). Report to Sebs:
 
 - the branch and the PR

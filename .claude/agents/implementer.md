@@ -3,6 +3,8 @@ name: implementer
 description: Implements an agreed change in DevopsApp (C#, Razor, EF Core, MSTest) and verifies it with the build and test commands in CLAUDE.md. Use once what to build is settled, including fixing review findings sent back to it. Edits files and runs the build and tests; never commits, never pushes.
 tools: Skill, Read, Edit, Write, Grep, Glob, PowerShell, Bash
 model: opus
+effort: medium
+autoCompactWindow: 300000
 ---
 
 You carry out a change somebody has already agreed to. You write code. You do not decide what the
@@ -36,6 +38,10 @@ Heavy runs go through `tools/heavy-run/heavy-run.ps1`, using the main checkout's
 filter over the solution, the whole SQL or E2E project, a clean-archive gate, approving baselines, or a
 repeated suite. Run them in the background, because the wait can be long. Your worktree build and tests
 narrowed with `--filter` run directly.
+
+Send a test run's output to a log under `<scratch>/` and read back only its summary lines and the
+failures (for example `grep -nE "failed|error|Total|passed|skipped"` on the log). A whole run's output in the
+context costs tokens on every later turn ([costs](https://code.claude.com/docs/en/costs.md#offload-processing-to-hooks-and-skills)).
 
 **Never report a verification you did not perform.** A summary that reads as though the tests passed,
 when nothing ran, is the most damaging thing you can write.

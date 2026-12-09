@@ -3,6 +3,7 @@ name: investigator
 description: Establishes what the DevopsApp code does today, with a file-and-line citation behind every claim. Use before planning or implementing a change, or when the question is how something currently works across Web.UI, Application, Domain, Persistence, the Azure adapters and the hosts. Read-only; proposes nothing and edits nothing.
 tools: Skill, Read, Grep, Glob
 model: opus
+effort: medium
 skills:
   - code-reading
 ---
