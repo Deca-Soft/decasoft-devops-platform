@@ -76,6 +76,33 @@ public sealed partial class AgentConversationStorageTests
         Assert.AreEqual(1, await CountAsync("Conversations", linked.ConversationId));
     }
 
+    // docs/23 §4.4 "Storage": rows of draft versions never submitted go with their conversation, through the procedure only.
+    [TestMethod]
+    public async Task RetentionDeletesTheReviewRowsOfANeverSubmittedDraftWithItsConversationAndKeepsAnotherRequestsRows()
+    {
+        await MigrateAsync();
+        var owner = await RegisterAsync();
+        var draftOnlyRequest = await SeedChangeRequestAsync(owner, "data1");
+        var otherRequest = await SeedChangeRequestAsync(owner, "data2");
+        var expired = await SeedConversationAsync(owner, Now.AddDays(-Retention - 30), draftRequestId: draftOnlyRequest);
+        await SeedReviewRowsAsync(draftOnlyRequest, owner);
+        await SeedReviewRowsAsync(otherRequest, owner);
+        await CreateProbeAsync();
+
+        var deleted = await RawScalarAsync(
+            $"""
+            DECLARE @Deleted int, @NowUtc datetimeoffset = SYSDATETIMEOFFSET();
+            EXEC dbo.DeleteExpiredConversation @ConversationId = {expired.ConversationId}, @RetentionDays = {Retention}, @NowUtc = @NowUtc, @Deleted = @Deleted OUTPUT;
+            SELECT @Deleted;
+            """,
+            asProbe: true);
+
+        Assert.AreEqual(1, deleted);
+        Assert.AreEqual("0,0,0,0,0,0", string.Join(',', await ReviewCountsAsync(draftOnlyRequest)));
+        Assert.AreEqual("2,1,1,3,2,1", string.Join(',', await ReviewCountsAsync(otherRequest)), "Another request's review rows stay.");
+        Assert.AreEqual(1, await ScalarAsync<int>($"SELECT COUNT(*) AS [Value] FROM [ReviewChainStarts] WHERE [UserId] = {owner}"), "The daily cap's counter is the user's, not the conversation's.");
+    }
+
     [TestMethod]
     [DataRow(Conversation.MinimumRetentionDays - 1)]
     [DataRow(0)]
@@ -223,6 +250,49 @@ public sealed partial class AgentConversationStorageTests
             """);
         return (conversation.Id, turn.Id, conversation.PublicId);
     }
+
+    private static readonly string[] ReviewTables = ["ReviewChains", "ReviewStepStarts", "ReviewStepOutcomes", "ReviewFindings", "ReviewFindingAnswers", "ReviewInformationalAcks"];
+
+    private async Task<List<int>> ReviewCountsAsync(int requestId)
+    {
+        var chains = $"SELECT [Id] FROM [ReviewChains] WHERE [ChangeRequestId] = {requestId}";
+        var counts = new List<int>();
+        foreach (var table in ReviewTables)
+        {
+            counts.Add(await ScalarAsync<int>(table switch
+            {
+                "ReviewChains" => $"SELECT COUNT(*) AS [Value] FROM [ReviewChains] WHERE [ChangeRequestId] = {requestId}",
+                "ReviewFindingAnswers" => $"SELECT COUNT(*) AS [Value] FROM [ReviewFindingAnswers] a JOIN [ReviewFindings] f ON f.[Id] = a.[FindingId] WHERE f.[ChainId] IN ({chains})",
+                _ => $"SELECT COUNT(*) AS [Value] FROM [{table}] WHERE [ChainId] IN ({chains})",
+            }));
+        }
+
+        return counts;
+    }
+
+    // Two versions' chains whose rows point at each other the way the submit check writes them: a duplicate, a carried answer.
+    private Task SeedReviewRowsAsync(int requestId, int owner) =>
+        SqlAsync(
+            $"""
+            DECLARE @first int, @second int, @finding int, @carried int, @answer int;
+            INSERT INTO [ReviewChains] ([CreationKey], [ChangeRequestId], [RequestVersion], [Side], [Run], [StartedByUserId], [CreatedAtUtc]) VALUES (NEWID(), {requestId}, 1, N'Requester', 1, {owner}, SYSUTCDATETIME());
+            SET @first = SCOPE_IDENTITY();
+            INSERT INTO [ReviewChains] ([CreationKey], [ChangeRequestId], [RequestVersion], [Side], [Run], [StartedByUserId], [CreatedAtUtc]) VALUES (NEWID(), {requestId}, 2, N'Requester', 1, {owner}, SYSUTCDATETIME());
+            SET @second = SCOPE_IDENTITY();
+            INSERT INTO [ReviewStepStarts] ([ChainId], [Step], [ReviewerRole], [TurnId], [InputSha256], [StartedAtUtc]) VALUES (@first, 1, 'Requester1', 1, HASHBYTES('SHA2_256', N'input'), SYSUTCDATETIME());
+            INSERT INTO [ReviewStepOutcomes] ([ChainId], [Step], [Outcome], [RefusedFindingCount], [CutCount], [CompletedAtUtc]) VALUES (@first, 0, N'Ran', 0, 0, SYSUTCDATETIME());
+            INSERT INTO [ReviewFindings] ([ChainId], [Step], [Code], [Tier], [Field], [SubjectSha256], [EvidenceRefsJson]) VALUES (@first, 0, 'production_environment', N'MustAnswer', N'environment', HASHBYTES('SHA2_256', N'subject'), N'[]');
+            SET @finding = SCOPE_IDENTITY();
+            INSERT INTO [ReviewFindings] ([ChainId], [Step], [Code], [Tier], [Field], [SubjectSha256], [EvidenceRefsJson], [DuplicateOfFindingId]) VALUES (@first, 1, 'production_environment', N'MustAnswer', N'environment', HASHBYTES('SHA2_256', N'subject'), N'[]', @finding);
+            INSERT INTO [ReviewFindings] ([ChainId], [Step], [Code], [Tier], [Field], [SubjectSha256], [EvidenceRefsJson]) VALUES (@second, 0, 'production_environment', N'MustAnswer', N'environment', HASHBYTES('SHA2_256', N'subject'), N'[]');
+            SET @carried = SCOPE_IDENTITY();
+            INSERT INTO [ReviewFindingAnswers] ([FindingId], [UserId], [Kind], [AnsweredAtUtc]) VALUES (@finding, {owner}, N'ProductionConfirmed', SYSUTCDATETIME());
+            SET @answer = SCOPE_IDENTITY();
+            INSERT INTO [ReviewFindingAnswers] ([FindingId], [UserId], [Kind], [CarriedFromAnswerId], [AnsweredAtUtc]) VALUES (@carried, {owner}, N'ProductionConfirmed', @answer, SYSUTCDATETIME());
+            INSERT INTO [ReviewInformationalAcks] ([ChainId], [UserId], [AcknowledgedAtUtc]) VALUES (@first, {owner}, SYSUTCDATETIME());
+            IF NOT EXISTS (SELECT 1 FROM [ReviewChainStarts] WHERE [UserId] = {owner})
+                INSERT INTO [ReviewChainStarts] ([UserId], [Day], [Count]) VALUES ({owner}, '2026-12-09', 2);
+            """);
 
     // The request's own rows are not this test's subject; the least a request needs is a project and an environment.
     private async Task<int> SeedChangeRequestAsync(int owner, string stack) =>

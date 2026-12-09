@@ -26,6 +26,8 @@ public sealed class ReviewStorageTests
     private const int PermissionDenied = 229;
     private const int DuplicateKey = 2601;
     private const int CheckConstraintViolation = 547;
+    private const string ProcedureMentionsReviewChains =
+        "SELECT CASE WHEN OBJECT_DEFINITION(OBJECT_ID(N'dbo.DeleteExpiredConversation')) LIKE N'%ReviewChains%' THEN 1 ELSE 0 END AS [Value]";
 
     private static readonly string[] InsertOnlyTables =
         ["ReviewChains", "ReviewStepStarts", "ReviewStepOutcomes", "ReviewFindings", "ReviewFindingAnswers", "ReviewInformationalAcks"];
@@ -93,6 +95,19 @@ public sealed class ReviewStorageTests
             await ScalarAsync<string>("SELECT STRING_AGG([name] COLLATE Latin1_General_100_BIN2, ',') WITHIN GROUP (ORDER BY [name] COLLATE Latin1_General_100_BIN2) AS [Value] FROM sys.tables WHERE [name] LIKE N'Review%'"));
         await SqlAsync(ChainSql(request, owner, run: 1));
         Assert.AreEqual(0, await ScalarAsync<int>("SELECT COUNT(*) AS [Value] FROM sys.check_constraints WHERE [name] LIKE N'CK[_]Review%' AND ([is_not_trusted] = 1 OR [is_disabled] = 1)"));
+    }
+
+    [TestMethod]
+    public async Task TheRetentionMigrationAppliesAsASqlScriptAndComesDownToTheProcedureWithoutReviewDeletes()
+    {
+        await InScopeAsync<PlatformDbContext>(db => db.Database.MigrateAsync("20261209030449_ReviewStorage", TestContext.CancellationToken));
+        var script = await InScopeAsync<PlatformDbContext, string>(db => Task.FromResult(db.GetService<IMigrator>().GenerateScript("20261209030449_ReviewStorage", "ReviewRetention")));
+
+        await InScopeAsync<PlatformDbContext>(db => MigrationScript.RunAsSqlcmdAsync(db.Database.GetConnectionString()!, script, TestContext.CancellationToken));
+        var up = await ScalarAsync<int>(ProcedureMentionsReviewChains);
+        await InScopeAsync<PlatformDbContext>(db => db.Database.MigrateAsync("20261209030449_ReviewStorage", TestContext.CancellationToken));
+
+        Assert.AreEqual("1|0", $"{up}|{await ScalarAsync<int>(ProcedureMentionsReviewChains)}");
     }
 
     [TestMethod]
