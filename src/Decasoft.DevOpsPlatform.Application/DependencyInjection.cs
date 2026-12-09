@@ -105,6 +105,10 @@ public static class DependencyInjection
         services.AddSingleton<Conversations.AgentConversationNotifier>();
         // Singleton: the pages' side of that one notifier.
         services.AddSingleton(sp => sp.GetRequiredService<Conversations.AgentConversationNotifier>().Events);
+
+        services.AddScoped<Settings.SettingStore>();
+        services.AddScoped<Settings.PlatformSettings>();
+
         // Singleton: every Send and every waiting claim of this process must share it.
         services.AddSingleton<Conversations.AgentTurnSignal>();
         // Singleton: stateless; it opens a scope per step through the IBackgroundOperationRunner (itself a Singleton).

@@ -8,6 +8,7 @@ using Decasoft.DevOpsPlatform.Domain.Notifications;
 using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
+using Decasoft.DevOpsPlatform.Domain.Settings;
 using Decasoft.DevOpsPlatform.Domain.Users;
 using Decasoft.DevOpsPlatform.Domain.Verifications;
 using Microsoft.EntityFrameworkCore;
@@ -49,6 +50,7 @@ public static class DependencyInjection
         services.AddScoped<IAgentTurnRepository, Conversations.AgentTurnRepository>();
         services.AddScoped<IAgentToolCallRepository, Conversations.AgentToolCallRepository>();
         services.AddScoped<IInventoryToolReads, Inventory.InventoryToolReads>();
+        services.AddScoped<IPlatformSettingRepository, Settings.PlatformSettingRepository>();
         return services;
     }
 }

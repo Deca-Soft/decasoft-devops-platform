@@ -66,6 +66,8 @@ internal static class RoleMatrix
         [AppAction.ListOwnProjects] = "Only the internal tool-call API runs it, for the agent's projects_list_mine_v1; no page does.",
         [AppAction.ListBlueprints] = "Only the internal tool-call API runs it, for the agent's blueprints_list_v1; no page does.",
         [AppAction.ListInventoryResources] = "Only the internal tool-call API runs it, for the agent's inventory tools; no page does.",
+        [AppAction.ReadPlatformSettings] = "No page shows the platform settings until the settings page (DOP-178).",
+        [AppAction.ChangePlatformSettings] = "No page changes a platform setting until the settings page (DOP-178).",
     };
 
     /// <summary>The table's answer for a person holding <paramref name="roles"/>.</summary>
