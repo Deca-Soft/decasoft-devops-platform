@@ -2,6 +2,7 @@ using System.ClientModel.Primitives;
 using System.Text.Json;
 using Decasoft.DevOpsPlatform.Application.Azure.Executions;
 using Decasoft.DevOpsPlatform.Application.Deployments;
+using Decasoft.DevOpsPlatform.Domain.Previews;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 using global::Azure;
 using global::Azure.Core;
@@ -17,28 +18,51 @@ using StackDenyMode = Decasoft.DevOpsPlatform.Domain.Deployments.DenySettingsMod
 namespace Decasoft.DevOpsPlatform.Infrastructure.Azure.Executions;
 
 /// <summary>
-/// Creates or updates the bundle's deployment stack at resource group scope, as the execution identity's own ARM client, and
-/// waits for it (https://learn.microsoft.com/azure/azure-resource-manager/bicep/deployment-stacks). The stack takes the bundle's
-/// template, parameters, action on unmanage and deny settings as they were hashed, the same values the approved scripts pass to
-/// <c>az stack group create</c>. Only Azure's error code leaves this class: its message is untrusted and can echo template values.
+/// Sends the bundle's deployment stack at resource group scope, as the execution identity's own ARM client, and reads it back
+/// (https://learn.microsoft.com/azure/azure-resource-manager/bicep/deployment-stacks). The stack takes the bundle's template,
+/// parameters, action on unmanage and deny settings as they were hashed, the same values the approved scripts pass to
+/// <c>az stack group create</c>, plus a tag naming the run, so a job that restarts finds the deployment it sent instead of sending it
+/// again. Only Azure's error code leaves this class: its message is untrusted and can echo template values.
 /// </summary>
 internal sealed partial class ArmDeploymentStackExecutor(
-    [FromKeyedServices(ExecutionIdentityOptions.ServiceKey)] ArmClient arm, ILogger<ArmDeploymentStackExecutor> logger) : IDeploymentExecutor
+    [FromKeyedServices(ExecutionIdentityOptions.ServiceKey)] ArmClient arm,
+    [FromKeyedServices(ExecutionIdentityOptions.ServiceKey)] TokenCredential credential,
+    ILogger<ArmDeploymentStackExecutor> logger) : IDeploymentExecutor
 {
-    public async Task DeployAsync(ApprovalBundle bundle, CancellationToken cancellationToken)
+    /// <summary>The stack's tag that names the platform run whose deployment it holds.</summary>
+    public const string RunTag = "devopsapp-platform-run";
+
+    private const int NotFound = 404;
+
+    private static readonly TokenRequestContext ArmToken = new(["https://management.azure.com/.default"]);
+
+    public async Task CheckSignInAsync(CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(bundle);
-        var group = new ResourceIdentifier($"/subscriptions/{bundle.Scope.SubscriptionId}/resourceGroups/{bundle.Scope.ResourceGroupName}");
         try
         {
-            await arm.GetDeploymentStacks(group)
-                .CreateOrUpdateAsync(WaitUntil.Completed, bundle.StackName.Value, StackData(bundle), cancellationToken)
+            await credential.GetTokenAsync(ArmToken, cancellationToken).ConfigureAwait(false);
+        }
+        catch (AuthenticationFailedException error)
+        {
+            LogSignInFailed(logger, error.GetType().Name);
+            throw new ExecutionFailedException(PlatformRunCodes.IdentityUnavailable, azureErrorCode: null);
+        }
+    }
+
+    public async Task StartAsync(ApprovalBundle bundle, Guid runKey, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(bundle);
+        try
+        {
+            await arm.GetDeploymentStacks(GroupOf(bundle))
+                .CreateOrUpdateAsync(WaitUntil.Started, bundle.StackName.Value, StackData(bundle, runKey), cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (RequestFailedException error)
         {
-            LogRefused(logger, bundle.StackName.Value, error.Status, error.ErrorCode ?? "none");
-            throw new ExecutionFailedException(PlatformRunCodes.DeploymentFailed, error.ErrorCode);
+            var code = PreviewRun.AzureErrorCodeOrNull(error.ErrorCode);
+            LogNotStarted(logger, bundle.StackName.Value, error.Status, code);
+            throw new ExecutionFailedException(Refusal(error.Status), code);
         }
         catch (AuthenticationFailedException)
         {
@@ -46,7 +70,40 @@ internal sealed partial class ArmDeploymentStackExecutor(
         }
     }
 
-    internal static DeploymentStackData StackData(ApprovalBundle bundle)
+    public async Task<DeploymentProgress?> ReadAsync(ApprovalBundle bundle, Guid runKey, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(bundle);
+        DeploymentStackData stack;
+        try
+        {
+            stack = (await arm.GetDeploymentStackAsync(GroupOf(bundle), bundle.StackName.Value, cancellationToken).ConfigureAwait(false)).Value.Data;
+        }
+        catch (RequestFailedException error) when (error.Status == NotFound)
+        {
+            return null;
+        }
+        catch (RequestFailedException error)
+        {
+            throw new ExecutionFailedException(PlatformRunCodes.AzureUnavailable, error.ErrorCode);
+        }
+        catch (AuthenticationFailedException)
+        {
+            throw new ExecutionFailedException(PlatformRunCodes.IdentityUnavailable, azureErrorCode: null);
+        }
+
+        return Progress(stack, runKey);
+    }
+
+    internal static DeploymentProgress? Progress(DeploymentStackData stack, Guid runKey) =>
+        stack.Tags.TryGetValue(RunTag, out var tagged) && Guid.TryParse(tagged, out var key) && key == runKey
+            ? new DeploymentProgress(PreviewRun.AzureErrorCodeOrNull(stack.ProvisioningState?.ToString()), PreviewRun.AzureErrorCodeOrNull(stack.Error?.Code))
+            : null;
+
+    // A 4xx answers the request itself, before Azure starts a deployment: it changed nothing. Anything else may have been accepted.
+    internal static string Refusal(int status) =>
+        status is >= 400 and < 500 ? PlatformRunCodes.AzureRefused : PlatformRunCodes.AzureUnavailable;
+
+    internal static DeploymentStackData StackData(ApprovalBundle bundle, Guid runKey)
     {
         var data = new DeploymentStackData
         {
@@ -57,6 +114,7 @@ internal sealed partial class ArmDeploymentStackExecutor(
                 ApplyToChildScopes = bundle.Settings.ApplyToChildScopes,
             },
         };
+        data.Tags.Add(RunTag, runKey.ToString("D"));
         foreach (var principal in bundle.Settings.ExcludedPrincipals)
         {
             data.DenySettings.ExcludedPrincipals.Add(principal.ToString("D"));
@@ -98,6 +156,12 @@ internal sealed partial class ArmDeploymentStackExecutor(
         _ => DeploymentStackDenySettingsMode.None,
     };
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "The deployment of stack {StackName} failed: status {Status}, Azure code {AzureErrorCode}.")]
-    private static partial void LogRefused(ILogger logger, string stackName, int status, string azureErrorCode);
+    private static ResourceIdentifier GroupOf(ApprovalBundle bundle) =>
+        new($"/subscriptions/{bundle.Scope.SubscriptionId}/resourceGroups/{bundle.Scope.ResourceGroupName}");
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Azure did not start the deployment of stack {StackName}: status {Status}, Azure code {AzureErrorCode}.")]
+    private static partial void LogNotStarted(ILogger logger, string stackName, int status, string? azureErrorCode);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The execution identity could not get a token: {ErrorType}.")]
+    private static partial void LogSignInFailed(ILogger logger, string errorType);
 }

@@ -5,8 +5,9 @@ using Decasoft.DevOpsPlatform.Application.Requests;
 namespace Decasoft.DevOpsPlatform.ArchitectureTests;
 
 /// <summary>
-/// DOP-170 done-when 6: nothing but the Run command reaches the platform's Azure write port. No job, timer, worker or agent takes
-/// the executor or the Run service, and only a page sends Run.
+/// DOP-170 done-when 6: nothing but a person pressing Run reaches the platform's Azure write port. Only the Run command checks the
+/// identity's sign-in, only the job's step of a run that command queued sends a deployment, only that command queues one, no
+/// production type takes the Run service, and only a page sends Run.
 /// </summary>
 [TestClass]
 public sealed class PlatformRunWritePortTests
@@ -24,25 +25,24 @@ public sealed class PlatformRunWritePortTests
     ];
 
     [TestMethod]
-    public void OnlyTheRunServiceTakesTheDeploymentExecutor() =>
-        CollectionAssert.AreEquivalent(new[] { nameof(ChangeRequestPlatformRuns) }, TypesTaking(typeof(IDeploymentExecutor)).ToArray());
+    public void OnlyTheRunServiceAndTheJobsStepTakeTheDeploymentExecutor() =>
+        CollectionAssert.AreEquivalent(new[] { nameof(ChangeRequestPlatformRuns), nameof(PlatformRunExecution) }, TypesTaking(typeof(IDeploymentExecutor)).ToArray());
+
+    [TestMethod]
+    public void OnlyTheStartOfRunQueuesAPlatformRun()
+    {
+        Assert.AreEqual("src/Decasoft.DevOpsPlatform.Application/Requests/PlatformRunQueuing.cs", Assert.ContainsSingle(SourcesContaining("PlatformRun.Queue(")));
+        Assert.AreEqual("src/Decasoft.DevOpsPlatform.Application/Requests/PlatformRunRecorder.cs", Assert.ContainsSingle(SourcesContaining("queue.Add(")));
+    }
 
     [TestMethod]
     public void NoProductionTypeTakesTheRunService() =>
-        Assert.IsEmpty(TypesTaking(typeof(ChangeRequestPlatformRuns)).ToArray(), "A job, timer or service would run a deployment without a person pressing Run.");
+        Assert.IsEmpty(TypesTaking(typeof(ChangeRequestPlatformRuns)).ToArray(), "A job, timer or service would queue a deployment without a person pressing Run.");
 
     [TestMethod]
     public void OnlyThePagesSendRun()
     {
-        var root = UiSources.RepositoryRoot();
-        var senders = SourceFolders
-            .SelectMany(folder => Directory.EnumerateFiles(Path.Combine(root, folder), "*.*", SearchOption.AllDirectories))
-            .Where(file => file.EndsWith(".cs", StringComparison.Ordinal) || file.EndsWith(".razor", StringComparison.Ordinal))
-            .Where(file => !file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
-                && !file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
-            .Where(file => File.ReadAllText(file).Contains($"RunAsync<{nameof(ChangeRequestPlatformRuns)}", StringComparison.Ordinal))
-            .Select(file => Path.GetRelativePath(root, file).Replace('\\', '/'))
-            .ToArray();
+        var senders = SourcesContaining($"RunAsync<{nameof(ChangeRequestPlatformRuns)}");
 
         Assert.IsNotEmpty(senders, "The page that sends Run was not found.");
         Assert.IsTrue(senders.All(file => file.StartsWith("src/Decasoft.DevOpsPlatform.Web.UI/", StringComparison.Ordinal)), $"Run is sent from: {string.Join(", ", senders)}.");
@@ -51,6 +51,18 @@ public sealed class PlatformRunWritePortTests
     [TestMethod]
     public void TheCheckSeesATypeThatTakesTheExecutor() =>
         Assert.Contains(nameof(ChangeRequestPlatformRuns), TypesTaking(typeof(IDeploymentExecutor)).ToArray());
+
+    private static string[] SourcesContaining(string text)
+    {
+        var root = UiSources.RepositoryRoot();
+        return [.. SourceFolders
+            .SelectMany(folder => Directory.EnumerateFiles(Path.Combine(root, folder), "*.*", SearchOption.AllDirectories))
+            .Where(file => file.EndsWith(".cs", StringComparison.Ordinal) || file.EndsWith(".razor", StringComparison.Ordinal))
+            .Where(file => !file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+                && !file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .Where(file => File.ReadAllText(file).Contains(text, StringComparison.Ordinal))
+            .Select(file => Path.GetRelativePath(root, file).Replace('\\', '/'))];
+    }
 
     // A constructor parameter, or a field a primary constructor or a property keeps it in.
     private static IEnumerable<string> TypesTaking(Type port) =>

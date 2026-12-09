@@ -280,7 +280,7 @@ public partial class RequestDetail
         }
     }
 
-    // Without this answer the page only hides Run; the command checks everything again.
+    // Without this answer the page only hides Run and the platform run's line; the command checks everything again.
     private async Task<PlatformRunAccess> ReadRunAccessAsync(int requestId)
     {
         try
@@ -303,7 +303,8 @@ public partial class RequestDetail
         try
         {
             var read = await Runner.RunAsync<ChangeRequestViews, ChangeRequestPageDto>((s, ct) => s.GetPageAsync(requestId, ct), CancellationToken.None);
-            var access = read.Request.Summary.Status == ChangeRequestStatus.Approved ? await ReadRunAccessAsync(requestId) : NoRun;
+            var access = read.Request.Summary.Status is ChangeRequestStatus.Approved or ChangeRequestStatus.Run or ChangeRequestStatus.Failed
+                ? await ReadRunAccessAsync(requestId) : NoRun;
             if (load != loads || disposed)
             {
                 return;

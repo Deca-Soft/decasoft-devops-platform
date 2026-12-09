@@ -40,8 +40,11 @@ internal sealed class RefusedAzure : IInventoryReader, IChangeFeed, IPreviewServ
     public Task<IReadOnlyList<Domain.Verifications.ComparedChange>> CompareAsync(PreparedDeployment deployment, CancellationToken cancellationToken) =>
         throw Refuse(nameof(IRunVerificationReader));
 
-    public Task DeployAsync(ApprovalBundle bundle, CancellationToken cancellationToken) =>
-        throw Refuse(nameof(IDeploymentExecutor));
+    public Task CheckSignInAsync(CancellationToken cancellationToken) => throw Refuse(nameof(IDeploymentExecutor));
+
+    public Task StartAsync(ApprovalBundle bundle, Guid runKey, CancellationToken cancellationToken) => throw Refuse(nameof(IDeploymentExecutor));
+
+    public Task<DeploymentProgress?> ReadAsync(ApprovalBundle bundle, Guid runKey, CancellationToken cancellationToken) => throw Refuse(nameof(IDeploymentExecutor));
 
     public Task<NameCheckResult> CheckAsync(GlobalNameKind kind, ResourceGroupScope scope, string name, CancellationToken cancellationToken) =>
         Task.FromResult(NameCheckResult.Available);

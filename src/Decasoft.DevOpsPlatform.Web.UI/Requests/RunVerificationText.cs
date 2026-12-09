@@ -28,6 +28,8 @@ public static class RunVerificationText
             VerificationStatus.Differences => $"Failed: {Count(verification.DifferenceCount, "resource differs", "resources differ")} from what {version} deploys.",
             VerificationStatus.NotFinished when verification.FailureCode == VerificationNotFinishedReasons.NotStarted =>
                 $"The check of the run of {version} didn't start before it expired, so nothing was checked. Verify again to check it.",
+            VerificationStatus.NotFinished when verification.FailureCode == VerificationNotFinishedReasons.Superseded =>
+                $"The check of the run of {version} was replaced by the check after the platform's run, so it checked nothing.",
             VerificationStatus.NotFinished => $"The check of the run of {version} was stopped before it finished, so nothing was checked. Verify again to check it.",
             _ when verification.FailureCode == VerificationFailureCodes.NotComparable && verification.DifferenceCount > 0 =>
                 $"Differences found; {Count(verification.NotComparableCount, "resource", "resources")} couldn't be compared.{notFailed}",
@@ -62,15 +64,19 @@ public static class RunVerificationText
     /// The run panel's line when it shows no verification: to a reader who doesn't see the deployment, only the request's status;
     /// otherwise, on Run, that nothing has checked the run, which is true only when no verification exists.
     /// </summary>
-    public static string WithoutCheck(ChangeRequestStatus requestStatus, int versionNumber, bool showsDeployment)
+    /// <param name="kind">How the latest attempt ran: a platform run is never said to be marked as run.</param>
+    public static string WithoutCheck(ChangeRequestStatus requestStatus, int versionNumber, bool showsDeployment, ChangeRequestRunKind? kind = null)
     {
         var version = string.Create(CultureInfo.InvariantCulture, $"version {versionNumber}");
+        var ran = kind == ChangeRequestRunKind.Platform
+            ? string.Create(CultureInfo.InvariantCulture, $"The platform ran version {versionNumber}.")
+            : string.Create(CultureInfo.InvariantCulture, $"Version {versionNumber} was marked as run.");
         return requestStatus switch
         {
             ChangeRequestStatus.Verified => $"Verified: the check found Azure holds what {version} deploys.",
             ChangeRequestStatus.Failed => $"Failed: the check found Azure differs from what {version} deploys.",
-            _ when showsDeployment => $"Version {versionNumber.ToString(CultureInfo.InvariantCulture)} was marked as run. Nothing has checked the run yet.",
-            _ => $"Version {versionNumber.ToString(CultureInfo.InvariantCulture)} was marked as run.",
+            _ when showsDeployment => $"{ran} Nothing has checked the run yet.",
+            _ => ran,
         };
     }
 
@@ -109,6 +115,11 @@ public static class RunVerificationText
     public static string Marked(RunHistoryEntryDto run)
     {
         ArgumentNullException.ThrowIfNull(run);
+        if (run.Kind == ChangeRequestRunKind.Platform)
+        {
+            return run.MarkedBy == RequestActor.You ? "Run by the platform: you pressed Run" : "Run by the platform: an Admin pressed Run";
+        }
+
         return run.MarkedBy switch
         {
             null when run.Waiting => "Waiting to be marked as run",

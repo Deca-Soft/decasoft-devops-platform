@@ -231,6 +231,8 @@ public sealed partial class ChangeRequestServicePersistenceTests
 
         Assert.IsTrue(
             (await InScopeAsync<PlatformDbContext, IEnumerable<string>>(db => db.Database.GetAppliedMigrationsAsync(TestContext.CancellationToken))).Last().EndsWith($"_{AttemptsMigration}", StringComparison.Ordinal));
+        // The rows are read through today's model, which a later migration (PlatformRuns, DOP-170) shaped.
+        await InScopeAsync<PlatformDbContext>(db => db.Database.MigrateAsync(TestContext.CancellationToken));
         Assert.AreEqual($"{requestId}|1|{hash}|1|{_requesterId}", string.Join('|', Assert.ContainsSingle(await RunRowsAsync()).Split('|').Take(5)));
     }
 

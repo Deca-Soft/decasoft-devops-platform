@@ -60,6 +60,13 @@ public static class DependencyInjection
         // Singleton: stateless; it opens a scope per step through the IBackgroundOperationRunner (itself a Singleton).
         services.AddSingleton<Verifications.VerificationWorker>();
 
+        services.AddScoped<Requests.PlatformRunQueuing>();
+        services.AddScoped<Requests.PlatformRunJobRuns>();
+        services.AddScoped<Requests.PlatformRunExecution>();
+        services.AddScoped<Requests.PlatformRunResults>();
+        // Singleton: stateless; it opens a scope per step through the IBackgroundOperationRunner (itself a Singleton).
+        services.AddSingleton<Requests.PlatformRunWorker>();
+
         services.AddScoped<Deployments.DeploymentScriptGenerator>();
         services.AddScoped<Requests.ChangeRequestDrafts>();
         services.AddScoped<Requests.RequestNameChecks>();

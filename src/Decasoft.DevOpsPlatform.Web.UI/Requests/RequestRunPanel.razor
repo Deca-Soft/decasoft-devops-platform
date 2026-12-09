@@ -2,11 +2,12 @@
 @using Decasoft.DevOpsPlatform.Application.Requests
 @using Decasoft.DevOpsPlatform.Application.Security
 @using Decasoft.DevOpsPlatform.Application.Verifications
+@using Decasoft.DevOpsPlatform.Domain.Common
 @using Decasoft.DevOpsPlatform.Domain.Requests
 @using Decasoft.DevOpsPlatform.Domain.Verifications
 @inject IOperationRunner Runner
 
-@if (Markable || MayRun || Request.Status is ChangeRequestStatus.Run or ChangeRequestStatus.Verified or ChangeRequestStatus.Failed)
+@if (Markable || MayRun || RunBlocked || ShowsRunEnd || Request.Status is ChangeRequestStatus.Run or ChangeRequestStatus.Verified or ChangeRequestStatus.Failed)
 {
     <section class="panel" aria-label="Run" data-testid="@TestIds.RequestRun">
         <div class="panel-head">
@@ -42,17 +43,34 @@
                 </div>
             }
         </div>
+        @if (PlatformRunOpen)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false" role="status" data-testid="@TestIds.RequestPlatformRunState">@PlatformRunText.Progress(Access.LatestRun!)</FluentMessageBar>
+        }
+        else if (ShowsRunEnd)
+        {
+            <FluentMessageBar Intent="@PlatformRunText.IntentOf(Access.LatestRun!)" AllowDismiss="false" data-testid="@TestIds.RequestPlatformRunState"
+                              data-outcome="@Access.LatestRun!.Outcome">@PlatformRunText.Ended(Access.LatestRun!)</FluentMessageBar>
+        }
         @if (MayRun)
         {
             <p class="note" data-testid="@TestIds.RequestRunNote">@RunNote</p>
+        }
+        else if (RunBlocked)
+        {
+            <p class="note" data-testid="@TestIds.RequestRunNote">@DomainErrorTranslator.Describe(Access.Blocked!)</p>
         }
         @if (Markable)
         {
             <p class="note">Run the approved scripts of version @Request.VersionCount yourself, then mark the request as run. The platform can't confirm what ran.</p>
         }
+        else if (PlatformRunOpen)
+        {
+            @* The check after the run follows it; an earlier check would describe another attempt. *@
+        }
         else if (Page.LatestVerification is not { } verification)
         {
-            <p class="note">@RunVerificationText.WithoutCheck(Request.Status, Request.VersionCount, Page.ShowsDeployment)</p>
+            <p class="note">@RunVerificationText.WithoutCheck(Request.Status, Request.VersionCount, Page.ShowsDeployment, LatestKind)</p>
         }
         else
         {
@@ -162,11 +180,19 @@
             {
                 var command = new RunRequestCommand(Guid.NewGuid(), changeRequestId, expectedVersion, bundleHash);
                 BeginStepUp(AppAction.RunRequest, ChangeRequestPlatformRuns.StepUpFor(command));
-                return Send(async () => await Runner.RunAsync<ChangeRequestPlatformRuns, PlatformRunOutcome>((s, ct) => s.RunRequestAsync(command, ct), CancellationToken.None) switch
+                return Send(async () =>
                 {
-                    PlatformRunOutcome.Succeeded => "Deployed. The verification now checks what Azure holds.",
-                    PlatformRunOutcome.Failed => "The deployment didn't succeed in Azure. The verification shows what Azure holds now.",
-                    _ => "This run had already started.",
+                    try
+                    {
+                        await Runner.RunAsync<ChangeRequestPlatformRuns>((s, ct) => s.RunRequestAsync(command, ct), CancellationToken.None);
+                    }
+                    catch (Exception error) when (error is not DomainException)
+                    {
+                        // The run may have been queued before the answer was lost, so "couldn't be saved, try again" would mislead.
+                        throw new DomainException(PlatformRunCodes.ResultUnknown, DomainErrorKind.Conflict, "Run's answer was lost.");
+                    }
+
+                    return $"Run queued: the platform deploys version {versionNumber}. This page shows Azure's answer when it comes.";
                 });
             },
         }, "Cancel");
@@ -178,7 +204,16 @@
 
     // A check already waiting or running answers for itself; the command would queue nothing.
     private bool MayVerifyAgain => Page.MayMarkRun && Request.Status is ChangeRequestStatus.Run or ChangeRequestStatus.Failed
-        && Page.LatestVerification is not { Status: VerificationStatus.Queued or VerificationStatus.Running };
+        && Page.LatestVerification is not { Status: VerificationStatus.Queued or VerificationStatus.Running } && !PlatformRunOpen;
+
+    // While the platform runs the request, only the check after its run reads Azure.
+    private bool PlatformRunOpen => Access.LatestRun is { } run && PlatformRunText.IsOpen(run) && Request.Status == ChangeRequestStatus.Run;
+
+    private bool ShowsRunEnd => !PlatformRunOpen && Access.LatestRun is { } run && PlatformRunText.ShowsEnd(run, Request.Status, Request.VersionCount);
+
+    private bool RunBlocked => Access.Blocked is not null && Request.Status == ChangeRequestStatus.Approved;
+
+    private ChangeRequestRunKind? LatestKind => Page.RunHistory?.Runs.FirstOrDefault(run => run.VersionNumber == Request.VersionCount)?.Kind;
 
     private static MessageBarIntent IntentOf(VerificationStatus status) => status switch
     {

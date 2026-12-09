@@ -3,6 +3,8 @@ using Decasoft.DevOpsPlatform.Application.Requests;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Web.UI;
+using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Decasoft.DevOpsPlatform.ComponentTests;
 
@@ -43,7 +45,7 @@ public sealed partial class RequestPagesTests
     }
 
     [TestMethod]
-    public void TheRunAccessIsAskedOnlyForAnApprovedRequest()
+    public void TheRunAccessIsNotAskedForARequestNoPlatformRunCanConcern()
     {
         Decides(true);
         Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(status: ChangeRequestStatus.Submitted));
@@ -61,20 +63,20 @@ public sealed partial class RequestPagesTests
         Decides(true);
         Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(status: ChangeRequestStatus.Approved, mayMarkRun: true));
         Runner.Answer<ChangeRequestPlatformRuns, PlatformRunAccess>(new PlatformRunAccess(ExecutionOn: true, MayRun: true));
-        Runner.Answer<ChangeRequestPlatformRuns, PlatformRunOutcome>(PlatformRunOutcome.Succeeded);
+        Runner.Complete<ChangeRequestPlatformRuns>();
         using var context = CreateContext();
         var page = RenderDetail(context);
 
         page.Find(PlatformRun).Click();
         Assert.Contains("Azure still matches the approved preview", page.WaitForElement(Dialogs).TextContent);
-        Assert.IsEmpty(Runner.CallsTo<ChangeRequestPlatformRuns, PlatformRunOutcome>(), "Nothing is sent before the confirmation.");
+        Assert.IsEmpty(Runner.CommandsRunOn<ChangeRequestPlatformRuns>(), "Nothing is sent before the confirmation.");
         FooterButton(page, "Run").Click();
         WaitForTheDispatcher(page);
 
-        var command = Assert.ContainsSingle(Runner.CallsTo<ChangeRequestPlatformRuns, PlatformRunOutcome>()).Captured.OfType<RunRequestCommand>().Single();
+        var command = Assert.ContainsSingle(Runner.CommandsRunOn<ChangeRequestPlatformRuns>()).Captured.OfType<RunRequestCommand>().Single();
         Assert.AreEqual($"{RequestId}|{RequestVersion}|{Page().Request.Versions[^1].BundleHash}", $"{command.ChangeRequestId}|{command.ExpectedVersion}|{command.BundleHash}");
         Assert.AreNotEqual(Guid.Empty, command.CommandKey);
-        page.WaitForAssertion(() => Assert.Contains("Deployed", page.Find($"[data-testid={TestIds.RequestNotice}]").TextContent));
+        page.WaitForAssertion(() => Assert.StartsWith("Run queued: the platform deploys version 1.", page.Find($"[data-testid={TestIds.RequestNotice}]").TextContent.Trim()));
     }
 
     [TestMethod]
@@ -83,7 +85,7 @@ public sealed partial class RequestPagesTests
         Decides(true);
         Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(status: ChangeRequestStatus.Approved, mayMarkRun: true));
         Runner.Answer<ChangeRequestPlatformRuns, PlatformRunAccess>(new PlatformRunAccess(ExecutionOn: true, MayRun: true));
-        Runner.Fail<ChangeRequestPlatformRuns, PlatformRunOutcome>(new DomainException(PlatformRunCodes.ResourceExists, DomainErrorKind.Rule, "A resource exists."));
+        Runner.FailCommand<ChangeRequestPlatformRuns>(new DomainException(PlatformRunCodes.ResourceExists, DomainErrorKind.Rule, "A resource exists."));
         using var context = CreateContext();
         var page = RenderDetail(context);
 
@@ -93,5 +95,92 @@ public sealed partial class RequestPagesTests
 
         Assert.AreEqual(DomainErrorTranslator.Describe(PlatformRunCodes.ResourceExists), page.Find($"{Dialogs} [role=alert]").TextContent.Trim());
         Assert.AreEqual("Approved", page.Find($"[data-testid={TestIds.RequestStatus}]").TextContent.Trim());
+    }
+
+    [TestMethod]
+    public void AnUnexpectedFailureOfRunSaysItsResultIsNotKnownYetNeverToTryAgain()
+    {
+        Decides(true);
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(status: ChangeRequestStatus.Approved, mayMarkRun: true));
+        Runner.Answer<ChangeRequestPlatformRuns, PlatformRunAccess>(new PlatformRunAccess(ExecutionOn: true, MayRun: true));
+        Runner.FailCommand<ChangeRequestPlatformRuns>(new TimeoutException("The answer was lost."));
+        using var context = CreateContext();
+        var page = RenderDetail(context);
+
+        page.Find(PlatformRun).Click();
+        FooterButton(page, "Run").Click();
+        WaitForTheDispatcher(page);
+
+        var said = page.Find($"{Dialogs} [role=alert]").TextContent.Trim();
+        Assert.AreEqual(DomainErrorTranslator.Describe(PlatformRunCodes.ResultUnknown), said);
+        Assert.DoesNotContain("couldn't be saved", said);
+    }
+
+    [TestMethod]
+    public void BackFromMicrosoftForRunTheRunDialogOpensAgainAndSaysSo()
+    {
+        Decides(true);
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(status: ChangeRequestStatus.Approved, mayMarkRun: true));
+        Runner.Answer<ChangeRequestPlatformRuns, PlatformRunAccess>(new PlatformRunAccess(ExecutionOn: true, MayRun: true));
+        using var context = CreateContext();
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo($"requests/{RequestId}?{StepUpLink.OutcomeParameter}={StepUpLink.Verified}");
+
+        var page = RenderDetail(context);
+
+        var message = page.WaitForElement(Dialogs).TextContent;
+        Assert.Contains("The platform deploys version 1", message);
+        Assert.Contains("You're back from Microsoft. Confirm to run.", message);
+        Assert.IsEmpty(Runner.CommandsRunOn<ChangeRequestPlatformRuns>(), "Back from Microsoft, the Admin confirms again; nothing is sent yet.");
+    }
+
+    [TestMethod]
+    public void WhileThePlatformRunsTheRequestThePanelSaysSoAndOffersNoVerifyAgain()
+    {
+        Decides(true);
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(status: ChangeRequestStatus.Run, mayMarkRun: true));
+        Runner.Answer<ChangeRequestPlatformRuns, PlatformRunAccess>(new PlatformRunAccess(
+            ExecutionOn: true, MayRun: false, LatestRun: new PlatformRunDto(1, 1, PlatformRunStatus.Running, DeploymentSent: true, Outcome: null, AzureErrorCode: null)));
+        using var context = CreateContext();
+
+        var page = RenderDetail(context);
+
+        var state = page.Find($"[data-testid={TestIds.RequestPlatformRunState}]");
+        Assert.AreEqual("Azure is deploying v1. This page shows Azure's answer when it comes.", state.TextContent.Trim());
+        Assert.AreEqual("info", state.GetAttribute("intent"));
+        Assert.IsEmpty(page.FindAll($"[data-testid={TestIds.RequestVerifyAgain}]"));
+        Assert.DoesNotContain("marked as run", page.Find($"[data-testid={TestIds.RequestRun}]").TextContent);
+    }
+
+    [TestMethod]
+    [DataRow(PlatformRunCodes.AzureRefused, ChangeRequestStatus.Approved, "AuthorizationFailed", "Azure refused the deployment of v1 before changing anything (AuthorizationFailed)")]
+    [DataRow(PlatformRunCodes.IdentityUnavailable, ChangeRequestStatus.Approved, null, "The platform's deployment identity couldn't sign in, so nothing reached Azure")]
+    [DataRow(PlatformRunCodes.DeploymentFailed, ChangeRequestStatus.Failed, "QuotaExceeded", "The deployment of v1 failed in Azure (QuotaExceeded).")]
+    public void ARunThatDidNotSucceedIsSaidInAnErrorBarNeverTheSuccessOne(string outcome, ChangeRequestStatus status, string? azureCode, string said)
+    {
+        Decides(true);
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(status: status, mayMarkRun: true));
+        Runner.Answer<ChangeRequestPlatformRuns, PlatformRunAccess>(new PlatformRunAccess(
+            ExecutionOn: true, MayRun: false, LatestRun: new PlatformRunDto(1, 1, PlatformRunStatus.Finished, DeploymentSent: false, outcome, azureCode)));
+        using var context = CreateContext();
+
+        var page = RenderDetail(context);
+
+        var state = page.Find($"[data-testid={TestIds.RequestPlatformRunState}]");
+        Assert.StartsWith(said, state.TextContent.Trim());
+        Assert.AreEqual("error", state.GetAttribute("intent"));
+    }
+
+    [TestMethod]
+    public void AnApprovedVersionPreviewedAgainSaysTheRequesterSavesANewVersionInsteadOfOfferingRun()
+    {
+        Decides(true);
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(status: ChangeRequestStatus.Approved, mayMarkRun: true));
+        Runner.Answer<ChangeRequestPlatformRuns, PlatformRunAccess>(new PlatformRunAccess(ExecutionOn: true, MayRun: false, PlatformRunCodes.ApprovedPreviewMissing));
+        using var context = CreateContext();
+
+        var page = RenderDetail(context);
+
+        Assert.IsEmpty(page.FindAll(PlatformRun));
+        Assert.Contains("The requester saves a new version", page.Find($"[data-testid={TestIds.RequestRunNote}]").TextContent);
     }
 }

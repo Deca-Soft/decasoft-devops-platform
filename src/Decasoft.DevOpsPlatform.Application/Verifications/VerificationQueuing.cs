@@ -1,4 +1,5 @@
 using Decasoft.DevOpsPlatform.Application.Previews;
+using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Domain.Verifications;
 
@@ -8,7 +9,7 @@ namespace Decasoft.DevOpsPlatform.Application.Verifications;
 /// Queues a verification of a request's latest run inside the command's transaction, and wakes the preview job once it committed:
 /// the job runs verifications too, under the same lease (docs/17). Never calls Azure.
 /// </summary>
-public sealed class VerificationQueuing(IRunVerificationRepository verifications, IPreviewQueueTrigger trigger, TimeProvider time)
+public sealed class VerificationQueuing(IRunVerificationRepository verifications, IPlatformRunRepository platformRuns, IPreviewQueueTrigger trigger, TimeProvider time)
 {
     /// <param name="creationKey">The command's key, so a retried command finds what its first attempt queued.</param>
     public void Add(Guid creationKey, ChangeRequest request, int requestedByUserId)
@@ -33,6 +34,16 @@ public sealed class VerificationQueuing(IRunVerificationRepository verifications
 
         open.Expire(open.Version, now);
         return null;
+    }
+
+    /// <summary>While a platform run of the request is queued or deploying, only the check after it reads Azure (DOP-170).</summary>
+    /// <exception cref="DomainException"><see cref="PlatformRunCodes.RunInProgress"/>.</exception>
+    public async Task RequireNoPlatformRunAsync(int changeRequestId, CancellationToken cancellationToken)
+    {
+        if (await platformRuns.AnyOpenForRequestAsync(changeRequestId, cancellationToken).ConfigureAwait(false))
+        {
+            throw new DomainException(PlatformRunCodes.RunInProgress, DomainErrorKind.Rule, "A platform run of the request is in progress; its own check follows it.");
+        }
     }
 
     /// <summary>After the commit: a pass of this process takes what was queued.</summary>

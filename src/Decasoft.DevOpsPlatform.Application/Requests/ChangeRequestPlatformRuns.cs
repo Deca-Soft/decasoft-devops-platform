@@ -6,30 +6,26 @@ using Decasoft.DevOpsPlatform.Domain.Requests;
 
 namespace Decasoft.DevOpsPlatform.Application.Requests;
 
-/// <param name="CommandKey">Created by the page once per click: a repeated Run starts and deploys once.</param>
+/// <param name="CommandKey">Created by the page once per click: a repeated Run queues one run.</param>
 /// <param name="BundleHash">The approved bundle hash the Admin was shown.</param>
 public sealed record RunRequestCommand(Guid CommandKey, int ChangeRequestId, int ExpectedVersion, string BundleHash);
 
-public enum PlatformRunOutcome
-{
-    /// <summary>Azure reported the deployment done; the verification after it decides Verified or Failed.</summary>
-    Succeeded = 1,
-
-    /// <summary>Azure refused or failed the deployment, or the execution identity could not sign in; the verification shows what Azure holds.</summary>
-    Failed = 2,
-
-    /// <summary>An earlier press with the same key started this run; it deploys and records the result.</summary>
-    AlreadyStarted = 3,
-}
+/// <summary>The request's newest platform run, as a reader sees it now.</summary>
+/// <param name="Status">An open run past its expiry reads as not finished.</param>
+/// <param name="Outcome">A <see cref="PlatformRunCodes"/> code once it ended.</param>
+/// <param name="AzureErrorCode">Azure's code for a deployment that failed or was refused; never its message.</param>
+public sealed record PlatformRunDto(int VersionNumber, int Attempt, PlatformRunStatus Status, bool DeploymentSent, string? Outcome, string? AzureErrorCode);
 
 /// <param name="ExecutionOn">The platform execution switch, as it is now.</param>
 /// <param name="MayRun">Whether the request's page offers Run to the reader; Run itself checks everything again.</param>
-public sealed record PlatformRunAccess(bool ExecutionOn, bool MayRun);
+/// <param name="Blocked">Why an approved request can't be run as it stands, for an Admin who approved it; null otherwise.</param>
+/// <param name="LatestRun">The request's newest platform run, for every reader of the request; null when it has none.</param>
+public sealed record PlatformRunAccess(bool ExecutionOn, bool MayRun, string? Blocked = null, PlatformRunDto? LatestRun = null);
 
 /// <summary>
-/// Run (phase 3, DOP-170; docs/01 "Modos de ejecución"): the platform deploys an approved version when an Admin who approved it
-/// presses Run, with a step-up verification for that request and bundle, while the platform execution switch is on. Nothing else
-/// runs a deployment: no job, timer or agent reaches <see cref="IDeploymentExecutor"/>.
+/// Run (phase 3, DOP-170; docs/01 "Modos de ejecución"): an Admin who approved a version presses Run, with a step-up verification
+/// for that request and bundle, while the platform execution switch is on. The command checks, then queues the run in one
+/// transaction and returns; the preview job deploys it (<see cref="PlatformRunWorker"/>). Nothing else queues a deployment.
 /// </summary>
 public sealed class ChangeRequestPlatformRuns(
     IActionGuard guard,
@@ -41,60 +37,68 @@ public sealed class ChangeRequestPlatformRuns(
     IDeploymentExecutor executor)
 {
     /// <summary>
-    /// Checks, in order: the switch, the request and who presses Run, the exact bundle that will run, and Azure against the
-    /// approved preview. Then the start is audited and saved, the deployment runs, and its answer and the verification after it are
-    /// recorded. A cancellation while Azure deploys leaves the run started and not finished: Verify again checks it later.
+    /// After the verification, in order: the key (a repeat of a queued run answers as queued), the switch, the request and who
+    /// presses Run, the execution identity's sign-in, the approvals the environment needs now, the exact bundle that will run, and
+    /// Azure against the approved preview. Then the start is audited and the run queued in one transaction, which reads the switch,
+    /// the request and its approvals again.
     /// </summary>
     /// <exception cref="DomainException">
     /// Forbidden for anyone but an Admin, or without a step-up verification for this request and bundle;
-    /// <see cref="PlatformRunCodes.ExecutionOff"/>; the refusals of <see cref="PlatformRunChecks.RequireRunnableAsync"/> and
-    /// <see cref="PlatformRunChecks.CheckBundleAndAzureAsync"/>; <see cref="ChangeRequestErrorCodes.ApprovalsMissing"/> when the version
-    /// has fewer approvals than its environment needs now (docs/18 #12).
+    /// <see cref="PlatformRunCodes.ExecutionOff"/>; <see cref="PlatformRunCodes.IdentityUnavailable"/>, with nothing changed; the
+    /// refusals of <see cref="PlatformRunChecks.RequireRunnableAsync"/>, <see cref="PlatformRunChecks.RequireApprovalsAsync"/> and
+    /// <see cref="PlatformRunChecks.CheckBundleAndAzureAsync"/>; <see cref="PlatformRunCodes.CheckStillOpen"/>.
     /// </exception>
-    public async Task<PlatformRunOutcome> RunRequestAsync(RunRequestCommand command, CancellationToken cancellationToken)
+    public async Task RunRequestAsync(RunRequestCommand command, CancellationToken cancellationToken)
     {
         var roles = await guard.DemandAsync(AppAction.RunRequest, StepUpFor(command), cancellationToken).ConfigureAwait(false);
+        if (await recorder.QueuedBeforeAsync(command, user.UserId, cancellationToken).ConfigureAwait(false))
+        {
+            return;
+        }
+
         await checks.RequireExecutionOnAsync(cancellationToken).ConfigureAwait(false);
         var scope = visibility.ResolveRequests(roles);
         var facts = await checks.RequireRunnableAsync(command, user.UserId, scope, cancellationToken).ConfigureAwait(false);
-        var bundle = await checks.CheckBundleAndAzureAsync(command.ChangeRequestId, facts, cancellationToken).ConfigureAwait(false);
-
-        if (!await recorder.StartAsync(command, user.UserId, scope, cancellationToken).ConfigureAwait(false))
-        {
-            return PlatformRunOutcome.AlreadyStarted;
-        }
-
-        string outcomeCode;
         try
         {
-            await executor.DeployAsync(bundle, cancellationToken).ConfigureAwait(false);
-            outcomeCode = PlatformRunCodes.Succeeded;
+            await executor.CheckSignInAsync(cancellationToken).ConfigureAwait(false);
         }
-        catch (ExecutionFailedException error)
+        catch (ExecutionFailedException)
         {
-            outcomeCode = error.FailureCode;
+            throw new DomainException(PlatformRunCodes.IdentityUnavailable, DomainErrorKind.Rule, "The platform's deployment identity couldn't sign in; nothing reached Azure.");
         }
 
-        await recorder.FinishAsync(command, user.UserId, outcomeCode, cancellationToken).ConfigureAwait(false);
-        return outcomeCode == PlatformRunCodes.Succeeded ? PlatformRunOutcome.Succeeded : PlatformRunOutcome.Failed;
+        await checks.RequireApprovalsAsync(facts, cancellationToken).ConfigureAwait(false);
+        await checks.CheckBundleAndAzureAsync(command.ChangeRequestId, facts, cancellationToken).ConfigureAwait(false);
+        await recorder.StartAsync(command, user.UserId, scope, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Whether a request's page offers Run to the reader now: an Admin who approved the approved version, with the switch on.</summary>
+    /// <summary>
+    /// Whether a request's page offers Run to the reader now: an Admin who approved the approved version, with the switch on, while
+    /// the version's latest preview is still the one the approval saw. Every reader of the request sees its newest platform run.
+    /// </summary>
     public async Task<PlatformRunAccess> GetAccessAsync(int changeRequestId, CancellationToken cancellationToken)
     {
         authorizer.Demand(AppAction.ReadRequests);
-        if (!authorizer.IsAllowed(AppAction.RunRequest))
-        {
-            return new PlatformRunAccess(ExecutionOn: false, MayRun: false);
-        }
-
-        if (!await checks.IsExecutionOnAsync(cancellationToken).ConfigureAwait(false))
-        {
-            return new PlatformRunAccess(ExecutionOn: false, MayRun: false);
-        }
-
         var facts = await checks.ReadAsync(changeRequestId, visibility.ResolveRequests(), cancellationToken).ConfigureAwait(false);
-        return new PlatformRunAccess(ExecutionOn: true, facts is { Status: ChangeRequestStatus.Approved } && facts.Approvers.Contains(user.UserId));
+        if (facts is null)
+        {
+            return new PlatformRunAccess(ExecutionOn: false, MayRun: false);
+        }
+
+        var latest = await recorder.ReadLatestRunAsync(changeRequestId, cancellationToken).ConfigureAwait(false);
+        if (!authorizer.IsAllowed(AppAction.RunRequest) || !await checks.IsExecutionOnAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return new PlatformRunAccess(ExecutionOn: false, MayRun: false, LatestRun: latest);
+        }
+
+        if (facts.Status != ChangeRequestStatus.Approved || !facts.Approvers.Contains(user.UserId))
+        {
+            return new PlatformRunAccess(ExecutionOn: true, MayRun: false, LatestRun: latest);
+        }
+
+        var blocked = await checks.ApprovedPreviewGoneAsync(changeRequestId, facts, cancellationToken).ConfigureAwait(false) ? PlatformRunCodes.ApprovedPreviewMissing : null;
+        return new PlatformRunAccess(ExecutionOn: true, MayRun: blocked is null, blocked, latest);
     }
 
     /// <summary>What the Admin verifies for: this request's bundle, so the verification runs no other request or bundle.</summary>

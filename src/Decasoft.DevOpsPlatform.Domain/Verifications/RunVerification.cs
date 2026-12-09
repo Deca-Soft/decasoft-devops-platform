@@ -251,6 +251,14 @@ public sealed partial class RunVerification
         Finish(VerificationStatus.NotFinished, Expiry.ExpiredReason(StartedAtUtc, ExpiresAtUtc, nowUtc), azureErrorCode: null, nowUtc);
     }
 
+    /// <summary>The check queued after a platform run takes the place of this one, which was open when the run ended (DOP-170).</summary>
+    public void Supersede(int expectedVersion, DateTimeOffset nowUtc)
+    {
+        RequireVersion(expectedVersion);
+        RequireStatus(VerificationStatus.Queued, VerificationStatus.Running);
+        Finish(VerificationStatus.NotFinished, VerificationNotFinishedReasons.Superseded, azureErrorCode: null, nowUtc);
+    }
+
     /// <summary>Only the worker that ran the check records that it could not verify, so a verification no pass started never does.</summary>
     /// <param name="failureCode">A platform code; anything else is stored as <see cref="VerificationFailureCodes.Error"/>.</param>
     /// <param name="azureErrorCode">Kept only when it reads as an Azure error code.</param>

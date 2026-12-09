@@ -238,14 +238,29 @@ public sealed class ChangeRequest : AuditableEntity
         Run(ChangeRequestRunKind.Manual, expectedVersion, creationKey, markedByUserId, approvals, isProduction, markedAtUtc);
 
     /// <summary>
-    /// Phase 3 (DOP-170): an Admin who approved the version pressed Run, and the platform is about to deploy it. The request is in
-    /// Run before Azure is called, so a second press is refused while the first deploys; the verification after the run decides
-    /// Verified or Failed, as for a run by hand.
+    /// Phase 3 (DOP-170): an Admin who approved the version pressed Run, and the platform queues its deployment. The request is in
+    /// Run before Azure is called, so a second press is refused while the first deploys; the run's end, or the verification after
+    /// it, decides what follows.
     /// </summary>
     /// <param name="approvals">How many approvers approved the latest version.</param>
     /// <param name="isProduction">Whether the environment is production now, at the run (docs/18 #12).</param>
     public ChangeRequestRun StartPlatformRun(int expectedVersion, Guid creationKey, int runByUserId, int approvals, bool isProduction, DateTimeOffset startedAtUtc) =>
         Run(ChangeRequestRunKind.Platform, expectedVersion, creationKey, runByUserId, approvals, isProduction, startedAtUtc);
+
+    /// <summary>
+    /// A platform run that reached nothing in Azure (<see cref="PlatformRunCodes.LeftAzureUnchanged"/>): its attempt reads as not run
+    /// again and the request as approved, so Run and Mark as run are offered again. Needs the request's runs loaded.
+    /// </summary>
+    public void ReturnUnrun(int expectedVersion)
+    {
+        RequireVersion(expectedVersion);
+        RequireStatus(ChangeRequestStatus.Run);
+        var run = _runs.SingleOrDefault(r => r.VersionNumber == VersionCount && r.Attempt == LatestVersionRuns && r.Kind == ChangeRequestRunKind.Platform)
+            ?? throw new InvalidOperationException("The platform run's attempt is not loaded.");
+        run.Unmark();
+        Status = ChangeRequestStatus.Approved;
+        Touch();
+    }
 
     private ChangeRequestRun Run(ChangeRequestRunKind kind, int expectedVersion, Guid creationKey, int markedByUserId, int approvals, bool isProduction, DateTimeOffset markedAtUtc)
     {

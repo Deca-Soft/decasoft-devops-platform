@@ -5,6 +5,7 @@ using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Application.Jobs;
 using Decasoft.DevOpsPlatform.Application.Notifications;
 using Decasoft.DevOpsPlatform.Application.Previews;
+using Decasoft.DevOpsPlatform.Application.Requests;
 using Decasoft.DevOpsPlatform.Application.Verifications;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Audit;
@@ -729,10 +730,11 @@ public sealed partial class RequestPreviewTests
 
         public PreviewWorker Worker(IPreviewService preview) =>
             Worker(new FakeOperationRunner(
-                Runs, new PreviewExecution(BlueprintFiles.Gate(), preview, new FakeVerificationReader()), new VerificationRuns(new NoVerifications(), Store, Store, Events, Time), new JobLeases(Leases, Leases, Time)));
+                Runs, new PreviewExecution(BlueprintFiles.Gate(), preview, new FakeVerificationReader()), new VerificationRuns(new NoVerifications(), Store, Store, Events, Time), new JobLeases(Leases, Leases, Time),
+                new PlatformRunJobRuns(new NoPlatformRuns(), Store, Store, Time)));
 
         private PreviewWorker Worker(FakeOperationRunner runner) =>
-            new(runner, Events, new VerificationWorker(runner, Time, NullLogger<VerificationWorker>.Instance), Time, Log);
+            new(runner, Events, new VerificationWorker(runner, Time, NullLogger<VerificationWorker>.Instance), new PlatformRunWorker(runner, Time, NullLogger<PlatformRunWorker>.Instance), Time, Log);
 
         private RequestPreviews Service(PreviewUser user)
         {

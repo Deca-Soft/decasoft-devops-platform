@@ -72,4 +72,11 @@ public sealed class ChangeRequestRun
         MarkedByUserId = markedByUserId;
         MarkedAtUtc = markedAtUtc.ToUniversalTime();
     }
+
+    internal void Unmark()
+    {
+        Kind = null;
+        MarkedByUserId = null;
+        MarkedAtUtc = null;
+    }
 }

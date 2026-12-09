@@ -468,3 +468,23 @@ internal sealed class NoVerifications : IRunVerificationRepository
     public Task<IReadOnlyList<TResult>> ListLatestPerRunAsync<TResult>(int changeRequestId, Expression<Func<RunVerification, TResult>> selector, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<TResult>>([]);
 }
+
+/// <summary>A store with no platform run: a preview pass finds none to step.</summary>
+internal sealed class NoPlatformRuns : DevOpsPlatform.Domain.Requests.IPlatformRunRepository
+{
+    public void Add(DevOpsPlatform.Domain.Requests.PlatformRun run) => throw new NotSupportedException();
+
+    public Task<DevOpsPlatform.Domain.Requests.PlatformRun?> GetForUpdateAsync(int platformRunId, CancellationToken cancellationToken) => Task.FromResult<DevOpsPlatform.Domain.Requests.PlatformRun?>(null);
+
+    public Task<DevOpsPlatform.Domain.Requests.PlatformRun?> GetForUpdateByClaimKeyAsync(Guid claimKey, CancellationToken cancellationToken) => Task.FromResult<DevOpsPlatform.Domain.Requests.PlatformRun?>(null);
+
+    public Task<DevOpsPlatform.Domain.Requests.PlatformRun?> GetNextToTakeForUpdateAsync(IReadOnlyCollection<int> skippedIds, CancellationToken cancellationToken) =>
+        Task.FromResult<DevOpsPlatform.Domain.Requests.PlatformRun?>(null);
+
+    public Task<bool> AnyOpenForRequestAsync(int changeRequestId, CancellationToken cancellationToken) => Task.FromResult(false);
+
+    public Task<DateTimeOffset?> GetEarliestOpenExpiryAsync(CancellationToken cancellationToken) => Task.FromResult<DateTimeOffset?>(null);
+
+    public Task<TResult?> GetLatestForRequestAsync<TResult>(int changeRequestId, System.Linq.Expressions.Expression<Func<DevOpsPlatform.Domain.Requests.PlatformRun, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<TResult?>(default);
+}

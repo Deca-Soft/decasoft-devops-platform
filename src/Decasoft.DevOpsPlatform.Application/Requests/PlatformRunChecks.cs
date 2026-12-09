@@ -7,6 +7,7 @@ using Decasoft.DevOpsPlatform.Application.Settings;
 using Decasoft.DevOpsPlatform.Domain.Common;
 using Decasoft.DevOpsPlatform.Domain.Deployments;
 using Decasoft.DevOpsPlatform.Domain.Previews;
+using Decasoft.DevOpsPlatform.Domain.Projects;
 using Decasoft.DevOpsPlatform.Domain.Requests;
 
 namespace Decasoft.DevOpsPlatform.Application.Requests;
@@ -15,7 +16,7 @@ namespace Decasoft.DevOpsPlatform.Application.Requests;
 /// <param name="Approvers">The people who approved the latest version.</param>
 /// <param name="LastApprovedAtUtc">When the latest version's last approval was given; null without one.</param>
 internal sealed record RunFacts(
-    int RequesterUserId, ChangeRequestStatus Status, int Version, int VersionCount, string? LatestBundleHash, List<int> Approvers, DateTimeOffset? LastApprovedAtUtc);
+    int RequesterUserId, int EnvironmentId, ChangeRequestStatus Status, int Version, int VersionCount, string? LatestBundleHash, List<int> Approvers, DateTimeOffset? LastApprovedAtUtc);
 
 /// <param name="Changes">As the preview stored them: never an ignored resource, at most <see cref="PreviewRun.MaxStoredChanges"/>.</param>
 internal sealed record ApprovedPreview(
@@ -23,15 +24,23 @@ internal sealed record ApprovedPreview(
 
 /// <summary>
 /// The checks Run makes at the moment it is pressed, before anything is written (Sebs, DOP-170 comment 10173): the platform
-/// execution switch read now, the exact bytes about to run hashed again, and a fresh what-if compared with the preview the
-/// approval saw. None writes; a check that could not run refuses with <see cref="PlatformRunCodes.CouldNotCheck"/>.
+/// execution switch read now, the approvals the environment needs now, the exact bytes about to run hashed again, and a fresh
+/// what-if compared with the preview the approval saw. None writes; a check that could not run refuses with
+/// <see cref="PlatformRunCodes.CouldNotCheck"/>.
 /// </summary>
 public sealed class PlatformRunChecks(
-    IChangeRequestRepository requests, IPreviewRunRepository previews, TemplateGate gate, PreviewExecution preview, SettingStore settings, TimeProvider time)
+    IChangeRequestRepository requests,
+    IPreviewRunRepository previews,
+    IProjectEnvironmentRepository environments,
+    TemplateGate gate,
+    PreviewExecution preview,
+    SettingStore settings,
+    TimeProvider time)
 {
     // Property access and constructors only: the repository translates these to SQL.
     internal static readonly Expression<Func<ChangeRequest, RunFacts>> FactsOf = r => new RunFacts(
         r.RequesterUserId,
+        r.EnvironmentId,
         r.Status,
         r.Version,
         r.VersionCount,
@@ -93,51 +102,54 @@ public sealed class PlatformRunChecks(
         return facts;
     }
 
+    /// <summary>The approvals the environment needs now (docs/18 #12): production needs two approvers, otherwise one.</summary>
+    /// <returns>Whether the environment is production now.</returns>
+    /// <exception cref="DomainException"><see cref="ChangeRequestErrorCodes.ApprovalsMissing"/>; <see cref="ChangeRequestErrorCodes.EnvironmentNotFound"/>.</exception>
+    internal async Task<bool> RequireApprovalsAsync(RunFacts facts, CancellationToken cancellationToken)
+    {
+        var isProduction = await environments.GetAsync(facts.EnvironmentId, e => (bool?)e.IsProduction, cancellationToken).ConfigureAwait(false)
+            ?? throw ChangeRequest.EnvironmentNotFoundError();
+        if (facts.Approvers.Distinct().Count() < (isProduction ? 2 : 1))
+        {
+            throw new DomainException(
+                ChangeRequestErrorCodes.ApprovalsMissing, DomainErrorKind.Rule, "The approved version has fewer approvals than its environment needs now.");
+        }
+
+        return isProduction;
+    }
+
+    /// <summary>Whether the version's latest preview is no longer the one its approval saw, so Run can't compare Azure with it.</summary>
+    internal async Task<bool> ApprovedPreviewGoneAsync(int changeRequestId, RunFacts facts, CancellationToken cancellationToken) =>
+        !IsApprovedPreview(await previews.GetLatestForVersionAsync(changeRequestId, facts.VersionCount, PreviewOf, cancellationToken).ConfigureAwait(false), facts);
+
     /// <summary>
     /// Rebuilds the approved version's bundle from what its preview stored, hashes it again, and compares a fresh what-if with that
-    /// preview. The bundle returned is the one whose hash was checked: its template and parameters are what runs.
+    /// preview.
     /// </summary>
     /// <exception cref="DomainException">
     /// <see cref="PlatformRunCodes.ApprovedPreviewMissing"/>, <see cref="PlatformRunCodes.BundleChanged"/>,
-    /// <see cref="PlatformRunCodes.ResourceExists"/>, <see cref="PlatformRunCodes.AzureChanged"/> or <see cref="PlatformRunCodes.CouldNotCheck"/>.
+    /// <see cref="PlatformRunCodes.ResourceExists"/>, <see cref="PlatformRunCodes.AzureChanged"/>,
+    /// <see cref="PlatformRunCodes.DeletesWhatTheBlueprintKeeps"/> or <see cref="PlatformRunCodes.CouldNotCheck"/>.
     /// </exception>
-    internal async Task<ApprovalBundle> CheckBundleAndAzureAsync(int changeRequestId, RunFacts facts, CancellationToken cancellationToken)
+    internal async Task CheckBundleAndAzureAsync(int changeRequestId, RunFacts facts, CancellationToken cancellationToken)
     {
         var approved = await previews.GetLatestForVersionAsync(changeRequestId, facts.VersionCount, PreviewOf, cancellationToken).ConfigureAwait(false);
-        // The preview the approval saw: the latest, succeeded with the approved hash before the last approval was given.
-        if (approved is null
-            || PreviewRun.StatusAt(approved.Status, approved.ExpiresAtUtc, time.GetUtcNow()) != PreviewRunStatus.Succeeded
-            || !string.Equals(approved.BundleHash, facts.LatestBundleHash, StringComparison.Ordinal)
-            || approved.FinishedAtUtc is not { } finished || facts.LastApprovedAtUtc is not { } approvedAt || finished > approvedAt)
+        if (!IsApprovedPreview(approved, facts))
         {
             throw Refused(PlatformRunCodes.ApprovedPreviewMissing, DomainErrorKind.Rule, "The version's latest preview is not the one its approval saw.");
         }
 
-        ApprovalBundle bundle;
-        PreparedDeployment prepared;
-        StackSettings stackSettings;
-        try
-        {
-            (var inputs, stackSettings) = PreviewDeployment.Read(approved.Deployment);
-            prepared = PreparedDeployment.Prepare(gate, inputs);
-            DeploymentScriptGenerator.DemandDeployable(prepared, stackSettings);
-            bundle = ApprovalBundle.Create(prepared, stackSettings, DeploymentScriptGenerator.Version);
-        }
-        catch (DomainException)
-        {
-            // The stored deployment no longer passes the gate it passed when approved: what would run is not what was approved.
-            throw Refused(PlatformRunCodes.BundleChanged, DomainErrorKind.Conflict, "The approved deployment can't be rebuilt as it was approved.");
-        }
-
-        if (!string.Equals(bundle.Sha256, facts.LatestBundleHash, StringComparison.Ordinal))
-        {
-            throw Refused(PlatformRunCodes.BundleChanged, DomainErrorKind.Conflict, "What would run no longer hashes to the approved bundle.");
-        }
-
+        RebuildBundle(gate, approved!.Deployment, facts.LatestBundleHash);
+        var (inputs, stackSettings) = PreviewDeployment.Read(approved.Deployment);
+        var prepared = PreparedDeployment.Prepare(gate, inputs);
         PreviewResult fresh;
         try
         {
             fresh = await preview.PreviewAsync(prepared, stackSettings, cancellationToken).ConfigureAwait(false);
+        }
+        catch (PreviewFailedException error) when (error.FailureCode == PreviewFailureCodes.DeletesWhatTheBlueprintKeeps)
+        {
+            throw Refused(PlatformRunCodes.DeletesWhatTheBlueprintKeeps, DomainErrorKind.Rule, "The version would now delete a resource the blueprint keeps; nothing ran.");
         }
         catch (PreviewFailedException)
         {
@@ -148,13 +160,45 @@ public sealed class PlatformRunChecks(
         {
             throw Refused(refusal, refusal == PlatformRunCodes.CouldNotCheck ? DomainErrorKind.Conflict : DomainErrorKind.Rule, "Azure no longer matches the approved preview.");
         }
+    }
+
+    /// <summary>The approved deployment as its preview stored it, rebuilt through today's gate and hashed again.</summary>
+    /// <exception cref="DomainException"><see cref="PlatformRunCodes.BundleChanged"/> when it doesn't rebuild, or hashes to anything but <paramref name="approvedHash"/>.</exception>
+    internal static ApprovalBundle RebuildBundle(TemplateGate gate, string deployment, string? approvedHash)
+    {
+        ApprovalBundle bundle;
+        PreparedDeployment prepared;
+        StackSettings stackSettings;
+        try
+        {
+            (var inputs, stackSettings) = PreviewDeployment.Read(deployment);
+            prepared = PreparedDeployment.Prepare(gate, inputs);
+            DeploymentScriptGenerator.DemandDeployable(prepared, stackSettings);
+            bundle = ApprovalBundle.Create(prepared, stackSettings, DeploymentScriptGenerator.Version);
+        }
+        catch (DomainException)
+        {
+            // The stored deployment no longer passes the gate it passed when approved: what would run is not what was approved.
+            throw Refused(PlatformRunCodes.BundleChanged, DomainErrorKind.Conflict, "The approved deployment can't be rebuilt as it was approved.");
+        }
+
+        if (!string.Equals(bundle.Sha256, approvedHash, StringComparison.Ordinal))
+        {
+            throw Refused(PlatformRunCodes.BundleChanged, DomainErrorKind.Conflict, "What would run no longer hashes to the approved bundle.");
+        }
 
         return bundle;
     }
 
+    // The preview the approval saw: the latest, succeeded with the approved hash before the last approval was given.
+    private bool IsApprovedPreview(ApprovedPreview? approved, RunFacts facts) =>
+        approved is not null
+        && PreviewRun.StatusAt(approved.Status, approved.ExpiresAtUtc, time.GetUtcNow()) == PreviewRunStatus.Succeeded
+        && string.Equals(approved.BundleHash, facts.LatestBundleHash, StringComparison.Ordinal)
+        && approved.FinishedAtUtc is { } finished && facts.LastApprovedAtUtc is { } approvedAt && finished <= approvedAt;
+
     private static DomainException Refused(string code, DomainErrorKind kind, string message) => new(code, kind, message);
 }
-
 /// <summary>Azure's what-if now against the approved preview (DOP-170 comment 10173), both without ignored resources.</summary>
 internal static class PlatformRunComparison
 {

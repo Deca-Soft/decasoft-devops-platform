@@ -9,7 +9,10 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Azure.Previews;
 /// <summary>How the preview job, or the platform's runs, sign in to Azure: each its own identity, never the inventory's (docs/16 V5).</summary>
 public enum PreviewCredentialKind
 {
-    /// <summary>Not configured: every call fails as the identity being unavailable. Allowed only in Development.</summary>
+    /// <summary>
+    /// Not configured: every call fails as the identity being unavailable. The web host allows it for the preview only in
+    /// Development; the execution identity may stay unset anywhere, and Run is then refused before Azure.
+    /// </summary>
     None,
 
     /// <summary>
