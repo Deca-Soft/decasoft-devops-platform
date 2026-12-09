@@ -80,6 +80,7 @@ public sealed class ServiceRoleCheckTests
         [typeof(SettingDefinition<bool>)] = SampleSetting,
         [typeof(ChangeSettingCommand<bool>)] = new ChangeSettingCommand<bool>(SampleSetting, Guid.Parse("00000000-0000-0000-0000-0000000000cf"), 0, true, "Turned on."),
         [typeof(StartSubmitCheckCommand)] = new StartSubmitCheckCommand(Guid.Parse("00000000-0000-0000-0000-0000000000d2"), 1),
+        [typeof(OpenForReviewCommand)] = new OpenForReviewCommand(Guid.Parse("00000000-0000-0000-0000-0000000000d6"), 1),
         [typeof(AnswerFindingCommand)] = new AnswerFindingCommand(Guid.Parse("00000000-0000-0000-0000-0000000000d3"), 1, 1, "Mine.", YesProduction: false),
         [typeof(AcknowledgeFindingsCommand)] = new AcknowledgeFindingsCommand(Guid.Parse("00000000-0000-0000-0000-0000000000d4"), 1, 1),
     };

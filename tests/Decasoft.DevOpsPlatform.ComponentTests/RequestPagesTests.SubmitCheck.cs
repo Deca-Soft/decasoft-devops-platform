@@ -17,6 +17,22 @@ public sealed partial class RequestPagesTests
     private const string CheckFinding = $"[data-testid={TestIds.RequestCheckFinding}]";
 
     [TestMethod]
+    [DataRow(true, ChangeRequestOrigin.Assistant, 1)]
+    [DataRow(false, ChangeRequestOrigin.Assistant, 0)]
+    [DataRow(true, ChangeRequestOrigin.Form, 0)]
+    public void AnApproverOpeningASubmittedAssistantDraftStartsTheApproverSideReview(bool decides, ChangeRequestOrigin origin, int starts)
+    {
+        Decides(decides);
+        Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(origin: origin));
+        Runner.Answer<SubmitCheckViews, SubmitCheckStarted?>(new SubmitCheckStarted(9, 1, Started: true));
+        using var context = CreateContext();
+
+        RenderDetail(context);
+
+        Assert.HasCount(starts, Runner.CallsTo<SubmitCheckViews, SubmitCheckStarted?>());
+    }
+
+    [TestMethod]
     public void SubmitOnAnAssistantsDraftStartsTheCheckInsteadOfSubmittingAndSaysTheDraftIsBeingChecked()
     {
         var reads = 0;

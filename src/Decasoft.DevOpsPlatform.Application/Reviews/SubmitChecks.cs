@@ -14,19 +14,25 @@ namespace Decasoft.DevOpsPlatform.Application.Reviews;
 /// <param name="CreationKey">Created by the page once per click: a retried start finds the chain its first attempt made.</param>
 public sealed record StartSubmitCheckCommand(Guid CreationKey, int ChangeRequestId);
 
+/// <param name="CreationKey">Created by the page once per open: a retried open finds the chain its first attempt made.</param>
+public sealed record OpenForReviewCommand(Guid CreationKey, int ChangeRequestId);
+
 /// <param name="Started">False when the version already had a chain that is running, completed, or had a reviewer run.</param>
 public sealed record SubmitCheckStarted(int ChainId, int RequestVersion, bool Started);
 
 /// <summary>What the chain start reads of the request; checked by <see cref="SubmitChecks"/> before the start's transaction.</summary>
-public sealed record ChainStartRequest(Guid CreationKey, int ChangeRequestId, int RequestVersion, string? BundleHash, int UserId, UserRoles Roles, DateTimeOffset? SessionIssuedAtUtc);
+/// <param name="Side">Approver for the approver-side chain; Requester also when an approver runs the requester-side steps that did not run.</param>
+public sealed record ChainStartRequest(
+    Guid CreationKey, int ChangeRequestId, int RequestVersion, string? BundleHash, int UserId, UserRoles Roles, DateTimeOffset? SessionIssuedAtUtc, ReviewSide Side = ReviewSide.Requester);
 
 internal sealed record CheckedRequest(int RequesterUserId, ChangeRequestOrigin Origin, ChangeRequestStatus Status, int VersionCount, string? LatestBundleHash);
 
 /// <summary>
 /// Pressing <b>Submit for approval</b> on a request the assistant drafted starts the submit check on its current version
-/// (docs/23 §4.4 "The requester's answers"). Only its requester starts it, with the session the ticket of every step carries.
+/// (docs/23 §4.4 "The requester's answers"). Only its requester starts it, with the session the ticket of every step carries. An approver opening the submitted version starts the approver-side chain.
 /// </summary>
-public sealed class SubmitChecks(IChangeRequestRepository requests, ReviewChainStarter starter, IActionGuard guard, IVisibleScopeResolver visibility, ICurrentUser user)
+public sealed class SubmitChecks(
+    IChangeRequestRepository requests, IReviewRepository reviews, ReviewChainStarter starter, IActionGuard guard, IVisibleScopeResolver visibility, ICurrentUser user)
 {
     /// <exception cref="DomainException">
     /// <see cref="ChangeRequestErrorCodes.NotFound"/>; <see cref="ChangeRequestErrorCodes.NotRequester"/>;
@@ -66,6 +72,71 @@ public sealed class SubmitChecks(IChangeRequestRepository requests, ReviewChainS
             new ChainStartRequest(command.CreationKey, command.ChangeRequestId, request.VersionCount, request.LatestBundleHash, user.UserId, SignInRoles.From(roles), user.SessionIssuedAtUtc),
             cancellationToken).ConfigureAwait(false);
     }
+
+    /// <returns>The chain started or already there; null when none starts now: the request is not a submitted one the assistant drafted, a requester-side run is still going, or the assistant answers in the draft's conversation.</returns>
+    /// <exception cref="DomainException">
+    /// <see cref="ChangeRequestErrorCodes.NotFound"/>; <see cref="ChangeRequestErrorCodes.ApproverIsRequester"/> for the request's requester;
+    /// the refusals of <see cref="ReviewChainStarter.StartAsync"/> other than an active turn.
+    /// </exception>
+    /// <summary>
+    /// An approver opening a submitted version starts the approver-side chain, with that approver as the ticket user (docs/23 §4.4
+    /// "The approver side gets the same chain"), once per version. When no requester-side reviewer ran on it, those steps run first,
+    /// once, as the requester-side chain's next run started by the approver; the approver-side chain starts at a later open.
+    /// </summary>
+    public async Task<SubmitCheckStarted?> OpenForReviewAsync(OpenForReviewCommand command, CancellationToken cancellationToken)
+    {
+        var roles = await guard.DemandAsync(AppAction.ApproveRequest, cancellationToken).ConfigureAwait(false);
+        ArgumentNullException.ThrowIfNull(command);
+        if (command.CreationKey == Guid.Empty)
+        {
+            throw new DomainException(ChangeRequestErrorCodes.CreationKeyRequired, DomainErrorKind.Validation, "A review start needs its creation key.");
+        }
+
+        var request = await requests.GetVisibleAsync(
+            command.ChangeRequestId,
+            visibility.ResolveRequests(roles),
+            r => new CheckedRequest(r.RequesterUserId, r.Origin, r.Status, r.VersionCount, r.LatestBundleHash),
+            cancellationToken).ConfigureAwait(false) ?? throw ChangeRequest.NotFoundError();
+        if (request.RequesterUserId == user.UserId)
+        {
+            throw new DomainException(ChangeRequestErrorCodes.ApproverIsRequester, DomainErrorKind.Forbidden, "A requester never reviews their own request as its approver.");
+        }
+
+        if (request.Status != ChangeRequestStatus.Submitted || request.Origin != ChangeRequestOrigin.Assistant || request.VersionCount < 1)
+        {
+            return null;
+        }
+
+        var requesterRuns = (await reviews.ListChainsAsync(command.ChangeRequestId, ReviewSide.Requester, cancellationToken).ConfigureAwait(false))
+            .Where(c => c.RequestVersion == request.VersionCount)
+            .ToList();
+        if (requesterRuns.Any(c => !ReviewChainRules.IsFinished(c.Outcomes)))
+        {
+            return null;
+        }
+
+        // Once only: a run the approver side already started is not run again, however it ended.
+        var side = requesterRuns.Count > 0 && ReviewChainRules.MayRunAgain(requesterRuns[^1].Outcomes) && requesterRuns.All(c => c.StartedByUserId == request.RequesterUserId)
+            ? ReviewSide.Requester
+            : ReviewSide.Approver;
+        if (side == ReviewSide.Approver
+            && (await reviews.ListChainsAsync(command.ChangeRequestId, ReviewSide.Approver, cancellationToken).ConfigureAwait(false)).LastOrDefault(c => c.RequestVersion == request.VersionCount) is { } existing)
+        {
+            // Every open of the page calls this; a second approver-side run would spend the approver's daily cap again.
+            return new SubmitCheckStarted(existing.Id, existing.RequestVersion, Started: false);
+        }
+
+        try
+        {
+            return await starter.StartAsync(
+                new ChainStartRequest(command.CreationKey, command.ChangeRequestId, request.VersionCount, request.LatestBundleHash, user.UserId, SignInRoles.From(roles), user.SessionIssuedAtUtc, side),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (DomainException error) when (error.Code == AgentErrors.TurnActive)
+        {
+            return null;
+        }
+    }
 }
 
 /// <summary>
@@ -96,7 +167,7 @@ public sealed class ReviewChainStarter(
     {
         if (await reviews.FindChainByCreationKeyAsync(request.CreationKey, cancellationToken).ConfigureAwait(false) is { } same)
         {
-            return same.ChangeRequestId == request.ChangeRequestId && same.RequestVersion == request.RequestVersion && same.StartedByUserId == request.UserId && same.Side == ReviewSide.Requester
+            return same.ChangeRequestId == request.ChangeRequestId && same.RequestVersion == request.RequestVersion && same.StartedByUserId == request.UserId && same.Side == request.Side
                 ? new SubmitCheckStarted(same.Id, same.RequestVersion, Started: true)
                 : throw new DomainException(ChangeRequestErrorCodes.CreationKeyInUse, DomainErrorKind.Conflict, "The creation key belongs to another command.");
         }
@@ -108,7 +179,7 @@ public sealed class ReviewChainStarter(
             throw new DomainException(ChangeRequestErrorCodes.PreviewRequired, DomainErrorKind.Rule, "A version is checked once its newest preview has succeeded (docs/23 §4.4).");
         }
 
-        var chains = await reviews.ListChainsAsync(request.ChangeRequestId, ReviewSide.Requester, cancellationToken).ConfigureAwait(false);
+        var chains = await reviews.ListChainsAsync(request.ChangeRequestId, request.Side, cancellationToken).ConfigureAwait(false);
         var latest = chains.LastOrDefault(c => c.RequestVersion == request.RequestVersion);
         if (latest is not null && !ReviewChainRules.MayRunAgain(latest.Outcomes))
         {
@@ -132,7 +203,7 @@ public sealed class ReviewChainStarter(
             reviewersSkipped = new StepEnd(0, ReviewStepOutcome.LimitReached, ReviewErrorCodes.ChainsPerDay);
         }
 
-        var chain = ReviewChain.Start(request.CreationKey, request.ChangeRequestId, request.RequestVersion, ReviewSide.Requester, (latest?.Run ?? 0) + 1, request.UserId, now);
+        var chain = ReviewChain.Start(request.CreationKey, request.ChangeRequestId, request.RequestVersion, request.Side, (latest?.Run ?? 0) + 1, request.UserId, now);
         reviews.AddChain(chain);
         await unitOfWork.SaveAsync(cancellationToken).ConfigureAwait(false);
         var context = new ReviewStepContext(chain.Id, version.ConversationId, request.Roles, request.SessionIssuedAtUtc);

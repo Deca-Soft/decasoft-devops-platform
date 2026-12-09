@@ -48,7 +48,8 @@ public sealed class AgentModelCallReserve(IAgentTurnRepository turns, IUnitOfWor
                 }
 
                 var scope = review ? ModelCallScope.RequestReview : ModelCallScope.Chat;
-                granted = await budget.ReserveAsync(new ModelCallBudgetRequest(ticket.TurnId, ticket.ConversationId, ticket.UserId, sequence, attempt, scope), ct).ConfigureAwait(false);
+                var charged = review ? await turns.FindReviewRequesterAsync(ticket.TurnId, ct).ConfigureAwait(false) ?? throw new InvalidOperationException("A review turn always has a chain.") : ticket.UserId;
+                granted = await budget.ReserveAsync(new ModelCallBudgetRequest(ticket.TurnId, ticket.ConversationId, charged, sequence, attempt, scope), ct).ConfigureAwait(false);
                 if (!await turns.RenewForModelCallAsync(ticket.TurnId, ticket.LeaseOwner, now, now + limits.LeaseDuration, sequence, limits.MaxModelCallsPerMessage, ct).ConfigureAwait(false))
                 {
                     // The row changed since the read: say why from what it holds now.

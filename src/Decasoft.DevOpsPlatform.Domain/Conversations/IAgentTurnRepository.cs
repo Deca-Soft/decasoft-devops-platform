@@ -37,6 +37,9 @@ public interface IAgentTurnRepository
     /// <returns>The Running turn whose lease <paramref name="claimKey"/> holds and is still valid at <paramref name="nowUtc"/>.</returns>
     Task<LeasedTurn?> FindLeasedAsync(Guid claimKey, DateTimeOffset nowUtc, CancellationToken cancellationToken);
 
+    /// <returns>For a review turn, the requester of the request its chain checks: every review step is charged to that User counter (docs/23 §15 item 8). Null for a chat turn.</returns>
+    Task<int?> FindReviewRequesterAsync(int turnId, CancellationToken cancellationToken);
+
     Task<bool> PromptVersionExistsAsync(string promptVersion, CancellationToken cancellationToken);
 
     void AddPromptVersion(AgentPromptVersion promptVersion);

@@ -231,6 +231,19 @@ public sealed class AgentTurnLifecycleTests
     }
 
     [TestMethod]
+    public async Task AReviewStepIsChargedToTheRequestersUserCounterWhoeverHoldsItsTicket()
+    {
+        var setup = new Setup();
+        Set(setup.Turn, nameof(AgentTurn.Kind), AgentTurnKind.Review);
+        setup.Turns.ReviewRequester = Owner + 40;
+        var budget = new RecordingBudget(new UnmeteredModelCallBudget(new AgentLimits()));
+
+        await setup.Reserve(budget).ReserveAsync(setup.Ticket(), sequence: 1, attempt: 1, afterSequence: 0, TestContext.CancellationToken);
+
+        Assert.AreEqual(Owner + 40, budget.UserId, "An approver-side step charges the requester (docs/23 §15 item 8), not the approver on the ticket.");
+    }
+
+    [TestMethod]
     public async Task AChatTurnReservesOnTheChatScope()
     {
         var setup = new Setup();
@@ -245,9 +258,12 @@ public sealed class AgentTurnLifecycleTests
     {
         public ModelCallScope? Scope { get; private set; }
 
+        public int? UserId { get; private set; }
+
         public Task<ModelCallBudget> ReserveAsync(ModelCallBudgetRequest request, CancellationToken cancellationToken)
         {
             Scope = request.Scope;
+            UserId = request.UserId;
             return inner.ReserveAsync(request, cancellationToken);
         }
 
@@ -328,6 +344,8 @@ internal sealed class FakeAgentTurns : IAgentTurnRepository
 
     public bool LeaseHeld { get; set; } = true;
 
+    public int? ReviewRequester { get; set; }
+
     public int ToolCalls { get; private set; }
 
     public bool ExpiredReview { get; set; }
@@ -358,6 +376,9 @@ internal sealed class FakeAgentTurns : IAgentTurnRepository
         throw new NotSupportedException();
 
     public Task<LeasedTurn?> FindLeasedAsync(Guid claimKey, DateTimeOffset nowUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+    public Task<int?> FindReviewRequesterAsync(int turnId, CancellationToken cancellationToken) =>
+        Task.FromResult(Rows.Any(t => t.Id == turnId && t.Kind == AgentTurnKind.Review) ? ReviewRequester ?? 0 : (int?)null);
 
     public Task<bool> PromptVersionExistsAsync(string promptVersion, CancellationToken cancellationToken) => throw new NotSupportedException();
 

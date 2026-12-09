@@ -32,6 +32,11 @@ public partial class RequestDetail
 
     private async Task LoadCheckAsync()
     {
+        if (canDecide && page is { IsMine: false, Request.Summary: { Status: ChangeRequestStatus.Submitted, Origin: ChangeRequestOrigin.Assistant } })
+        {
+            await OpenForReviewAsync();
+        }
+
         if (!IsAssistantDraft || !PreviewSucceeded)
         {
             check = null;
@@ -136,5 +141,25 @@ public partial class RequestDetail
     {
         var command = new StartSubmitCheckCommand(Guid.NewGuid(), ChangeRequestId);
         return SendAsync(() => Runner.RunAsync<SubmitCheckViews, SubmitCheckStarted>((s, ct) => s.StartAsync(command, ct), CancellationToken.None), notice: null, changesRequest: false);
+    }
+
+    // An approver opening a submitted assistant draft starts the approver-side review (docs/23 §4.4); the page still shows if it can't.
+    private async Task OpenForReviewAsync()
+    {
+        var command = new OpenForReviewCommand(Guid.NewGuid(), ChangeRequestId);
+        try
+        {
+            await Runner.RunAsync<SubmitCheckViews, SubmitCheckStarted?>((s, ct) => s.OpenForReviewAsync(command, ct), CancellationToken.None);
+        }
+        catch (DomainException exception)
+        {
+            RequestsLog.Refused(Logger, exception.Code);
+        }
+#pragma warning disable CA1031 // An exception escaping a lifecycle method or handler would end the user's circuit.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            RequestsLog.LoadFailed(Logger, exception.GetType().Name);
+        }
     }
 }

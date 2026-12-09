@@ -36,6 +36,9 @@ public sealed class SubmitCheckViews(
     /// <inheritdoc cref="SubmitChecks.StartAsync"/>
     public Task<SubmitCheckStarted> StartAsync(StartSubmitCheckCommand command, CancellationToken cancellationToken) => checks.StartAsync(command, cancellationToken);
 
+    /// <inheritdoc cref="SubmitChecks.OpenForReviewAsync"/>
+    public Task<SubmitCheckStarted?> OpenForReviewAsync(OpenForReviewCommand command, CancellationToken cancellationToken) => checks.OpenForReviewAsync(command, cancellationToken);
+
     /// <inheritdoc cref="SubmitCheckAnswers.AnswerAsync"/>
     public Task AnswerAsync(AnswerFindingCommand command, CancellationToken cancellationToken) => answers.AnswerAsync(command, cancellationToken);
 

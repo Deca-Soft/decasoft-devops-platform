@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using Decasoft.DevOpsPlatform.Domain.Conversations;
+using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Domain.Reviews;
 using Decasoft.DevOpsPlatform.Domain.Users;
 using Microsoft.EntityFrameworkCore;
@@ -14,6 +15,14 @@ internal sealed class AgentTurnRepository(PlatformDbContext db) : IAgentTurnRepo
     // Found by text: a property named untrusted at any depth, as a compact serializer writes it. A string value escapes its
     // quotes, so it can't produce the match; a property name, such as a tag key, can.
     private const string UntrustedProperty = "\"untrusted\":";
+
+    public Task<int?> FindReviewRequesterAsync(int turnId, CancellationToken cancellationToken) =>
+        db.Set<AgentTurn>()
+            .AsNoTracking()
+            .Where(t => t.Id == turnId)
+            .Join(db.Set<ReviewChain>(), t => t.ChainId, c => (int?)c.Id, (t, c) => c.ChangeRequestId)
+            .Join(db.Set<ChangeRequest>(), id => id, r => r.Id, (id, r) => (int?)r.RequesterUserId)
+            .FirstOrDefaultAsync(cancellationToken);
 
     public Task<LeasedTurn?> FindLeasedAsync(Guid claimKey, DateTimeOffset nowUtc, CancellationToken cancellationToken)
     {

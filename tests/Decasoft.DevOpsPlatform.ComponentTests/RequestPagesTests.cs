@@ -6,6 +6,7 @@ using Decasoft.DevOpsPlatform.Application.Blueprints;
 using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Application.Previews;
 using Decasoft.DevOpsPlatform.Application.Requests;
+using Decasoft.DevOpsPlatform.Application.Reviews;
 using Decasoft.DevOpsPlatform.Application.Security;
 using Decasoft.DevOpsPlatform.Domain.Audit;
 using Decasoft.DevOpsPlatform.Domain.Blueprints;
@@ -90,6 +91,7 @@ public sealed partial class RequestPagesTests : ComponentTest
     {
         Decides(true);
         Runner.Answer<ChangeRequestViews, ChangeRequestPageDto>(Page(origin: ChangeRequestOrigin.Assistant));
+        Runner.Answer<SubmitCheckViews, SubmitCheckStarted?>(null);
         using var context = CreateContext();
 
         var page = RenderDetail(context);

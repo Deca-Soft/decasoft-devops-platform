@@ -303,6 +303,8 @@ public sealed partial class AgentChatPersistenceTests
 
         public Task<LeasedTurn?> FindLeasedAsync(Guid claimKey, DateTimeOffset nowUtc, CancellationToken cancellationToken) => inner.FindLeasedAsync(claimKey, nowUtc, cancellationToken);
 
+        public Task<int?> FindReviewRequesterAsync(int turnId, CancellationToken cancellationToken) => inner.FindReviewRequesterAsync(turnId, cancellationToken);
+
         public Task<bool> PromptVersionExistsAsync(string promptVersion, CancellationToken cancellationToken) => inner.PromptVersionExistsAsync(promptVersion, cancellationToken);
 
         public void AddPromptVersion(AgentPromptVersion promptVersion) => inner.AddPromptVersion(promptVersion);
