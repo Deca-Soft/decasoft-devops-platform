@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Web;
 using Decasoft.DevOpsPlatform.Application.Azure;
 using Decasoft.DevOpsPlatform.Application.Conversations;
 using Decasoft.DevOpsPlatform.Application.Deployments;
@@ -64,9 +65,9 @@ public partial class RequestDetail
     [Parameter]
     public EventCallback Changed { get; set; }
 
-    /// <summary>Set by the web host on the way back from a step-up verification (<see cref="StepUpLink"/>).</summary>
-    [SupplyParameterFromQuery(Name = StepUpLink.OutcomeParameter)]
-    public string? StepUpOutcome { get; set; }
+    // Set by the web host on the way back from a step-up verification (StepUpLink). Read from the address, not with
+    // [SupplyParameterFromQuery]: the inbox creates this child during a query change, and the provider fails that navigation (DOP-232).
+    private string? StepUpOutcome => HttpUtility.ParseQueryString(new Uri(Navigation.Uri).Query)[StepUpLink.OutcomeParameter];
 
     private ApprovalStepUp StepUp => field ??= new(Navigation);
 
@@ -108,7 +109,6 @@ public partial class RequestDetail
             PreviewRunStatus.Failed when page.LatestPreview.FailureCode == PreviewFailureCodes.IdentityUnavailable =>
                 "Submit for approval becomes available once a preview succeeds. The preview couldn't sign in to Azure: use Preview again later.",
             PreviewRunStatus.Failed => "Submit for approval becomes available once a preview succeeds. Use Preview again.",
-            PreviewRunStatus.Queued or PreviewRunStatus.Running => "Submit for approval becomes available when the preview finishes.",
             PreviewRunStatus.NotFinished => "The preview didn't finish. Use Preview again.",
             _ => null,
         }
@@ -141,6 +141,14 @@ public partial class RequestDetail
             if (page.IsMine && request.Status == ChangeRequestStatus.Draft && PreviewSucceeded && SubmitAction is { } submit)
             {
                 actions.Add(submit);
+                if (SubmitCheckStatus is { } waiting)
+                {
+                    actions.Add(waiting);
+                }
+            }
+            else if (page.IsMine && request.Status == ChangeRequestStatus.Draft && PreviewPending)
+            {
+                actions.Add(SubmitPending(request.VersionCount));
             }
 
             if (page.IsMine && open && page.Blueprint is not null && page.Target is not null && !editing)

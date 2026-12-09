@@ -44,6 +44,10 @@ public partial class NewRequest
     private string? error;
     private UserMessage? blocked;
 
+    /// <summary>The assistant's conversation, kept in the address so a reload or a second tab opens it again.</summary>
+    [SupplyParameterFromQuery(Name = "conversation")]
+    public Guid? ConversationPublicId { get; set; }
+
     [Inject]
     private IOperationRunner Runner { get; set; } = default!;
 

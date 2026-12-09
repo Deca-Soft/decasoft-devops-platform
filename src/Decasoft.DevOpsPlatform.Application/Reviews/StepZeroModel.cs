@@ -15,15 +15,21 @@ public enum CheckedValueSource
     EditedByApprover = 4,
 }
 
-/// <param name="EditedAfterSequence">For a value the requester edited: the conversation's last sequence when the edit was saved.</param>
-/// <param name="IsClosedValue">A blueprint closed-enum or range value: never matched by text, and informational when not from the requester.</param>
+/// <param name="SavedAfterSequence">For a value the requester edited, or a closed value: the conversation's last sequence when the version was saved.</param>
+/// <param name="AllowedValues">
+/// A blueprint closed-enum value's choices. The value is the requester's only when a typed message of theirs, by the save, holds it and no other
+/// choice before any tool input holds it; informational when not from the requester.
+/// </param>
 public sealed record CheckedParameter(
     string Name,
     string Value,
     CheckedValueSource Source,
-    int? EditedAfterSequence = null,
-    bool IsClosedValue = false,
-    bool IsSecuritySensitive = false);
+    int? SavedAfterSequence = null,
+    IReadOnlyList<string>? AllowedValues = null,
+    bool IsSecuritySensitive = false)
+{
+    public bool IsClosedValue => AllowedValues is not null;
+}
 
 public sealed record CheckedTarget(int ResourceRef, string Name, int EnvironmentId, bool IsProduction);
 

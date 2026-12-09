@@ -14,6 +14,7 @@ using Decasoft.DevOpsPlatform.Hosts.Web.Inventory;
 using Decasoft.DevOpsPlatform.Hosts.Web.Notifications;
 using Decasoft.DevOpsPlatform.Hosts.Web.Previews;
 using Decasoft.DevOpsPlatform.Infrastructure.Azure;
+using Decasoft.DevOpsPlatform.Infrastructure.Azure.Executions;
 using Decasoft.DevOpsPlatform.Infrastructure.Azure.Previews;
 using Decasoft.DevOpsPlatform.Infrastructure.Persistence;
 using Decasoft.DevOpsPlatform.Web.UI;
@@ -88,6 +89,8 @@ builder.Services.AddSingleton<IPreviewQueueTrigger>(sp => sp.GetRequiredService<
 builder.Services.AddHostedService(sp => sp.GetRequiredService<PreviewJob>());
 // Singleton: stateless, like the validators the options system registers itself.
 builder.Services.AddSingleton<IValidateOptions<PreviewIdentityOptions>, PreviewIdentityHostValidator>();
+// Singleton: stateless, like the validators the options system registers itself.
+builder.Services.AddSingleton<IValidateOptions<ExecutionIdentityOptions>, ExecutionIdentityHostValidator>();
 
 builder.Services.AddOptions<NotificationCleanupOptions>()
     .BindConfiguration(NotificationCleanupOptions.SectionName)

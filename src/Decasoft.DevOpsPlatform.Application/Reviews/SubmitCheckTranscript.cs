@@ -12,7 +12,9 @@ internal enum TranscriptSource
 
 /// <param name="Texts">Normalized: every text the row holds.</param>
 /// <param name="AzureTexts">Normalized: the strings of a tool result's untrusted fields and resource names (docs/23 §4.4 <c>matches_azure_text</c>).</param>
-internal sealed record TranscriptEntry(int Sequence, TranscriptSource Source, IReadOnlyList<string> Texts, IReadOnlyList<string> AzureTexts, string? ToolUseId, string? ToolName);
+/// <param name="ToolInputs">Normalized: the strings of an assistant row's tool inputs, which <paramref name="Texts"/> holds too.</param>
+internal sealed record TranscriptEntry(
+    int Sequence, TranscriptSource Source, IReadOnlyList<string> Texts, IReadOnlyList<string> AzureTexts, IReadOnlyList<string> ToolInputs, string? ToolUseId, string? ToolName);
 
 /// <summary>
 /// A conversation's rows read for the submit check, in sequence order: the requester's typed messages, the assistant's text,
@@ -47,10 +49,11 @@ public sealed class SubmitCheckTranscript
             switch (row.Origin)
             {
                 case MessageOrigin.UserTyped:
-                    entries.Add(new TranscriptEntry(row.Sequence, TranscriptSource.Requester, BlockTexts(content.RootElement, "text"), [], null, null));
+                    entries.Add(new TranscriptEntry(row.Sequence, TranscriptSource.Requester, BlockTexts(content.RootElement, "text"), [], [], null, null));
                     break;
                 case MessageOrigin.ModelResponse:
-                    entries.Add(new TranscriptEntry(row.Sequence, TranscriptSource.Assistant, AssistantTexts(content.RootElement, toolNames), [], null, null));
+                    var toolInputs = ToolInputs(content.RootElement, toolNames);
+                    entries.Add(new TranscriptEntry(row.Sequence, TranscriptSource.Assistant, [.. BlockTexts(content.RootElement, "text"), .. BlockTexts(content.RootElement, "thinking"), .. toolInputs], [], toolInputs, null, null));
                     break;
                 case MessageOrigin.ToolResults:
                     entries.AddRange(ToolResults(row.Sequence, content.RootElement, toolNames));
@@ -81,10 +84,9 @@ public sealed class SubmitCheckTranscript
         return texts;
     }
 
-    private static List<string> AssistantTexts(JsonElement content, Dictionary<string, string> toolNames)
+    private static List<string> ToolInputs(JsonElement content, Dictionary<string, string> toolNames)
     {
-        var texts = BlockTexts(content, "text");
-        texts.AddRange(BlockTexts(content, "thinking"));
+        var texts = new List<string>();
         if (content.ValueKind != JsonValueKind.Array)
         {
             return texts;
@@ -141,7 +143,7 @@ public sealed class SubmitCheckTranscript
                 }
             }
 
-            yield return new TranscriptEntry(sequence, TranscriptSource.ToolResult, texts, azure, toolUseId, toolName);
+            yield return new TranscriptEntry(sequence, TranscriptSource.ToolResult, texts, azure, [], toolUseId, toolName);
         }
     }
 

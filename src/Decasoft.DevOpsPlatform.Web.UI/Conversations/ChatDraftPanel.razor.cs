@@ -17,7 +17,7 @@ public sealed partial class ChatDraftPanel : IDisposable
     private Guid? loadedFor;
     private IDisposable? subscription;
     private int? subscribedTo;
-    private int? saved;
+    private (int ChangeRequestId, int DraftVersion)? saved;
     private string? error;
     private bool busy;
     private bool disposed;
@@ -57,6 +57,11 @@ public sealed partial class ChatDraftPanel : IDisposable
         Unsubscribe();
         await LoadAsync();
     }
+
+    private string SavedLead((int ChangeRequestId, int DraftVersion) save) =>
+        shown?.Draft.Request is { SavedAsRequestVersion: { } number } request && request.ChangeRequestId == save.ChangeRequestId && request.SavedDraftVersion == save.DraftVersion
+            ? $"Saved as {Requests.RequestText.Version(number)}"
+            : "Saved";
 
     private static string Provenance(string provenance) => provenance switch
     {
@@ -148,7 +153,7 @@ public sealed partial class ChatDraftPanel : IDisposable
         }
 
         var command = new SaveDraftCommand(publicId, shown.Draft.DraftVersion);
-        return ActAsync(async () => saved = await Runner.RunAsync<ChatDraftViews, int>((s, ct) => s.SaveDraftAsync(command, ct), CancellationToken.None));
+        return ActAsync(async () => saved = (await Runner.RunAsync<ChatDraftViews, int>((s, ct) => s.SaveDraftAsync(command, ct), CancellationToken.None), command.DraftVersion));
     }
 
     private async Task ActAsync(Func<Task> action)

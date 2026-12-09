@@ -32,6 +32,21 @@ public partial class RequestDetail
             _ => Button("Submit for approval", ButtonAppearance.Primary, SubmitAsync, TestIds.RequestSubmit, disabled: true),
         };
 
+    // Shown in exactly the states that disable Submit above, so the two never disagree.
+    private RenderFragment? SubmitCheckStatus => !IsAssistantDraft
+        ? null
+        : check switch
+        {
+            { State: SubmitCheckState.Running } => CheckRunningStatus,
+            { State: SubmitCheckState.Finished, CanSubmit: false } finished => CheckMissingStatus(SubmitCheckWording.WhatSubmitWaitsFor(finished)),
+            _ => null,
+        };
+
+    // The action bar announces the requester's preview and check on a draft, so the panels below stay silent: one live region per status.
+    private bool StatusInActionBar => page is { IsMine: true, Request.Summary.Status: ChangeRequestStatus.Draft };
+
+    private string CheckAnchor => $"{Navigation.ToBaseRelativePath(Navigation.Uri).Split('#')[0]}#{SubmitCheckWording.Anchor}";
+
     private async Task LoadCheckAsync()
     {
         if (canDecide && page is { IsMine: false, Request.Summary: { Status: ChangeRequestStatus.Submitted, Origin: ChangeRequestOrigin.Assistant } })

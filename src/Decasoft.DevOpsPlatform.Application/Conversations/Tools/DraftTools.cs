@@ -44,7 +44,10 @@ public sealed record SqlDatabasePrivateParameters(string ServerName, string Data
 public sealed record KeyVaultPrivateParameters(string VaultName, string AllowedAddresses);
 
 /// <param name="Field">A blueprint parameter, or <c>environment</c>, <c>targetResourceRefs</c> or <c>request</c>.</param>
-public sealed record DraftFinding(string Field, string Code);
+public sealed record DraftFinding(string Field, string Code)
+{
+    public string Explanation => DraftFindings.Explain(Code);
+}
 
 /// <param name="Accepted">False when a finding refused the proposal: the draft stayed at <paramref name="DraftVersion"/>.</param>
 public sealed record ProposeResult(bool Accepted, int DraftVersion, IReadOnlyList<DraftFinding> ValidationFindings, IReadOnlyList<int> TargetsAwaitingConfirmation, string PreviewStatus);

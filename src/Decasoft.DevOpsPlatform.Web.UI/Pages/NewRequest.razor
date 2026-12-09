@@ -18,7 +18,7 @@
     <p class="sub">Pick where the change goes and fill in the blueprint's values. The platform previews it in Azure before you submit it for approval.</p>
 </header>
 
-<ChatOrForm Blocked="blocked is not null">
+<ChatOrForm Blocked="blocked is not null" ConversationPublicId="ConversationPublicId">
 @if (blocked is not null)
 {
     <AccessMessage Message="blocked" />

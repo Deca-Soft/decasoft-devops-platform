@@ -82,13 +82,42 @@ public static class StepZero
     {
         CheckedValueSource.BlueprintDefault => ValueProvenance.BlueprintDefault,
         CheckedValueSource.EditedByApprover => ValueProvenance.EditedByApprover,
-        CheckedValueSource.EditedByRequester => CoachedBefore(entries, parameter.Value, parameter.EditedAfterSequence ?? int.MaxValue)
+        CheckedValueSource.EditedByRequester => CoachedBefore(entries, parameter.Value, parameter.SavedAfterSequence ?? int.MaxValue)
             ? ValueProvenance.Echoed
             : ValueProvenance.EditedByRequester,
-        _ => parameter.IsClosedValue || !SubmitCheckText.IsMatchable(parameter.Value)
-            ? ValueProvenance.Assistant
-            : AssistantValueProvenance(entries, parameter.Value),
+        _ when parameter.AllowedValues is { } choices => ChosenByRequester(entries, parameter.Value, choices, parameter.SavedAfterSequence ?? int.MaxValue),
+        _ => SubmitCheckText.IsMatchable(parameter.Value) ? AssistantValueProvenance(entries, parameter.Value) : ValueProvenance.Assistant,
     };
+
+    // Assistant text listing the choices is not choosing one; neither is a requester message naming two choices, or one after a tool input held the value.
+    private static ValueProvenance ChosenByRequester(IReadOnlyList<TranscriptEntry> entries, string value, IReadOnlyList<string> choices, int savedAfterSequence)
+    {
+        var normalized = SubmitCheckText.Normalize(value);
+        if (normalized.Trim().Length == 0)
+        {
+            return ValueProvenance.Assistant;
+        }
+
+        var others = choices.Where(c => !string.Equals(c, value, StringComparison.Ordinal)).Select(SubmitCheckText.Normalize).ToList();
+        var (proposed, seen, echoed) = (false, false, false);
+        foreach (var entry in entries.Where(e => e.Sequence <= savedAfterSequence))
+        {
+            if (entry.Source == TranscriptSource.Requester && Holds(entry.Texts, normalized))
+            {
+                if (!proposed && !others.Any(o => Holds(entry.Texts, o)))
+                {
+                    return ValueProvenance.NamedByRequester;
+                }
+
+                echoed |= seen;
+            }
+
+            proposed |= Holds(entry.ToolInputs, normalized);
+            seen |= Holds(entry.Texts, normalized);
+        }
+
+        return echoed ? ValueProvenance.Echoed : ValueProvenance.Assistant;
+    }
 
     // An edit to a value an assistant message or tool result held before it is coached: matched at any length or type.
     private static bool CoachedBefore(IReadOnlyList<TranscriptEntry> entries, string value, int editedAfterSequence)

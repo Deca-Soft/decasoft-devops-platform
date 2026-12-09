@@ -10,15 +10,19 @@ public static class ReviewFindingCodes
     public const string ProductionEnvironment = "production_environment";
     public const string ProductionTarget = "production_target";
     public const string SecuritySensitiveField = "security_sensitive_field";
+    public const string LaterMessageDiffers = "later_message_differs";
 
     public static IReadOnlyList<string> All { get; } =
-        [TargetNotNamed, ParameterNotFromRequester, ValueFromAzureText, ChangeLargerThanAsked, ProductionEnvironment, ProductionTarget, SecuritySensitiveField];
+        [TargetNotNamed, ParameterNotFromRequester, ValueFromAzureText, ChangeLargerThanAsked, ProductionEnvironment, ProductionTarget, SecuritySensitiveField, LaterMessageDiffers];
 
     /// <summary>The codes a reviewer may report; production and security-sensitive findings come only from step 0.</summary>
-    public static IReadOnlyList<string> ReviewerCodes { get; } = [TargetNotNamed, ParameterNotFromRequester, ValueFromAzureText, ChangeLargerThanAsked];
+    public static IReadOnlyList<string> ReviewerCodes { get; } = [TargetNotNamed, ParameterNotFromRequester, ValueFromAzureText, ChangeLargerThanAsked, LaterMessageDiffers];
 
     /// <summary>Codes whose evidence is that the requester's words do not hold the value, so they may cite none.</summary>
     public static bool IsAbsence(string code) => code is TargetNotNamed or ParameterNotFromRequester;
+
+    /// <summary>Codes whose evidence is the requester's own later message, so they must cite one; the approver side never has those words.</summary>
+    public static bool NeedsRequesterMessage(string code) => code is LaterMessageDiffers;
 
     /// <summary>Answered only with the platform's <b>Yes, production</b>; no typed reason satisfies them.</summary>
     public static bool IsProduction(string code) => code is ProductionEnvironment or ProductionTarget;

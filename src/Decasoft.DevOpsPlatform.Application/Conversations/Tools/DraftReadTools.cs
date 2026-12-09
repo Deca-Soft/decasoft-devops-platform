@@ -43,7 +43,7 @@ public sealed record DraftGetResult(int DraftVersion, DraftState? Draft, DraftRe
 
 internal sealed record OwnDraft(int DraftVersion, string? DraftJson, int? ChangeRequestId);
 
-internal sealed record RequestVersions(int VersionCount);
+internal sealed record RequestVersions(int VersionCount, DateTimeOffset? SavedAtUtc);
 
 /// <summary><c>drafts_get_v1</c>: the conversation's draft, its owner's only (docs/23 §4.2).</summary>
 public sealed class DraftsGetTool(
@@ -73,7 +73,7 @@ public sealed class DraftsGetTool(
         var own = await conversations.GetOwnedByIdAsync(conversationId, userId, c => new OwnDraft(c.DraftVersion, c.DraftJson, c.DraftChangeRequestId), cancellationToken)
             .ConfigureAwait(false) ?? throw Conversation.NotFoundError();
         var draft = ConversationDraft.Read(own.DraftJson);
-        var request = own.ChangeRequestId is { } requestId ? await RequestAsync(requestId, draft?.Saved, cancellationToken).ConfigureAwait(false) : null;
+        var (request, savedAtUtc) = own.ChangeRequestId is { } requestId ? await RequestAsync(requestId, draft?.Saved, cancellationToken).ConfigureAwait(false) : (null, null);
         if (draft is null)
         {
             return new DraftGetResult(own.DraftVersion, null, request);
@@ -89,8 +89,9 @@ public sealed class DraftsGetTool(
 
         var rows = await DraftProvenance.ReadRowsAsync(conversations, conversationId, userId, cancellationToken).ConfigureAwait(false);
         var projectName = await projects.GetAsync(draft.ProjectId, p => p.Name, cancellationToken).ConfigureAwait(false) ?? draft.ProjectKey;
-        var fields = DraftProvenance.Check(draft, projectName, rows.ConvertAll(r => new TranscriptRow(r.Sequence, r.Origin, r.ContentJson)));
         var saved = draft.Saved is { } s && s.DraftVersion == own.DraftVersion ? s : null;
+        int? savedAfter = saved is not null && savedAtUtc is { } at ? DraftProvenance.SequenceAt(rows, at) : null;
+        var fields = DraftProvenance.Check(draft, projectName, rows.ConvertAll(r => new TranscriptRow(r.Sequence, r.Origin, r.ContentJson)), savedAfter);
         var preview = saved is null
             ? DraftFindings.NotSaved
             : DraftFindings.Preview(await previews.GetLatestForVersionAsync(saved.ChangeRequestId, saved.RequestVersion, DraftFindings.Summary, cancellationToken).ConfigureAwait(false), time.GetUtcNow());
@@ -116,12 +117,17 @@ public sealed class DraftsGetTool(
         _ => "assistant",
     };
 
-    private async Task<DraftRequestState?> RequestAsync(int requestId, DraftSaved? saved, CancellationToken cancellationToken)
+    private async Task<(DraftRequestState? State, DateTimeOffset? SavedAtUtc)> RequestAsync(int requestId, DraftSaved? saved, CancellationToken cancellationToken)
     {
-        var versions = await requests.GetVisibleAsync(requestId, scopes.ResolveRequests(), r => new RequestVersions(r.VersionCount), cancellationToken).ConfigureAwait(false);
+        var savedNumber = saved?.ChangeRequestId == requestId ? saved.RequestVersion : 0;
+        var versions = await requests.GetVisibleAsync(
+            requestId,
+            scopes.ResolveRequests(),
+            r => new RequestVersions(r.VersionCount, r.Versions.Where(v => v.Number == savedNumber).Select(v => (DateTimeOffset?)v.CreatedAtUtc).FirstOrDefault()),
+            cancellationToken).ConfigureAwait(false);
         if (versions is null)
         {
-            return null;
+            return (null, null);
         }
 
         IReadOnlyList<RequestValue>? values = null;
@@ -131,7 +137,7 @@ public sealed class DraftsGetTool(
             values = [.. PreviewDeployment.Read(stored.Deployment).Inputs.Values.OrderBy(v => v.Key, StringComparer.Ordinal).Select(v => new RequestValue(v.Key, v.Value))];
         }
 
-        return new DraftRequestState(requestId, versions.VersionCount, values, saved?.DraftVersion, saved?.RequestVersion);
+        return (new DraftRequestState(requestId, versions.VersionCount, values, saved?.DraftVersion, saved?.RequestVersion), versions.SavedAtUtc);
     }
 
     private sealed record TargetName(string Name, string Type);

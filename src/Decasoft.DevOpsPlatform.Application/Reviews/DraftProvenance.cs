@@ -14,15 +14,16 @@ public static class DraftProvenance
     /// <summary>Rows read per conversation: 40 typed messages with their model calls and tool results stay far below it.</summary>
     public const int MaxTranscriptRows = 2_000;
 
+    /// <param name="savedAfterSequence">For a draft saved as it stands, <see cref="SequenceAt"/> its request version's creation; otherwise null.</param>
     /// <returns>The parameters' fields, in the draft's order.</returns>
-    public static IReadOnlyList<CheckedField> Check(ConversationDraft draft, string projectName, IReadOnlyList<TranscriptRow> rows)
+    public static IReadOnlyList<CheckedField> Check(ConversationDraft draft, string projectName, IReadOnlyList<TranscriptRow> rows, int? savedAfterSequence)
     {
         ArgumentNullException.ThrowIfNull(draft);
         var blueprint = BlueprintRegistry.Find(draft.BlueprintKey, draft.BlueprintVersion);
         var parameters = draft.Parameters.Select(p =>
         {
             var field = blueprint?.Fields.FirstOrDefault(f => string.Equals(f.Name, p.Name, StringComparison.Ordinal));
-            return new CheckedParameter(p.Name, p.Value, Source(p.Source), EditedAfterSequence: null, field is ChoiceField, field?.IsSecuritySensitive ?? false);
+            return new CheckedParameter(p.Name, p.Value, Source(p.Source), savedAfterSequence, (field as ChoiceField)?.AllowedValues, field?.IsSecuritySensitive ?? false);
         }).ToList();
         var input = new StepZeroInput(
             SubmitCheckTranscript.Read(rows), draft.ProjectKey, projectName, draft.EnvironmentId, draft.EnvironmentName, draft.IsProduction, parameters, [], []);
@@ -48,6 +49,10 @@ public static class DraftProvenance
 
         return rows;
     }
+
+    /// <returns>The conversation's last sequence at <paramref name="savedAtUtc"/>: what the transcript held before the edit or the save.</returns>
+    internal static int SequenceAt(List<StoredRow> rows, DateTimeOffset savedAtUtc) =>
+        rows.Where(r => r.CreatedAtUtc <= savedAtUtc).Select(r => r.Sequence).DefaultIfEmpty(0).Max();
 
     private static CheckedValueSource Source(DraftValueSource source) => source switch
     {
