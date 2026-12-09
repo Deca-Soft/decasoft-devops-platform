@@ -15,6 +15,7 @@ public static class DependencyInjection
 
         services.AddScoped<Security.IAuthorizer, Security.RoleAuthorizer>();
         services.AddScoped<Security.IActionGuard, Security.EntraActionGuard>();
+        services.AddScoped<Security.StepUpCheck>();
         services.AddScoped<Security.IVisibleScopeResolver, Security.VisibleScopeResolver>();
 
         services.AddScoped<Azure.Inventory.InventoryScanner>();

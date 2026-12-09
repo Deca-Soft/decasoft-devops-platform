@@ -56,8 +56,7 @@ public sealed partial class RequestFlowTests
         var approver = await OpenAnotherBrowserAsync(DesktopWidth);
         await SignInAsync(approver, "approver");
         await GoToAsync(approver, $"/requests/{dev.Id}");
-        await approver.GetByTestId(TestIds.RequestApprove).ClickAsync();
-        await ConfirmRequestDialogAsync(approver, "Approve v1");
+        await ApproveThroughStepUpAsync(approver, "approver");
         await ExpectStatusAsync(approver, "Approved");
 
         await Expect(requester.GetByTestId(TestIds.NotificationBell)).ToHaveAttributeAsync("aria-label", "1 unread notification");
@@ -87,10 +86,13 @@ public sealed partial class RequestFlowTests
         await GoToAsync(admin, "/approvals");
         await Expect(approver.GetByTestId(TestIds.NotificationBell)).ToHaveAttributeAsync("aria-label", "1 unread notification");
         await Expect(admin.GetByTestId(TestIds.NotificationBell)).ToHaveAttributeAsync("aria-label", "1 unread notification");
-        await approver.EvaluateAsync("() => window.e2eSamePage = true");
         await admin.EvaluateAsync("() => window.e2eSamePage = true");
-
         await approver.GetByTestId(TestIds.RequestApprove).ClickAsync();
+        await ConfirmRequestDialogAsync(approver, "Approve v1");
+        // The step-up verification (DOP-43) loads the decider's page again before the approval: it is marked once back.
+        await Provider.VerifyAsync(approver, Host.Root, "approver");
+        await approver.EvaluateAsync("() => window.e2eSamePage = true");
+
         await ConfirmRequestDialogAsync(approver, "Approve v1");
         await ExpectStatusAsync(approver, "Approved");
 

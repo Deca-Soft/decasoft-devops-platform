@@ -35,6 +35,7 @@ public sealed class InventoryPersistenceTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddApplication();
+        services.AddTestStepUpEvidence();
         services.AddPersistence($"{server};Database=DevopsAppTest_{Guid.NewGuid():N}");
         services.AddScoped<ScopeUser>();
         services.AddScoped<ICurrentUser>(sp => sp.GetRequiredService<ScopeUser>());

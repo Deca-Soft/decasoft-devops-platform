@@ -10,13 +10,21 @@ internal static class PlatformClaims
     // Entra's names, kept as issued: MapInboundClaims is off (Program.cs).
     public const string ObjectId = "oid";
     public const string Roles = "roles";
+    public const string AuthTime = "auth_time";
+    public const string AuthenticationMethods = "amr";
 
     // Added to the session cookie at sign-in; a token carrying any of them, in any casing, is refused.
     public const string UserId = "platform_user_id";
     public const string SessionIssued = "platform_session_issued";
     public const string SessionExpires = "platform_session_expires";
 
-    public static IReadOnlyList<string> SessionTypes { get; } = [UserId, SessionIssued, SessionExpires];
+    // Added by a step-up verification's sign-in only (StepUpEndpoint); the session's own sign-in never counts as one.
+    public const string StepUpAction = "platform_step_up_action";
+    public const string StepUpSubject = "platform_step_up_subject";
+    public const string StepUpAuthTime = "platform_step_up_auth_time";
+    public const string StepUpMethods = "platform_step_up_amr";
+
+    public static IReadOnlyList<string> SessionTypes { get; } = [UserId, SessionIssued, SessionExpires, StepUpAction, StepUpSubject, StepUpAuthTime, StepUpMethods];
 
     public static bool HasAppRole(ClaimsPrincipal principal) =>
         All(principal, Roles).Any(role => AppRoles.All.Contains(role.Value));
@@ -88,12 +96,13 @@ internal sealed record PlatformSession(int? UserId, DateTimeOffset IssuedAtUtc)
 
 internal sealed class SignedInUser : ICurrentUser
 {
-    private SignedInUser(int userId, Guid objectId, IReadOnlyList<string> roles, DateTimeOffset sessionIssuedAtUtc)
+    private SignedInUser(int userId, Guid objectId, IReadOnlyList<string> roles, DateTimeOffset sessionIssuedAtUtc, StepUpProof? stepUp)
     {
         UserId = userId;
         ObjectId = objectId;
         Roles = roles;
         SessionIssuedAtUtc = sessionIssuedAtUtc;
+        StepUp = stepUp;
     }
 
     public int UserId { get; }
@@ -105,6 +114,9 @@ internal sealed class SignedInUser : ICurrentUser
     public DateTimeOffset SessionIssuedAtUtc { get; }
 
     DateTimeOffset? ICurrentUser.SessionIssuedAtUtc => SessionIssuedAtUtc;
+
+    /// <summary>The step-up verification the session carries; null when it carries none or its claims can't be read.</summary>
+    public StepUpProof? StepUp { get; }
 
     /// <returns>
     /// Null unless the principal is an unexpired session of a platform user. Sign-out is not checked here: the claims don't
@@ -119,6 +131,22 @@ internal sealed class SignedInUser : ICurrentUser
             return null;
         }
 
-        return new SignedInUser(userId, objectId, [.. PlatformClaims.All(principal, PlatformClaims.Roles).Select(claim => claim.Value)], session.IssuedAtUtc);
+        return new SignedInUser(
+            userId, objectId, [.. PlatformClaims.All(principal, PlatformClaims.Roles).Select(claim => claim.Value)], session.IssuedAtUtc, ReadStepUp(principal));
+    }
+
+    private static StepUpProof? ReadStepUp(ClaimsPrincipal principal)
+    {
+        var action = PlatformClaims.Single(principal, PlatformClaims.StepUpAction);
+        return Enum.TryParse<AppAction>(action, out var verified) && verified.ToString() == action
+            && StepUpSubject.Parse(PlatformClaims.Single(principal, PlatformClaims.StepUpSubject)) is { } subject
+            && long.TryParse(PlatformClaims.Single(principal, PlatformClaims.StepUpAuthTime), NumberStyles.None, CultureInfo.InvariantCulture, out var authTime)
+            && authTime <= DateTimeOffset.MaxValue.ToUnixTimeSeconds()
+                ? new StepUpProof(
+                    verified,
+                    subject,
+                    DateTimeOffset.FromUnixTimeSeconds(authTime),
+                    [.. PlatformClaims.All(principal, PlatformClaims.StepUpMethods).Select(claim => claim.Value)])
+                : null;
     }
 }

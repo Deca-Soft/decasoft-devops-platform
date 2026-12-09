@@ -334,12 +334,12 @@ public sealed partial class LocalOidcSignInTests
     }
 
     private async Task<HttpResponseMessage> PostSignInCallbackAsync(
-        HttpClient client, LocalOidcFactory provider, string user, IReadOnlyDictionary<string, string?>? authorizationChanges = null)
+        HttpClient client, LocalOidcFactory provider, string user, IReadOnlyDictionary<string, string?>? authorizationChanges = null, string startPath = "/inventory")
     {
         var cancellationToken = TestContext.CancellationToken;
         using var providerClient = provider.CreateProviderClient();
 
-        using var challenge = await client.GetAsync(new Uri("/inventory", UriKind.Relative), cancellationToken);
+        using var challenge = await client.GetAsync(new Uri(startPath, UriKind.Relative), cancellationToken);
         Assert.AreEqual(HttpStatusCode.Redirect, challenge.StatusCode);
         Assert.StartsWith(provider.TenantRoot + "/oauth2/v2.0/authorize?", challenge.Headers.Location!.AbsoluteUri);
 

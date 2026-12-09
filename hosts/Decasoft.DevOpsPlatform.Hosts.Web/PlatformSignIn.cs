@@ -18,6 +18,7 @@ internal static partial class PlatformSignIn
     public const string SessionCookieName = "__Host-DevopsApp";
 
     private const string RefusalKey = "Decasoft.PlatformSignIn.Refusal";
+    private const string StepUpFailedKey = "Decasoft.PlatformSignIn.StepUpFailed";
     private const string SignInFailedPath = "/sign-in-failed";
     private const string UnrecognizedError = "unrecognized";
 
@@ -40,6 +41,8 @@ internal static partial class PlatformSignIn
         NoSingleObjectId,
         ReservedSessionClaim,
         IdTokenInAuthorizationResponse,
+        StepUpByAnotherAccount,
+        StepUpWithoutAuthTime,
     }
 
     /// <summary>
@@ -92,7 +95,9 @@ internal static partial class PlatformSignIn
             await previous(context).ConfigureAwait(false);
             if (context.Result is null)
             {
-                context.Response.Redirect(context.Request.PathBase + SignInFailedPath);
+                // A failed verification leaves the session as it was: the person goes back to the page that asked for it.
+                var target = StepUpRequest.ReadFrom(context.Properties)?.FailedPath ?? failure?.Data[StepUpFailedKey] as string ?? SignInFailedPath;
+                context.Response.Redirect(context.Request.PathBase + target);
                 context.HandleResponse();
             }
         };
@@ -189,6 +194,22 @@ internal static partial class PlatformSignIn
             return;
         }
 
+        var stepUp = StepUpRequest.ReadFrom(context.Properties);
+        long authTime = 0;
+        // prompt=login lets the person pick any account at Microsoft: only the session's own account verifies for it.
+        if (stepUp is not null && stepUp.ObjectId != objectId)
+        {
+            context.Fail(Refusal(SignInFailure.StepUpByAnotherAccount, "The step-up verification signed in another account; the session was kept.", stepUp));
+            return;
+        }
+
+        if (stepUp is not null
+            && !long.TryParse(PlatformClaims.Single(context.Principal, PlatformClaims.AuthTime), NumberStyles.None, CultureInfo.InvariantCulture, out authTime))
+        {
+            context.Fail(Refusal(SignInFailure.StepUpWithoutAuthTime, "The step-up verification's token has no auth_time: add it as an optional claim of the ID token (docs/24).", stepUp));
+            return;
+        }
+
         // A tenant account without an app role can only see access-denied and sign out: it gets no platform user, and one it
         // already has keeps no roles, so it is no longer told a request needs a decision.
         var registration = context.HttpContext.RequestServices.GetRequiredService<UserRegistration>();
@@ -203,11 +224,31 @@ internal static partial class PlatformSignIn
             await registration.RecordSignInWithoutAppRoleAsync(objectId, context.HttpContext.RequestAborted).ConfigureAwait(false);
         }
 
-        // The user ID comes from the database; the session times from TimeProvider and Session:Lifetime.
+        // The user ID comes from the database; the session times from TimeProvider and Session:Lifetime, or for a verification
+        // from the session it verifies for, so the session ends when it would have and a sign-out before it still ends it.
         var now = time.GetUtcNow();
         var expires = now + session.Lifetime;
-        identity.AddClaim(new Claim(PlatformClaims.SessionIssued, PlatformSession.FormatIssued(now), ClaimValueTypes.Double));
-        identity.AddClaim(new Claim(PlatformClaims.SessionExpires, expires.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture), ClaimValueTypes.Integer64));
+        if (stepUp is null)
+        {
+            identity.AddClaim(new Claim(PlatformClaims.SessionIssued, PlatformSession.FormatIssued(now), ClaimValueTypes.Double));
+            identity.AddClaim(new Claim(PlatformClaims.SessionExpires, expires.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture), ClaimValueTypes.Integer64));
+        }
+        else
+        {
+            expires = long.TryParse(stepUp.SessionExpires, NumberStyles.None, CultureInfo.InvariantCulture, out var sessionExpires)
+                && sessionExpires <= DateTimeOffset.MaxValue.ToUnixTimeSeconds()
+                    ? DateTimeOffset.FromUnixTimeSeconds(sessionExpires)
+                    : now;
+            identity.AddClaim(new Claim(PlatformClaims.SessionIssued, stepUp.SessionIssued, ClaimValueTypes.Double));
+            identity.AddClaim(new Claim(PlatformClaims.SessionExpires, stepUp.SessionExpires, ClaimValueTypes.Integer64));
+            identity.AddClaim(new Claim(PlatformClaims.StepUpAction, stepUp.Action.ToString()));
+            identity.AddClaim(new Claim(PlatformClaims.StepUpSubject, stepUp.Subject.Value));
+            identity.AddClaim(new Claim(PlatformClaims.StepUpAuthTime, authTime.ToString(CultureInfo.InvariantCulture), ClaimValueTypes.Integer64));
+            foreach (var method in PlatformClaims.All(context.Principal, PlatformClaims.AuthenticationMethods).Select(claim => claim.Value).ToList())
+            {
+                identity.AddClaim(new Claim(PlatformClaims.StepUpMethods, method));
+            }
+        }
 
         // The cookie ends when the claim does; AllowRefresh off so the cookie handler never slides it past.
         var properties = context.Properties ?? throw new InvalidOperationException("The sign-in has no authentication properties.");
@@ -244,10 +285,16 @@ internal static partial class PlatformSignIn
         }
     }
 
-    private static AuthenticationFailureException Refusal(SignInFailure reason, string message)
+    private static AuthenticationFailureException Refusal(SignInFailure reason, string message, StepUpRequest? stepUp = null)
     {
         var failure = new AuthenticationFailureException(message);
         failure.Data[RefusalKey] = reason;
+        // A refusal from a token-validated handler reaches the failure handler without the sign-in's properties.
+        if (stepUp is not null)
+        {
+            failure.Data[StepUpFailedKey] = stepUp.FailedPath;
+        }
+
         return failure;
     }
 

@@ -44,6 +44,7 @@ public sealed class UserSignInTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddApplication();
+        services.AddTestStepUpEvidence();
         services.AddPersistence(s_connectionString);
         services.AddScoped<ICurrentUser, NoUser>();
         s_services = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
