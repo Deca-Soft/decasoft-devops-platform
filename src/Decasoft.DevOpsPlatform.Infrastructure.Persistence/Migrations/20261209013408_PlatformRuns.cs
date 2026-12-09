@@ -20,10 +20,9 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                 nullable: false,
                 defaultValue: 1);
 
-            migrationBuilder.AddCheckConstraint(
-                name: "CK_ChangeRequestRuns_Kind",
-                table: "ChangeRequestRuns",
-                sql: "[Kind] IN (1, 2)");
+            // A SQL script runs the whole migration as one batch, which is compiled before the column above exists; EXEC compiles
+            // the statement only when it runs (DOP-150).
+            migrationBuilder.Sql("EXEC(N'ALTER TABLE [ChangeRequestRuns] ADD CONSTRAINT [CK_ChangeRequestRuns_Kind] CHECK ([Kind] IN (1, 2))');");
         }
 
         /// <inheritdoc />

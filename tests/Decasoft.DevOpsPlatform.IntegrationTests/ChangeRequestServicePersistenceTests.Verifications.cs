@@ -160,11 +160,13 @@ public sealed partial class ChangeRequestServicePersistenceTests
         var script = await InScopeAsync<PlatformDbContext, string>(db => Task.FromResult(db.GetService<IMigrator>().GenerateScript(MigrationBeforeVerifications, VerificationsMigration)));
 
         await InScopeAsync<PlatformDbContext>(db => MigrationScript.RunAsSqlcmdAsync(db.Database.GetConnectionString()!, script, TestContext.CancellationToken));
+        var applied = await InScopeAsync<PlatformDbContext, IEnumerable<string>>(db => db.Database.GetAppliedMigrationsAsync(TestContext.CancellationToken));
+        // A later migration (PlatformRuns, DOP-170) is what Mark as run writes to now.
+        await InScopeAsync<PlatformDbContext>(db => db.Database.MigrateAsync(TestContext.CancellationToken));
         var requestId = await ApprovedAsync();
         await MarkRunAsync(_requesterId, requestId, Guid.NewGuid());
 
-        Assert.IsTrue(
-            (await InScopeAsync<PlatformDbContext, IEnumerable<string>>(db => db.Database.GetAppliedMigrationsAsync(TestContext.CancellationToken))).Last().EndsWith($"_{VerificationsMigration}", StringComparison.Ordinal));
+        Assert.IsTrue(applied.Last().EndsWith($"_{VerificationsMigration}", StringComparison.Ordinal));
         Assert.ContainsSingle(await VerificationRowsAsync());
     }
 

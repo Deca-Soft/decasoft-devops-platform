@@ -1,6 +1,8 @@
 using System.Linq.Expressions;
 using Decasoft.DevOpsPlatform.Application;
 using Decasoft.DevOpsPlatform.Application.Azure;
+using Decasoft.DevOpsPlatform.Application.Azure.Executions;
+using Decasoft.DevOpsPlatform.Application.Azure.Previews;
 using Decasoft.DevOpsPlatform.Application.Deployments;
 using Decasoft.DevOpsPlatform.Application.Inventory;
 using Decasoft.DevOpsPlatform.Application.Previews;
@@ -41,6 +43,8 @@ public sealed partial class ChangeRequestServicePersistenceTests
     private readonly FakeTimeProvider _time = new(At);
     private readonly Dictionary<int, Guid> _objectIds = [];
     private readonly LostCommitAnswer _commits = new();
+    private readonly AzureNow _azureNow = new();
+    private readonly RecordedDeployments _deployments = new();
     private ServiceProvider? _services;
     private int _requesterId;
     private int _approverId;
@@ -72,6 +76,8 @@ public sealed partial class ChangeRequestServicePersistenceTests
         services.AddScoped<IJobActor>(sp => sp.GetRequiredService<ScopeUser>());
         services.AddSingleton<IPreviewQueueTrigger>(_wakes);
         services.AddSingleton<IRunVerificationReader>(new RefusedVerificationReader());
+        services.AddSingleton<IPreviewService>(_azureNow);
+        services.AddSingleton<IDeploymentExecutor>(_deployments);
         services.AddSingleton<IEntraDirectory>(new WebTests.EntitledEntraDirectory());
         services.AddSingleton(new EntraCheckSettings(Application: null));
         services.AddSingleton<IInventorySyncTrigger>(new NoScans());
