@@ -106,6 +106,11 @@ internal sealed partial class FakeRequestStore :
             .Where(r => r.Status == status && (requesterUserId is null || r.RequesterUserId == requesterUserId))
             .OrderBy(r => r.Id).Take(ChangeRequest.ListMaxCount + 1).AsQueryable().Select(selector)]);
 
+    // This store stamps no modification time: a request's creation time stands in for it, as the projection's fallback does.
+    public Task<IReadOnlyList<TResult>> ListInStatusByLastChangeAsync<TResult>(ChangeRequestStatus status, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<TResult>>([.. Visible(scope).Where(r => r.Status == status)
+            .OrderByDescending(r => r.ModifiedAtUtc ?? r.CreatedAtUtc).ThenByDescending(r => r.Id).Take(ChangeRequest.ListMaxCount + 1).AsQueryable().Select(selector)]);
+
     public Task<bool> AnyInEnvironmentAsync(int environmentId, CancellationToken cancellationToken) => Task.FromResult(Requests.Any(r => r.EnvironmentId == environmentId));
 
     public Task<bool> AnyOpenInEnvironmentAsync(int environmentId, CancellationToken cancellationToken) =>

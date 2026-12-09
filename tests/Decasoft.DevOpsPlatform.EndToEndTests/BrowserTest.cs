@@ -84,6 +84,12 @@ public enum Screen
 
     /// <summary>The Viewer's Home: no request sections.</summary>
     HomeViewer,
+
+    /// <summary>
+    /// The Approver's Execution page: a dev request ready to run, the seeded dev request failed after its run and open beside the
+    /// lists with its run history, and another verified.
+    /// </summary>
+    Execution,
 }
 
 /// <summary>
@@ -517,7 +523,7 @@ public abstract partial class BrowserTest : IAsyncDisposable
                 await Assertions.Expect(page.GetByTestId(TestIds.SignedOutTitle)).ToBeVisibleAsync();
                 break;
             case Screen.MyRequests or Screen.NewRequest or Screen.RequestRequester or Screen.RequestApproved or Screen.RequestVerified or Screen.RequestFailed or Screen.RequestPreviewFailed or Screen.Approvals or Screen.ApprovalsReadyToRun
-                or Screen.Notifications:
+                or Screen.Notifications or Screen.Execution:
                 await OpenRequestScreenAsync(page, screen);
                 break;
             case Screen.HomeApprover or Screen.HomeRequester or Screen.HomeViewer:

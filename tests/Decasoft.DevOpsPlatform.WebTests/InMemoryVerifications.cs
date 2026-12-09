@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using Decasoft.DevOpsPlatform.Domain.Common;
+using Decasoft.DevOpsPlatform.Domain.Requests;
 using Decasoft.DevOpsPlatform.Domain.Verifications;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -74,6 +75,12 @@ internal sealed class InMemoryVerifications : IRunVerificationRepository
 
     public Task<TResult?> GetLatestForRequestAsync<TResult>(int changeRequestId, Expression<Func<RunVerification, TResult>> selector, CancellationToken cancellationToken) =>
         Locked(() => _verifications.Where(v => v.ChangeRequestId == changeRequestId).OrderByDescending(v => v.Id).AsQueryable().Select(selector).FirstOrDefault());
+
+    public Task<IReadOnlyList<TResult>> ListLatestPerRunAsync<TResult>(int changeRequestId, Expression<Func<RunVerification, TResult>> selector, CancellationToken cancellationToken) =>
+        Locked<IReadOnlyList<TResult>>(() => [.. _verifications
+            .Where(v => v.ChangeRequestId == changeRequestId
+                && !_verifications.Any(newer => newer.ChangeRequestId == v.ChangeRequestId && newer.VersionNumber == v.VersionNumber && newer.Attempt == v.Attempt && newer.Id > v.Id))
+            .OrderByDescending(v => v.VersionNumber).ThenByDescending(v => v.Attempt).Take(ChangeRequest.ListMaxCount).AsQueryable().Select(selector)]);
 
     private static bool IsOpen(RunVerification verification) => verification.Status is VerificationStatus.Queued or VerificationStatus.Running;
 

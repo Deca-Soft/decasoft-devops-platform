@@ -60,6 +60,8 @@ public sealed class VisualTests : BrowserTest
     [DataRow(Screen.HomeRequester, PhoneWidth)]
     [DataRow(Screen.HomeViewer, DesktopWidth)]
     [DataRow(Screen.HomeViewer, PhoneWidth)]
+    [DataRow(Screen.Execution, DesktopWidth)]
+    [DataRow(Screen.Execution, PhoneWidth)]
     public async Task EachScreenMatchesItsApprovedImage(Screen screen, int width)
     {
         var name = ScreenName(screen, width);

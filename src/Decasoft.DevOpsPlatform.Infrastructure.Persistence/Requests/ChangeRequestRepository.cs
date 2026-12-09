@@ -121,5 +121,18 @@ internal sealed class ChangeRequestRepository(PlatformDbContext db) : IChangeReq
             .ConfigureAwait(false);
     }
 
+    public async Task<IReadOnlyList<TResult>> ListInStatusByLastChangeAsync<TResult>(ChangeRequestStatus status, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken)
+    {
+        ReadSelectorGuard.EnsureNoEntity(db.Model, selector);
+        return await Visible(scope)
+            .Where(r => r.Status == status)
+            .OrderByDescending(r => r.ModifiedAtUtc)
+            .ThenByDescending(r => r.Id)
+            .Take(ChangeRequest.ListMaxCount + 1)
+            .Select(selector)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
     private IQueryable<ChangeRequest> Visible(RequestScope scope) => RequestVisibility.Of(db, scope);
 }

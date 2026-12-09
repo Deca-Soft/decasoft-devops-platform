@@ -48,6 +48,12 @@ public interface IChangeRequestRepository
     /// </summary>
     Task<IReadOnlyList<TResult>> ListInStatusAsync<TResult>(ChangeRequestStatus status, int? requesterUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The requests in <paramref name="status"/> that <paramref name="scope"/> sees, the latest changed first: by the time the row
+    /// last changed, then by id, both descending. At most one more than <see cref="ChangeRequest.ListMaxCount"/>.
+    /// </summary>
+    Task<IReadOnlyList<TResult>> ListInStatusByLastChangeAsync<TResult>(ChangeRequestStatus status, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken);
+
     Task<bool> AnyInEnvironmentAsync(int environmentId, CancellationToken cancellationToken);
 
     Task<bool> AnyOpenInEnvironmentAsync(int environmentId, CancellationToken cancellationToken);

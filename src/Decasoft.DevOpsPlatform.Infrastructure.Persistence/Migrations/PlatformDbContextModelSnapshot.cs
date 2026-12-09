@@ -1660,6 +1660,9 @@ namespace Decasoft.DevOpsPlatform.Infrastructure.Persistence.Migrations
                     b.HasIndex("EnvironmentId", "StackKey", "Id")
                         .HasDatabaseName("IX_ChangeRequests_EnvironmentId_StackKey_Id");
 
+                    b.HasIndex("Status", "ModifiedAtUtc", "Id")
+                        .HasDatabaseName("IX_ChangeRequests_Status_ModifiedAtUtc_Id");
+
                     b.ToTable("ChangeRequests", null, t =>
                         {
                             t.HasCheckConstraint("CK_ChangeRequests_FirstApproverIsNotRequester", "[FirstApproverUserId] <> [RequesterUserId]");

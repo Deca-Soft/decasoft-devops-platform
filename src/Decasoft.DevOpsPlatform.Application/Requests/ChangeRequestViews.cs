@@ -67,6 +67,7 @@ public sealed record RequestHistoryEntryDto(string Action, RequestActor Actor, D
 /// <param name="LatestVerification">
 /// The request's newest verification after a run, for a reader who sees its deployment; null before any run, and for any other reader.
 /// </param>
+/// <param name="RunHistory">Every attempt of every version and its check's result, for every reader; null when nothing was run.</param>
 public sealed record ChangeRequestPageDto(
     ChangeRequestDetailDto Request,
     RequestTargetDto? Target,
@@ -81,7 +82,8 @@ public sealed record ChangeRequestPageDto(
     bool MoreHistoryThanListed,
     string? PreviewRefusalCode,
     bool MayMarkRun,
-    RunVerificationDto? LatestVerification = null);
+    RunVerificationDto? LatestVerification = null,
+    RequestRunHistoryDto? RunHistory = null);
 
 public sealed record NamedEnvironmentDto(int EnvironmentId, int ProjectId, string ProjectName, string Name, bool IsProduction);
 
@@ -203,7 +205,29 @@ public sealed class ChangeRequestViews(
             MoreHistoryThanListed: history.Count > AuditEntry.RequestHistoryMaxCount,
             RequestPreviews.QueueRefusal(authorizer, isMine, summary.Status),
             ChangeRequestRuns.MayMark(authorizer, isMine),
-            latestVerification);
+            latestVerification,
+            await RunHistoryAsync(changeRequestId, summary.RequesterUserId, cancellationToken).ConfigureAwait(false));
+    }
+
+    private async Task<RequestRunHistoryDto?> RunHistoryAsync(int changeRequestId, int requesterUserId, CancellationToken cancellationToken)
+    {
+        var runs = (await requests.GetAsync(changeRequestId, ChangeRequestProjections.Runs, cancellationToken).ConfigureAwait(false))?.Runs ?? [];
+        if (runs.Count == 0)
+        {
+            return null;
+        }
+
+        var checks = await verifications.ListLatestPerRunAsync(changeRequestId, ChangeRequestProjections.RunCheck, cancellationToken).ConfigureAwait(false);
+        var checkOf = checks.ToDictionary(c => (c.VersionNumber, c.Attempt));
+        var now = time.GetUtcNow();
+        return new RequestRunHistoryDto(
+            [.. runs.Take(ChangeRequest.ListMaxCount).Select(run => new RunHistoryEntryDto(
+                run.VersionNumber,
+                run.Attempt,
+                run.MarkedAtUtc,
+                run.MarkedByUserId is { } markedBy ? ActorOf(markedBy, requesterUserId) : null,
+                checkOf.TryGetValue((run.VersionNumber, run.Attempt), out var check) ? RunVerification.Expiry.StatusAt(check.Status, check.ExpiresAtUtc, now) : null))],
+            runs.Count > ChangeRequest.ListMaxCount);
     }
 
     private static IReadOnlyList<BlueprintDto> Blueprints() => [.. BlueprintRegistry.All.Select(ToDto)];
@@ -262,9 +286,12 @@ public sealed class ChangeRequestViews(
 
     private static IReadOnlyList<DeploymentFile> Files(GeneratedDeployment generated) => [generated.Bash, generated.PowerShell, generated.Template, generated.Parameters];
 
+    private RequestActor ActorOf(int? actorUserId, int requesterUserId) =>
+        actorUserId == user.UserId ? RequestActor.You : actorUserId == requesterUserId ? RequestActor.Requester : RequestActor.Other;
+
     private RequestHistoryEntryDto ToDto(HistoryRow entry, int requesterUserId) => new(
         entry.Action,
-        entry.ActorUserId == user.UserId ? RequestActor.You : entry.ActorUserId == requesterUserId ? RequestActor.Requester : RequestActor.Other,
+        ActorOf(entry.ActorUserId, requesterUserId),
         entry.OccurredAtUtc,
         entry.VersionNumber,
         string.Equals(entry.Action, AuditEntry.ChangeRequestRejected, StringComparison.Ordinal) ? RejectionReason.FromJson(entry.ChangeJson) : null);

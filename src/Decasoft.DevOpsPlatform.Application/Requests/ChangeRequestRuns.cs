@@ -76,6 +76,28 @@ public sealed class ChangeRequestRuns(
         return new FailedRequestListDto(listed.Requests, listed.MoreThanListed);
     }
 
+    /// <summary>The Execution page's groups (DOP-193), in the order the page shows them.</summary>
+    public static IReadOnlyList<ChangeRequestStatus> ExecutionStatuses { get; } =
+        [ChangeRequestStatus.Approved, ChangeRequestStatus.Failed, ChangeRequestStatus.Run, ChangeRequestStatus.Verified];
+
+    /// <summary>
+    /// The requests the reader's request scope sees in each of <see cref="ExecutionStatuses"/>, the latest changed first, for every
+    /// role that reads requests. Each group is its own capped read, so a long Verified group never pushes Ready to run out.
+    /// </summary>
+    public async Task<ExecutionListDto> ListExecutionAsync(CancellationToken cancellationToken)
+    {
+        authorizer.Demand(AppAction.ReadRequests);
+        var scope = visibility.ResolveRequests();
+        var groups = new List<ExecutionGroupDto>(ExecutionStatuses.Count);
+        foreach (var status in ExecutionStatuses)
+        {
+            var listed = await requests.ListInStatusByLastChangeAsync(status, scope, ChangeRequestProjections.ExecutionItem, cancellationToken).ConfigureAwait(false);
+            groups.Add(new ExecutionGroupDto(status, [.. listed.Take(ChangeRequest.ListMaxCount)], listed.Count > ChangeRequest.ListMaxCount));
+        }
+
+        return new ExecutionListDto(groups);
+    }
+
     /// <summary>Whether a request's page offers Mark as run to the reader, by the token's roles; the command checks again.</summary>
     public static bool MayMark(IAuthorizer authorizer, bool isMine)
     {

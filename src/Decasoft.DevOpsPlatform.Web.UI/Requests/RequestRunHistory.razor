@@ -1,0 +1,38 @@
+@using Decasoft.DevOpsPlatform.Application.Requests
+
+@if (History is { Runs.Count: > 0 } history)
+{
+    <section class="panel" aria-label="Run history" data-testid="@TestIds.RequestRunHistory">
+        <h2 class="panel-title">Run history</h2>
+        <ol class="runs">
+            @foreach (var run in history.Runs)
+            {
+                var result = RunVerificationText.Result(run);
+                <li class="run" data-testid="@TestIds.RequestRunHistoryEntry">
+                    <span class="run-title">@RunVerificationText.Attempt(run)</span>
+                    <span class="run-marked">
+                        @RunVerificationText.Marked(run)
+                        @if (run.MarkedAtUtc is { } marked)
+                        {
+                            <span class="run-time"><LocalTime Value="@LocalTimeFormatter.Format(marked, TimeZoneId)" /></span>
+                        }
+                    </span>
+                    <FluentBadge Appearance="BadgeAppearance.Tint" Color="result.Color" Content="@result.Text" />
+                </li>
+            }
+        </ol>
+        @if (history.MoreThanListed)
+        {
+            <p class="note" data-testid="@TestIds.RequestRunHistoryCapped">Showing the latest @Domain.Requests.ChangeRequest.ListMaxCount attempts.</p>
+        }
+    </section>
+}
+
+@code {
+    /// <summary>Every attempt of every version of the request (DOP-193), the latest first; nothing renders before the first run.</summary>
+    [Parameter]
+    public RequestRunHistoryDto? History { get; set; }
+
+    [Parameter]
+    public string? TimeZoneId { get; set; }
+}

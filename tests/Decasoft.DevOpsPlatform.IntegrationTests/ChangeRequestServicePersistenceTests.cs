@@ -613,6 +613,9 @@ public sealed partial class ChangeRequestServicePersistenceTests
         public Task<IReadOnlyList<TResult>> ListInStatusAsync<TResult>(ChangeRequestStatus status, int? requesterUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
             inner.ListInStatusAsync(status, requesterUserId, scope, selector, cancellationToken);
 
+        public Task<IReadOnlyList<TResult>> ListInStatusByLastChangeAsync<TResult>(ChangeRequestStatus status, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+            inner.ListInStatusByLastChangeAsync(status, scope, selector, cancellationToken);
+
         public Task<bool> AnyInEnvironmentAsync(int environmentId, CancellationToken cancellationToken) => inner.AnyInEnvironmentAsync(environmentId, cancellationToken);
 
         public async Task<bool> AnyOpenInEnvironmentAsync(int environmentId, CancellationToken cancellationToken)

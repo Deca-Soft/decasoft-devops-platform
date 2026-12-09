@@ -193,10 +193,35 @@ public abstract partial class BrowserTest
                 // The pointer is left on the bell; its hover background would enter the image.
                 await page.Mouse.MoveAsync(0, 0);
                 break;
+            case Screen.Execution:
+                await FailedSeededAsync(dev);
+                await SeedExecutionGroupsAsync();
+                await SignInAsync(page, "approver");
+                await GoToAsync(page, $"/execution?request={dev.Id}");
+                await Expect(ExecutionItems(page, TestIds.ExecutionFailed)).ToHaveCountAsync(1);
+                await Expect(page.GetByTestId(TestIds.RequestRunHistory)).ToBeVisibleAsync();
+                await Expect(page.GetByTestId(TestIds.RequestChanges)).ToBeVisibleAsync();
+                break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(screen), screen, null);
         }
 
         await WaitForLocalTimesAsync(page);
     }
+
+    /// <summary>Two more of the Requester's dev requests, approved by the Approver: one ready to run, and one run and verified.</summary>
+    internal async Task<(ChangeRequest Ready, ChangeRequest Verified)> SeedExecutionGroupsAsync()
+    {
+        var environment = Inventory.Projects.Environments.Single(e => e.ResourceGroup == DevResourceGroup);
+        var requester = await UserIdOfAsync(RequesterObjectId);
+        var approver = await UserIdOfAsync(ApproverObjectId);
+        var ready = Seeds.Submitted(Platform, environment, requester, "stplatformready03", RequestsSeededAt.AddMinutes(30));
+        Seeds.Approve(ready, environment, approver, RequestsSeededAt.AddMinutes(35));
+        var verified = Seeds.Submitted(Platform, environment, requester, "stplatformdone04", RequestsSeededAt.AddMinutes(40));
+        Seeds.Approve(verified, environment, approver, RequestsSeededAt.AddMinutes(45));
+        Seeds.RunAndVerify(verified, requester, RequestsSeededAt.AddMinutes(50), new ComparedChange(VerifiedAccountId, PreviewChangeKind.NoChange, []));
+        return (ready, verified);
+    }
+
+    internal static ILocator ExecutionItems(IPage page, string group) => page.GetByTestId(group).GetByTestId(TestIds.RequestListItem);
 }

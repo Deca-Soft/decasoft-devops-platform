@@ -1,0 +1,214 @@
+@page "/execution"
+@attribute [Authorize(Roles = RequestRoles.Reading)]
+@implements IDisposable
+@using Decasoft.DevOpsPlatform.Application.Operations
+@using Decasoft.DevOpsPlatform.Application.Requests
+@using Decasoft.DevOpsPlatform.Domain.Common
+@using Decasoft.DevOpsPlatform.Domain.Requests
+@using Decasoft.DevOpsPlatform.Web.UI.Requests
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.Extensions.Logging
+@inject IOperationRunner Runner
+@inject IUserTimeZone TimeZone
+@inject IRequestEvents RequestEvents
+@inject ILogger<Execution> Logger
+
+<PageTitle>Execution · Decasoft Agentic DevOps Platform</PageTitle>
+
+<nav class="breadcrumb" aria-label="Breadcrumb">
+    <ol>
+        <li><a href="/">Home</a></li>
+        <li><FluentIcon Value="@(new Icons.Regular.Size16.ChevronRight())" aria-hidden="true" /><span aria-current="page">Execution</span></li>
+    </ol>
+</nav>
+
+<header class="page-head">
+    <h1 data-testid="@TestIds.ExecutionTitle">Execution</h1>
+    <p class="sub">Approved scripts are run by hand. After each run the platform checks Azure against what was approved. The latest changed come first.</p>
+</header>
+
+@if (blocked is not null)
+{
+    <AccessMessage Message="blocked" />
+}
+else
+{
+    <div class="messages">
+        @if (error is not null)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" role="alert" data-testid="@TestIds.ExecutionError">@error</FluentMessageBar>
+        }
+    </div>
+
+    <div class="inbox">
+        <div class="inbox-lists">
+            @if (!loaded)
+            {
+                @if (error is null)
+                {
+                    <p class="loading" role="status">Loading the requests…</p>
+                }
+            }
+            else if (groups.All(g => g.Items.Count == 0))
+            {
+                <div class="panel empty" role="status" data-testid="@TestIds.ExecutionEmpty">
+                    <p>Nothing approved yet.</p>
+                </div>
+            }
+            else
+            {
+                @foreach (var group in groups.Where(g => g.Items.Count > 0))
+                {
+                    var titleId = $"group-{group.TestId}";
+                    <section class="inbox-list" aria-labelledby="@titleId">
+                        <div class="list-head">
+                            <h2 id="@titleId">@group.Title</h2>
+                            <p class="list-count">@Count(group.Items.Count)</p>
+                        </div>
+                        @if (group.MoreThanListed)
+                        {
+                            <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false" data-testid="@TestIds.ExecutionCapped" data-group="@group.TestId">
+                                Showing the @ChangeRequest.ListMaxCount latest changed.
+                            </FluentMessageBar>
+                        }
+                        <RequestList Items="group.Items" Href="ItemHref" SelectedId="Shown" Label="@group.Title" TestId="@group.TestId" TimeZoneId="@TimeZone.TimeZoneId" />
+                    </section>
+                }
+            }
+        </div>
+
+        <div class="inbox-detail">
+            @if (Shown is { } shown)
+            {
+                <RequestDetail ChangeRequestId="shown" Standalone="false" Changed="reads.Queue" />
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private readonly CoalescedReads reads;
+    private IReadOnlyList<ExecutionGroup> groups = [];
+    private Dictionary<int, int> listedVersions = [];
+    private IDisposable? eventSubscription;
+    private bool disposed;
+    private bool loaded;
+    private string? error;
+    private UserMessage? blocked;
+    private int? opened;
+
+    public Execution() => reads = new CoalescedReads(LoadAndRenderAsync);
+
+    [SupplyParameterFromQuery(Name = "request")]
+    public int? RequestId { get; set; }
+
+    // The first listed at first; a request that leaves every group stays open until another is chosen.
+    private int? Shown => RequestId ?? opened;
+
+    // Before the first load: a request that changes while it reads is read again.
+    protected override void OnInitialized() => eventSubscription = RequestEvents.Subscribe(OnRequestEvent);
+
+    protected override Task OnInitializedAsync() => reads.ReadAsync();
+
+    // Everything loaded so far was mapped in UTC.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        if (await TimeZone.ReadAfterFirstRenderAsync(errorType => RequestsLog.TimeZoneReadFailed(Logger, errorType)) && !disposed)
+        {
+            StateHasChanged();
+        }
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        eventSubscription?.Dispose();
+        GC.SuppressFinalize(this);
+    }
+
+    // Called on the publisher's thread: it must neither wait for this circuit nor touch the page's state there.
+    private void OnRequestEvent(RequestEvent requestEvent) => _ = InvokeAsync(() => Hear(requestEvent));
+
+    // Any committed change may have moved a request into a group or between them; only a version already listed changes nothing.
+    private void Hear(RequestEvent requestEvent)
+    {
+        if (disposed || blocked is not null || requestEvent is not { Kind: RequestEventKind.RequestChanged, Version: { } version }
+            || (listedVersions.TryGetValue(requestEvent.ChangeRequestId, out var listed) && version <= listed))
+        {
+            return;
+        }
+
+        reads.Queue();
+    }
+
+    // Shown after each read: a steady stream of events must not hold back what was already read.
+    private async Task LoadAndRenderAsync()
+    {
+        await LoadAsync();
+        if (!disposed)
+        {
+            StateHasChanged();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        if (disposed || blocked is not null)
+        {
+            return;
+        }
+
+        try
+        {
+            var listed = await Runner.RunAsync<ChangeRequestRuns, ExecutionListDto>((s, ct) => s.ListExecutionAsync(ct), CancellationToken.None);
+            var requests = listed.Groups.SelectMany(g => g.Requests).Select(i => i.Request).ToList();
+            IReadOnlyCollection<int> environmentIds = [.. requests.Select(r => r.EnvironmentId).Distinct()];
+            var names = new RequestNames(environmentIds.Count == 0
+                ? new RequestListNamesDto([], [])
+                : await Runner.RunAsync<ChangeRequestViews, RequestListNamesDto>((s, ct) => s.GetListNamesAsync(environmentIds, ct), CancellationToken.None));
+            groups = [.. listed.Groups.Select(g => ExecutionGroup.Of(g, names))];
+            listedVersions = requests.GroupBy(r => r.ChangeRequestId).ToDictionary(g => g.Key, g => g.Max(r => r.Version));
+            opened ??= groups.SelectMany(g => g.Items).Select(i => (int?)i.ChangeRequestId).FirstOrDefault();
+            error = null;
+            loaded = true;
+        }
+        catch (DomainException exception) when (DomainErrorTranslator.Translate(exception) is { } message)
+        {
+            RequestsLog.Refused(Logger, exception.Code);
+            blocked = message;
+        }
+#pragma warning disable CA1031 // An exception escaping a lifecycle method or handler would end the user's circuit.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            RequestsLog.LoadFailed(Logger, exception.GetType().Name);
+            error = "The requests couldn't be loaded. Try again in a moment.";
+        }
+    }
+
+    private static string Count(int count) =>
+        count == 1 ? "1 request" : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{count} requests");
+
+    private static string ItemHref(int changeRequestId) => $"/execution?request={changeRequestId.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+
+    private sealed record ExecutionGroup(string Title, string TestId, IReadOnlyList<RequestListItem> Items, bool MoreThanListed)
+    {
+        public static ExecutionGroup Of(ExecutionGroupDto group, RequestNames names)
+        {
+            var (title, testId) = group.Status switch
+            {
+                ChangeRequestStatus.Approved => ("Ready to run", TestIds.ExecutionReady),
+                ChangeRequestStatus.Failed => ("Failed", TestIds.ExecutionFailed),
+                ChangeRequestStatus.Run => ("Executed, verifying", TestIds.ExecutionVerifying),
+                ChangeRequestStatus.Verified => ("Verified", TestIds.ExecutionVerified),
+                _ => throw new InvalidOperationException($"The Execution page has no group for {group.Status}."),
+            };
+            return new ExecutionGroup(title, testId, [.. group.Requests.Select(i => names.Item(i.Request) with { ChangedAtUtc = i.ChangedAtUtc })], group.MoreThanListed);
+        }
+    }
+}

@@ -18,8 +18,10 @@ public sealed record PreviewNote(string Text, string TestId);
 
 /// <summary>A request in a list: what the list and inbox show, every name already looked up.</summary>
 /// <param name="IsProduction">Null when the environment couldn't be read: the list then claims neither.</param>
+/// <param name="ChangedAtUtc">The time a list ordered by last change shows instead of the creation time.</param>
 public sealed record RequestListItem(
-    int ChangeRequestId, string Code, string Title, string Where, int VersionCount, RequestBadge Status, bool? IsProduction, DateTimeOffset CreatedAtUtc);
+    int ChangeRequestId, string Code, string Title, string Where, int VersionCount, RequestBadge Status, bool? IsProduction, DateTimeOffset CreatedAtUtc,
+    DateTimeOffset? ChangedAtUtc = null);
 
 /// <summary>The names a list needs: a request's project and environment by id, and its blueprint's title.</summary>
 public sealed class RequestNames

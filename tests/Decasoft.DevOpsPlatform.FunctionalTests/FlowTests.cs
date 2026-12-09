@@ -209,6 +209,34 @@ public sealed class FlowTests : FunctionalTest
             "Status Verified, two attempts of version 1 both marked as run, and one retry recorded.");
     }
 
+    // DOP-193: the requester runs an approved request from the Execution page, which moves it to Verified by push once checked.
+    [TestMethod]
+    public async Task FlowITheRequesterMarksARequestAsRunOnTheExecutionPageAndFindsItUnderVerified()
+    {
+        var project = await SetUpProjectAsync(await SignInAsync("admin"), "flowi", Members);
+        var requester = await SignInAsync("requester");
+        var changeRequestId = await CreateAndSubmitAsync(requester, project, TestProject.Dev, $"sti{Suffix}");
+        await ApproveAsync(await SignInAsync("approver"), changeRequestId);
+
+        await GoToAsync(requester, "/execution");
+        var ready = ExecutionItem(requester, TestIds.ExecutionReady, changeRequestId);
+        await Expect(ready).ToHaveCountAsync(1);
+        await StepAsync(requester, "execution-ready");
+        await ready.GetByRole(AriaRole.Link).ClickAsync();
+        await ExpectStatusAsync(requester, "Approved");
+        var navigations = CountNavigations(requester.Page);
+        await requester.Page.GetByTestId(TestIds.RequestMarkRun).ClickAsync();
+        await ConfirmRequestDialogAsync(requester, "Mark as run");
+
+        // The scripted what-if finds no difference; the job is woken at once and the lists hear its result. The open request may
+        // hear it under the closing dialog and offer its reload instead (DOP-191), so only the lists are checked here.
+        await Expect(ExecutionItem(requester, TestIds.ExecutionVerified, changeRequestId)).ToHaveCountAsync(1, new() { Timeout = 120_000 });
+        await Expect(ExecutionItem(requester, TestIds.ExecutionReady, changeRequestId)).ToHaveCountAsync(0);
+        Assert.AreEqual(0, navigations(), "The lists changed by a push, not by a reload or a navigation.");
+        await StepAsync(requester, "execution-verified");
+        Assert.AreEqual("Verified", await StatusInSqlAsync(changeRequestId));
+    }
+
     [TestMethod]
     public async Task FlowGTheBellAndTheRequestPageChangeByPushWithNoReloadOrNavigation()
     {
@@ -252,6 +280,9 @@ public sealed class FlowTests : FunctionalTest
 
     private static ILocator RequestItem(Person person, string account) =>
         person.Page.GetByTestId(TestIds.RequestListItem).Filter(new() { HasText = account });
+
+    private static ILocator ExecutionItem(Person person, string group, int changeRequestId) =>
+        person.Page.GetByTestId(group).GetByTestId(TestIds.RequestListItem).Filter(new() { HasTextRegex = new Regex($@"\bCR-{changeRequestId} ·") });
 
     /// <summary>Counts the page's navigations from now on, same-document ones included.</summary>
     private static Func<int> CountNavigations(IPage page)

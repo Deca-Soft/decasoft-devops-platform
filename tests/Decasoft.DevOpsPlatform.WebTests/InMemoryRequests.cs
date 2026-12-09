@@ -116,6 +116,11 @@ internal sealed class InMemoryRequests(InMemoryProjects projects, TimeProvider t
         Locked<IReadOnlyList<TResult>>(() => [.. Visible(scope).Where(r => r.RequesterUserId == requesterUserId).OrderByDescending(r => r.Id)
             .Take(ChangeRequest.ListMaxCount + 1).AsQueryable().Select(selector)]);
 
+    // This store stamps no modification time: a request's creation time stands in for it, as the projection's fallback does.
+    public Task<IReadOnlyList<TResult>> ListInStatusByLastChangeAsync<TResult>(ChangeRequestStatus status, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
+        Locked<IReadOnlyList<TResult>>(() => [.. Visible(scope).Where(r => r.Status == status).OrderByDescending(r => r.ModifiedAtUtc ?? r.CreatedAtUtc).ThenByDescending(r => r.Id)
+            .Take(ChangeRequest.ListMaxCount + 1).AsQueryable().Select(selector)]);
+
     public Task<IReadOnlyList<TResult>> ListAwaitingDecisionAsync<TResult>(int approverUserId, RequestScope scope, Expression<Func<ChangeRequest, TResult>> selector, CancellationToken cancellationToken) =>
         Locked<IReadOnlyList<TResult>>(() => [.. Visible(scope)
             .Where(r => r.Status == ChangeRequestStatus.Submitted && r.RequesterUserId != approverUserId && r.FirstApproverUserId != approverUserId)

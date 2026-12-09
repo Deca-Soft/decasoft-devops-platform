@@ -465,6 +465,9 @@ public sealed class ServiceRoleCheckTests
         public Task<TResult?> GetLatestForRequestAsync<TResult>(int changeRequestId, Expression<Func<RunVerification, TResult>> selector, CancellationToken cancellationToken) =>
             Counted<TResult?>(default);
 
+        public Task<IReadOnlyList<TResult>> ListLatestPerRunAsync<TResult>(int changeRequestId, Expression<Func<RunVerification, TResult>> selector, CancellationToken cancellationToken) =>
+            Counted<IReadOnlyList<TResult>>([]);
+
         private Task<T> Counted<T>(T value)
         {
             Interlocked.Increment(ref _calls);

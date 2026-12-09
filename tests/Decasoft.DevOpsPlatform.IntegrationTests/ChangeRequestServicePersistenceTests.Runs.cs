@@ -187,15 +187,20 @@ public sealed partial class ChangeRequestServicePersistenceTests
         InScopeAsync<PlatformDbContext, List<string>>(async db => [.. (await db.Set<ChangeRequestRun>().OrderBy(r => r.Id).ToListAsync(TestContext.CancellationToken))
             .Select(r => $"{r.ChangeRequestId}|{r.VersionNumber}|{r.BundleHash}|{r.Attempt}|{r.MarkedByUserId}|{r.MarkedAtUtc}|{r.MarkedAtUtc?.Offset}")]);
 
+    private Task<List<int>> SeedApprovedAsync(int count) => SeedAsync(count, "stcap", verified: false);
+
     // Straight through the aggregate. A decision is saved alone: EF inserts several rows with MERGE, which an append-only ledger refuses.
-    private Task SeedApprovedAsync(int count) =>
-        AsUserAsync(_requesterId, [AppRoles.Requester], async services =>
+    // Each save stamps the rows it changed with the test's clock as it stands.
+    private async Task<List<int>> SeedAsync(int count, string namePrefix, bool verified)
+    {
+        List<int> ids = [];
+        await AsUserAsync(_requesterId, [AppRoles.Requester], async services =>
         {
             var project = (await services.GetRequiredService<IProjectRepository>().GetForUpdateAsync(_projectId, TestContext.CancellationToken))!;
             var requests = services.GetRequiredService<IChangeRequestRepository>();
             var unitOfWork = services.GetRequiredService<IUnitOfWork>();
             var made = Enumerable.Range(0, count)
-                .Select(i => ChangeRequest.Create(Guid.NewGuid(), project, _environmentId, BlueprintRegistry.StoragePrivate.Key, $"stcap{i:D3}", _requesterId))
+                .Select(i => ChangeRequest.Create(Guid.NewGuid(), project, _environmentId, BlueprintRegistry.StoragePrivate.Key, $"{namePrefix}{i:D3}", _requesterId))
                 .ToList();
             made.ForEach(requests.Add);
             await unitOfWork.SaveAsync(TestContext.CancellationToken);
@@ -212,5 +217,20 @@ public sealed partial class ChangeRequestServicePersistenceTests
                 request.Approve(request.Version, Guid.NewGuid(), _approverId, hash, isProduction: false, At);
                 await unitOfWork.SaveAsync(TestContext.CancellationToken);
             }
+
+            if (verified)
+            {
+                foreach (var request in made)
+                {
+                    request.MarkRun(request.Version, Guid.NewGuid(), _requesterId, approvals: 1, isProduction: false, At);
+                    request.MarkVerified(request.Version);
+                }
+
+                await unitOfWork.SaveAsync(TestContext.CancellationToken);
+            }
+
+            ids = [.. made.Select(r => r.Id)];
         });
+        return ids;
+    }
 }
