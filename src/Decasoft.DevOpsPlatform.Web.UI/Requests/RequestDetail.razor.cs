@@ -45,9 +45,6 @@ public partial class RequestDetail
     private IDisposable? eventSubscription;
     private ITimer? previewCheck;
     private int? checkedPreviewRunId;
-    private string? stepUpPath;
-    private bool stepUpOutcomeRead;
-    private bool resumeApproval;
 
     [Parameter, EditorRequired]
     public int ChangeRequestId { get; set; }
@@ -63,6 +60,8 @@ public partial class RequestDetail
     /// <summary>Set by the web host on the way back from a step-up verification (<see cref="StepUpLink"/>).</summary>
     [SupplyParameterFromQuery(Name = StepUpLink.OutcomeParameter)]
     public string? StepUpOutcome { get; set; }
+
+    private ApprovalStepUp StepUp => field ??= new(Navigation);
 
     private bool PreviewPending => page?.LatestPreview is { Status: PreviewRunStatus.Queued or PreviewRunStatus.Running };
 
@@ -84,7 +83,8 @@ public partial class RequestDetail
         {
             var request = page!.Request.Summary;
             var title = RequestText.Title(page.Blueprint?.Title, page.InstanceName, request.StackName);
-            return new DetailView(RequestText.Code(request.ChangeRequestId), title, RequestText.Status(request.Status, request.AwaitingSecondApproval), ProductionLine(), SupersededLine());
+            return new DetailView(RequestText.Code(request.ChangeRequestId), title, RequestText.Status(request.Status, request.AwaitingSecondApproval),
+                RequestDetailText.ProductionLine(page), RequestDetailText.SupersededLine(page.Request.Versions));
         }
     }
 
@@ -156,13 +156,13 @@ public partial class RequestDetail
             page = null;
             notFound = false;
             loadError = null;
-            commandError = null;
+            commandError = StepUp.StartRequest(StepUpOutcome);
             notice = null;
             stale = false;
             editing = false;
             unpreviewed = null;
-            ReadStepUpOutcome();
             await LoadAsync();
+            StepUp.Loaded();
         }
     }
 
@@ -175,26 +175,9 @@ public partial class RequestDetail
         }
 
         // Back from the verification Approve asked for: the approver confirms again what the page now shows.
-        if (resumeApproval && MayApprove && !busy && !dialogShown && blocked is null && !disposed)
+        if (StepUp.TakeResume() && MayApprove && !busy && !dialogShown && blocked is null && !disposed)
         {
-            resumeApproval = false;
-            await ApproveAsync(verified: true);
-        }
-    }
-
-    // Once per page load: the address keeps the outcome, and the inbox may show another request after it.
-    private void ReadStepUpOutcome()
-    {
-        if (stepUpOutcomeRead)
-        {
-            return;
-        }
-
-        stepUpOutcomeRead = true;
-        resumeApproval = StepUpOutcome == StepUpLink.Verified;
-        if (StepUpOutcome == StepUpLink.Failed)
-        {
-            commandError = "The verification with Microsoft didn't finish, or signed in another account, so nothing was approved. Press Approve to try again.";
+            await ApproveAsync(resumed: true);
         }
     }
 
@@ -370,10 +353,10 @@ public partial class RequestDetail
             "Submitted for approval.");
     }
 
-    private Task ApproveAsync() => ApproveAsync(verified: false);
+    private Task ApproveAsync() => ApproveAsync(resumed: false);
 
-    /// <param name="verified">The page is back from the step-up verification this approval asked for (DOP-43).</param>
-    private Task ApproveAsync(bool verified)
+    /// <param name="resumed">The approver is back from Microsoft after this approval asked for a verification (DOP-43); the server checks it.</param>
+    private Task ApproveAsync(bool resumed)
     {
         var changeRequestId = ChangeRequestId;
         var request = page!.Request.Summary;
@@ -381,32 +364,20 @@ public partial class RequestDetail
         var bundleHash = page.Request.Versions[^1].BundleHash;
         var expectedVersion = request.Version;
         var production = page.Target?.IsProduction == true;
-        var message = production && request.AwaitingSecondApproval
-            ? $"Your approval is the second this production change needs: version {version} becomes approved."
-            : production
-                ? "Your approval is the first of two this production change needs. Another approver, not you and not the requester, gives the second."
-                : $"You approve version {version} exactly as previewed. A new version would need a new approval.";
-        var stepUp = verified
-            ? "Microsoft verified you for this approval; the verification counts for five minutes."
-            : "Before your approval is recorded, Microsoft asks you to sign in again with your second factor.";
         return OpenDialogAsync($"Approve {RequestText.Version(version)}", new RequestDialogForm
         {
             Title = $"Approve {RequestText.Code(changeRequestId)} {RequestText.Version(version)}",
-            Message = $"{message} {stepUp}",
+            Message = $"{RequestDetailText.Approval(production, request.AwaitingSecondApproval, version)} {(resumed ? ApprovalStepUp.Back : ApprovalStepUp.FirstAsk)}",
             SaveAsync = _ =>
             {
                 var command = new DecideRequestCommand(Guid.NewGuid(), changeRequestId, expectedVersion, bundleHash);
-                stepUpPath = StepUpLink.For(AppAction.ApproveRequest, ChangeRequestApprovals.StepUpFor(command), ReturnPath());
+                StepUp.Begin(command);
                 return DecideAsync(
                     () => Runner.RunAsync<ChangeRequestApprovals>((s, ct) => s.ApproveAsync(command, ct), CancellationToken.None),
                     production && !request.AwaitingSecondApproval ? "Approved. It waits for a second approver." : "Approved.");
             },
         });
     }
-
-    // This page's own address without the last verification's outcome, which the web host adds again on the way back.
-    private string ReturnPath() =>
-        "/" + Navigation.ToBaseRelativePath(Navigation.GetUriWithQueryParameter(StepUpLink.OutcomeParameter, (string?)null));
 
     private Task RejectAsync()
     {
@@ -578,6 +549,7 @@ public partial class RequestDetail
     {
         busy = true;
         commandError = null;
+        StepUp.ClearVerifyAgain();
         notice = null;
         CommandError? error = null;
         try
@@ -607,11 +579,10 @@ public partial class RequestDetail
             stale = true;
             error = new CommandError(DomainErrorTranslator.ChangedElsewhere, InDialog: false);
         }
-        catch (DomainException exception) when (exception.Code is AuthErrorCodes.StepUpRequired or AuthErrorCodes.StepUpExpired && stepUpPath is { } verifyAt)
+        catch (DomainException exception) when (StepUp.TryHandle(exception.Code))
         {
             RequestsLog.Refused(Logger, exception.Code);
-            // A full navigation: the verification is a new sign-in at Microsoft, which comes back to this page.
-            Navigation.NavigateTo(verifyAt, forceLoad: true);
+            commandError = StepUp.VerifyAgainPath is null ? null : DomainErrorTranslator.Describe(exception.Code);
             error = new CommandError(string.Empty, InDialog: false);
         }
         catch (DomainException exception)
@@ -631,7 +602,7 @@ public partial class RequestDetail
         finally
         {
             busy = false;
-            stepUpPath = null;
+            StepUp.End();
         }
 
         // What this process said while the command ran: the command's own reload may have read before it committed.
@@ -684,46 +655,6 @@ public partial class RequestDetail
         notice = null;
         StopPreviewCheck();
     }
-
-    private string? ProductionLine()
-    {
-        if (page is not { Target.IsProduction: true })
-        {
-            return null;
-        }
-
-        var request = page.Request.Summary;
-        return request.Status switch
-        {
-            ChangeRequestStatus.Submitted when request.AwaitingSecondApproval =>
-                "Production change: 1 of 2 approvals. A second approver, not the first and not the requester, completes it.",
-            ChangeRequestStatus.Submitted => "Production change: 0 of 2 approvals. It needs two approvers, neither of them the requester.",
-            ChangeRequestStatus.Draft => "Production change: once submitted, it needs two approvals.",
-            ChangeRequestStatus.Approved => "Production change: 2 of 2 approvals.",
-            _ => null,
-        };
-    }
-
-    private string? SupersededLine()
-    {
-        var versions = page!.Request.Versions;
-        var superseded = versions.LastOrDefault(v => v.SupersededAtUtc is not null);
-        return superseded is null
-            ? null
-            : string.Create(
-                CultureInfo.InvariantCulture,
-                $"Version {superseded.Number} was approved, then replaced by version {superseded.Number + 1}: that approval no longer applies.");
-    }
-
-    private static MessageBarIntent ProductionIntent(ChangeRequestStatus status) => status switch
-    {
-        ChangeRequestStatus.Submitted => MessageBarIntent.Warning,
-        ChangeRequestStatus.Approved => MessageBarIntent.Success,
-        _ => MessageBarIntent.Info,
-    };
-
-    private static string VersionLabel(ChangeRequestVersionDto version, bool current) =>
-        RequestText.Version(version.Number) + (current ? " · current" : version.SupersededAtUtc is null ? string.Empty : " · superseded");
 
     private string Label(string name) =>
         page?.Blueprint?.Fields.FirstOrDefault(field => field.Name == name) is { } field ? RequestFieldValues.Label(field) : name;

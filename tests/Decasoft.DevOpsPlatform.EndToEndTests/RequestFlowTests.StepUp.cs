@@ -26,20 +26,25 @@ public sealed partial class RequestFlowTests
     }
 
     [TestMethod]
-    public async Task AVerificationWithoutASecondFactorApprovesNothingAndSaysWhy()
+    public async Task AVerificationWithoutASecondFactorApprovesNothingSaysWhyAndVerifiesAgainOnlyWhenAsked()
     {
         var approver = await OpenAsync(DesktopWidth);
         var (dev, _) = await SeedRequestsAsync();
         await SignInAsync(approver, "approver");
         await GoToAsync(approver, $"/requests/{dev.Id}");
-
         await approver.GetByTestId(TestIds.RequestApprove).ClickAsync();
         await ConfirmRequestDialogAsync(approver, "Approve v1");
         await Provider.VerifyAsync(approver, Host.Root, "approver", secondFactor: false);
+
         await ConfirmRequestDialogAsync(approver, "Approve v1");
 
-        await Expect(RequestDialog(approver)).ToContainTextAsync("second factor");
+        await Expect(approver.GetByTestId(TestIds.RequestError)).ToContainTextAsync("ask an Admin to require MFA");
+        Assert.DoesNotContain(StepUpLink.OutcomeParameter + "=", approver.Url, "A reload repeats nothing.");
         Assert.AreEqual("Submitted", Host.Requests.Requests.Single(r => r.Id == dev.Id).Status.ToString());
+        await approver.GetByTestId(TestIds.RequestStepUpAgain).ClickAsync();
+        await Provider.VerifyAsync(approver, Host.Root, "approver");
+        await ConfirmRequestDialogAsync(approver, "Approve v1");
+        await ExpectStatusAsync(approver, "Approved");
     }
 
     [TestMethod]

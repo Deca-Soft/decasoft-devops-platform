@@ -53,6 +53,9 @@ internal sealed class LocalOidcFactory(string environment = "Development", TimeP
 
     public bool TokenEndpointUnavailable { get; init; }
 
+    /// <summary>ID tokens without <c>auth_time</c>, as from a registration that doesn't ask for the optional claim.</summary>
+    public bool OmitAuthTime { get; init; }
+
     // Only the network under the factory clients is replaced: MSAL keeps the IMsalHttpClientFactory the web host registers,
     // with whatever handlers the host puts on top of it.
     public void ConfigureServices(IServiceCollection services)
@@ -69,6 +72,11 @@ internal sealed class LocalOidcFactory(string environment = "Development", TimeP
         builder.UseEnvironment(environment);
         builder.UseSetting("LocalOidc:TenantId", WebHostFactory.TenantId);
         builder.UseSetting("LocalOidc:ClientId", WebHostFactory.ClientId);
+        if (OmitAuthTime)
+        {
+            builder.UseSetting("LocalOidc:OmitAuthTime", "true");
+        }
+
         if (timeProvider is not null)
         {
             builder.ConfigureTestServices(services =>

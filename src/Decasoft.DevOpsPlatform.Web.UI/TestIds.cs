@@ -142,6 +142,7 @@ public static class TestIds
     public const string RequestVerificationStack = "request-verification-stack";
     public const string RequestVerificationTemplateHash = "request-verification-template-hash";
     public const string RequestVerifyAgain = "request-verify-again";
+    public const string RequestStepUpAgain = "request-step-up-again";
     public const string RequestHistory = "request-history";
     public const string RequestDialog = "request-dialog";
     public const string RequestDialogReason = "request-dialog-reason";

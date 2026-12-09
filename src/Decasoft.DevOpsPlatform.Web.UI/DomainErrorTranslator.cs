@@ -117,7 +117,7 @@ public static class DomainErrorTranslator
         [AuthErrorCodes.AccountUnverified] = "Microsoft Entra ID couldn't confirm your account, so nothing was saved. Try again in a moment.",
         [AuthErrorCodes.StepUpRequired] = "This needs a fresh sign-in with Microsoft first, so nothing was saved. Try again.",
         [AuthErrorCodes.StepUpExpired] = "Your verification with Microsoft is more than five minutes old, so nothing was saved. Try again to verify once more.",
-        [AuthErrorCodes.StepUpWithoutMfa] = "Microsoft didn't report a second factor for your verification, so nothing was saved. This needs one, such as the Microsoft Authenticator app; if Microsoft never asks you for it, tell an Admin.",
+        [AuthErrorCodes.StepUpWithoutMfa] = "Microsoft didn't report a second factor for your verification, so nothing was saved. Verify again and use one, such as the Microsoft Authenticator app. If Microsoft doesn't ask you for one, ask an Admin to require MFA for your account.",
         [AuthErrorCodes.StepUpSubjectInvalid] = "The change couldn't be saved. Reload the page and try again.",
     }.ToFrozenDictionary(StringComparer.Ordinal);
 

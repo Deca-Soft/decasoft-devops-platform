@@ -177,6 +177,11 @@ internal static class LocalOidcEndpoints
             idToken["nonce"] = issued.Request.Nonce;
         }
 
+        if (settings.OmitAuthTime)
+        {
+            idToken.Remove("auth_time");
+        }
+
         // Entra leaves the claim out when the user holds no app role.
         if (issued.User.Roles.Count > 0)
         {

@@ -66,7 +66,7 @@ else
                 @foreach (var version in page.Request.Versions)
                 {
                     var current = version.Number == request.VersionCount;
-                    <li class="@(current ? "version current" : "version")" aria-current="@(current ? "true" : null)">@VersionLabel(version, current)</li>
+                    <li class="@(current ? "version current" : "version")" aria-current="@(current ? "true" : null)">@RequestDetailText.VersionLabel(version, current)</li>
                 }
             </ul>
         }
@@ -91,7 +91,13 @@ else
         }
         @if (commandError is not null)
         {
-            <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" role="alert" data-testid="@TestIds.RequestError">@commandError</FluentMessageBar>
+            <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" role="alert" data-testid="@TestIds.RequestError">
+                @commandError
+                @if (StepUp.VerifyAgainPath is not null)
+                {
+                    <FluentButton Type="ButtonType.Button" Appearance="ButtonAppearance.Subtle" OnClick="StepUp.VerifyAgain" data-testid="@TestIds.RequestStepUpAgain">Verify again</FluentButton>
+                }
+            </FluentMessageBar>
         }
         @if (notice is not null)
         {
@@ -110,7 +116,7 @@ else
         }
         @if (view.ProductionLine is { } production)
         {
-            <FluentMessageBar Intent="@ProductionIntent(request.Status)" AllowDismiss="false" Class="@(request.Status == ChangeRequestStatus.Submitted ? "attn" : null)" data-testid="@TestIds.RequestApprovals">@production</FluentMessageBar>
+            <FluentMessageBar Intent="@RequestDetailText.ProductionIntent(request.Status)" AllowDismiss="false" Class="@(request.Status == ChangeRequestStatus.Submitted ? "attn" : null)" data-testid="@TestIds.RequestApprovals">@production</FluentMessageBar>
         }
         @if (view.SupersededLine is { } superseded)
         {

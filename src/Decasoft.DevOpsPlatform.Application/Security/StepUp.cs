@@ -15,12 +15,9 @@ public sealed record StepUpSubject
 
     public string Value { get; }
 
-    /// <summary>For an action whose verification covers the action alone.</summary>
-    public static StepUpSubject ActionOnly { get; } = new(string.Empty);
-
     /// <exception cref="DomainException">The bundle hash can't name a subject.</exception>
     public static StepUpSubject Approval(int changeRequestId, string bundleHash) =>
-        Parse(string.Create(CultureInfo.InvariantCulture, $"request:{changeRequestId}:{bundleHash}")) is { Value.Length: > 0 } subject
+        Parse(string.Create(CultureInfo.InvariantCulture, $"request:{changeRequestId}:{bundleHash}")) is { } subject
             ? subject
             : throw new DomainException(AuthErrorCodes.StepUpSubjectInvalid, DomainErrorKind.Validation, "The bundle hash can't name a step-up verification.");
 

@@ -4,6 +4,8 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Decasoft.DevOpsPlatform.WebTests;
 
@@ -92,6 +94,24 @@ public sealed partial class LocalOidcSignInTests
         Assert.AreEqual("/requests/5?stepUp=failed", callback.Headers.Location?.OriginalString);
         Assert.AreEqual("Local Approver", session.Identity!.Name);
         Assert.IsNull(Claim(session, "platform_step_up_action"));
+    }
+
+    [TestMethod]
+    public async Task AStepUpWhoseTokenHasNoAuthTimeKeepsTheSessionAndGoesBackAsFailedNamingTheMissingClaim()
+    {
+        var log = new LogRecorder();
+        await using var provider = new LocalOidcFactory { OmitAuthTime = true };
+        await using var factory = new WebHostFactory("Development", signInAuthority: provider, configureServices: services => services.AddSingleton<ILoggerProvider>(log));
+        using var client = factory.CreateHttpsClient();
+        await SignInAsync(client, provider, "approver");
+
+        using var callback = await PostSignInCallbackAsync(client, provider, "approver", startPath: StepUpPath);
+        var session = await EntraSignIn.ReadSessionUserAsync(client, TestContext.CancellationToken);
+
+        Assert.AreEqual("/requests/5?stepUp=failed", callback.Headers.Location?.OriginalString);
+        Assert.AreEqual("Local Approver", session.Identity!.Name);
+        Assert.IsNull(Claim(session, "platform_step_up_action"));
+        Assert.Contains("Reason=StepUpWithoutAuthTime", Assert.ContainsSingle(line => line.EventName == "SignInFailed", log.WarningsFromTheApp).Values);
     }
 
     [TestMethod]
