@@ -1,7 +1,7 @@
 # Decasoft Agentic DevOps Platform
 
 A self-service platform for Azure infrastructure. People request Azure resources from approved
-blueprints, through a form or an AI assistant built on Claude, and the platform previews, reviews,
+blueprints (reviewed Bicep templates with fixed safe settings), through a form or an AI assistant built on Claude, and the platform previews, reviews,
 approves and deploys them.
 
 The assistant only reads and drafts. The platform decides: it previews every change in Azure
@@ -19,9 +19,9 @@ Microsoft Entra ID, Azure deployment stacks, MSTest on Microsoft.Testing.Platfor
 | To see | Open |
 | --- | --- |
 | The product in one page: flow, architecture, key decisions, what is built | [docs/00-overview.md](docs/00-overview.md) |
-| The product, explained | [docs/demo/](docs/demo/) (narrated demo) and [prototype/fluent/](prototype/fluent/) (screens with a guided tour) |
+| The product, explained | [docs/demo/narration-script.md](docs/demo/narration-script.md) (narrated demo script) and [prototype/fluent/](prototype/fluent/) (clickable screens with a guided tour). Both were made before the code; some screens are not built |
 | How it is built | [docs/17-code-architecture.md](docs/17-code-architecture.md), [docs/18-architecture-gaps.md](docs/18-architecture-gaps.md), [docs/20-conventions-from-learn.md](docs/20-conventions-from-learn.md) |
-| Security | [docs/12-security-overview.md](docs/12-security-overview.md) |
+| Security | [docs/12-security-overview.md](docs/12-security-overview.md) (written at the design stage; what is built today is in [docs/00-overview.md](docs/00-overview.md)) |
 | How it is developed with AI agents | The section below, [CLAUDE.md](CLAUDE.md) and [.claude/](.claude/) (agents, skills and permissions) |
 | The code and its tests | [src/](src/), [hosts/](hosts/), [tests/](tests/) |
 
@@ -46,7 +46,6 @@ Older documents (01 to 04) are in Spanish. Everything newer is in English.
 
 ## How this is built with AI agents
 
-
 One person, Sebastián Rojo ("Sebs"), owns the project. AI agents (Claude Code) write the code, the
 tests and most of the documents. The rules both sides follow live in [CLAUDE.md](CLAUDE.md); the
 agents and skills in [.claude/](.claude/).
@@ -59,11 +58,11 @@ agents and skills in [.claude/](.claude/).
 | Rules of work | Sets the process, the invariants and the limits the agents work under, and changes them |
 | Decisions | Takes the product and policy decisions; his comment on a Jira ticket is the decision, and docs record it as "(Sebs, date)" |
 | Findings | Decides which review findings are real problems and which are out of scope |
-| Testing | Tries each batch by hand in the browser; what he finds becomes tickets (for example DOP-232 to DOP-236) |
+| Testing | Tries each batch by hand in the browser; what he finds becomes tickets (for example, five fixes from his first test of the request flow) |
 
 ### What the agents do
 
-| Agent | Work |
+| Agent or skill | Work |
 | --- | --- |
 | Main session | Writes the ticket, plans, sends work to subagents, decides within the owner's rules (how many review rounds, merging a reviewed and green PR) and reports |
 | `investigator` | Reads the code and says what it does today, with a file and line behind every claim; read-only |
@@ -76,7 +75,7 @@ agents and skills in [.claude/](.claude/).
 - **Ticket first.** Every change starts as a Jira ticket with "done when" lines someone else can check,
   read against the code by a fresh reviewer before work starts.
 - **Fresh reviewers.** Each review round gets a new read-only reviewer that has not seen the
-  conversation. Round 1 has two independent readers, one of them adversarial. Past six rounds the
+  conversation. Round 1 has two independent readers, one of them adversarial (one adversarial reader alone on a small change). Past six rounds the
   owner is told.
 - **Prove before fixing.** Each finding gets a failing test first, and another agent confirms the
   problem exists. Then it is fixed.
@@ -90,5 +89,5 @@ agents and skills in [.claude/](.claude/).
   force-push, rebase, hard reset or amend, and the known commands that print secrets are denied. Azure
   writes follow a written rule: a monthly spending cap, private by default, and every action logged.
 - **Shared resources.** Heavy test runs wait in a single queue ([tools/heavy-run/](tools/heavy-run/)),
-  at most three agents write code at once, and hosted CI runs once a day to stay within the free
-  pipeline minutes.
+  at most three agents write code at once, and hosted CI runs once a day to limit hosted CI
+  minutes.
