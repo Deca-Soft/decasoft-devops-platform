@@ -16,9 +16,10 @@ signin_identity() {
   if ! az account show -o none 2>/dev/null; then
     mkdir -p "$AZURE_CONFIG_DIR"
     local appid tenant
-    appid=$(node -p "require('~/.secrets/test/$label.json').appId"); tenant=$(node -p "require('~/.secrets/test/$label.json').tenant")
-    az login --service-principal -u "$appid" --certificate "~/.secrets/test/$label.pem" --tenant "$tenant" -o none 2>/dev/null \
-      || az login --service-principal -u "$appid" -p "~/.secrets/test/$label.pem" --tenant "$tenant" -o none
+    local dir="${SECRETS_DIR:?set SECRETS_DIR to the folder that holds the test identities}"
+    appid=$(node -p "require('$dir/$label.json').appId"); tenant=$(node -p "require('$dir/$label.json').tenant")
+    az login --service-principal -u "$appid" --certificate "$dir/$label.pem" --tenant "$tenant" -o none 2>/dev/null \
+      || az login --service-principal -u "$appid" -p "$dir/$label.pem" --tenant "$tenant" -o none
     az account set -s "$SUB" -o none 2>/dev/null || true
   fi
 }

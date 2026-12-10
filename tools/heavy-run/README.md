@@ -22,9 +22,9 @@ frees the lock, so nobody stays blocked.
 Always use the copy in the main checkout, so every worktree uses the same lock:
 
 ```bash
-pwsh -NoProfile -File ~/source/repos/DevopsApp/tools/heavy-run/heavy-run.ps1 \
+pwsh -NoProfile -File <main checkout>/tools/heavy-run/heavy-run.ps1 \
   -Label "DOP-96 CI filter" \
-  -Command 'cd ~/source/repos/DevopsApp-wt/DOP-96 && dotnet test --solution Decasoft.DevOpsPlatform.slnx --filter "TestCategory!=LocalOnly"'
+  -Command 'cd <worktree of DOP-96> && dotnet test --solution Decasoft.DevOpsPlatform.slnx --filter "TestCategory!=LocalOnly"'
 ```
 
 - `-Label`: the ticket and what runs. It is shown to whoever waits.

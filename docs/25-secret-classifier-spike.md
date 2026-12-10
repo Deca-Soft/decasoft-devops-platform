@@ -4,7 +4,7 @@ Can a small classifier, running inside the app process on CPU, flag "possible se
 the person before sending (DOP-81)? This spike trained three candidates on the repository's scanner corpora plus
 synthetic text, ran them in .NET through ONNX Runtime and measured them. Spike only: nothing is wired into the app.
 
-Measured on 2026-12-07 on the developer's machine (an 8-core desktop CPU, 32 GB). Every number below comes from a run recorded in
+Measured on 2026-12-07 on a desktop machine (8 cores, 32 GB). Every number below comes from a run recorded in
 §9. App Service B1 was not measured.
 
 ## 1. Answer
@@ -66,7 +66,7 @@ and `py-spy` MIT.
 
 ## 4. Data
 
-All files live outside the repository, under `~\DevopsApp-ml\data`. Only `generate_dataset.py` is in the
+All files live outside the repository, under `%USERPROFILE%\DevopsApp-ml\data`. Only `generate_dataset.py` is in the
 repository.
 
 | Source | Rows | Label | Split |
@@ -486,7 +486,7 @@ on a later `main` the corpora hold `KnownGaps` and the scanner has changed, so t
 14adc1d with the spike's probe (6d971a6) added.
 
 ```sh
-ML=~/DevopsApp-ml
+ML="$USERPROFILE/DevopsApp-ml"
 py -3.14 -m venv $ML/venv
 PIP_NO_CACHE_DIR=1 $ML/venv/Scripts/python.exe -m pip install --index-url https://pypi.org/simple \
   -r tools/secret-classifier/requirements.txt
@@ -545,7 +545,7 @@ $PROBE scan-files tools/secret-classifier docs/25-secret-classifier-spike.md doc
 ## 10. Downloads
 
 All public, none needed a login. Model files came from the models' own Hugging Face organisations over HTTPS
-(`HF_HUB_DISABLE_XET=1` after the Xet transfer stalled), into `~\DevopsApp-ml\hf-cache`.
+(`HF_HUB_DISABLE_XET=1` after the Xet transfer stalled), into `%USERPROFILE%\DevopsApp-ml\hf-cache`.
 
 | What | Source | Size |
 | --- | --- | --- |

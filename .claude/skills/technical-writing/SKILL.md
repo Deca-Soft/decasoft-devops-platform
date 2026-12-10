@@ -3,7 +3,7 @@ name: technical-writing
 description: >-
   Wording for DevopsApp prose once the claims are settled: a doc under docs/, CLAUDE.md, a skill or
   agent, an ADR, a handoff, a bridge message, a commit message, or material shared with people outside
-  the repository. Sentences, structure, tables, noise to cut, length, and Sebs's own rules for shared
+  the repository. Sentences, structure, tables, noise to cut, length, and the project rules for shared
   material.
 when_to_use: >-
   After audience and truthfulness are settled, when what is left is the wording.
@@ -17,7 +17,7 @@ Settle two things before the wording: **who is reading**, and **whether every cl
 and the decisions today**. Tightening prose around something wrong only makes it more persuasive. What
 follows is about the prose.
 
-### Sebs's rules
+### Project rules
 
 - Everything in the repository is in English. Chat with Sebs is in Spanish.
 - Tables for parallel facts; short sentences; a soft, friendly tone.

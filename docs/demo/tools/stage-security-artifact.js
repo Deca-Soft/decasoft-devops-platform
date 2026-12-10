@@ -1,6 +1,6 @@
 // Builds the publishable copy of the security page: no document tags, plus only the clips it uses.
 const fs = require('fs'), path = require('path');
-const demo = '~/source/repos/DevopsApp/docs/demo/', out = path.join(__dirname, 'artifact-security');
+const demo = path.resolve(__dirname, '..').replace(/\\/g, '/') + '/', out = path.join(__dirname, 'artifact-security');
 fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(path.join(out, 'audio'), { recursive: true });
 let html = fs.readFileSync(demo + 'security-preview.html', 'utf8')
   .replace(/<!doctype html>\r?\n?/i, '').replace(/<\/?(html|head|body)(\s[^>]*)?>\r?\n?/gi, '')

@@ -47,7 +47,7 @@ echo "== who and what: Activity log (last 3 hours)"
 az monitor activity-log list -g "$RG" --offset 3h -o json > "$OUT/activity.json" 2>/dev/null
 node -e "
 const l=JSON.parse(require('fs').readFileSync('$OUT/activity.json','utf8'));
-const ids={}; for (const n of ['reader','settings','webcontrib']) ids[require('~/.secrets/test/'+n+'.json').appId]=n;
+const ids={}; for (const n of ['reader','settings','webcontrib']) ids[require('${SECRETS_DIR:?set SECRETS_DIR}/'+n+'.json').appId]=n;
 const rows={}; for (const e of l) { const op=(e.operationName&&e.operationName.value)||''; if(!/Web\/sites/i.test(op)) continue;
   const who=ids[e.caller]||(/@/.test(e.caller||'')?'owner user':(e.caller||'?').slice(0,8)); const k=op+' | '+who+' | '+((e.status&&e.status.value)||'');
   rows[k]=(rows[k]||0)+1; }

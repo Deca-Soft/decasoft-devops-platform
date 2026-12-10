@@ -115,7 +115,7 @@ Canaries are searched for as the literal value **and** as base64, URL-encoded, J
 
 ## Tenant test results (2026-12-05)
 
-Run by Sebs in the throwaway group `rg-appsettings-test-a1b2c3` (Linux S1, staging slot, Key Vault, storage) with dummy canary values; identities: Reader, the custom settings-reader role, Website Contributor, and Sebs (Owner). Outputs scanned for every canary in literal, base64, URL-encoded, JSON-escaped and 12-character forms; only file names and hits were printed.
+Run by Sebs in the throwaway group `rg-appsettings-test-a1b2c3` (Linux S1, staging slot, Key Vault, storage) with dummy canary values; identities: Reader, the custom settings-reader role, Website Contributor, and the owner. Outputs scanned for every canary in literal, base64, URL-encoded, JSON-escaped and 12-character forms; only file names and hits were printed.
 
 | Question | Result |
 | --- | --- |

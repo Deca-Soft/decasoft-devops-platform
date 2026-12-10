@@ -21,7 +21,7 @@ trained models and results. The data step runs in a checkout of `main` at 14adc1
 are the ones the spike used, with the probe from the spike commit 6d971a6.
 
 ```powershell
-$ml = '~\DevopsApp-ml'; $out = 'D:\DevopsApp-ml'
+$ml = "$env:USERPROFILE\DevopsApp-ml"; $out = 'D:\DevopsApp-ml'
 py -3.14 -m venv "$ml\venv"
 & "$ml\venv\Scripts\python.exe" -m pip install --no-cache-dir --index-url https://pypi.org/simple -r tools/secret-classifier/requirements.txt
 

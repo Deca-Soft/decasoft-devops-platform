@@ -8,7 +8,7 @@ never fill the CPU and memory at once. Callers wait in line for a machine-wide n
 Windows releases the mutex when its holder dies, so a crashed run never blocks the line.
 
 .EXAMPLE
-pwsh -NoProfile -File ~/source/repos/DevopsApp/tools/heavy-run/heavy-run.ps1 -Label "DOP-96 CI filter" -Command 'cd C:/x && dotnet test --solution Decasoft.DevOpsPlatform.slnx --filter "TestCategory!=LocalOnly"'
+pwsh -NoProfile -File <main checkout>/tools/heavy-run/heavy-run.ps1 -Label "DOP-96 CI filter" -Command 'cd C:/x && dotnet test --solution Decasoft.DevOpsPlatform.slnx --filter "TestCategory!=LocalOnly"'
 #>
 [CmdletBinding()]
 param(

@@ -1,6 +1,6 @@
 // Builds docs/demo/security-preview.html: the security explainer as a voiced web page with demo-like controls.
 const fs = require('fs'), path = require('path');
-const demo = '~/source/repos/DevopsApp/docs/demo/';
+const demo = path.resolve(__dirname, '..').replace(/\\/g, '/') + '/';
 const narration = JSON.parse(fs.readFileSync(demo + 'narration-security.json', 'utf8'));
 let stage = fs.readFileSync(path.join(__dirname, 'stage.html'), 'utf8');
 const style = stage.slice(stage.indexOf('<style>') + 7, stage.indexOf('</style>'));
@@ -41,7 +41,7 @@ replaceScene(5, `  <div class="kicker el" data-k="0">5 · Limits of each agent</
 swap('<p style="margin-top:22px">Goal set. <span style="color:var(--amber)">How to enforce it: not decided yet.</span></p>', '<p style="margin-top:22px; color:var(--amber)">Check still being designed</p>');
 swap('<p style="color:#fff; font-size:32px">Removed by the platform</p>', '<p style="color:#fff; font-size:32px">The platform strips the secrets it finds</p>');
 swap('<p style="margin-top:22px">Note: the platform itself <span style="color:var(--amber)">does read setting values</span> when Azure returns them.</p>', '<p style="margin-top:22px">So that code <span style="color:var(--amber)">does see the values</span>.</p>');
-swap('<p style="margin-top:10px">→ Claude API, the Claude API</p>', '<p style="margin-top:10px">→ Claude API, the Claude API</p><p style="margin-top:8px; font-size:24px">Includes names, for example in owner tags</p>');
+swap('<p style="margin-top:10px">→ Claude API</p>', '<p style="margin-top:10px">→ Claude API</p><p style="margin-top:8px; font-size:24px">Includes names, for example in owner tags</p>');
 swap('<p style="color:#fff; font-size:32px">The platform strips the secrets it finds</p>', '<p style="color:#fff; font-size:32px">The platform filters out secrets before anything reaches the agent.</p>');
 swap('<p style="margin-top:22px">So that code <span style="color:var(--amber)">does see the values</span>.</p>', '');
 // On screen only: the Azure hosting option under the data cards.
