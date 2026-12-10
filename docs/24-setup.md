@@ -11,7 +11,7 @@ Every value below in angle brackets is a placeholder: `<tenant-id>`, `<client-id
 | You need | Why |
 | --- | --- |
 | Windows with PowerShell 7 | The setup script and the commands below are PowerShell 7; the sign-in certificate lives in the Windows certificate store |
-| .NET SDK 10.0.402 exactly | `global.json` pins it and allows no roll-forward |
+| .NET SDK 10.0.405 exactly | `global.json` pins it and allows no roll-forward |
 | Azure CLI, signed in with `az login --tenant <tenant-id>` | The setup script reads and writes the registration through it, and the app calls Azure as you through it |
 | For step 2, the Application Developer role; no admin role | You become the owner of the registration you create ([delegate app registration permissions](https://learn.microsoft.com/entra/identity/role-based-access-control/delegate-app-roles)). Members without an admin role may often register applications already, but Graph creates the service principal of a single-tenant app for its non-admin owner only with this role ([create a service principal](https://learn.microsoft.com/graph/api/serviceprincipal-post-serviceprincipals)) |
 | Cloud Application Administrator, once per registration, for step 2's consent and step 5's first assignment | The lowest admin role that grants consent for sign-in ([grant admin consent](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-admin-consent)); an owner of the service principal may assign people too ([assign users](https://learn.microsoft.com/entra/identity/enterprise-apps/assign-user-or-group-access-portal)) |
