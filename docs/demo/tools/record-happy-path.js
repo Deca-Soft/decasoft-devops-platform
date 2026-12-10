@@ -2,7 +2,7 @@
 const fs = require('fs'), path = require('path'), { execFileSync } = require('child_process');
 const { chromium } = require('../browser/node_modules/playwright-core');
 const ffmpeg = require('ffmpeg-static');
-const repo = '~/source/repos/DevopsApp/';
+const repo = path.resolve(__dirname, '../../..').replace(/\\/g, '/') + '/';
 const base = 'file:///' + repo + 'prototype/';
 const shots = path.join(__dirname, 'shots');
 fs.rmSync(shots, { recursive: true, force: true }); fs.mkdirSync(shots);

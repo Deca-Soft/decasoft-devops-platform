@@ -1,6 +1,6 @@
 // Builds a publishable copy of the prototype: the main page without document tags, everything else as is.
 const fs = require('fs'), path = require('path');
-const src = '~/source/repos/DevopsApp/prototype';
+const src = path.resolve(__dirname, '../../../prototype');
 const out = path.join(__dirname, 'artifact');
 const tourPath = path.join(src, 'tour/tour.js');
 let tour = fs.readFileSync(tourPath, 'utf8');

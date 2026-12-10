@@ -2,7 +2,7 @@
 name: resource-impact-checklist
 description: >-
   Review checklist for what a DevopsApp change consumes idle, per open tab and at ten times today's
-  use: Azure resources and their monthly cost against the cap in CLAUDE.md, database sessions, Blazor
+  use: Azure resources and their monthly cost against the cap in CLAUDE.local.md, database sessions, Blazor
   circuits, timers, logs, Azure and Claude calls, CI minutes.
 when_to_use: >-
   Reviewing a diff that adds or changes a background job, timer or poll, a per-circuit loop, a log
@@ -16,7 +16,8 @@ A box that cannot be ticked is a finding; name the rule in `resource-impact` it 
 
 - [ ] Impact stated idle, per user, per tab and at 10×, with a before and after measurement.
 - [ ] Anything new in Azure: free tier checked first, monthly price found before it was created, and
-      the Azure rule in `CLAUDE.md` ("Implementer rules") followed for the cap, tags and log.
+      the Azure rule in `CLAUDE.md` ("Implementer rules") followed for the tags, and the cap and log named
+      in `CLAUDE.local.md` (no such file: nothing that costs was created).
 - [ ] No new timer that calls the server or the database where an event exists; none per circuit while
       nobody looks.
 - [ ] Nothing new holds a database session open or keeps a serverless database online while idle;

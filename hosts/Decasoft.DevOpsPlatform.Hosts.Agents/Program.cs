@@ -72,7 +72,7 @@ internal static class McpEndpoint
 {
     public static async Task<IResult> HandleAsync(HttpContext http, McpSessions sessions, McpServer server)
     {
-        // A browser always sends Origin; the CLI never does (DecaSoft's PlatformMcpEndpoint rule).
+        // A browser always sends Origin; the CLI never does (an earlier platform's PlatformMcpEndpoint rule).
         if (http.Request.Headers.Origin.Count > 0)
         {
             return Results.StatusCode(StatusCodes.Status403Forbidden);

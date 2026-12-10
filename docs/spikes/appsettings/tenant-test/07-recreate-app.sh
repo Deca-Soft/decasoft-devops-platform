@@ -5,6 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 export AZURE_CORE_ONLY_SHOW_ERRORS=true MSYS_NO_PATHCONV=1
 source state.env
+SECRETS_DIR="${SECRETS_DIR:-$(cygpath -m "$USERPROFILE/.secrets/test")}"
 source canaries.env
 PLAN_LOC=westus2   # S1 had no quota in eastus2, eastus or centralus
 az appservice plan create -g "$RG" -n "$PLAN" --sku S1 --is-linux -l "$PLAN_LOC" -o none
@@ -21,7 +22,7 @@ az webapp config appsettings set -g "$RG" -n "$APP" --slot staging -o none --set
 az webapp config appsettings set -g "$RG" -n "$APP" --slot staging -o none --slot-settings "STICKY_X=$CANARY_SLOT"
 echo "plan, app, slot and dummy settings recreated"
 if [ "${1:-}" = "--with-webcontrib" ]; then
-  WC=$(node -p "require('~/.secrets/test/webcontrib.json').appId")
+  WC=$(node -p "require('$SECRETS_DIR/webcontrib.json').appId")
   az role assignment create --assignee "$WC" --role "Website Contributor" --scope "/subscriptions/$SUB/resourceGroups/$RG" -o none
   echo "Website Contributor given back to the test identity"
 fi
