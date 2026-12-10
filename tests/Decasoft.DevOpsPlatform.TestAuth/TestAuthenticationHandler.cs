@@ -27,6 +27,8 @@ public sealed class TestAuthenticationHandler(
         [
             new("name", UserName),
             new("oid", "00000000-0000-0000-0000-000000000001"),
+            // As in an Entra ID token. SignalR keys a connection's user on it; without it, on every claim, and the session times below change per request.
+            new("sub", "test-user-subject"),
             // The session claims the real sign-in adds (docs/18: the same claims). No Users row backs user 1, so an
             // operation from this identity is still refused.
             new("platform_user_id", "1"),
