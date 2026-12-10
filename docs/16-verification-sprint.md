@@ -1,5 +1,7 @@
 # Verification sprint: what else the test environment can prove
 
+> **Historical.** Written before the code it describes, and kept as a record. The current picture is in [00-overview.md](00-overview.md).
+
 Date: 2026-12-05 · Planning by an Opus agent (nothing run against Azure). **One review only** (not yet reviewed).
 
 Test environment (created 2026-12-04/05 with Sebs's OK): resource group `rg-appsettings-test-a1b2c3` (eastus2) in a test subscription, Linux S1 plan in **westus2** (S1 had no quota in eastus2, eastus, centralus), web app with a `staging` slot, Key Vault (access policies), storage account, custom role (site read + config list, assignable only to that group) and three temporary service principals with certificate sign-in (Reader, the custom role, Website Contributor) scoped to that group. Dummy canary values only. Scripts 01–05 in the session's temporary folder cover the [14](14-app-settings-analysis.md) test plan; a local hook stops the agent from reading settings, so Sebs runs the reading part.
