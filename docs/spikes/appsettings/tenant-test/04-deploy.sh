@@ -3,7 +3,7 @@
 source "$(dirname "$0")/lib.sh"
 ARM=https://management.azure.com
 OUT=out/deploy; rm -rf "$OUT"; mkdir -p "$OUT" bicep
-cp ~/source/repos/DevopsApp/docs/spikes/appsettings/{merge-module,settings-merge,full-list-kvref}.bicep bicep/
+cp "$TESTDIR"/../{merge-module,settings-merge,full-list-kvref}.bicep bicep/
 
 settings_snapshot() { unset AZURE_CONFIG_DIR; az rest --method POST --url "$ARM$SITE/config/appsettings/list?api-version=$API" > "$OUT/$1.txt" 2>/dev/null; }
 count_container_starts() {

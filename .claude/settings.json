@@ -59,8 +59,6 @@
       "PowerShell(az account show*)",
       "Bash(az account list*)",
       "PowerShell(az account list*)",
-      "Bash(az account get-access-token*)",
-      "PowerShell(az account get-access-token*)",
       "Bash(az * list*)",
       "PowerShell(az * list*)",
       "Bash(az * show*)",
@@ -182,7 +180,9 @@
       "Bash(az appconfig kv show*)",
       "PowerShell(az appconfig kv show*)",
       "Bash(az appconfig kv export*)",
-      "PowerShell(az appconfig kv export*)"
+      "PowerShell(az appconfig kv export*)",
+      "Bash(az account get-access-token*)",
+      "PowerShell(az account get-access-token*)"
     ]
   }
 }

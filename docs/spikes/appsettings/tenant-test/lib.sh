@@ -4,6 +4,7 @@ TESTDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$TESTDIR"
 export AZURE_CORE_ONLY_SHOW_ERRORS=true MSYS_NO_PATHCONV=1
 source state.env
+SECRETS_DIR="${SECRETS_DIR:-$(cygpath -m "$USERPROFILE/.secrets/test")}"
 source canaries.env
 API=2024-04-01
 SITE=/subscriptions/$SUB/resourceGroups/$RG/providers/Microsoft.Web/sites/$APP
@@ -16,9 +17,10 @@ signin_identity() {
   if ! az account show -o none 2>/dev/null; then
     mkdir -p "$AZURE_CONFIG_DIR"
     local appid tenant
-    appid=$(node -p "require('~/.secrets/test/$label.json').appId"); tenant=$(node -p "require('~/.secrets/test/$label.json').tenant")
-    az login --service-principal -u "$appid" --certificate "~/.secrets/test/$label.pem" --tenant "$tenant" -o none 2>/dev/null \
-      || az login --service-principal -u "$appid" -p "~/.secrets/test/$label.pem" --tenant "$tenant" -o none
+    local dir="$SECRETS_DIR"
+    appid=$(node -p "require('$dir/$label.json').appId"); tenant=$(node -p "require('$dir/$label.json').tenant")
+    az login --service-principal -u "$appid" --certificate "$dir/$label.pem" --tenant "$tenant" -o none 2>/dev/null \
+      || az login --service-principal -u "$appid" -p "$dir/$label.pem" --tenant "$tenant" -o none
     az account set -s "$SUB" -o none 2>/dev/null || true
   fi
 }

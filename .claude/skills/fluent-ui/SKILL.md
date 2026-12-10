@@ -36,7 +36,7 @@ reason to widen the test.
 
 ### Why Fluent 2
 
-The IT team lives in the Azure portal, Entra and Microsoft 365. Fluent 2 gives the same header, nav,
+Users of an Azure platform live in the Azure portal, Entra and Microsoft 365. Fluent 2 gives the same header, nav,
 command bar, message bars, badges and dialogs, so the app reads as one of those tools and nobody learns a
 new visual language. Fluent UI Blazor ships it as Blazor components, so screens stay C#. Everything is
 built on tokens: one set of names, three sets of values.

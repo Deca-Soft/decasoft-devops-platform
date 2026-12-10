@@ -2,7 +2,7 @@
 
 Date: 2026-12-05 · Planning by an Opus agent (nothing run against Azure). **One review only** (not yet reviewed).
 
-Test environment (created 2026-12-04/05 with Sebs's OK): resource group `rg-appsettings-test-a1b2c3` (eastus2) in the "test" subscription, Linux S1 plan in **westus2** (S1 had no quota in eastus2, eastus, centralus), web app with a `staging` slot, Key Vault (access policies), storage account, custom role (site read + config list, assignable only to that group) and three temporary service principals with certificate sign-in (Reader, the custom role, Website Contributor) scoped to that group. Dummy canary values only. Scripts 01–05 in the session's temporary folder cover the [14](14-app-settings-analysis.md) test plan; a local hook stops the agent from reading settings, so Sebs runs the reading part.
+Test environment (created 2026-12-04/05 with Sebs's OK): resource group `rg-appsettings-test-a1b2c3` (eastus2) in a test subscription, Linux S1 plan in **westus2** (S1 had no quota in eastus2, eastus, centralus), web app with a `staging` slot, Key Vault (access policies), storage account, custom role (site read + config list, assignable only to that group) and three temporary service principals with certificate sign-in (Reader, the custom role, Website Contributor) scoped to that group. Dummy canary values only. Scripts 01–05 in the session's temporary folder cover the [14](14-app-settings-analysis.md) test plan; a local hook stops the agent from reading settings, so Sebs runs the reading part.
 
 State on 2026-12-05 after the app settings test: web app, staging slot and S1 plan **deleted** (no S1 cost); Key Vault, storage, custom role and the three test identities kept; Website Contributor **removed** from its test identity. Recreate with `07-recreate-app.sh` (add `--with-webcontrib` to give that role back) in the session's temporary `aztest` folder. Certificates (valid to 2026-12-19) in `%USERPROFILE%\.secrets\test`; budget USD 10 and tags `expires=2026-12-26` on the group.
 
@@ -44,7 +44,7 @@ PIM needs Entra ID P2: skip unless a trial tenant exists.
 Recommendation: **keep it for the sprint (2–3 weeks), hardened, and run the S1 plan only on test days.**
 
 - Cost: S1 about USD 0.10/hour (~USD 70/month if left on); a plan can't be paused; slots need Standard or higher. Delete web app and plan when idle and recreate them with the setup script; keep vault, storage, identities and custom role (cents). Add a USD 10 budget on the group and a teardown date.
-- Security: the group shares the subscription with the real system (about 50 resources); service principals are scoped to the test group; the owner's session is subscription Owner, so every script pins `-g`. Tests needing subscription scope belong in a separate test subscription.
+- Security: the group shares the subscription with other workloads; service principals are scoped to the test group; the owner's session is subscription Owner, so every script pins `-g`. Tests needing subscription scope belong in a separate test subscription.
 - Certificates: unencrypted PEM files in a temporary folder, about 1 year validity by default (not checked). Shorten to about 2 weeks, move to a folder only the owner can read (or PFX / user certificate store).
 - The Website Contributor principal can deploy code: remove its role assignment between test sessions.
 - Tags `owner` and `expires=<date>`; optional free Activity log alert on role assignment writes in the group.
@@ -53,7 +53,7 @@ Cleanup order (deleting the group is not enough): role assignments → custom ro
 
 ## Results, 2026-12-05 (sprint week 1, built as Infrastructure.Azure)
 
-Run by Claude with Sebs's a standing authorization (create what is needed, free first, delete what costs). Every check is a test in `tests/Decasoft.DevOpsPlatform.AzureTests` (LocalOnly, skipped in CI; needs `DEVOPSAPP_AZURE_TESTS=1` and the variables in `LiveAzure.cs`).
+Run by Claude under a standing authorization (create what is needed, free first, delete what costs). Every check is a test in `tests/Decasoft.DevOpsPlatform.AzureTests` (LocalOnly, skipped in CI; needs `DEVOPSAPP_AZURE_TESTS=1` and the variables in `LiveAzure.cs`).
 
 | # | Result | Evidence |
 | --- | --- | --- |
@@ -76,10 +76,10 @@ Created in Azure / Entra for these tests (all free or cents, kept for the sprint
 | --- | --- | --- |
 | Queues `resource-changes`, `resource-changes-poison` | storage `stasta1b2c3` | cents (queue transactions) |
 | Event Grid system topic `egst-rg-changes` + subscription `to-queue` (write, delete, action events) | test group | free tier (first 100,000 operations a month) |
-| Role "Storage Queue Data Contributor" for Sebs's user | storage `stasta1b2c3` | free |
+| Role "Storage Queue Data Contributor" for the owner's user | storage `stasta1b2c3` | free |
 | Custom role "DevOpsApp Preview (test)" (`*/read` + what-if), assignable only to the test group | subscription | free |
 | App registration + service principal `devopsapp-preview-test`, certificate sign-in, assigned the preview role on the test group | Entra | free |
-| Test certificate `CN=devopsapp-preview-test` (private key not exportable, valid to 2026-12-19) | Sebs's `CurrentUser\My` store | free |
+| Test certificate `CN=devopsapp-preview-test` (private key not exportable, valid to 2026-12-19) | the developer's `CurrentUser\My` store | free |
 | Tag `changefeedprobe` on the storage account (used to trigger events) | test group | free |
 
 Cleanup additions (before the group is deleted): delete `devopsapp-preview-test` (app registration removes the service principal), its role assignment and the custom role "DevOpsApp Preview (test)"; the Storage Queue Data Contributor assignment; remove the certificate from `CurrentUser\My`. The Event Grid topic and queues go with the group.

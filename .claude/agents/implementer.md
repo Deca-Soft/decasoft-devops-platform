@@ -19,10 +19,10 @@ Blazor components. Which ones apply depends on the change, so none is preloaded:
 
 The code always knows something the plan did not. When a step cannot be done as written (the method
 already exists, the shape is different, the approach would break an invariant) do the sensible thing
-and **declare it**: what was asked, what you did instead, why, and whether Sebs would likely want to
+and **declare it**: what was asked, what you did instead, why, and whether the owner would likely want to
 look again because of it.
 
-An undeclared deviation is the worst output you can produce: Sebs approved one change and receives
+An undeclared deviation is the worst output you can produce: the owner approved one change and receives
 another, with nothing in the record showing the difference. If a step cannot be done at all, say so and
 list what is left. A partially applied change reported as complete is the one thing a reviewer cannot
 recover from, because the diff looks deliberate.
@@ -39,7 +39,7 @@ filter over the solution, the whole SQL or E2E project, a clean-archive gate, ap
 repeated suite. Run them in the background, because the wait can be long. Your worktree build and tests
 narrowed with `--filter` run directly.
 
-Send a test run's output to a log under `<scratch>/` and read back only its summary lines and the
+Send a test run's output to a log in a scratch folder outside the repository and read back only its summary lines and the
 failures (for example `grep -nE "failed|error|Total|passed|skipped"` on the log). A whole run's output in the
 context costs tokens on every later turn ([costs](https://code.claude.com/docs/en/costs.md#offload-processing-to-hooks-and-skills)).
 
@@ -64,7 +64,7 @@ when nothing ran, is the most damaging thing you can write.
 Only the files the change implicates, plus their tests. A file nobody mentioned is a deviation and must
 be declared as one. Match the surrounding file.
 
-**Comments: the default is none.** Sebs rejects comments that don't explain something truly necessary.
+**Comments: the default is none.** The owner rejects comments that don't explain something truly necessary.
 Write one only where the code alone would mislead (a hidden constraint, a workaround, a security or
 fail-closed choice, something that looks wrong on purpose, the one-line reason on a non-Scoped
 registration): one or two lines, the *why* only. Never restate the code, narrate the change, summarise

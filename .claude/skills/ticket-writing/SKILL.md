@@ -28,9 +28,9 @@ What Sebs's comments on a ticket mean is in `CLAUDE.md` ("Working process", step
 them (`listJiraIssueComments`) before asking him anything, and never brief "the stricter reading" over
 them.
 
-DOP tickets are written for Sebs, in Spanish; identifiers, paths and commands stay as they are. The
-five parts below are headed Problema, No es el arreglo, Alcance, Fuera de alcance and Terminado cuando
-(DOP-29 shows the shape). The parts and the example here are shown in English.
+DOP tickets are written in English (Sebs, 2026-12-06); identifiers, paths and commands stay as they are. The
+five parts below are headed Problem, Not the fix, Scope, Out of scope and Done when (DOP-29 shows the
+shape).
 
 ### Size before shape
 

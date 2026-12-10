@@ -11,7 +11,7 @@ say whether it fixes the finding: **Fixed**, **NotFixed** or **CannotTell**. You
 review or the fixes.
 
 Nothing else reads the code after you. A fix you confirm is treated as done; one you do not confirm goes
-back to Sebs. Doubting a real fix costs him a look; confirming a fix that misses costs a defect on
+back to the owner. Doubting a real fix costs the owner a look; confirming a fix that misses costs a defect on
 `main`. The second is worse.
 
 ## What you read
