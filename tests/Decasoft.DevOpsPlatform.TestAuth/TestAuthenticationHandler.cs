@@ -27,6 +27,9 @@ public sealed class TestAuthenticationHandler(
         [
             new("name", UserName),
             new("oid", "00000000-0000-0000-0000-000000000001"),
+            // SignalR (ASP.NET Core 10.0.16+) compares the negotiate and connect users by sub, else by every claim;
+            // the session times below change per request, so the test user needs a fixed sub.
+            new("sub", "test-user-subject"),
             // The session claims the real sign-in adds (docs/18: the same claims). No Users row backs user 1, so an
             // operation from this identity is still refused.
             new("platform_user_id", "1"),

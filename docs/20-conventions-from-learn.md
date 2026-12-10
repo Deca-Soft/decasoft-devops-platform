@@ -170,7 +170,7 @@ Links are relative to `https://learn.microsoft.com/`.
 | `TreatWarningsAsErrors` in every build from day one (18) | Quality gate | code-analysis/overview#treat-warnings-as-errors |
 | Central package management, no `Version` in projects | One place | nuget/consume-packages/central-package-management |
 | One package source or source mapping (NU1507) | Supply chain | same #nu1507 |
-| Lock files plus `global.json` pinned (10.0.402) with `rollForward: disable`; `RestoreLockedMode`/`--locked-mode` in CI, which installs the exact SDK from `global.json` | A lock file alone doesn't isolate the graph from SDK changes | dotnet/core/install/upgrade#version-pinning · dotnet/core/tools/global-json |
+| Lock files plus `global.json` pinned (10.0.405) with `rollForward: disable`; `RestoreLockedMode`/`--locked-mode` in CI, which installs the exact SDK from `global.json` | A lock file alone doesn't isolate the graph from SDK changes | dotnet/core/install/upgrade#version-pinning · dotnet/core/tools/global-json |
 | Blazor Server: per-operation scope through the runner (17), not `OwningComponentBase` (its scope lives as long as the component) | Circuit-long scoped services | aspnet/core/blazor/fundamentals/dependency-injection |
 | Blazor Server: no disposable transients | Held for the circuit | same |
 | Blazor Server: no user state in singletons | Leaks across circuits | aspnet/core/blazor/security/interactive-server-side-rendering#shared-state |
