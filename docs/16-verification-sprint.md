@@ -44,7 +44,7 @@ PIM needs Entra ID P2: skip unless a trial tenant exists.
 Recommendation: **keep it for the sprint (2–3 weeks), hardened, and run the S1 plan only on test days.**
 
 - Cost: S1 about USD 0.10/hour (~USD 70/month if left on); a plan can't be paused; slots need Standard or higher. Delete web app and plan when idle and recreate them with the setup script; keep vault, storage, identities and custom role (cents). Add a USD 10 budget on the group and a teardown date.
-- Security: the group shares the subscription with the real system (about 50 resources); service principals are scoped to the test group; the owner's session is subscription Owner, so every script pins `-g`. Tests needing subscription scope belong in a separate test subscription.
+- Security: the group shares the subscription with other workloads; service principals are scoped to the test group; the owner's session is subscription Owner, so every script pins `-g`. Tests needing subscription scope belong in a separate test subscription.
 - Certificates: unencrypted PEM files in a temporary folder, about 1 year validity by default (not checked). Shorten to about 2 weeks, move to a folder only the owner can read (or PFX / user certificate store).
 - The Website Contributor principal can deploy code: remove its role assignment between test sessions.
 - Tags `owner` and `expires=<date>`; optional free Activity log alert on role assignment writes in the group.

@@ -28,7 +28,7 @@ What Sebs's comments on a ticket mean is in `CLAUDE.md` ("Working process", step
 them (`listJiraIssueComments`) before asking him anything, and never brief "the stricter reading" over
 them.
 
-DOP tickets are written in English (`CLAUDE.md`); identifiers, paths and commands stay as they are. The
+DOP tickets are written in English (Sebs, 2026-12-06); identifiers, paths and commands stay as they are. The
 five parts below are headed Problem, Not the fix, Scope, Out of scope and Done when (DOP-29 shows the
 shape).
 

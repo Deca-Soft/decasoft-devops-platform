@@ -19,7 +19,7 @@ frees the lock, so nobody stays blocked.
 
 ## How to call it
 
-Always use the copy in the main checkout, so every worktree uses the same lock:
+Always use the copy in the main checkout (the first entry of `git worktree list`), so every worktree uses the same lock:
 
 ```bash
 pwsh -NoProfile -File <main checkout>/tools/heavy-run/heavy-run.ps1 \

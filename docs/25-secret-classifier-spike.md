@@ -4,7 +4,7 @@ Can a small classifier, running inside the app process on CPU, flag "possible se
 the person before sending (DOP-81)? This spike trained three candidates on the repository's scanner corpora plus
 synthetic text, ran them in .NET through ONNX Runtime and measured them. Spike only: nothing is wired into the app.
 
-Measured on 2026-12-07 on a desktop machine (8 cores, 32 GB). Every number below comes from a run recorded in
+Measured on 2026-12-07 on an 8-core Zen 4 desktop (32 GB). Every number below comes from a run recorded in
 §9. App Service B1 was not measured.
 
 ## 1. Answer
@@ -487,13 +487,13 @@ on a later `main` the corpora hold `KnownGaps` and the scanner has changed, so t
 
 ```sh
 ML="$USERPROFILE/DevopsApp-ml"
-py -3.14 -m venv $ML/venv
-PIP_NO_CACHE_DIR=1 $ML/venv/Scripts/python.exe -m pip install --index-url https://pypi.org/simple \
+py -3.14 -m venv "$ML/venv"
+PIP_NO_CACHE_DIR=1 "$ML/venv/Scripts/python.exe" -m pip install --index-url https://pypi.org/simple \
   -r tools/secret-classifier/requirements.txt
 
 # Downloads, once: the files and revisions of §10
-export HF_HOME=$ML/hf-cache HF_HUB_DISABLE_TELEMETRY=1 HF_HUB_DISABLE_XET=1 HF_HUB_DOWNLOAD_TIMEOUT=30
-$ML/venv/Scripts/python.exe -I - <<'EOF'
+export HF_HOME="$ML/hf-cache" HF_HUB_DISABLE_TELEMETRY=1 HF_HUB_DISABLE_XET=1 HF_HUB_DOWNLOAD_TIMEOUT=30
+"$ML/venv/Scripts/python.exe" -I - <<'EOF'
 from huggingface_hub import snapshot_download
 snapshot_download("microsoft/deberta-v3-small", revision="a36c739020e01763fe789b4b85e2df55d6180012",
                   allow_patterns=["config.json", "pytorch_model.bin", "spm.model", "tokenizer_config.json"])
@@ -513,10 +513,10 @@ git -C $OLD checkout 6d971a6 -- tools/secret-classifier/probe
 dotnet build $OLD/tests/Decasoft.DevOpsPlatform.UnitTests/Decasoft.DevOpsPlatform.UnitTests.csproj
 dotnet build -c Release $OLD/tools/secret-classifier/probe
 OLD_PROBE="dotnet $OLD/tools/secret-classifier/probe/bin/Release/net10.0/SecretClassifierProbe.dll"
-$OLD_PROBE export-corpus $OLD/tests/Decasoft.DevOpsPlatform.UnitTests/bin/Debug/net10.0/Decasoft.DevOpsPlatform.UnitTests.dll $ML/data/corpus.jsonl
-$ML/venv/Scripts/python.exe -I tools/secret-classifier/generate_dataset.py $ML/data
-$OLD_PROBE label-rules $ML/data/test.jsonl $ML/data/rules-test.jsonl
-$OLD_PROBE label-rules $ML/data/messages.jsonl $ML/data/rules-messages.jsonl
+$OLD_PROBE export-corpus $OLD/tests/Decasoft.DevOpsPlatform.UnitTests/bin/Debug/net10.0/Decasoft.DevOpsPlatform.UnitTests.dll "$ML/data/corpus.jsonl"
+"$ML/venv/Scripts/python.exe" -I tools/secret-classifier/generate_dataset.py "$ML/data"
+$OLD_PROBE label-rules "$ML/data/test.jsonl" "$ML/data/rules-test.jsonl"
+$OLD_PROBE label-rules "$ML/data/messages.jsonl" "$ML/data/rules-messages.jsonl"
 
 # The probe of this checkout, for measurement and the file scan
 dotnet build -c Release tools/secret-classifier/probe
@@ -525,17 +525,17 @@ PROBE="dotnet tools/secret-classifier/probe/bin/Release/net10.0/SecretClassifier
 # Training and export, one model at a time
 export HF_HUB_OFFLINE=1
 for model in deberta-v3-small multilingual-minilm-l12 modernbert-base; do
-  $ML/venv/Scripts/python.exe -I -u -X utf8 tools/secret-classifier/train.py $model $ML/data D:/DevopsApp-ml/models/$model
-  $ML/venv/Scripts/python.exe -I -u -X utf8 tools/secret-classifier/export_onnx.py $model D:/DevopsApp-ml/models/$model $ML/data
+  "$ML/venv/Scripts/python.exe" -I -u -X utf8 tools/secret-classifier/train.py $model "$ML/data" "$ML/models/$model"
+  "$ML/venv/Scripts/python.exe" -I -u -X utf8 tools/secret-classifier/export_onnx.py $model "$ML/models/$model" "$ML/data"
 done
 
 # Measurement, one process at a time, nothing else running
 for model in multilingual-minilm-l12 deberta-v3-small modernbert-base; do
   for variant in fp32 int8; do
-    $PROBE measure D:/DevopsApp-ml/models/$model $variant $ML/data D:/DevopsApp-ml/results/$model-$variant.json --threads 1
+    $PROBE measure "$ML/models/$model" $variant "$ML/data" "$ML/results/$model-$variant.json" --threads 1
   done
-  $PROBE measure D:/DevopsApp-ml/models/$model int8 $ML/data D:/DevopsApp-ml/results/noarena/$model-int8.json --threads 1 --no-arena
-  $PROBE measure-messages D:/DevopsApp-ml/models/$model int8 $ML/data D:/DevopsApp-ml/results/messages/$model-int8.json
+  $PROBE measure "$ML/models/$model" int8 "$ML/data" "$ML/results/noarena/$model-int8.json" --threads 1 --no-arena
+  $PROBE measure-messages "$ML/models/$model" int8 "$ML/data" "$ML/results/messages/$model-int8.json"
 done
 
 # The scanner over every committed file of the spike
@@ -556,7 +556,7 @@ All public, none needed a login. Model files came from the models' own Hugging F
 | NuGet: `Microsoft.ML.OnnxRuntime` 1.32.0 (with `.Managed`), `Microsoft.ML.Tokenizers` 3.0.0 | nuget.org, the repository's only package source | 184 MB + 1 MB + 0.3 MB (packages) |
 
 `datasets` and `optimum` were not needed. The trained models, ONNX files, logs and results are on
-`D:\DevopsApp-ml`, because `C:` had 5 GB free during the run.
+a second drive (`$ML` pointed there for those steps), because the system drive had 5 GB free during the run.
 
 ## Reviews
 

@@ -4,11 +4,11 @@ set -uo pipefail
 cd "$(dirname "$0")"
 export AZURE_CORE_ONLY_SHOW_ERRORS=true MSYS_NO_PATHCONV=1
 source state.env
-SAFE="$USERPROFILE/.secrets/test"; SAFE=$(cygpath -u "$SAFE")
-mkdir -p "$SAFE"
+SECRETS_DIR="${SECRETS_DIR:-$(cygpath -m "$USERPROFILE/.secrets/test")}"
+mkdir -p "$SECRETS_DIR"
 
 echo "== tags"
-az group update -n "$RG" --tags purpose=appsettings-test delete=yes owner=srojo expires=2026-12-26 -o none && echo "  ok"
+az group update -n "$RG" --tags purpose=appsettings-test delete=yes owner=example expires=2026-12-26 -o none && echo "  ok"
 
 echo "== budget USD 10 on the group (alerts to subscription Owners)"
 cat > budget.json <<EOF
@@ -23,15 +23,12 @@ az rest --method PUT --url "https://management.azure.com/subscriptions/$SUB/reso
 echo "== Event Grid provider"
 az provider register -n Microsoft.EventGrid -o none && echo "  registration requested"
 
-echo "== certificates: replace with 2-week ones in $SAFE"
+echo "== certificates: replace with 2-week ones in $SECRETS_DIR"
 for label in reader settings webcontrib; do
   appid=$(node -p "require('./certs/$label.json').appId")
-  az ad app credential reset --id "$appid" --create-cert --end-date 2026-12-19 -o json > "$SAFE/$label.reset.json" 2> "$SAFE/$label.err" || { echo "  $label: FAILED"; continue; }
-  node -e "const fs=require('fs');const j=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));fs.copyFileSync(j.fileWithCertAndPrivateKey,process.argv[2]);fs.unlinkSync(j.fileWithCertAndPrivateKey);fs.unlinkSync(process.argv[1])" "$SAFE/$label.reset.json" "$SAFE/$label.pem"
-  cp "certs/$label.json" "$SAFE/$label.json"; rm -f "certs/$label.pem" "$SAFE/$label.err"
+  az ad app credential reset --id "$appid" --create-cert --end-date 2026-12-19 -o json > "$SECRETS_DIR/$label.reset.json" 2> "$SECRETS_DIR/$label.err" || { echo "  $label: FAILED"; continue; }
+  node -e "const fs=require('fs');const j=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));fs.copyFileSync(j.fileWithCertAndPrivateKey,process.argv[2]);fs.unlinkSync(j.fileWithCertAndPrivateKey);fs.unlinkSync(process.argv[1])" "$SECRETS_DIR/$label.reset.json" "$SECRETS_DIR/$label.pem"
+  cp "certs/$label.json" "$SECRETS_DIR/$label.json"; rm -f "certs/$label.pem" "$SECRETS_DIR/$label.err"
   echo "  $label: new certificate until 2026-12-19, old one revoked"
 done
 rm -rf cfg
-sed -i "s#certs/\$label#$SAFE/\$label#g; s#require('./certs/#require('$SAFE/#g" lib.sh
-sed -i "s#require('./certs/'+n+'.json')#require('$SAFE/'+n+'.json')#" 05-detect.sh
-echo "SAFE=$SAFE" >> state.env
