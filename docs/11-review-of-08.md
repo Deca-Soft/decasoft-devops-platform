@@ -1,5 +1,7 @@
 # Check of the independent review (08)
 
+> **Historical.** Written before the code it describes, and kept as a record. The current picture is in [00-overview.md](00-overview.md).
+
 Date: 2026-12-04 · Checked by a fresh Opus agent (read-only on the repository and Azure); validity decided by the main session. Line numbers and "current" behaviour refer to the files **before** the fixes in the last section.
 
 > Later the same day: the prototype gained manual edits, request checks, an Admin role and settings. Current project state: [13-project-status.md](13-project-status.md).
