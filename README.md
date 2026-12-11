@@ -91,3 +91,8 @@ agents and skills in [.claude/](.claude/).
 - **Shared resources.** Heavy test runs wait in a single queue ([tools/heavy-run/](tools/heavy-run/)),
   at most three agents write code at once, and hosted CI runs once a day to limit hosted CI
   minutes.
+
+## License
+
+All rights reserved, DecaSoft LLC. The code is published to be read and evaluated, not to be
+used or copied; see [LICENSE](LICENSE).
