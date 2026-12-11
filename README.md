@@ -94,5 +94,5 @@ agents and skills in [.claude/](.claude/).
 
 ## License
 
-All rights reserved, DecaSoft LLC. The code is published to be read and evaluated, not to be
+All rights reserved, Sebastián Rojo and DecaSoft LLC. The code is published to be read and evaluated, not to be
 used or copied; see [LICENSE](LICENSE).
