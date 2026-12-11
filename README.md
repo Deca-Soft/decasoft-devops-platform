@@ -96,3 +96,10 @@ agents and skills in [.claude/](.claude/).
 
 All rights reserved, Sebastián Rojo and DecaSoft LLC. The code is published to be read and evaluated, not to be
 used or copied; see [LICENSE](LICENSE).
+
+## About this copy
+
+This is a public copy of a private repository, shared to show how the project is designed and
+built. Some internal planning documents and working notes are not included, so a few links point to
+files that are not here. Tenant, client and organization identifiers were replaced with example
+values throughout the history.
